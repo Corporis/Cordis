@@ -26,12 +26,13 @@ pub enum FieldEvent {
 }
 
 /// How a form field shows itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FormStyle {
     pub placeholder: String,
     pub secure: bool,
-    /// The prompt's colour.
+    /// The prompt's colour, and its opacity.
     pub subtle: u32,
+    pub subtle_alpha: f32,
 }
 
 pub struct TextField {
@@ -269,7 +270,10 @@ impl Render for TextField {
             None => (span(selection.clone()).bg(rgb(self.accent).opacity(0.40)), selection),
         };
         let prompt = form.as_ref().filter(|_| shown.is_empty() && !focused).map(|style| {
-            div().flex_none().text_color(rgb(style.subtle)).child(style.placeholder.clone())
+            div()
+                .flex_none()
+                .text_color(rgb(style.subtle).opacity(style.subtle_alpha))
+                .child(style.placeholder.clone())
         });
         let mut field = div()
             .id("text-field")

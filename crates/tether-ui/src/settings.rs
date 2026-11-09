@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FontWeight, Image, IntoElement, MouseButton, Render,
-    Subscription, Window, div, img, prelude::*, px,
+    Subscription, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 
 use crate::Chrome;
@@ -28,6 +28,8 @@ pub const SIDEBAR: f32 = 168.0;
 /// `Chrome.settingsMinWidth` and `settingsMinHeight`.
 pub const MIN_WIDTH: f32 = 660.0;
 pub const MIN_HEIGHT: f32 = 500.0;
+/// `UIStyle.Mark.icon`: the app's icon in the sidebar's footer.
+pub const APP_ICON: f32 = 18.0;
 /// The window as it first opens.
 pub const WIDTH: f32 = 820.0;
 pub const HEIGHT: f32 = 552.0;
@@ -37,6 +39,12 @@ const BODY: f32 = 13.0;
 const TITLE2: f32 = 17.0;
 const SUBHEADLINE: f32 = 11.0;
 const CAPTION: f32 = 10.0;
+/// `NSColor.placeholderTextColor` over a dark form: white at this opacity.
+const PLACEHOLDER_ALPHA: f32 = 0.25;
+/// AppKit's line: ascender to descender, where GPUI's own is taller.
+const LINE: f32 = 1.2;
+/// How much white the top of a badge's gradient (`Color.gradient`) takes.
+const BADGE_SHEEN: f32 = 0.25;
 /// Where the first sidebar row starts: under the traffic lights.
 const SIDEBAR_TOP: f32 = 52.0;
 const SIDEBAR_ROW: f32 = 35.0;
@@ -51,6 +59,13 @@ const PAGE: f32 = 24.0;
 const SECTION: f32 = 16.0;
 /// A pushed page's toolbar: the back button's row.
 const TOOLBAR: f32 = 52.0;
+/// A grouped form's spacing, measured off the Mac app: above the first
+/// section, between sections, and from a section's header to its group.
+const FORM_TOP: f32 = 21.5;
+const FORM_GAP: f32 = 31.5;
+const HEADER_GAP: f32 = 10.5;
+/// A push button's row: taller than a text row.
+const BUTTON_ROW_PAD: f32 = 11.0;
 /// The grouped form's margins, row height and corner.
 const FORM_INSET: f32 = 20.0;
 const FORM_ROW: f32 = 36.0;
@@ -58,7 +73,7 @@ const FORM_ROW_INSET: f32 = 10.0;
 const PANEL_RADIUS: f32 = 10.0;
 /// `UIStyle.controlHeight`: an icon-only action's square.
 const CONTROL: f32 = 22.0;
-const BUTTON_HEIGHT: f32 = 24.0;
+const BUTTON_HEIGHT: f32 = 23.0;
 const BUTTON_RADIUS: f32 = 6.0;
 
 /// The colours a form needs beyond the chrome's [`Ink`].
@@ -108,6 +123,9 @@ pub enum Row {
     },
     /// `LabeledContent`: a name and what it is.
     Value { label: String, value: String },
+    /// A `LabeledContent` that is a button: the editor's Key. A click is a
+    /// [`SettingsEvent::Link`].
+    Press { id: String, label: String, value: String },
     /// A value with icon-only actions after it (`SettingsAction`), each named on hover.
     Actions { label: String, value: String, actions: Vec<RowAction> },
     /// A push button.
@@ -233,8 +251,12 @@ impl SettingsView {
             return field.clone();
         }
         let chrome = self.ink.chrome;
-        let style =
-            FormStyle { placeholder: placeholder.to_owned(), secure, subtle: chrome.subtle };
+        let style = FormStyle {
+            placeholder: placeholder.to_owned(),
+            secure,
+            subtle: chrome.subtle,
+            subtle_alpha: PLACEHOLDER_ALPHA,
+        };
         let field = cx.new(|cx| TextField::form(value, style, chrome.text, chrome.accent, cx));
         let key = id.to_owned();
         let events = cx.subscribe(&field, move |_, _, event: &FieldEvent, cx| {
@@ -271,6 +293,7 @@ impl Render for SettingsView {
             .size_full()
             .font_family(SYSTEM_FONT)
             .text_size(px(BODY))
+            .line_height(relative(LINE))
             .text_color(paint(ink.chrome.text, ink.chrome.text_alpha))
             .child(sidebar(self, cx))
             .child(detail(self, cx))
@@ -292,8 +315,12 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
                 .justify_center()
                 .size(px(BADGE))
                 .rounded(px(BADGE_RADIUS))
-                .bg(paint(section.tint, 1.0))
-                .child(view.symbol(section.icon, 0xFFFFFF, 1.0));
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(paint(sheen(section.tint), 1.0), 0.0),
+                    linear_color_stop(paint(section.tint, 1.0), 1.0),
+                ))
+                .child(icon(view.symbols.as_deref(), section.icon, Style::Badge, 0xFFFFFF, 1.0));
             div()
                 .id(("section", index))
                 .flex()
@@ -320,7 +347,7 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
         .py(px(PANEL_RADIUS))
         .border_t_1()
         .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha))
-        .children(view.app_icon.clone().map(|image| img(image).flex_none().size(px(Chrome::ICON))))
+        .children(view.app_icon.clone().map(|image| img(image).flex_none().size(px(APP_ICON))))
         .child(div().text_size(px(CAPTION)).font_weight(FontWeight::MEDIUM).child("Tether"))
         .child(div().flex_1())
         .child(
@@ -329,16 +356,27 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
                 .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha * 0.7))
                 .child(format!("v{}", view.version)),
         );
+    // Over the window's material a sidebar's labels draw vibrant: full white.
     div()
         .flex_none()
         .w(px(SIDEBAR))
         .h_full()
         .flex()
         .flex_col()
+        .text_color(paint(ink.chrome.text, 1.0))
         .child(div().flex_none().h(px(SIDEBAR_TOP)))
         .child(div().flex().flex_col().gap(px(0.0)).px(px(SIDEBAR_INSET)).children(rows))
         .child(div().flex_1())
         .child(footer)
+}
+
+/// `tint` with some white in it: the top of the badge.
+fn sheen(tint: u32) -> u32 {
+    let lift = |shift: u32| {
+        let channel = ((tint >> shift) & 0xFF) as f32;
+        ((channel + (255.0 - channel) * BADGE_SHEEN).round() as u32) << shift
+    };
+    lift(16) | lift(8) | lift(0)
 }
 
 fn detail(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoElement {
@@ -443,11 +481,11 @@ fn group(
     div()
         .flex()
         .flex_col()
-        .pt(px(if index == 0 { SECTION } else { WIDE }))
+        .pt(px(if index == 0 { FORM_TOP } else { FORM_GAP }))
         .children(group.header.clone().map(|header| {
             div()
                 .px(px(FORM_ROW_INSET))
-                .pb(px(Chrome::SPACE_GROUP))
+                .pb(px(HEADER_GAP))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(header)
         }))
@@ -510,6 +548,24 @@ fn row(view: &mut SettingsView, row: &Row, cx: &mut Context<SettingsView>) -> An
             .child(div().flex_1().child(label.clone()))
             .child(div().text_color(secondary).truncate().child(value.clone()))
             .into_any_element(),
+        Row::Press { id, label, value } => {
+            let key = id.clone();
+            line()
+                .id(gpui::ElementId::Name(format!("press-{id}").into()))
+                .child(div().flex_none().child(label.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .justify_end()
+                        .min_w(px(0.0))
+                        .text_color(secondary)
+                        .truncate()
+                        .child(value.clone()),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Link(key.clone()))))
+                .into_any_element()
+        }
         Row::Actions { label, value, actions } => line()
             .child(div().flex_none().child(label.clone()))
             .child(
@@ -547,7 +603,7 @@ fn row(view: &mut SettingsView, row: &Row, cx: &mut Context<SettingsView>) -> An
         Row::Button { id, title, destructive } => {
             let key = id.clone();
             line()
-                .py(px(Chrome::SPACE_GROUP))
+                .py(px(BUTTON_ROW_PAD))
                 .child(
                     div()
                         .id(gpui::ElementId::Name(format!("button-{id}").into()))
@@ -739,8 +795,12 @@ mod clicks {
             gpui::Modifiers::none(),
         );
         // The first row of the form: below the heading and the group's top padding.
-        let top =
-            SECTION + TITLE2 + 4.0 + SUBHEADLINE + 6.0 + PANEL_RADIUS + SECTION + FORM_ROW / 2.0;
+        let top = SECTION
+            + (TITLE2 + SUBHEADLINE) * LINE
+            + Chrome::SPACE_SMALL
+            + PANEL_RADIUS
+            + FORM_TOP
+            + FORM_ROW / 2.0;
         cx.simulate_click(gpui::point(px(SIDEBAR + 200.0), px(top)), gpui::Modifiers::none());
         cx.simulate_click(
             gpui::point(px(SIDEBAR + FORM_INSET + 40.0), px(top + FORM_ROW + 8.0)),

@@ -44,7 +44,7 @@ pub use settings::{
 };
 #[cfg(feature = "gpui")]
 pub mod settings_metrics {
-    pub use crate::settings::{HEIGHT, MIN_HEIGHT, MIN_WIDTH, SIDEBAR, WIDTH};
+    pub use crate::settings::{APP_ICON, HEIGHT, MIN_HEIGHT, MIN_WIDTH, SIDEBAR, WIDTH};
 }
 #[cfg(feature = "gpui")]
 pub use view::{ChromeEvent, ChromeView, HostRow, Ink, Mark, Presence, Rename};

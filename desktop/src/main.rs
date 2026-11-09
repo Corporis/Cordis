@@ -20,6 +20,10 @@ mod settings_window;
 mod workspace;
 
 fn main() {
+    #[cfg(feature = "snapshot")]
+    if let Some(out) = std::env::var_os("TETHER_SNAPSHOT_DIR") {
+        return settings_window::snapshot::pages(out.into());
+    }
     if let Err(error) = workspace::run() {
         eprintln!("tether-desktop: {error}");
         std::process::exit(1);

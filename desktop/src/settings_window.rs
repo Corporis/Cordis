@@ -11,7 +11,7 @@ use gpui::{
 };
 use tether_desktop::dialog::{Dialog, Role};
 use tether_desktop::hosts::Host;
-use tether_desktop::library::{HostEdit, KeyChoice};
+use tether_desktop::library::{HostEdit, KeyChoice, Library};
 use tether_desktop::settings::{Page as Route_, Route, Section};
 use tether_desktop::ssh_config::abbreviate;
 use tether_desktop::tab_menu::Entry;
@@ -149,6 +149,22 @@ fn badge(section: Section) -> Icon {
     }
 }
 
+/// The window's content before a page is shown: the sections, and this build.
+fn view() -> SettingsView {
+    let sections = Section::ALL
+        .iter()
+        .map(|section| SectionRow {
+            title: section.title().into(),
+            icon: badge(*section),
+            tint: tint(*section),
+        })
+        .collect();
+    let mut view = SettingsView::new(sections, ink(), platform::symbols());
+    view.version = env!("CARGO_PKG_VERSION").into();
+    view.app_icon = platform::app_icon(settings_metrics::APP_ICON);
+    view
+}
+
 fn options(cx: &App) -> WindowOptions {
     let wanted = size(px(settings_metrics::WIDTH), px(settings_metrics::HEIGHT));
     let bounds = cx
@@ -191,22 +207,8 @@ impl Desktop {
         // Closed, it opens next time on the list, not the page left open.
         let route = route
             .unwrap_or_else(|| self.settings.take().map(|s| s.route.closed()).unwrap_or_default());
-        let sections = Section::ALL
-            .iter()
-            .map(|section| SectionRow {
-                title: section.title().into(),
-                icon: badge(*section),
-                tint: tint(*section),
-            })
-            .collect();
         let options = options(cx);
-        let opened = cx.open_window(options, |_, cx| {
-            cx.new(|_| {
-                let mut view = SettingsView::new(sections, ink(), platform::symbols());
-                view.version = env!("CARGO_PKG_VERSION").into();
-                view
-            })
-        });
+        let opened = cx.open_window(options, |_, cx| cx.new(|_| view()));
         let window = match opened {
             Ok(window) => window,
             Err(error) => {
@@ -236,289 +238,8 @@ impl Desktop {
     }
 
     fn settings_page(&self, route: &Route) -> Page {
-        let section = route.section;
-        match route.top() {
-            None if section == Section::Identities => self.identities_page(),
-            None => Page {
-                key: format!("{section:?}"),
-                title: section.title().into(),
-                subtitle: section.subtitle().into(),
-                ..Page::default()
-            },
-            Some(Route_::Host(id)) => self.host_page(id),
-            Some(Route_::Edit(_) | Route_::NewHost) => self.editor_page(),
-        }
-    }
-
-    /// `IdentitySettings` and the SSH configuration (`SyncSettings`).
-    fn identities_page(&self) -> Page {
-        let hosts = self.library.as_ref().map(|l| l.hosts()).unwrap_or_default();
-        let mut list: Vec<Row> = hosts
-            .iter()
-            .map(|host| {
-                let problem = host.route_problem();
-                Row::Link {
-                    id: host.id.clone(),
-                    title: host.label.clone(),
-                    icon: None,
-                    mark: Some(match problem {
-                        None => (Icon::Check, Tone::Secondary),
-                        Some(_) => (Icon::Warning, Tone::Warning),
-                    }),
-                    help: Some(problem.unwrap_or_else(|| "Ready".into())),
-                }
-            })
-            .collect();
-        list.push(Row::Link {
-            id: "add".into(),
-            title: "Add Host".into(),
-            icon: Some(Icon::Plus),
-            mark: None,
-            help: None,
-        });
-        if let Some(problem) = self.library.as_ref().and_then(|l| l.problem.clone()) {
-            list.push(Row::Note { text: problem, tone: Tone::Danger });
-        }
-        let location = tether_desktop::config_import::location();
-        let mut config = vec![Row::Actions {
-            label: "Configuration".into(),
-            value: location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default(),
-            actions: vec![RowAction {
-                id: "import".into(),
-                icon: Icon::Import,
-                help: "Import SSH Configuration".into(),
-                enabled: self.library.is_some(),
-            }],
-        }];
-        config.extend(hosts.iter().filter_map(|host| {
-            Some(Row::Value { label: host.label.clone(), value: host.route_problem()? })
-        }));
-        Page {
-            key: "identities".into(),
-            title: Section::Identities.title().into(),
-            subtitle: Section::Identities.subtitle().into(),
-            back: false,
-            groups: vec![
-                Group { header: None, rows: list },
-                Group { header: Some("SSH Configuration".into()), rows: config },
-            ],
-            buttons: Vec::new(),
-        }
-    }
-
-    /// `HostIdentitySettings`.
-    fn host_page(&self, id: &str) -> Page {
-        let host = self.library.as_ref().and_then(|l| l.hosts().into_iter().find(|h| h.id == id));
-        let record = self.library.as_ref().and_then(|l| l.record(id).cloned());
-        let (Some(host), Some(record)) = (host, record) else {
-            return Page {
-                key: format!("host-{id}"),
-                title: "Host".into(),
-                back: true,
-                ..Page::default()
-            };
-        };
-        let profile = &record["profile"];
-        let authentication = &profile["authentication"];
-        let mut connection = vec![
-            Row::Value { label: "Host".into(), value: host.hostname.clone() },
-            Row::Value { label: "User".into(), value: host.username.clone() },
-            Row::Value { label: "Port".into(), value: host.port.to_string() },
-        ];
-        if let Some(issue) = host.problem.clone() {
-            connection.push(Row::Note { text: issue, tone: Tone::Warning });
-        }
-        connection.push(Row::Link {
-            id: "edit".into(),
-            title: "Edit Host".into(),
-            icon: None,
-            mark: None,
-            help: None,
-        });
-        let keyed = host.key_secret.is_some() || host.key_path.is_some() || host.default_keys;
-        let mut method = vec![
-            Row::Value {
-                label: "Identity".into(),
-                value: text(&authentication["identity"]["name"]),
-            },
-            Row::Value {
-                label: "Method".into(),
-                value: if keyed { "Key" } else { "Password" }.into(),
-            },
-            Row::Value {
-                label: "Confirmation".into(),
-                value: text(&authentication["confirmation"]),
-            },
-        ];
-        if authentication["otp"].is_object() {
-            method.push(Row::Value { label: "MFA".into(), value: "TOTP".into() });
-            method.push(Row::Value {
-                label: "Challenge".into(),
-                value: text(&authentication["otpPrompt"]),
-            });
-        }
-        let device = if let Some(path) = &host.key_path {
-            Some(path.clone())
-        } else if host.default_keys {
-            Some("Default SSH keys".to_owned())
-        } else {
-            host.key_secret.as_ref().map(|_| "Synced".to_owned())
-        };
-        let mut groups = vec![
-            Group { header: Some("Connection".into()), rows: connection },
-            Group { header: Some("Authentication".into()), rows: method },
-        ];
-        if let Some(value) = device {
-            groups.push(Group {
-                header: Some("This Device".into()),
-                rows: vec![Row::Value { label: "SSH Key".into(), value }],
-            });
-        }
-        let mut last = vec![Row::Button {
-            id: "delete".into(),
-            title: "Delete Host…".into(),
-            destructive: true,
-        }];
-        if let Some(problem) = self.library.as_ref().and_then(|l| l.problem.clone()) {
-            last.insert(0, Row::Note { text: problem, tone: Tone::Danger });
-        }
-        groups.push(Group { header: None, rows: last });
-        Page {
-            key: format!("host-{id}"),
-            title: host.label.clone(),
-            subtitle: "Identity and authentication".into(),
-            back: true,
-            groups,
-            buttons: Vec::new(),
-        }
-    }
-
-    /// `HostEditor`: address first, then who you are, then the secret.
-    fn editor_page(&self) -> Page {
-        let Some(draft) = self.settings.as_ref().and_then(|s| s.draft.as_ref()) else {
-            return Page::default();
-        };
-        let edit = &draft.edit;
-        let field = |id: &str, label: &str, value: &str, placeholder: &str| Row::Field {
-            id: id.into(),
-            label: label.into(),
-            value: value.into(),
-            placeholder: placeholder.into(),
-            secure: false,
-        };
-        let mut groups = vec![Group {
-            header: None,
-            rows: vec![
-                field("address", "Address", &edit.hostname, "hostname or IP"),
-                field("label", "Label", &edit.label, ""),
-                field("port", "Port", &draft.port, ""),
-            ],
-        }];
-        if !draft.new {
-            let mut identity = vec![
-                field("identity", "Account Identity", edit.identity.as_deref().unwrap_or(""), ""),
-                Row::Picker {
-                    id: "confirmation".into(),
-                    label: "Confirmation".into(),
-                    value: CONFIRMATIONS
-                        .iter()
-                        .find(|(raw, _)| Some(*raw) == edit.confirmation.as_deref())
-                        .map_or("Before Authentication", |(_, name)| name)
-                        .into(),
-                },
-            ];
-            let otp =
-                edit.original.as_ref().is_some_and(|(p, _)| p["authentication"]["otp"].is_object());
-            if otp {
-                identity.push(field(
-                    "otp",
-                    "OTP Challenge",
-                    edit.otp_prompt.as_deref().unwrap_or(""),
-                    "",
-                ));
-            }
-            groups.push(Group { header: Some("Identity".into()), rows: identity });
-        }
-        let mut secret = vec![
-            field("username", "Username", &edit.username, ""),
-            Row::Choice {
-                id: "auth".into(),
-                options: vec![(Icon::Lock, "Password".into()), (Icon::KeyOutline, "Key".into())],
-                selected: usize::from(draft.key),
-            },
-        ];
-        if let Some(problem) = &draft.problem {
-            secret.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
-        }
-        if draft.key {
-            let shown = match (&draft.picked, &edit.key) {
-                (Some(_), _) | (_, KeyChoice::Keychain(_)) => "Stored on this device".to_owned(),
-                (_, KeyChoice::File(path)) => abbreviate(path),
-                _ => "Choose…".to_owned(),
-            };
-            secret.push(Row::Link {
-                id: "key".into(),
-                title: format!("Key  {shown}"),
-                icon: None,
-                mark: None,
-                help: None,
-            });
-            let has = draft.picked.is_some()
-                || matches!(edit.key, KeyChoice::Keychain(_) | KeyChoice::File(_));
-            if has {
-                secret.push(Row::Button {
-                    id: "clear-key".into(),
-                    title: "Clear Key".into(),
-                    destructive: true,
-                });
-            }
-        } else {
-            secret.push(Row::Field {
-                id: "password".into(),
-                label: "Password".into(),
-                value: draft.password.clone(),
-                placeholder: String::new(),
-                secure: true,
-            });
-        }
-        groups.push(Group { header: None, rows: secret });
-        let (title, subtitle, key) = if draft.new {
-            ("New Host".to_owned(), "Address, account, and secret".to_owned(), "new".to_owned())
-        } else {
-            let address = Host {
-                hostname: edit.hostname.clone(),
-                username: edit.username.clone(),
-                port: edit.port,
-                ..Host::local()
-            }
-            .address();
-            (
-                "Edit Host".to_owned(),
-                address,
-                format!("edit-{}", edit.id.clone().unwrap_or_default()),
-            )
-        };
-        Page {
-            key,
-            title,
-            subtitle,
-            back: true,
-            groups,
-            buttons: vec![
-                Footer {
-                    id: "cancel".into(),
-                    title: "Cancel".into(),
-                    default: false,
-                    enabled: true,
-                },
-                Footer {
-                    id: "save".into(),
-                    title: if draft.new { "Add" } else { "Save" }.into(),
-                    default: true,
-                    enabled: draft.can_save(),
-                },
-            ],
-        }
+        let draft = self.settings.as_ref().and_then(|s| s.draft.as_ref());
+        page(self.library.as_ref(), draft, route)
     }
 
     fn settings_event(&mut self, event: SettingsEvent, cx: &mut Context<Self>) {
@@ -785,6 +506,338 @@ impl Desktop {
     }
 }
 
+/// The page `route` is on.
+fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Route) -> Page {
+    let section = route.section;
+    match route.top() {
+        None if section == Section::Identities => identities_page(library),
+        None => Page {
+            key: format!("{section:?}"),
+            title: section.title().into(),
+            subtitle: section.subtitle().into(),
+            ..Page::default()
+        },
+        Some(Route_::Host(id)) => host_page(library, id),
+        Some(Route_::Edit(_) | Route_::NewHost) => editor_page(draft),
+    }
+}
+
+/// `IdentitySettings` and the SSH configuration (`SyncSettings`).
+fn identities_page(library: Option<&Library>) -> Page {
+    let hosts = library.map(|l| l.hosts()).unwrap_or_default();
+    let mut list: Vec<Row> = hosts
+        .iter()
+        .map(|host| {
+            let problem = host.route_problem();
+            Row::Link {
+                id: host.id.clone(),
+                title: host.label.clone(),
+                icon: None,
+                mark: Some(match problem {
+                    None => (Icon::Check, Tone::Secondary),
+                    Some(_) => (Icon::Warning, Tone::Warning),
+                }),
+                help: Some(problem.unwrap_or_else(|| "Ready".into())),
+            }
+        })
+        .collect();
+    list.push(Row::Link {
+        id: "add".into(),
+        title: "Add Host".into(),
+        icon: Some(Icon::Plus),
+        mark: None,
+        help: None,
+    });
+    if let Some(problem) = library.and_then(|l| l.problem.clone()) {
+        list.push(Row::Note { text: problem, tone: Tone::Danger });
+    }
+    let location = tether_desktop::config_import::location();
+    let mut config = vec![Row::Actions {
+        label: "Configuration".into(),
+        value: location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default(),
+        actions: vec![RowAction {
+            id: "import".into(),
+            icon: Icon::Import,
+            help: "Import SSH Configuration".into(),
+            enabled: library.is_some(),
+        }],
+    }];
+    config.extend(hosts.iter().filter_map(|host| {
+        Some(Row::Value { label: host.label.clone(), value: host.route_problem()? })
+    }));
+    Page {
+        key: "identities".into(),
+        title: Section::Identities.title().into(),
+        subtitle: Section::Identities.subtitle().into(),
+        back: false,
+        groups: vec![
+            Group { header: None, rows: list },
+            Group { header: Some("SSH Configuration".into()), rows: config },
+        ],
+        buttons: Vec::new(),
+    }
+}
+
+/// `HostIdentitySettings`.
+fn host_page(library: Option<&Library>, id: &str) -> Page {
+    let host = library.and_then(|l| l.hosts().into_iter().find(|h| h.id == id));
+    let record = library.and_then(|l| l.record(id).cloned());
+    let (Some(host), Some(record)) = (host, record) else {
+        return Page {
+            key: format!("host-{id}"),
+            title: "Host".into(),
+            back: true,
+            ..Page::default()
+        };
+    };
+    let profile = &record["profile"];
+    let authentication = &profile["authentication"];
+    let mut connection = vec![
+        Row::Value { label: "Host".into(), value: host.hostname.clone() },
+        Row::Value { label: "User".into(), value: host.username.clone() },
+        Row::Value { label: "Port".into(), value: host.port.to_string() },
+    ];
+    if let Some(issue) = host.problem.clone() {
+        connection.push(Row::Note { text: issue, tone: Tone::Warning });
+    }
+    connection.push(Row::Link {
+        id: "edit".into(),
+        title: "Edit Host".into(),
+        icon: None,
+        mark: None,
+        help: None,
+    });
+    let keyed = host.key_secret.is_some() || host.key_path.is_some() || host.default_keys;
+    let mut method = vec![
+        Row::Value { label: "Identity".into(), value: text(&authentication["identity"]["name"]) },
+        Row::Value { label: "Method".into(), value: if keyed { "Key" } else { "Password" }.into() },
+        Row::Value { label: "Confirmation".into(), value: text(&authentication["confirmation"]) },
+    ];
+    if authentication["otp"].is_object() {
+        method.push(Row::Value { label: "MFA".into(), value: "TOTP".into() });
+        method.push(Row::Value {
+            label: "Challenge".into(),
+            value: text(&authentication["otpPrompt"]),
+        });
+    }
+    let device = if let Some(path) = &host.key_path {
+        Some(path.clone())
+    } else if host.default_keys {
+        Some("Default SSH keys".to_owned())
+    } else {
+        host.key_secret.as_ref().map(|_| "Synced".to_owned())
+    };
+    let mut groups = vec![
+        Group { header: Some("Connection".into()), rows: connection },
+        Group { header: Some("Authentication".into()), rows: method },
+    ];
+    if let Some(value) = device {
+        groups.push(Group {
+            header: Some("This Device".into()),
+            rows: vec![Row::Value { label: "SSH Key".into(), value }],
+        });
+    }
+    let mut last =
+        vec![Row::Button {
+            id: "delete".into(), title: "Delete Host…".into(), destructive: true
+        }];
+    if let Some(problem) = library.and_then(|l| l.problem.clone()) {
+        last.insert(0, Row::Note { text: problem, tone: Tone::Danger });
+    }
+    groups.push(Group { header: None, rows: last });
+    Page {
+        key: format!("host-{id}"),
+        title: host.label.clone(),
+        subtitle: "Identity and authentication".into(),
+        back: true,
+        groups,
+        buttons: Vec::new(),
+    }
+}
+
+/// `HostEditor`: address first, then who you are, then the secret.
+fn editor_page(draft: Option<&Draft>) -> Page {
+    let Some(draft) = draft else {
+        return Page::default();
+    };
+    let edit = &draft.edit;
+    let field = |id: &str, label: &str, value: &str, placeholder: &str| Row::Field {
+        id: id.into(),
+        label: label.into(),
+        value: value.into(),
+        placeholder: placeholder.into(),
+        secure: false,
+    };
+    let mut groups = vec![Group {
+        header: None,
+        rows: vec![
+            field("address", "Address", &edit.hostname, "hostname or IP"),
+            field("label", "Label", &edit.label, ""),
+            field("port", "Port", &draft.port, ""),
+        ],
+    }];
+    if !draft.new {
+        let mut identity = vec![
+            field("identity", "Account Identity", edit.identity.as_deref().unwrap_or(""), ""),
+            Row::Picker {
+                id: "confirmation".into(),
+                label: "Confirmation".into(),
+                value: CONFIRMATIONS
+                    .iter()
+                    .find(|(raw, _)| Some(*raw) == edit.confirmation.as_deref())
+                    .map_or("Before Authentication", |(_, name)| name)
+                    .into(),
+            },
+        ];
+        let otp =
+            edit.original.as_ref().is_some_and(|(p, _)| p["authentication"]["otp"].is_object());
+        if otp {
+            identity.push(field(
+                "otp",
+                "OTP Challenge",
+                edit.otp_prompt.as_deref().unwrap_or(""),
+                "",
+            ));
+        }
+        groups.push(Group { header: Some("Identity".into()), rows: identity });
+    }
+    let mut secret = vec![
+        field("username", "Username", &edit.username, ""),
+        Row::Choice {
+            id: "auth".into(),
+            options: vec![(Icon::Lock, "Password".into()), (Icon::KeyOutline, "Key".into())],
+            selected: usize::from(draft.key),
+        },
+    ];
+    if let Some(problem) = &draft.problem {
+        secret.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
+    }
+    if draft.key {
+        let shown = match (&draft.picked, &edit.key) {
+            (Some(_), _) | (_, KeyChoice::Keychain(_)) => "Stored on this device".to_owned(),
+            (_, KeyChoice::File(path)) => abbreviate(path),
+            _ => "Choose…".to_owned(),
+        };
+        secret.push(Row::Press { id: "key".into(), label: "Key".into(), value: shown });
+        let has = draft.picked.is_some()
+            || matches!(edit.key, KeyChoice::Keychain(_) | KeyChoice::File(_));
+        if has {
+            secret.push(Row::Button {
+                id: "clear-key".into(),
+                title: "Clear Key".into(),
+                destructive: true,
+            });
+        }
+    } else {
+        secret.push(Row::Field {
+            id: "password".into(),
+            label: "Password".into(),
+            value: draft.password.clone(),
+            placeholder: String::new(),
+            secure: true,
+        });
+    }
+    groups.push(Group { header: None, rows: secret });
+    let (title, subtitle, key) = if draft.new {
+        ("New Host".to_owned(), "Address, account, and secret".to_owned(), "new".to_owned())
+    } else {
+        let address = Host {
+            hostname: edit.hostname.clone(),
+            username: edit.username.clone(),
+            port: edit.port,
+            ..Host::local()
+        }
+        .address();
+        ("Edit Host".to_owned(), address, format!("edit-{}", edit.id.clone().unwrap_or_default()))
+    };
+    Page {
+        key,
+        title,
+        subtitle,
+        back: true,
+        groups,
+        buttons: vec![
+            Footer { id: "cancel".into(), title: "Cancel".into(), default: false, enabled: true },
+            Footer {
+                id: "save".into(),
+                title: if draft.new { "Add" } else { "Save" }.into(),
+                default: true,
+                enabled: draft.can_save(),
+            },
+        ],
+    }
+}
+
 fn text(value: &serde_json::Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
+}
+
+/// Each page drawn off screen to a PNG, to set beside the Mac app's:
+/// `TETHER_SNAPSHOT_DIR=<dir> [TETHER_SNAPSHOT_LIBRARY=<copy of identity.sqlite>]
+/// [TETHER_SNAPSHOT_HEIGHT=<points>]
+/// cargo run -p tether-desktop --features snapshot`. On the main thread, as
+/// the Mac platform must be, so not a test.
+#[cfg(feature = "snapshot")]
+pub(crate) mod snapshot {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use gpui::{AppContext, HeadlessAppContext, px, size};
+
+    use super::*;
+
+    pub(crate) fn pages(out: PathBuf) {
+        let library = std::env::var("TETHER_SNAPSHOT_LIBRARY")
+            .ok()
+            .map(|path| Library::open(std::path::Path::new(&path)).expect("library"));
+        let first = library.as_ref().and_then(|l| l.hosts().into_iter().next()).map(|h| h.id);
+        let at = |section: Section| Route::default().choosing(section);
+        let identities = at(Section::Identities);
+        let mut pages = vec![
+            ("general", at(Section::General), None),
+            ("identities", identities.clone(), None),
+            ("new-host", identities.pushed(Route_::NewHost), Some(Draft::blank())),
+        ];
+        if let (Some(id), Some(library)) = (first, library.as_ref()) {
+            let edit = library.edit_of(&id).expect("edit");
+            let mut keyed = Draft::of(edit.clone(), String::new());
+            keyed.key = true;
+            let mut typed = Draft::of(edit, "secret".into());
+            typed.key = false;
+            let host = identities.pushed(Route_::Host(id.clone()));
+            pages.push(("host", host.clone(), None));
+            pages.push(("edit-password", host.pushed(Route_::Edit(id.clone())), Some(typed)));
+            pages.push(("edit-key", host.pushed(Route_::Edit(id)), Some(keyed)));
+        }
+        let text = gpui_platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::with_platform(
+            text,
+            Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        std::fs::create_dir_all(&out).expect("out");
+        for (name, route, draft) in pages {
+            let page = page(library.as_ref(), draft.as_ref(), &route);
+            let index = Section::ALL.iter().position(|s| *s == route.section).unwrap_or(0);
+            let high = std::env::var("TETHER_SNAPSHOT_HEIGHT").ok().and_then(|h| h.parse().ok());
+            let bounds =
+                size(px(settings_metrics::WIDTH), px(high.unwrap_or(settings_metrics::HEIGHT)));
+            let window = cx
+                .open_window(bounds, |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = view();
+                        view.selected = index;
+                        view.show(page, cx);
+                        view
+                    })
+                })
+                .expect("window");
+            for _ in 0..3 {
+                cx.run_until_parked();
+                cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
+            }
+            let image = cx.capture_screenshot(window.into()).expect("capture");
+            image.save(out.join(format!("{name}.png"))).expect("png");
+        }
+    }
 }

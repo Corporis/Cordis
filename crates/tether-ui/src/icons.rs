@@ -189,6 +189,9 @@ impl AssetSource for Assets {
 pub enum Style {
     /// `UIStyle.symbol`: 11pt, medium.
     Symbol,
+    /// `UIStyle.symbol` in a sidebar badge, where a Mac list draws it at
+    /// the large scale.
+    Badge,
     /// `UIStyle.accessory`: 10pt, semibold.
     Accessory,
     /// `Chrome.tabClose`: 9pt, semibold.
@@ -198,12 +201,15 @@ pub enum Style {
 impl Style {
     pub fn points(self) -> f32 {
         match self {
-            Self::Symbol => 11.0,
+            Self::Symbol | Self::Badge => 11.0,
             Self::Accessory => 10.0,
             Self::TabClose => 9.0,
         }
     }
 }
+
+/// How much larger a symbol's large scale draws than its point size.
+const LARGE: f32 = 1.3;
 
 /// A symbol the host rendered, with its size in points.
 #[derive(Clone, Debug)]
@@ -253,7 +259,10 @@ pub(crate) fn icon(
             .into_any_element();
     }
     // SVG stand-ins are drawn a little larger than the point size, as a symbol's box is.
-    let size = style.points() + 2.0;
+    let size = match style {
+        Style::Badge => style.points() * LARGE + 2.0,
+        _ => style.points() + 2.0,
+    };
     svg()
         .path(icon.path())
         .flex_none()

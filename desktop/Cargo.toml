@@ -28,6 +28,8 @@ gui = [
     "dep:block2",
     "dep:security-framework",
 ]
+# Draws Settings off screen to PNGs (`settings_window::snapshot`), by hand.
+snapshot = ["gui", "gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
 tether-ui = { path = "../crates/tether-ui" }

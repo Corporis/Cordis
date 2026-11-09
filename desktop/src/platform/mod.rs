@@ -29,6 +29,17 @@ pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
     Some(std::sync::Arc::new(mac_symbols::SfSymbols::default()))
 }
 
+/// The app's own icon, `points` square, or `None` where there is none to show.
+#[cfg(target_os = "macos")]
+pub fn app_icon(points: f32) -> Option<std::sync::Arc<gpui::Image>> {
+    mac_symbols::app_icon(f64::from(points))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn app_icon(_points: f32) -> Option<std::sync::Arc<gpui::Image>> {
+    None
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
     None
