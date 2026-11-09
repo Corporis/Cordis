@@ -193,16 +193,19 @@ fn options(cx: &App) -> WindowOptions {
 impl Desktop {
     /// Opens Settings, or brings it forward, at `route`'s page when one is given.
     pub(crate) fn open_settings(&mut self, route: Option<Route>, cx: &mut Context<Self>) {
-        if let Some(settings) = &mut self.settings {
-            let alive = settings.window.update(cx, |_, window, _| window.activate_window()).is_ok();
-            if alive {
-                if let Some(route) = route {
+        let alive = self.settings.as_ref().is_some_and(|settings| {
+            settings.window.update(cx, |_, window, _| window.activate_window()).is_ok()
+        });
+        if alive {
+            if let Some(route) = route {
+                let draft = self.draft_for(&route);
+                if let Some(settings) = &mut self.settings {
                     settings.route = route;
-                    settings.draft = None;
-                    self.show_settings(cx);
+                    settings.draft = draft;
                 }
-                return;
+                self.show_settings(cx);
             }
+            return;
         }
         // Closed, it opens next time on the list, not the page left open.
         let route = route
@@ -220,7 +223,8 @@ impl Desktop {
         let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
             this.settings_event(event.clone(), cx)
         });
-        self.settings = Some(Settings { window, view, route, draft: None, _events: events });
+        let draft = self.draft_for(&route);
+        self.settings = Some(Settings { window, view, route, draft, _events: events });
         self.show_settings(cx);
     }
 
@@ -256,17 +260,9 @@ impl Desktop {
                 (None, "add") => self.settings_push(Route_::NewHost, Some(Draft::blank())),
                 (None, _) => self.settings_push(Route_::Host(id), None),
                 (Some(Route_::Host(host)), "edit") => {
-                    let host = host.clone();
-                    let draft = self.library.as_ref().and_then(|l| l.edit_of(&host)).map(|edit| {
-                        let saved = self
-                            .library
-                            .as_ref()
-                            .and_then(|l| l.hosts().into_iter().find(|h| h.id == host))
-                            .and_then(|h| crate::connect::saved_password(&h))
-                            .unwrap_or_default();
-                        Draft::of(edit, saved)
-                    });
-                    self.settings_push(Route_::Edit(host), draft);
+                    let page = Route_::Edit(host.clone());
+                    let draft = self.draft_for(&route.pushed(page.clone()));
+                    self.settings_push(page, draft);
                 }
                 (Some(Route_::Edit(_) | Route_::NewHost), "key") => self.pick_key(cx),
                 _ => redraw = false,
@@ -320,6 +316,25 @@ impl Desktop {
         }
         if redraw {
             self.show_settings(cx);
+        }
+    }
+
+    /// What the editor on top of `route` starts from: the host as saved,
+    /// with its saved password, or a blank one.
+    fn draft_for(&self, route: &Route) -> Option<Draft> {
+        match route.top()? {
+            Route_::NewHost => Some(Draft::blank()),
+            Route_::Edit(id) => {
+                let library = self.library.as_ref()?;
+                let saved = library
+                    .hosts()
+                    .into_iter()
+                    .find(|h| &h.id == id)
+                    .and_then(|h| crate::connect::saved_password(&h))
+                    .unwrap_or_default();
+                Some(Draft::of(library.edit_of(id)?, saved))
+            }
+            Route_::Host(_) => None,
         }
     }
 
@@ -839,5 +854,47 @@ pub(crate) mod snapshot {
             let image = cx.capture_screenshot(window.into()).expect("capture");
             image.save(out.join(format!("{name}.png"))).expect("png");
         }
+        picker(&mut cx, &out);
+    }
+
+    /// The workspace with the host picker open over it.
+    fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
+        use tether_ui::{Chrome, ChromeView, HostRow, Presence, Tab, Workspace};
+        let row = |name: &str, live: bool, current: bool, shortcut: u8, divider: bool| HostRow {
+            name: name.into(),
+            caption: name.into(),
+            live,
+            current,
+            shortcut: Some(shortcut),
+            divider_above: divider,
+        };
+        let bounds = size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT));
+        let window = cx
+            .open_window(bounds, |_, cx| {
+                cx.new(|_| ChromeView {
+                    workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
+                    tabs: vec![Tab::new("localhost").selected()],
+                    host: "localhost".into(),
+                    hosts: vec![
+                        row("localhost", true, true, 1, false),
+                        row("Arrhenius", false, false, 2, true),
+                        row("dardel", false, false, 3, false),
+                    ],
+                    presence: Presence::Live,
+                    host_open: true,
+                    settings_open: false,
+                    ink: crate::workspace::dark_ink(),
+                    symbols: platform::symbols(),
+                    mark: None,
+                    renaming: None,
+                })
+            })
+            .expect("window");
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
+        }
+        let image = cx.capture_screenshot(window.into()).expect("capture");
+        image.save(out.join("picker.png")).expect("png");
     }
 }

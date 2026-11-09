@@ -47,10 +47,12 @@ pub enum Icon {
     KeyOutline,
     /// Import SSH Configuration.
     Import,
+    /// The host picker's Manage Hosts.
+    List,
 }
 
 impl Icon {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Terminal,
         Self::Close,
         Self::Plus,
@@ -74,6 +76,7 @@ impl Icon {
         Self::Lock,
         Self::KeyOutline,
         Self::Import,
+        Self::List,
     ];
 
     /// The SF Symbol the Mac app draws for this mark.
@@ -102,6 +105,7 @@ impl Icon {
             Self::Lock => "lock",
             Self::KeyOutline => "key",
             Self::Import => "square.and.arrow.down",
+            Self::List => "list.bullet",
         }
     }
 
@@ -130,6 +134,7 @@ impl Icon {
             Self::Lock => "icons/lock.svg",
             Self::KeyOutline => "icons/key-outline.svg",
             Self::Import => "icons/import.svg",
+            Self::List => "icons/list.svg",
         }
     }
 
@@ -158,6 +163,7 @@ impl Icon {
             Self::Lock => include_bytes!("../icons/lock.svg"),
             Self::KeyOutline => include_bytes!("../icons/key-outline.svg"),
             Self::Import => include_bytes!("../icons/import.svg"),
+            Self::List => include_bytes!("../icons/list.svg"),
         }
     }
 }

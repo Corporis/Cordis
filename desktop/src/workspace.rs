@@ -16,6 +16,7 @@ use gpui::{
 use gpui_platform::application;
 use tether_desktop::keys::{self, Stroke};
 use tether_desktop::labels::{self, Label};
+use tether_desktop::settings::{Page as SettingsPage, Route};
 use tether_desktop::split::{Direction, PaneId, Path};
 use tether_desktop::workspaces::{WorkspaceId, Workspaces};
 use tether_ffi::{LocalShell, Session, TerminalInput, open_local};
@@ -233,8 +234,12 @@ impl Desktop {
                 }
             }
             ChromeEvent::Reconnect => self.reconnect(window, cx),
-            // No settings window yet: P4.
             ChromeEvent::Settings => self.open_settings(None, cx),
+            // Hosts are managed in Settings ▸ Identities (`SettingsRoute.show`).
+            ChromeEvent::AddHost => {
+                self.open_settings(Some(Route::showing(Some(SettingsPage::NewHost))), cx)
+            }
+            ChromeEvent::ManageHosts => self.open_settings(Some(Route::showing(None)), cx),
         }
         window.focus(&self.focus, cx);
         self.sync(cx);
@@ -598,7 +603,7 @@ fn local_shell() -> LocalShell {
 
 /// The Mac's dark semantic colours, as the preview sampled them. Appearance
 /// following the system is a platform service for later.
-fn dark_ink() -> Ink {
+pub(crate) fn dark_ink() -> Ink {
     Ink {
         text: 0xFFFFFF,
         subtle: 0xFFFFFF,

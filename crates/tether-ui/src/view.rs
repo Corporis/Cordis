@@ -50,6 +50,10 @@ pub enum ChromeEvent {
     Close(usize),
     NewTab,
     PickHost(usize),
+    /// The picker's add button: a new host, in Settings.
+    AddHost,
+    /// The picker's list button: Settings ▸ Identities.
+    ManageHosts,
     Settings,
     /// A chip's rename finished with this text. Empty clears the name.
     Renamed(usize, String),
@@ -582,6 +586,25 @@ fn host_label(view: &ChromeView) -> gpui::Div {
 fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
     let ink = view.ink;
     let symbols = view.symbols.clone();
+    // Under the list, as the Mac's: add on the left, manage on the right.
+    let footer = div()
+        .mt(px(Chrome::SPACE_SMALL))
+        .pt(px(Chrome::SPACE_SMALL))
+        .border_t_1()
+        .border_color(paint(ink.separator, ink.separator_alpha))
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(picker_action(view, "add-host", Icon::Plus, "Add host", ChromeEvent::AddHost, cx))
+        .child(div().flex_1())
+        .child(picker_action(
+            view,
+            "manage-hosts",
+            Icon::List,
+            "Manage hosts",
+            ChromeEvent::ManageHosts,
+            cx,
+        ));
     let rows = view.hosts.iter().enumerate().flat_map(|(index, host)| {
         let divider = host.divider_above.then(|| {
             div()
@@ -642,8 +665,38 @@ fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
                 .p(px(Chrome::SPACE_SMALL))
                 .flex()
                 .flex_col()
-                .children(rows),
+                .children(rows)
+                .child(footer),
         )
+}
+
+/// One of the picker's icon buttons, named on hover.
+fn picker_action(
+    view: &ChromeView,
+    id: &'static str,
+    symbol: Icon,
+    help: &str,
+    event: ChromeEvent,
+    cx: &mut Context<ChromeView>,
+) -> Stateful<gpui::Div> {
+    let ink = view.ink;
+    hit(
+        id,
+        id,
+        false,
+        ink,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.send(event.clone(), cx);
+        }),
+    )
+    .flex()
+    .flex_none()
+    .items_center()
+    .justify_center()
+    .size(px(UI_ROW))
+    .tooltip(tip(help.to_owned(), ink))
+    .child(icon(view.symbols.as_deref(), symbol, Style::Symbol, ink.subtle, ink.subtle_alpha))
 }
 
 /// An icon button on the status bar. It sends `event`; the host acts.
@@ -828,6 +881,11 @@ mod clicks {
         cx.update(|_, cx| assert!(view.read(cx).host_open));
         click(cx, "host-row");
         cx.update(|_, cx| assert!(!view.read(cx).host_open));
+        click(cx, "host");
+        click(cx, "add-host");
+        cx.update(|_, cx| assert!(!view.read(cx).host_open));
+        click(cx, "host");
+        click(cx, "manage-hosts");
         click(cx, "settings");
 
         assert_eq!(
@@ -838,6 +896,8 @@ mod clicks {
                 ChromeEvent::Close(1),
                 ChromeEvent::Close(0),
                 ChromeEvent::PickHost(0),
+                ChromeEvent::AddHost,
+                ChromeEvent::ManageHosts,
                 ChromeEvent::Settings,
             ]
         );
