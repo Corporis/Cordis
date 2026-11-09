@@ -5,6 +5,8 @@ mod mac;
 #[cfg(target_os = "macos")]
 mod mac_dialog;
 #[cfg(target_os = "macos")]
+pub mod mac_keychain;
+#[cfg(target_os = "macos")]
 mod mac_menu;
 #[cfg(target_os = "macos")]
 mod mac_preedit;
@@ -32,3 +34,9 @@ pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{TerminalLayer, ask, foreground_command, menu, place_window};
+
+/// This device's secret store: the Mac app's keychain items.
+#[cfg(target_os = "macos")]
+pub use mac_keychain as secrets;
+#[cfg(not(target_os = "macos"))]
+pub use unsupported::secrets;

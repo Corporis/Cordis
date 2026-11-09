@@ -26,6 +26,7 @@ gui = [
     "dep:objc2-core-foundation",
     "dep:libc",
     "dep:block2",
+    "dep:security-framework",
 ]
 
 [dependencies]
@@ -48,6 +49,7 @@ raw-window-handle = { version = "0.6", optional = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { version = "0.2", optional = true }
 block2 = { version = "0.6", optional = true }
+security-framework = { version = "3", optional = true, features = ["OSX_10_15"] }
 objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
     "NSAlert",

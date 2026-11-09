@@ -167,6 +167,7 @@ store, asked for once per machine and again when they expire:
 ./scripts/tether.sh --provision --team <TEAMID>          # needs xcodegen + Xcode signed in
 ./scripts/tether.sh --build-app --team <TEAMID>          # or export TETHER_TEAM
 ./scripts/tether.sh --build-app-ios --phone "<name>" --team <TEAMID>
+./scripts/tether.sh --build-desktop --team <TEAMID>  # the GPUI host, signed as Tether: reads its keychain
 ```
 
 Two things run on demand rather than on every change:

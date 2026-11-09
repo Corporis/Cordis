@@ -1,11 +1,11 @@
 //! Dialling a host from the library: the Mac `SessionTab.dial` and
 //! `AuthenticationCoordinator`.
 //!
-//! The credentials go in the Mac order — keys, the password a person typed,
-//! then whatever the server asks — and every question a login has goes to
-//! the window through [`Asker`], one at a time. A host key is checked
-//! against the pins and `known_hosts` first; a new one is asked about, a
-//! changed one refused without a question.
+//! The credentials go in the Mac order — this device's key (from the
+//! keychain, or key files), a password (typed, or saved), then whatever the
+//! server asks — and every question a login has goes to the window through
+//! [`Asker`], one at a time. A host key is checked against the pins and
+//! `known_hosts` first; a new one is asked about, a changed one refused.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,11 +16,14 @@ use tether_desktop::hosts::{self, Host};
 use tether_desktop::known_hosts::{self, Verdict};
 use tether_desktop::login::{self, Prompt};
 use tether_desktop::split::PaneId;
+use tether_desktop::totp::Totp;
 use tether_ffi::{
     AuthPrompt, CancellationToken, Destination, HostIdentity, HostTrust, InteractivePrompter,
     LocalShell, LockedKey, PassphrasePrompter, Secret, Session,
 };
 use tokio::sync::{mpsc, oneshot};
+
+use crate::platform::secrets;
 
 /// What the far side is told it is talking to; the Mac app's.
 pub const TERM: &str = "xterm-256color";
@@ -54,6 +57,13 @@ impl Asker {
     }
 }
 
+/// A live session, and the account password a person typed during the
+/// login — what a keep-password question offers.
+pub struct Dialled {
+    pub session: Arc<Session>,
+    pub typed: Option<String>,
+}
+
 /// Why a dial failed, and whether it was the login that was refused.
 pub struct Failure {
     pub reason: String,
@@ -66,7 +76,8 @@ pub fn ssh_target(host: &Host) -> String {
     if label.is_empty() { host.hostname.clone() } else { label.to_owned() }
 }
 
-/// The key files offered, by name: the host's own, or the default identities.
+/// The key files offered, by name: the bound `IdentityFile`, or the default
+/// identities for a host that logs in as `ssh` does.
 pub fn key_files(host: &Host) -> Vec<(String, PathBuf)> {
     let Some(home) = dirs::home_dir() else { return Vec::new() };
     let files = match &host.key_path {
@@ -74,15 +85,35 @@ pub fn key_files(host: &Host) -> Vec<(String, PathBuf)> {
             Some(rest) => home.join(rest),
             None => PathBuf::from(path),
         }],
-        None => hosts::default_keys(&home),
+        None if host.default_keys => hosts::default_keys(&home),
+        None => Vec::new(),
     };
     files
         .into_iter()
         .filter(|path| path.is_file())
         .map(|path| {
-            (path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), path)
+            let name =
+                path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (name, path)
         })
         .collect()
+}
+
+/// A saved password for the host, from this device's keychain.
+pub fn saved_password(host: &Host) -> Option<String> {
+    secrets::read(secrets::PASSWORDS, &host.password_id).ok().flatten().filter(|p| !p.is_empty())
+}
+
+/// Whether something other than a typed password can log in: a key in the
+/// keychain, a key file, or a saved password (`passwordSource`).
+pub fn can_log_in(host: &Host) -> bool {
+    host.key_secret.is_some() || !key_files(host).is_empty() || saved_password(host).is_some()
+}
+
+/// Keeps a password that just worked (`ConnectionDialog.keep`).
+pub fn keep_password(host: &Host, password: &str) -> Result<(), String> {
+    let label = format!("Tether — {}", host.address());
+    secrets::write(secrets::PASSWORDS, &host.password_id, &label, password)
 }
 
 fn shell() -> LocalShell {
@@ -102,13 +133,16 @@ pub async fn master_running(host: &Host) -> bool {
     tether_ffi::ssh_master_running(ssh_target(host)).await
 }
 
-/// Logs in and opens a shell. `password` is one a person just typed.
+/// Logs in and opens a shell. `typed` is a password a person just gave;
+/// without one, a saved password is offered unless `saved` is false — a
+/// retry after a refusal asks instead.
 pub async fn dial(
     host: Host,
-    password: Option<String>,
+    typed: Option<String>,
+    saved: bool,
     master: bool,
     asker: Asker,
-) -> Result<Arc<Session>, Failure> {
+) -> Result<Dialled, Failure> {
     if let Some(problem) = host.route_problem() {
         return Err(Failure { reason: problem, refused: false });
     }
@@ -123,21 +157,46 @@ pub async fn dial(
             CancellationToken::new(),
         )
         .await
+        .map(|session| Dialled { session, typed: None })
         .map_err(|error| fail(error, &[], None));
     }
     let mut names = Vec::new();
-    let mut secrets = Vec::new();
-    for (name, path) in key_files(&host) {
-        let Ok(pem) = std::fs::read_to_string(&path) else { continue };
+    let mut offered = Vec::new();
+    let mut offer = |pem: String, name: String| {
         let unlock = Arc::new(Unlocker { asker: asker.clone(), name: name.clone() });
-        secrets.push(Secret::PrivateKey { pem, passphrase: None, unlock: Some(unlock) });
+        offered.push(Secret::PrivateKey { pem, passphrase: None, unlock: Some(unlock) });
         names.push(name);
+    };
+    // This device's key, whatever the other devices use: offered alone.
+    if let Some(secret) = &host.key_secret {
+        match secrets::read(secrets::CREDENTIALS, secret) {
+            Ok(Some(pem)) => offer(pem, format!("{} key", host.label)),
+            Ok(None) => {}
+            Err(error) => eprintln!("tether-desktop: keychain: {error}"),
+        }
+    } else {
+        for (name, path) in key_files(&host) {
+            if let Ok(pem) = std::fs::read_to_string(&path) {
+                offer(pem, name);
+            }
+        }
     }
-    if let Some(password) = password.clone().filter(|p| !p.is_empty()) {
-        secrets.push(Secret::Password { password });
+    let password = typed.clone().or_else(|| saved.then(|| saved_password(&host)).flatten());
+    // After the keys, so a key that works is used first.
+    if let Some(password) = password.clone() {
+        offered.push(Secret::Password { password });
     }
-    let prompter = Arc::new(Prompter { asker: asker.clone(), password });
-    secrets.push(Secret::Interactive { prompter });
+    let code = host.otp.as_ref().and_then(|otp| {
+        let seed = secrets::read(secrets::CREDENTIALS, &otp.secret).ok().flatten()?;
+        Some((otp.prompt.clone(), Totp::stored(&seed)?))
+    });
+    let prompter = Arc::new(Prompter {
+        asker: asker.clone(),
+        password,
+        code,
+        state: Mutex::new(Rounds::default()),
+    });
+    offered.push(Secret::Interactive { prompter: prompter.clone() });
     let refusal = Arc::new(Mutex::new(None));
     let trust = Arc::new(Trust { asker, refusal: refusal.clone() });
     let destination = Destination {
@@ -150,15 +209,16 @@ pub async fn dial(
         scrollback_lines: SCROLLBACK,
         history: None,
     };
-    tether_ffi::connect_cancellable(
+    let dialled = tether_ffi::connect_cancellable(
         destination,
         trust,
-        secrets,
+        offered,
         Vec::new(),
         CancellationToken::new(),
     )
-    .await
-    .map_err(|error| {
+    .await;
+    let typed_in_round = prompter.state.lock().ok().and_then(|state| state.typed.clone());
+    dialled.map(|session| Dialled { session, typed: typed.or(typed_in_round) }).map_err(|error| {
         let refusal = refusal.lock().ok().and_then(|reason| reason.clone());
         fail(error, &names, refusal)
     })
@@ -220,11 +280,36 @@ impl HostTrust for Trust {
     }
 }
 
-/// Keyboard-interactive rounds: the typed password answers a round that
-/// asks only for the account password; anything else is asked.
+/// Keyboard-interactive rounds (`AuthenticationCoordinator.answer`): what
+/// this device can answer it answers — the account password, or the code
+/// for the exact prompt a seed is for, alone in its round — and the rest is
+/// one question. An answer given without asking that is asked for again
+/// was refused, so the next time the person is asked.
 struct Prompter {
     asker: Asker,
     password: Option<String>,
+    code: Option<(String, Totp)>,
+    state: Mutex<Rounds>,
+}
+
+#[derive(Default)]
+struct Rounds {
+    /// Prompt titles answered without asking last round.
+    saved: Vec<String>,
+    /// An account password the person typed.
+    typed: Option<String>,
+}
+
+impl Prompter {
+    fn saved_answer(&self, prompt: &Prompt, alone: bool) -> Option<String> {
+        if let Some(password) = &self.password
+            && login::is_account_password(prompt)
+        {
+            return Some(password.clone());
+        }
+        let (wanted, seed) = self.code.as_ref()?;
+        (alone && !prompt.echo && prompt.text == *wanted).then(|| seed.now())
+    }
 }
 
 #[async_trait::async_trait]
@@ -232,17 +317,55 @@ impl InteractivePrompter for Prompter {
     async fn answer(&self, instruction: String, prompts: Vec<AuthPrompt>) -> Vec<String> {
         let prompts: Vec<Prompt> =
             prompts.into_iter().map(|p| Prompt { text: p.text, echo: p.echo }).collect();
-        if let Some(password) = &self.password
-            && !prompts.is_empty()
-            && prompts.iter().all(login::is_account_password)
-        {
-            return vec![password.clone(); prompts.len()];
+        if prompts.is_empty() {
+            return Vec::new();
         }
-        match self.asker.ask(login::prompts(&prompts, &instruction, None)).await {
-            Some(reply) => reply.values,
-            // An empty answer is a decline.
-            None => Vec::new(),
+        let titles: Vec<String> = prompts.iter().map(login::title_of).collect();
+        let refused: Vec<String> =
+            self.state.lock().map(|state| state.saved.clone()).unwrap_or_default();
+        let mut answers = vec![String::new(); prompts.len()];
+        let mut open = Vec::new();
+        let mut saved = Vec::new();
+        let alone = prompts.len() == 1;
+        for (index, prompt) in prompts.iter().enumerate() {
+            let answer = (!refused.contains(&titles[index]))
+                .then(|| self.saved_answer(prompt, alone))
+                .flatten();
+            match answer {
+                Some(answer) => {
+                    answers[index] = answer;
+                    saved.push(titles[index].clone());
+                }
+                None => open.push(index),
+            }
         }
+        if !open.is_empty() {
+            let asked: Vec<Prompt> = open.iter().map(|index| prompts[*index].clone()).collect();
+            let notice = open
+                .iter()
+                .any(|index| refused.contains(&titles[*index]))
+                .then_some("Enter your code manually.");
+            let Some(reply) = self.asker.ask(login::prompts(&asked, &instruction, notice)).await
+            else {
+                return Vec::new();
+            };
+            if reply.values.len() != open.len() {
+                return Vec::new();
+            }
+            for (index, value) in open.iter().zip(reply.values) {
+                if login::is_account_password(&prompts[*index])
+                    && !value.is_empty()
+                    && let Ok(mut state) = self.state.lock()
+                {
+                    state.typed = Some(value.clone());
+                }
+                answers[*index] = value;
+            }
+        }
+        if let Ok(mut state) = self.state.lock() {
+            state.saved = saved;
+        }
+        answers
     }
 }
 

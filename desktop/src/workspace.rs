@@ -121,6 +121,8 @@ pub(crate) struct Desktop {
     pub(crate) last_by_host: HashMap<String, PaneId>,
     /// The host ids behind the picker's rows, in order.
     picker_ids: Vec<String>,
+    /// Hosts whose keep-password question was answered Not Now this run.
+    pub(crate) kept_declined: std::collections::HashSet<String>,
     /// Where a login's questions go.
     pub(crate) questions: tokio::sync::mpsc::UnboundedSender<crate::connect::Question>,
     /// A close is being checked or asked; another waits for it.
@@ -165,6 +167,7 @@ impl Desktop {
             host_of: HashMap::new(),
             last_by_host: HashMap::new(),
             picker_ids: Vec::new(),
+            kept_declined: std::collections::HashSet::new(),
             questions,
             closing: false,
             serials: HashMap::new(),

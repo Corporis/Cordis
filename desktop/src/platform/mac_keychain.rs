@@ -1,0 +1,52 @@
+//! The Mac app's keychain items, read and written as it does (`Keychain`,
+//! `DeviceCredentialStore`): generic passwords in the data-protection
+//! keychain, this device only, never synchronized. Reading them needs the
+//! app's keychain access group, which a team-signed bundle carries
+//! (`scripts/build-desktop-app.sh`).
+
+use security_framework::access_control::{ProtectionMode, SecAccessControl};
+use security_framework::passwords::{
+    PasswordOptions, generic_password, set_generic_password_options,
+};
+
+/// `<bundle id>.host-password`: saved passwords, one item per host.
+pub const PASSWORDS: &str = "Roy-Kid.Tether.host-password";
+/// Keys and one-time-code seeds kept on this device.
+pub const CREDENTIALS: &str = "dev.tether.device-credentials";
+
+/// `errSecItemNotFound`.
+const NOT_FOUND: i32 = -25300;
+
+/// The item's text; `None` when there is none.
+pub fn read(service: &str, account: &str) -> Result<Option<String>, String> {
+    let mut options = PasswordOptions::new_generic_password(service, account);
+    options.use_protected_keychain();
+    match generic_password(options) {
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|error| error.to_string()),
+        // A password saved before the data-protection keychain is still read.
+        Err(error) if error.code() == NOT_FOUND && service == PASSWORDS => {
+            match generic_password(PasswordOptions::new_generic_password(service, account)) {
+                Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|error| error.to_string()),
+                Err(error) if error.code() == NOT_FOUND => Ok(None),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+        Err(error) if error.code() == NOT_FOUND => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Creates or replaces the item, labelled as the Mac app labels it.
+pub fn write(service: &str, account: &str, label: &str, value: &str) -> Result<(), String> {
+    let mut options = PasswordOptions::new_generic_password(service, account);
+    options.use_protected_keychain();
+    options.set_label(label);
+    options.set_access_synchronized(Some(false));
+    let access = SecAccessControl::create_with_protection(
+        Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
+        Default::default(),
+    )
+    .map_err(|error| error.to_string())?;
+    options.set_access_control(access);
+    set_generic_password_options(value.as_bytes(), options).map_err(|error| error.to_string())
+}

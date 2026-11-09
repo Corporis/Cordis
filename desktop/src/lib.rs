@@ -17,4 +17,5 @@ pub mod login;
 pub mod selection;
 pub mod split;
 pub mod tab_menu;
+pub mod totp;
 pub mod workspaces;

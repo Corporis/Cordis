@@ -226,7 +226,7 @@ impl Desktop {
                 .spawn(async move { connect::master_running(&probe).await })
                 .await
                 .unwrap_or(false);
-            let password = if master || !connect::key_files(&host).is_empty() {
+            let password = if master || connect::can_log_in(&host) {
                 None
             } else {
                 match asker.ask(login::password(&host.display_name(), &host.address())).await {
@@ -237,7 +237,7 @@ impl Desktop {
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 let id = this.adopt(&host, page);
-                this.dial(id, host, password, master, window, cx);
+                this.dial(id, host, password, true, master, window, cx);
             });
         })
         .detach();
@@ -267,7 +267,7 @@ impl Desktop {
             let _ = this.update_in(cx, |this, window, cx| {
                 match (session, TerminalLayer::attach(window)) {
                     (Some(session), Ok(layer)) => this.attach(id, session, layer, cx),
-                    _ => this.dial(id, host, None, false, window, cx),
+                    _ => this.dial(id, host, None, true, false, window, cx),
                 }
             });
         })
@@ -284,12 +284,15 @@ impl Desktop {
     }
 
     /// Logs `id` in. A failure asks Close or Retry; a refused login asks
-    /// for the password again before retrying.
+    /// for the password again, and does not offer the saved one. A password
+    /// the person typed that worked is offered to be kept.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn dial(
         &mut self,
         id: PaneId,
         host: Host,
         password: Option<String>,
+        saved: bool,
         master: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -301,6 +304,7 @@ impl Desktop {
         let job = self.runtime.spawn(connect::dial(
             host.clone(),
             password.clone(),
+            saved,
             master,
             asker.clone(),
         ));
@@ -310,12 +314,15 @@ impl Desktop {
                 Err(_) => return,
             };
             let failure = match (dialled, layer) {
-                (Ok(session), Ok(layer)) => {
-                    let _ = this.update(cx, |this, cx| this.attach(id, session, layer, cx));
+                (Ok(dialled), Ok(layer)) => {
+                    let _ = this.update(cx, |this, cx| this.attach(id, dialled.session, layer, cx));
+                    if let Some(typed) = dialled.typed {
+                        let _ = this.update(cx, |this, cx| this.offer_password(host, typed, cx));
+                    }
                     return;
                 }
-                (Ok(session), Err(error)) => {
-                    session.close();
+                (Ok(dialled), Err(error)) => {
+                    dialled.session.close();
                     connect::Failure { reason: error, refused: false }
                 }
                 (Err(failure), _) => failure,
@@ -337,7 +344,8 @@ impl Desktop {
                 }
                 return;
             };
-            let password = if failure.refused {
+            let refused = failure.refused;
+            let password = if refused {
                 match asker.ask(login::password(&host.display_name(), &host.address())).await {
                     Some(reply) => reply.values.into_iter().next(),
                     None => {
@@ -352,7 +360,51 @@ impl Desktop {
                 password
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dial(id, host, password, master, window, cx)
+                this.dial(id, host, password, !refused, master, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// `ConnectionDialog.keep`: a password that worked, offered to the
+    /// keychain — "Update" when one is saved. Not Now holds for the run.
+    fn offer_password(&mut self, host: Host, typed: String, cx: &mut Context<Self>) {
+        if self.kept_declined.contains(&host.id) {
+            return;
+        }
+        let replacing = connect::saved_password(&host).is_some_and(|saved| saved != typed);
+        if connect::saved_password(&host).as_deref() == Some(typed.as_str()) {
+            return;
+        }
+        let name = host.display_name();
+        let (title, verb) = if replacing {
+            (format!("Update the saved password for {name}?"), "Update")
+        } else {
+            (format!("Save the password for {name}?"), "Save")
+        };
+        let dialog = tether_desktop::dialog::Dialog::new(
+            title,
+            None,
+            Vec::new(),
+            vec![
+                tether_desktop::dialog::Action::cancel("Not Now"),
+                tether_desktop::dialog::Action::confirm(verb),
+            ],
+        );
+        let asker = self.asker(None);
+        cx.spawn(async move |this, cx| {
+            let keep = asker.ask(dialog).await.is_some();
+            let _ = this.update(cx, |this, _| {
+                if !keep {
+                    this.kept_declined.insert(host.id.clone());
+                    return;
+                }
+                if let Err(error) = connect::keep_password(&host, &typed) {
+                    eprintln!(
+                        "tether-desktop: Could Not Save Password for {}: {error}",
+                        host.display_name()
+                    );
+                }
             });
         })
         .detach();
@@ -371,7 +423,7 @@ impl Desktop {
         if host.is_local() {
             self.start_shell(id, window, cx);
         } else {
-            self.dial(id, host, None, false, window, cx);
+            self.dial(id, host, None, true, false, window, cx);
         }
     }
 

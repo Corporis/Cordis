@@ -41,3 +41,17 @@ pub fn ask(
 pub fn menu(_entries: &[tether_desktop::tab_menu::Entry]) -> Option<usize> {
     None
 }
+
+/// No secret store here yet: nothing is saved, nothing is found.
+pub mod secrets {
+    pub const PASSWORDS: &str = "host-password";
+    pub const CREDENTIALS: &str = "device-credentials";
+
+    pub fn read(_service: &str, _account: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    pub fn write(_service: &str, _account: &str, _label: &str, _value: &str) -> Result<(), String> {
+        Err("no secret store on this platform yet".into())
+    }
+}
