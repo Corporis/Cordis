@@ -9,6 +9,8 @@ pub mod mac_keychain;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 #[cfg(target_os = "macos")]
+mod mac_open;
+#[cfg(target_os = "macos")]
 mod mac_preedit;
 #[cfg(target_os = "macos")]
 mod mac_symbols;
@@ -18,6 +20,8 @@ pub use mac::{TerminalLayer, foreground_command, place_window};
 pub use mac_dialog::ask;
 #[cfg(target_os = "macos")]
 pub use mac_menu::menu;
+#[cfg(target_os = "macos")]
+pub use mac_open::choose_file;
 
 /// The chrome's marks as this platform draws them, or `None` for the bundled ones.
 #[cfg(target_os = "macos")]
@@ -33,7 +37,7 @@ pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{TerminalLayer, ask, foreground_command, menu, place_window};
+pub use unsupported::{TerminalLayer, ask, choose_file, foreground_command, menu, place_window};
 
 /// This device's secret store: the Mac app's keychain items.
 #[cfg(target_os = "macos")]

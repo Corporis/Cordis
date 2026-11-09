@@ -1,8 +1,11 @@
-//! A one-line text field in the chrome: a chip being renamed.
+//! A one-line text field: a chip being renamed, or a row of a form.
 //!
-//! Return submits, Escape cancels, and losing the focus submits, as the
-//! Mac chip's `TextField` does. Typing and an input method's composing
-//! text arrive through GPUI's input handler; editing keys are handled here.
+//! A rename is focused as it opens: Return submits, Escape cancels, and
+//! losing the focus submits, as the Mac chip's `TextField` does. A form's
+//! field waits for a click, reports every change, and shows its prompt
+//! while empty; a secure one shows a dot per character. Typing and an
+//! input method's composing text arrive through GPUI's input handler;
+//! editing keys are handled here.
 
 use std::ops::Range;
 
@@ -18,6 +21,17 @@ use crate::{Chrome, Line};
 pub enum FieldEvent {
     Submit(String),
     Cancel,
+    /// A form field's text, after an edit.
+    Changed(String),
+}
+
+/// How a form field shows itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormStyle {
+    pub placeholder: String,
+    pub secure: bool,
+    /// The prompt's colour.
+    pub subtle: u32,
 }
 
 pub struct TextField {
@@ -26,7 +40,8 @@ pub struct TextField {
     text: u32,
     accent: u32,
     done: bool,
-    _blur: Subscription,
+    form: Option<FormStyle>,
+    _blur: Option<Subscription>,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -43,10 +58,61 @@ impl TextField {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let blur = cx.on_blur(&focus, window, |this, _, cx| this.finish(true, cx));
-        Self { line: Line::selected(text), focus, text: color, accent, done: false, _blur: blur }
+        Self {
+            line: Line::selected(text),
+            focus,
+            text: color,
+            accent,
+            done: false,
+            form: None,
+            _blur: Some(blur),
+        }
+    }
+
+    /// A form's field: not focused until clicked, and never finished.
+    pub fn form(
+        text: &str,
+        style: FormStyle,
+        color: u32,
+        accent: u32,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut line = Line::selected(text);
+        line.end(false);
+        Self {
+            line,
+            focus: cx.focus_handle(),
+            text: color,
+            accent,
+            done: false,
+            form: Some(style),
+            _blur: None,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        self.line.text()
+    }
+
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    fn changed(&self, cx: &mut Context<Self>) {
+        if self.form.is_some() {
+            cx.emit(FieldEvent::Changed(self.line.text().to_owned()));
+        }
     }
 
     fn finish(&mut self, submit: bool, cx: &mut Context<Self>) {
+        if self.form.is_some() {
+            cx.emit(if submit {
+                FieldEvent::Submit(self.line.text().to_owned())
+            } else {
+                FieldEvent::Cancel
+            });
+            return;
+        }
         if self.done {
             return;
         }
@@ -64,8 +130,14 @@ impl TextField {
         match event.keystroke.key.as_str() {
             "enter" => self.finish(true, cx),
             "escape" => self.finish(false, cx),
-            "backspace" => self.line.backspace(),
-            "delete" => self.line.delete(),
+            "backspace" => {
+                self.line.backspace();
+                self.changed(cx);
+            }
+            "delete" => {
+                self.line.delete();
+                self.changed(cx);
+            }
             "left" if modifiers.platform => self.line.home(extend),
             "right" if modifiers.platform => self.line.end(extend),
             "left" => self.line.left(extend),
@@ -124,6 +196,7 @@ impl EntityInputHandler for TextField {
         cx: &mut Context<Self>,
     ) {
         self.line.insert(text);
+        self.changed(cx);
         cx.notify();
     }
 
@@ -160,37 +233,64 @@ impl EntityInputHandler for TextField {
 }
 
 impl Render for TextField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let text = self.line.text();
-        let selection = self.line.selection();
-        let marked = self.line.marked();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus.is_focused(window);
+        // A secure field draws a dot where each character is.
+        let shown: String = match &self.form {
+            Some(style) if style.secure => self.line.text().chars().map(|_| '•').collect(),
+            _ => self.line.text().to_owned(),
+        };
+        let at = |byte: usize| -> usize {
+            match &self.form {
+                Some(style) if style.secure => {
+                    let count = self.line.text()[..byte].chars().count();
+                    shown.char_indices().nth(count).map_or(shown.len(), |(i, _)| i)
+                }
+                _ => byte,
+            }
+        };
+        let selection = at(self.line.selection().start)..at(self.line.selection().end);
+        let marked = self.line.marked().map(|range| at(range.start)..at(range.end));
         let focus = self.focus.clone();
         let entity = cx.entity();
+        let text = shown.clone();
         let span = |range: Range<usize>| div().flex_none().child(text[range].to_owned());
+        let caret = || {
+            div().flex_none().w(px(Chrome::HAIRLINE)).h(px(Chrome::TITLE + 2.0)).bg(rgb(self.text))
+        };
+        let form = self.form.clone();
+        let editing = form.is_none() || focused;
         // What is being composed is underlined; a selection is tinted; an
         // empty one is the caret.
         let (middle, cut) = match marked {
             Some(range) => (span(range.clone()).underline(), range),
-            None if selection.is_empty() => (
-                div()
-                    .flex_none()
-                    .w(px(Chrome::HAIRLINE))
-                    .h(px(Chrome::TITLE + 2.0))
-                    .bg(rgb(self.text)),
-                selection,
-            ),
+            None if selection.is_empty() && editing => (caret(), selection),
+            None if selection.is_empty() => (div(), selection),
             None => (span(selection.clone()).bg(rgb(self.accent).opacity(0.40)), selection),
         };
-        div()
-            .id("rename-field")
+        let prompt = form.as_ref().filter(|_| shown.is_empty() && !focused).map(|style| {
+            div().flex_none().text_color(rgb(style.subtle)).child(style.placeholder.clone())
+        });
+        let mut field = div()
+            .id("text-field")
             .relative()
             .flex()
             .flex_row()
             .items_center()
             .overflow_hidden()
-            .max_w(px(Chrome::TAB_TITLE_WIDTH))
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
+            .on_key_down(cx.listener(Self::key_down));
+        field = match &form {
+            None => field.max_w(px(Chrome::TAB_TITLE_WIDTH)),
+            Some(_) => field.w_full().justify_end().cursor_text().on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }),
+            ),
+        };
+        field
             .child(
                 canvas(
                     |_, _, _| (),
@@ -201,8 +301,9 @@ impl Render for TextField {
                 .absolute()
                 .size_full(),
             )
+            .children(prompt)
             .child(span(0..cut.start))
             .child(middle)
-            .child(span(cut.end..text.len()))
+            .child(span(cut.end..shown.len()))
     }
 }

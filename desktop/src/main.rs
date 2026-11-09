@@ -16,6 +16,7 @@ mod menus;
 mod pane;
 mod platform;
 mod pointer;
+mod settings_window;
 mod workspace;
 
 fn main() {

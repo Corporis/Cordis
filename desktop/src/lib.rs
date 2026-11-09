@@ -17,6 +17,7 @@ pub mod library;
 pub mod links;
 pub mod login;
 pub mod selection;
+pub mod settings;
 pub mod split;
 pub mod ssh_config;
 pub mod tab_menu;

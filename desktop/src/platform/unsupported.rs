@@ -59,3 +59,8 @@ pub mod secrets {
         Ok(())
     }
 }
+
+/// No file panel here yet.
+pub fn choose_file(_start: &std::path::Path) -> Option<std::path::PathBuf> {
+    None
+}

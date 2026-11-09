@@ -43,8 +43,6 @@ impl Stage {
     }
 }
 
-/// The library, this machine first; empty or unreadable lists only it.
-
 impl Desktop {
     /// Puts each login's questions to the window, in the order they come.
     pub(crate) fn listen(

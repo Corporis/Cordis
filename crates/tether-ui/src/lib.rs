@@ -24,6 +24,8 @@ mod field;
 #[cfg(feature = "gpui")]
 mod icons;
 #[cfg(feature = "gpui")]
+mod settings;
+#[cfg(feature = "gpui")]
 mod view;
 
 pub use chrome::Chrome;
@@ -33,9 +35,17 @@ pub use frame::{
 pub use line::Line;
 
 #[cfg(feature = "gpui")]
-pub use field::{FieldEvent, TextField};
+pub use field::{FieldEvent, FormStyle, TextField};
 #[cfg(feature = "gpui")]
 pub use icons::{Assets, Drawn, Icon, Style, Symbols};
+#[cfg(feature = "gpui")]
+pub use settings::{
+    Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, SettingsInk, SettingsView, Tone,
+};
+#[cfg(feature = "gpui")]
+pub mod settings_metrics {
+    pub use crate::settings::{HEIGHT, MIN_HEIGHT, MIN_WIDTH, SIDEBAR, WIDTH};
+}
 #[cfg(feature = "gpui")]
 pub use view::{ChromeEvent, ChromeView, HostRow, Ink, Mark, Presence, Rename};
 

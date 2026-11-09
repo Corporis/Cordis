@@ -73,6 +73,11 @@ pub struct HostEdit {
     pub key: KeyChoice,
     /// `Some("")` lets go of a saved password; `None` leaves it.
     pub password: Option<String>,
+    /// The account identity's name, the confirmation policy and the OTP
+    /// challenge, edited on a host the library already has; `None` leaves them.
+    pub identity: Option<String>,
+    pub confirmation: Option<String>,
+    pub otp_prompt: Option<String>,
 }
 
 impl Library {
@@ -125,6 +130,9 @@ impl Library {
             port: profile["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(22),
             key,
             password: None,
+            identity: profile["authentication"]["identity"]["name"].as_str().map(str::to_owned),
+            confirmation: profile["authentication"]["confirmation"].as_str().map(str::to_owned),
+            otp_prompt: profile["authentication"]["otpPrompt"].as_str().map(str::to_owned),
             original: Some((profile, binding)),
         })
     }
@@ -220,6 +228,16 @@ impl Library {
         profile["hostname"] = json!(edit.hostname.trim_matches(blank));
         profile["username"] = json!(edit.username.trim_matches(blank));
         profile["port"] = json!(edit.port);
+        let authentication = &mut profile["authentication"];
+        if let Some(name) = &edit.identity {
+            authentication["identity"]["name"] = json!(name);
+        }
+        if let Some(policy) = &edit.confirmation {
+            authentication["confirmation"] = json!(policy);
+        }
+        if let Some(prompt) = &edit.otp_prompt {
+            authentication["otpPrompt"] = json!(prompt);
+        }
         if before.as_ref() != Some(&profile) {
             profile["modified"] = json!(swift_now());
         }
@@ -703,6 +721,9 @@ pub(crate) mod tests {
             port: 22,
             key,
             password: password.map(str::to_owned),
+            identity: None,
+            confirmation: None,
+            otp_prompt: None,
         }
     }
 

@@ -27,10 +27,30 @@ pub enum Icon {
     Check,
     /// Connecting. No SF Symbol: drawn from the bundle and turned.
     Spinner,
+    /// Settings ▸ General's badge.
+    General,
+    Appearance,
+    History,
+    KeyBindings,
+    Security,
+    Identities,
+    Extensions,
+    /// A host that cannot be reached as it is.
+    Warning,
+    /// A row that opens a page.
+    ChevronRight,
+    /// Back to the page under this one.
+    ChevronLeft,
+    /// Password authentication.
+    Lock,
+    /// Key authentication.
+    KeyOutline,
+    /// Import SSH Configuration.
+    Import,
 }
 
 impl Icon {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 23] = [
         Self::Terminal,
         Self::Close,
         Self::Plus,
@@ -41,6 +61,19 @@ impl Icon {
         Self::Reconnect,
         Self::Check,
         Self::Spinner,
+        Self::General,
+        Self::Appearance,
+        Self::History,
+        Self::KeyBindings,
+        Self::Security,
+        Self::Identities,
+        Self::Extensions,
+        Self::Warning,
+        Self::ChevronRight,
+        Self::ChevronLeft,
+        Self::Lock,
+        Self::KeyOutline,
+        Self::Import,
     ];
 
     /// The SF Symbol the Mac app draws for this mark.
@@ -56,6 +89,19 @@ impl Icon {
             Self::Reconnect => "arrow.clockwise",
             Self::Check => "checkmark",
             Self::Spinner => "",
+            Self::General => "gearshape.fill",
+            Self::Appearance => "paintpalette.fill",
+            Self::History => "clock.arrow.circlepath",
+            Self::KeyBindings => "keyboard.fill",
+            Self::Security => "lock.shield.fill",
+            Self::Identities => "person.badge.key.fill",
+            Self::Extensions => "puzzlepiece.extension.fill",
+            Self::Warning => "exclamationmark.triangle",
+            Self::ChevronRight => "chevron.right",
+            Self::ChevronLeft => "chevron.left",
+            Self::Lock => "lock",
+            Self::KeyOutline => "key",
+            Self::Import => "square.and.arrow.down",
         }
     }
 
@@ -71,6 +117,19 @@ impl Icon {
             Self::Reconnect => "icons/reconnect.svg",
             Self::Check => "icons/check.svg",
             Self::Spinner => "icons/spinner.svg",
+            Self::General => "icons/general.svg",
+            Self::Appearance => "icons/appearance.svg",
+            Self::History => "icons/history.svg",
+            Self::KeyBindings => "icons/keyboard.svg",
+            Self::Security => "icons/security.svg",
+            Self::Identities => "icons/identities.svg",
+            Self::Extensions => "icons/extensions.svg",
+            Self::Warning => "icons/warning.svg",
+            Self::ChevronRight => "icons/chevron-right.svg",
+            Self::ChevronLeft => "icons/chevron-left.svg",
+            Self::Lock => "icons/lock.svg",
+            Self::KeyOutline => "icons/key-outline.svg",
+            Self::Import => "icons/import.svg",
         }
     }
 
@@ -86,6 +145,19 @@ impl Icon {
             Self::Reconnect => include_bytes!("../icons/reconnect.svg"),
             Self::Check => include_bytes!("../icons/check.svg"),
             Self::Spinner => include_bytes!("../icons/spinner.svg"),
+            Self::General => include_bytes!("../icons/general.svg"),
+            Self::Appearance => include_bytes!("../icons/appearance.svg"),
+            Self::History => include_bytes!("../icons/history.svg"),
+            Self::KeyBindings => include_bytes!("../icons/keyboard.svg"),
+            Self::Security => include_bytes!("../icons/security.svg"),
+            Self::Identities => include_bytes!("../icons/identities.svg"),
+            Self::Extensions => include_bytes!("../icons/extensions.svg"),
+            Self::Warning => include_bytes!("../icons/warning.svg"),
+            Self::ChevronRight => include_bytes!("../icons/chevron-right.svg"),
+            Self::ChevronLeft => include_bytes!("../icons/chevron-left.svg"),
+            Self::Lock => include_bytes!("../icons/lock.svg"),
+            Self::KeyOutline => include_bytes!("../icons/key-outline.svg"),
+            Self::Import => include_bytes!("../icons/import.svg"),
         }
     }
 }

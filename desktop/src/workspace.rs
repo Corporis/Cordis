@@ -116,6 +116,8 @@ pub(crate) struct Desktop {
     pub(crate) hosts: Vec<tether_desktop::hosts::Host>,
     /// The host library, written here; `None` when it could not be opened.
     pub(crate) library: Option<tether_desktop::library::Library>,
+    /// The Settings window, once opened.
+    pub(crate) settings: Option<crate::settings_window::Settings>,
     /// The host the window shows; the strip is its terminals.
     pub(crate) current: String,
     pub(crate) host_of: HashMap<PaneId, String>,
@@ -167,6 +169,7 @@ impl Desktop {
             current: tether_desktop::hosts::LOCAL_ID.to_owned(),
             hosts: Vec::new(),
             library,
+            settings: None,
             host_of: HashMap::new(),
             last_by_host: HashMap::new(),
             picker_ids: Vec::new(),
@@ -231,7 +234,7 @@ impl Desktop {
             }
             ChromeEvent::Reconnect => self.reconnect(window, cx),
             // No settings window yet: P4.
-            ChromeEvent::Settings => {}
+            ChromeEvent::Settings => self.open_settings(None, cx),
         }
         window.focus(&self.focus, cx);
         self.sync(cx);
@@ -479,6 +482,7 @@ impl Desktop {
             // Menus and key bindings are P4. These are `WorkspaceAction`'s defaults.
             match (keystroke.key.as_str(), modifiers.shift, modifiers.alt) {
                 ("t", false, false) => self.open(None, window, cx),
+                (",", false, false) => self.open_settings(None, cx),
                 ("n", false, false) => {
                     let page = self.workspaces.current().map(|page| page.id);
                     self.open(page, window, cx);

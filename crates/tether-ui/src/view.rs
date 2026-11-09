@@ -138,11 +138,14 @@ impl ChromeView {
         let (text, accent) = (self.ink.text, self.ink.accent);
         let field = cx.new(|cx| TextField::new(seed, text, accent, window, cx));
         let events = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, _, cx| {
-            this.renaming = None;
-            cx.emit(match event {
+            // A rename reports when it ends, not as it is typed.
+            let ended = match event {
                 FieldEvent::Submit(text) => ChromeEvent::Renamed(index, text.clone()),
                 FieldEvent::Cancel => ChromeEvent::RenameCancelled,
-            });
+                FieldEvent::Changed(_) => return,
+            };
+            this.renaming = None;
+            cx.emit(ended);
             cx.notify();
         });
         self.renaming = Some(Rename { index, field, _events: events });
@@ -513,7 +516,10 @@ impl Render for Tip {
     }
 }
 
-fn tip(text: String, ink: Ink) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+pub(crate) fn tip(
+    text: String,
+    ink: Ink,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     let text = SharedString::from(text);
     move |_, cx| cx.new(|_| Tip { text: text.clone(), ink }).into()
 }
@@ -731,7 +737,7 @@ fn hairline(width: f32, top: bool, color: gpui::Rgba) -> gpui::Div {
     line
 }
 
-fn paint(color: u32, alpha: f32) -> gpui::Rgba {
+pub(crate) fn paint(color: u32, alpha: f32) -> gpui::Rgba {
     rgb(color).opacity(alpha)
 }
 
@@ -744,7 +750,7 @@ const PICKER_WIDTH: f32 = 280.0;
 /// `UIStyle.rowHeight` on a Mac.
 const UI_ROW: f32 = 22.0;
 /// GPUI's portable name for the platform UI font: SF on a Mac, Segoe on Windows.
-const SYSTEM_FONT: &str = ".SystemUIFont";
+pub(crate) const SYSTEM_FONT: &str = ".SystemUIFont";
 
 #[cfg(all(test, feature = "test-support"))]
 mod clicks {
