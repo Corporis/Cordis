@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use gpui::{Context, Window};
-use tether_desktop::hosts::{self, Host};
+use tether_desktop::hosts::Host;
 use tether_desktop::login;
 use tether_desktop::split::PaneId;
 use tether_desktop::workspaces::WorkspaceId;
@@ -44,11 +44,6 @@ impl Stage {
 }
 
 /// The library, this machine first; empty or unreadable lists only it.
-pub(crate) fn listed() -> Vec<Host> {
-    let library =
-        hosts::library_path().and_then(|path| hosts::load(&path).ok()).unwrap_or_default();
-    std::iter::once(Host::local()).chain(library).collect()
-}
 
 impl Desktop {
     /// Puts each login's questions to the window, in the order they come.
@@ -394,17 +389,12 @@ impl Desktop {
         let asker = self.asker(None);
         cx.spawn(async move |this, cx| {
             let keep = asker.ask(dialog).await.is_some();
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 if !keep {
                     this.kept_declined.insert(host.id.clone());
                     return;
                 }
-                if let Err(error) = connect::keep_password(&host, &typed) {
-                    eprintln!(
-                        "tether-desktop: Could Not Save Password for {}: {error}",
-                        host.display_name()
-                    );
-                }
+                this.keep_password(&host, typed, cx);
             });
         })
         .detach();

@@ -9,6 +9,7 @@
 mod canvas;
 mod close;
 mod connect;
+mod host_library;
 mod hosting;
 mod ime;
 mod menus;

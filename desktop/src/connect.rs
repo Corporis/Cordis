@@ -110,12 +110,6 @@ pub fn can_log_in(host: &Host) -> bool {
     host.key_secret.is_some() || !key_files(host).is_empty() || saved_password(host).is_some()
 }
 
-/// Keeps a password that just worked (`ConnectionDialog.keep`).
-pub fn keep_password(host: &Host, password: &str) -> Result<(), String> {
-    let label = format!("Tether — {}", host.address());
-    secrets::write(secrets::PASSWORDS, &host.password_id, &label, password)
-}
-
 fn shell() -> LocalShell {
     LocalShell {
         directory: None,

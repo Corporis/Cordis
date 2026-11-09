@@ -54,4 +54,8 @@ pub mod secrets {
     pub fn write(_service: &str, _account: &str, _label: &str, _value: &str) -> Result<(), String> {
         Err("no secret store on this platform yet".into())
     }
+
+    pub fn forget(_service: &str, _account: &str) -> Result<(), String> {
+        Ok(())
+    }
 }

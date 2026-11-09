@@ -22,7 +22,7 @@ use tether_ffi::{LocalShell, Session, TerminalInput, open_local};
 use tether_ui::{Assets, Chrome, ChromeEvent, ChromeView, Ink, Workspace};
 use tokio::runtime::Runtime;
 
-use crate::hosting::{self, Stage};
+use crate::hosting::Stage;
 use crate::pane::Pane;
 use crate::platform::{self, TerminalLayer};
 
@@ -114,6 +114,8 @@ pub(crate) struct Desktop {
     pub(crate) stages: HashMap<PaneId, Stage>,
     /// The library, this machine first.
     pub(crate) hosts: Vec<tether_desktop::hosts::Host>,
+    /// The host library, written here; `None` when it could not be opened.
+    pub(crate) library: Option<tether_desktop::library::Library>,
     /// The host the window shows; the strip is its terminals.
     pub(crate) current: String,
     pub(crate) host_of: HashMap<PaneId, String>,
@@ -155,15 +157,16 @@ impl Desktop {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let questions = Self::listen(window, cx);
-        let hosts = hosting::listed();
+        let library = crate::host_library::open();
         let mut desktop = Self {
             chrome,
             workspaces: Workspaces::default(),
             panes: HashMap::new(),
             titles: HashMap::new(),
             stages: HashMap::new(),
-            current: hosts.first().map(|host| host.id.clone()).unwrap_or_default(),
-            hosts,
+            current: tether_desktop::hosts::LOCAL_ID.to_owned(),
+            hosts: Vec::new(),
+            library,
             host_of: HashMap::new(),
             last_by_host: HashMap::new(),
             picker_ids: Vec::new(),
@@ -180,8 +183,10 @@ impl Desktop {
             next_pane: 0,
             _chrome_events: events,
         };
+        desktop.hosts = desktop.listed();
         // The app opens a local terminal at launch.
         desktop.open(None, window, cx);
+        desktop.offer_import(cx);
         desktop
     }
 

@@ -40,3 +40,24 @@ pub use unsupported::{TerminalLayer, ask, foreground_command, menu, place_window
 pub use mac_keychain as secrets;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::secrets;
+
+/// The library's view of this device's secret store.
+pub struct DeviceKeychain;
+
+impl tether_desktop::library::Keychain for DeviceKeychain {
+    fn password(&self, id: &str) -> Result<Option<String>, String> {
+        secrets::read(secrets::PASSWORDS, id)
+    }
+
+    fn remember(&self, id: &str, label: &str, password: &str) -> Result<(), String> {
+        secrets::write(secrets::PASSWORDS, id, label, password)
+    }
+
+    fn forget_password(&self, id: &str) -> Result<(), String> {
+        secrets::forget(secrets::PASSWORDS, id)
+    }
+
+    fn forget_credential(&self, id: &str) -> Result<(), String> {
+        secrets::forget(secrets::CREDENTIALS, id)
+    }
+}

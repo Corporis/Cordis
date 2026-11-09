@@ -1,10 +1,10 @@
-//! The host library: the Mac `Host` and `HostStore`, read.
+//! The host library's hosts: the Mac `Host`, as `HostStore.rebuildHosts`
+//! assembles them from an `IdentitySnapshot`.
 //!
-//! On a Mac the library is the app's own: `identity.sqlite` under
-//! Application Support, one JSON snapshot per account scope, the active one
-//! named by `active-account`. This host reads it and never writes it, so
-//! both apps list the same hosts; editing is the Mac app's until the
-//! library moves here. This machine is always first.
+//! The library is `identity.sqlite` under Application Support, one JSON
+//! snapshot per account scope, the active one named by `active-account`.
+//! `library` reads and writes it; this is what a snapshot lists.
+//! This machine is always first.
 
 use std::path::{Path, PathBuf};
 
@@ -95,28 +95,6 @@ impl Host {
 /// Where the Mac app keeps its library on this machine.
 pub fn library_path() -> Option<PathBuf> {
     dirs::data_dir().map(|dir| dir.join("Tether").join("identity.sqlite"))
-}
-
-/// The library's hosts, by label. A missing library is an error the caller
-/// treats as an empty one.
-pub fn load(path: &Path) -> Result<Vec<Host>, String> {
-    let flags =
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let db = rusqlite::Connection::open_with_flags(path, flags).map_err(|e| e.to_string())?;
-    let read = |scope: &str| -> Result<Option<Vec<u8>>, String> {
-        let mut statement =
-            db.prepare("SELECT value FROM state WHERE scope = ?1").map_err(|e| e.to_string())?;
-        let mut rows = statement.query([scope]).map_err(|e| e.to_string())?;
-        match rows.next().map_err(|e| e.to_string())? {
-            Some(row) => Ok(Some(row.get::<_, Vec<u8>>(0).map_err(|e| e.to_string())?)),
-            None => Ok(None),
-        }
-    };
-    let Some(active) = read("active-account")? else { return Ok(Vec::new()) };
-    let scope: String = serde_json::from_slice(&active).map_err(|e| e.to_string())?;
-    let Some(snapshot) = read(&scope)? else { return Ok(Vec::new()) };
-    let snapshot: Value = serde_json::from_slice(&snapshot).map_err(|e| e.to_string())?;
-    Ok(hosts(&snapshot))
 }
 
 /// The hosts in one `IdentitySnapshot` (`HostStore.rebuildHosts`). Swift
@@ -289,8 +267,7 @@ mod tests {
         )
         .unwrap();
         drop(db);
-        assert_eq!(load(&path).unwrap().len(), 3);
-        assert!(load(&dir.join("missing.sqlite")).is_err());
+        assert_eq!(crate::library::Library::open(&path).unwrap().hosts().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

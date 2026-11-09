@@ -12,12 +12,15 @@ use std::rc::Rc;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSButton, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSModalResponse, NSSecureTextField, NSTextField, NSView,
+    NSAlert, NSAlertFirstButtonReturn, NSButton, NSColor, NSEvent, NSEventMask,
+    NSEventModifierFlags, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSModalResponse, NSScrollView, NSSecureTextField, NSTextField, NSTextView, NSView,
 };
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,
+};
 use tether_desktop::dialog::{Dialog, FieldKind, Reply, Role, Shortcut};
 use tokio::sync::oneshot;
 
@@ -27,6 +30,10 @@ use super::mac::content_view;
 const FIELD_WIDTH: f64 = 420.0;
 const FIELD_HEIGHT: f64 = 22.0;
 const FIELD_GAP: f64 = 6.0;
+/// A diff is at most this tall, and scrolls past it.
+const DETAIL_MAX: f64 = 220.0;
+const DETAIL_LINE: f64 = 14.0;
+const DETAIL_INSET: f64 = 4.0;
 
 /// Shows `dialog` as a sheet. The answer is the action and the fields'
 /// values; `None` when it could not be shown.
@@ -92,13 +99,18 @@ fn fields(
     dialog: &Dialog,
     marker: MainThreadMarker,
 ) -> Vec<Retained<NSTextField>> {
-    if dialog.fields.is_empty() {
+    if dialog.fields.is_empty() && dialog.detail.is_none() {
         return Vec::new();
     }
     let count = dialog.fields.len() as f64;
-    let height = count * FIELD_HEIGHT + (count - 1.0) * FIELD_GAP;
+    let boxes_height =
+        if count > 0.0 { count * FIELD_HEIGHT + (count - 1.0) * FIELD_GAP } else { 0.0 };
+    let detail_height = dialog.detail.as_deref().map(detail_height).unwrap_or(0.0);
+    let gap = if count > 0.0 && detail_height > 0.0 { FIELD_GAP } else { 0.0 };
+    let height = detail_height + gap + boxes_height;
+    // The diff on top, the fields under it.
     let frame = |index: usize| {
-        let top = index as f64 * (FIELD_HEIGHT + FIELD_GAP);
+        let top = detail_height + gap + index as f64 * (FIELD_HEIGHT + FIELD_GAP);
         NSRect::new(
             NSPoint::new(0.0, height - top - FIELD_HEIGHT),
             NSSize::new(FIELD_WIDTH, FIELD_HEIGHT),
@@ -130,12 +142,89 @@ fn fields(
             text
         })
         .collect();
+    if let Some(detail) = &dialog.detail {
+        let origin = NSPoint::new(0.0, height - detail_height);
+        stack.addSubview(&diff(detail, origin, detail_height, marker));
+    }
     alert.setAccessoryView(Some(&stack));
     alert.layout();
     if let Some(first) = boxes.first() {
         alert.window().setInitialFirstResponder(Some(first));
     }
     boxes
+}
+
+fn detail_height(text: &str) -> f64 {
+    let lines = text.split('\n').count() as f64;
+    (lines * DETAIL_LINE + DETAIL_INSET * 2.0).clamp(FIELD_HEIGHT * 2.0, DETAIL_MAX)
+}
+
+/// `DialogSurfaceMac.diffScroll`: the diff, selectable, in small monospaced
+/// type, added lines green and removed ones red.
+fn diff(
+    text: &str,
+    origin: NSPoint,
+    height: f64,
+    marker: MainThreadMarker,
+) -> Retained<NSScrollView> {
+    let frame = NSRect::new(origin, NSSize::new(FIELD_WIDTH, height));
+    let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(marker), frame);
+    scroll.setDrawsBackground(false);
+    scroll.setHasVerticalScroller(true);
+    scroll.setAutohidesScrollers(true);
+    // Overlay scrollers take no room: the text is as wide as the frame.
+    let size = frame.size;
+    let view = NSTextView::initWithFrame(
+        NSTextView::alloc(marker),
+        NSRect::new(NSPoint::new(0.0, 0.0), size),
+    );
+    view.setEditable(false);
+    view.setSelectable(true);
+    view.setDrawsBackground(false);
+    view.setRichText(true);
+    view.setTextContainerInset(NSSize::new(DETAIL_INSET, DETAIL_INSET));
+    view.setVerticallyResizable(true);
+    view.setHorizontallyResizable(false);
+    if let Some(storage) = unsafe { view.textStorage() } {
+        storage.setAttributedString(&colored(text));
+    }
+    scroll.setDocumentView(Some(&view));
+    scroll
+}
+
+fn colored(text: &str) -> Retained<NSMutableAttributedString> {
+    let font = NSFont::monospacedSystemFontOfSize_weight(NSFont::smallSystemFontSize(), 0.0);
+    let result = NSMutableAttributedString::new();
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (index, line) in lines.iter().enumerate() {
+        let color = if line.starts_with('+') {
+            NSColor::systemGreenColor()
+        } else if line.starts_with('-') {
+            NSColor::systemRedColor()
+        } else {
+            NSColor::labelColor()
+        };
+        let end = if index + 1 < lines.len() { "\n" } else { "" };
+        // SAFETY: AppKit's attribute names, with values of the types they take.
+        let attributes = unsafe {
+            NSDictionary::<NSString, AnyObject>::from_slices(
+                &[NSFontAttributeName, NSForegroundColorAttributeName],
+                &[
+                    &*Retained::into_super(Retained::into_super(font.clone())),
+                    &*Retained::into_super(color),
+                ],
+            )
+        };
+        let piece = unsafe {
+            NSAttributedString::initWithString_attributes(
+                NSAttributedString::alloc(),
+                &NSString::from_str(&format!("{line}{end}")),
+                Some(&attributes),
+            )
+        };
+        result.appendAttributedString(&piece);
+    }
+    result
 }
 
 type Monitor = Rc<RefCell<Option<Retained<AnyObject>>>>;

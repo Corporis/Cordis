@@ -57,6 +57,8 @@ pub struct Action {
 pub struct Dialog {
     pub title: String,
     pub message: Option<String>,
+    /// Data shown with the question — a diff — never a second sentence.
+    pub detail: Option<String>,
     pub fields: Vec<Field>,
     /// In reading order.
     pub actions: Vec<Action>,
@@ -88,7 +90,13 @@ impl Dialog {
         fields: Vec<Field>,
         actions: Vec<Action>,
     ) -> Self {
-        Self { title: title.into(), message, fields, actions }
+        Self { title: title.into(), message, detail: None, fields, actions }
+    }
+
+    /// With a diff shown under the question; an empty one is none.
+    pub fn with_detail(self, detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        Self { detail: (!detail.is_empty()).then_some(detail), ..self }
     }
 
     /// Whether `reply` chose a verb rather than the way out.
@@ -107,6 +115,7 @@ impl Dialog {
         Self {
             title: title.into(),
             message,
+            detail: None,
             fields: Vec::new(),
             actions: vec![
                 Action { title: "Cancel".into(), role: Role::Cancel, shortcuts: Vec::new() },

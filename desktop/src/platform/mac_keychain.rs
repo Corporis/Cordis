@@ -6,7 +6,8 @@
 
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::passwords::{
-    PasswordOptions, generic_password, set_generic_password_options,
+    PasswordOptions, delete_generic_password_options, generic_password,
+    set_generic_password_options,
 };
 
 /// `<bundle id>.host-password`: saved passwords, one item per host.
@@ -49,4 +50,22 @@ pub fn write(service: &str, account: &str, label: &str, value: &str) -> Result<(
     .map_err(|error| error.to_string())?;
     options.set_access_control(access);
     set_generic_password_options(value.as_bytes(), options).map_err(|error| error.to_string())
+}
+
+/// Removes the item, and a password's copy in the legacy keychain too.
+pub fn forget(service: &str, account: &str) -> Result<(), String> {
+    let gone = |result: security_framework::base::Result<()>| match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.code() == NOT_FOUND => Ok(()),
+        Err(error) => Err(error.to_string()),
+    };
+    let mut options = PasswordOptions::new_generic_password(service, account);
+    options.use_protected_keychain();
+    gone(delete_generic_password_options(options))?;
+    if service == PASSWORDS {
+        gone(delete_generic_password_options(PasswordOptions::new_generic_password(
+            service, account,
+        )))?;
+    }
+    Ok(())
 }

@@ -6,16 +6,19 @@
 //! compiling GPUI.
 
 pub mod activity;
+pub mod config_import;
 pub mod dialog;
 pub mod foreground;
 pub mod hosts;
 pub mod keys;
 pub mod known_hosts;
 pub mod labels;
+pub mod library;
 pub mod links;
 pub mod login;
 pub mod selection;
 pub mod split;
+pub mod ssh_config;
 pub mod tab_menu;
 pub mod totp;
 pub mod workspaces;
