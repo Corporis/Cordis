@@ -1,0 +1,16 @@
+[package]
+name = "tether-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The desktop host's plugin contract: what a plugin contributes, and what it may ask of the host."
+publish = false
+
+[features]
+# A fake host and a `block_on`, for a plugin's own tests.
+testing = []
+
+[dependencies]
+# The panel and form vocabulary, as data. Default features: no UI toolkit.
+tether-ui = { path = "../../crates/tether-ui" }

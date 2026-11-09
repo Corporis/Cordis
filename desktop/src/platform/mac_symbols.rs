@@ -13,12 +13,12 @@ use objc2_app_kit::{
     NSRectFillUsingOperation,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
-use tether_ui::{Drawn, Icon, Style, Symbols};
+use tether_ui::{Drawn, Style, Symbols};
 
 /// Pixels per point in the PNG. GPUI scales it down to the display.
 const SCALE: f64 = 3.0;
 
-type Key = (Icon, Style, u32, u32);
+type Key = (String, Style, u32, u32);
 
 #[derive(Default)]
 pub struct SfSymbols {
@@ -26,10 +26,10 @@ pub struct SfSymbols {
 }
 
 impl Symbols for SfSymbols {
-    fn draw(&self, icon: Icon, style: Style, rgb: u32, alpha: f32) -> Option<Drawn> {
-        let key = (icon, style, rgb, alpha.to_bits());
+    fn draw(&self, name: &str, style: Style, rgb: u32, alpha: f32) -> Option<Drawn> {
+        let key = (name.to_owned(), style, rgb, alpha.to_bits());
         let mut drawn = self.drawn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        drawn.entry(key).or_insert_with(|| render(icon, style, rgb, alpha)).clone()
+        drawn.entry(key).or_insert_with(|| render(name, style, rgb, alpha)).clone()
     }
 }
 
@@ -37,14 +37,17 @@ fn weight(style: Style) -> NSFontWeight {
     // SAFETY: AppKit's font weight constants are immutable statics.
     unsafe {
         match style {
-            Style::Symbol | Style::Badge => NSFontWeightMedium,
+            Style::Symbol | Style::Badge | Style::Tile => NSFontWeightMedium,
             Style::Accessory | Style::TabClose => NSFontWeightSemibold,
         }
     }
 }
 
-fn render(icon: Icon, style: Style, rgb: u32, alpha: f32) -> Option<Drawn> {
-    let name = NSString::from_str(icon.system_name());
+fn render(name: &str, style: Style, rgb: u32, alpha: f32) -> Option<Drawn> {
+    if name.is_empty() {
+        return None;
+    }
+    let name = NSString::from_str(name);
     let base = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None)?;
     let mut config = NSImageSymbolConfiguration::configurationWithPointSize_weight(
         f64::from(style.points()),

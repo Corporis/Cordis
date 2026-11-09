@@ -20,7 +20,7 @@ use gpui::{
 use std::sync::Arc;
 
 use crate::field::{FieldEvent, TextField};
-use crate::icons::{Icon, Style, Symbols, icon, spinner};
+use crate::icons::{Icon, Style, Symbols, icon, named_symbol, spinner};
 use crate::{Chrome, Kind, Placement, Rect, Tab, Workspace, layout};
 
 /// Ink the host supplies. Chrome follows the platform's semantic colours, so
@@ -54,6 +54,8 @@ pub enum ChromeEvent {
     AddHost,
     /// The picker's list button: Settings ▸ Identities.
     ManageHosts,
+    /// A plugin's toggle on the status bar: its panel in the inspector.
+    Accessory(usize),
     Settings,
     /// A chip's rename finished with this text. Empty clears the name.
     Renamed(usize, String),
@@ -97,6 +99,16 @@ pub struct HostRow {
     pub divider_above: bool,
 }
 
+/// A plugin's toggle beside Settings (`inspectorButton`): its panel in the
+/// inspector column. `symbol` is an SF Symbol name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessoryButton {
+    pub symbol: String,
+    pub name: String,
+    /// The inspector is open on this plugin.
+    pub showing: bool,
+}
+
 /// A chip being renamed in place.
 pub struct Rename {
     index: usize,
@@ -125,6 +137,8 @@ pub struct ChromeView {
     pub mark: Option<Mark>,
     /// The chip whose name is being edited. Set by [`ChromeView::begin_rename`].
     pub renaming: Option<Rename>,
+    /// Plugins' inspector toggles, beside Settings.
+    pub accessories: Vec<AccessoryButton>,
 }
 
 impl EventEmitter<ChromeEvent> for ChromeView {}
@@ -445,7 +459,13 @@ fn status(view: &ChromeView, rect: Rect, cx: &mut Context<ChromeView>) -> gpui::
         .child(div().h(px(rect.height)).flex_1())
         .gap(px(Chrome::SPACE_GROUP));
     // Trailing: the inspector plugins' toggles, then Settings (`HostStatusBar`).
-    // Inspector plugins arrive with the plugin kit.
+    let toggles: Vec<Stateful<gpui::Div>> = view
+        .accessories
+        .iter()
+        .enumerate()
+        .map(|(index, accessory)| accessory_button(view, index, accessory, rect.height, cx))
+        .collect();
+    row = row.child(div().flex().flex_row().gap(px(Chrome::SPACE_TIGHT)).children(toggles));
     if view.workspace.settings {
         let open = view.settings_open;
         row = row.child(control(
@@ -699,6 +719,37 @@ fn picker_action(
     .child(icon(view.symbols.as_deref(), symbol, Style::Symbol, ink.subtle, ink.subtle_alpha))
 }
 
+/// A plugin's inspector toggle: its symbol, in the accent while showing.
+fn accessory_button(
+    view: &ChromeView,
+    index: usize,
+    accessory: &AccessoryButton,
+    height: f32,
+    cx: &mut Context<ChromeView>,
+) -> Stateful<gpui::Div> {
+    let ink = view.ink;
+    let (rgb, alpha) =
+        if accessory.showing { (ink.accent, 1.0) } else { (ink.subtle, ink.subtle_alpha) };
+    hit(
+        ("accessory", index),
+        "accessory",
+        accessory.showing,
+        ink,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.send(ChromeEvent::Accessory(index), cx);
+        }),
+    )
+    .flex()
+    .flex_none()
+    .items_center()
+    .justify_center()
+    .w(px(Chrome::ICON))
+    .h(px(height))
+    .tooltip(tip(accessory.name.clone(), ink))
+    .child(named_symbol(view.symbols.as_deref(), &accessory.symbol, Style::Symbol, rgb, alpha))
+}
+
 /// An icon button on the status bar. It sends `event`; the host acts.
 fn control(
     view: &ChromeView,
@@ -797,11 +848,11 @@ pub(crate) fn paint(color: u32, alpha: f32) -> gpui::Rgba {
 const TITLE_LINE: f32 = 16.0;
 const DETAIL_LINE: f32 = 14.0;
 /// `UIStyle.hoverOpacity`.
-const HOVER_OPACITY: f32 = 0.06;
+pub(crate) const HOVER_OPACITY: f32 = 0.06;
 /// `UIStyle.pickerWidth`.
 const PICKER_WIDTH: f32 = 280.0;
 /// `UIStyle.rowHeight` on a Mac.
-const UI_ROW: f32 = 22.0;
+pub(crate) const UI_ROW: f32 = 22.0;
 /// GPUI's portable name for the platform UI font: SF on a Mac, Segoe on Windows.
 pub(crate) const SYSTEM_FONT: &str = ".SystemUIFont";
 
@@ -845,6 +896,11 @@ mod clicks {
             symbols: None,
             mark: None,
             renaming: None,
+            accessories: vec![AccessoryButton {
+                symbol: "network".into(),
+                name: "Ports".into(),
+                showing: false,
+            }],
         }
     }
 
@@ -886,6 +942,7 @@ mod clicks {
         cx.update(|_, cx| assert!(!view.read(cx).host_open));
         click(cx, "host");
         click(cx, "manage-hosts");
+        click(cx, "accessory");
         click(cx, "settings");
 
         assert_eq!(
@@ -898,6 +955,7 @@ mod clicks {
                 ChromeEvent::PickHost(0),
                 ChromeEvent::AddHost,
                 ChromeEvent::ManageHosts,
+                ChromeEvent::Accessory(0),
                 ChromeEvent::Settings,
             ]
         );

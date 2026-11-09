@@ -164,6 +164,15 @@ def ui_boundaries(root=ROOT):
         source = path.read_text(encoding="utf-8")
         for word in forbidden:
             require(word not in source, f"UI boundary violation: {path}: {word}")
+    # The host names no plugin: the built-in ones are registered in one
+    # file and reach the window through `tether-plugin` like any other.
+    builtins = root / "desktop/src/builtins.rs"
+    for path in (root / "desktop/src").rglob("*.rs"):
+        if path == builtins:
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            require(not re.search(r"tether_plugin_ports|\bPorts\b|dev\.tether\.ports", line),
+                    f"Plugin boundary violation: {path}:{number}")
     # The host's workspace names no OS. What a platform alone has is one module.
     platform = root / "desktop/src/platform"
     for path in (root / "desktop/src").rglob("*.rs"):
@@ -201,7 +210,14 @@ def dependency_boundaries():
                            ("tether-render", "gpui"), ("tether-render", "tether-ui"),
                            ("tether-terminal", "gpui"), ("tether-terminal", "tether-ui"),
                            ("tether-ffi", "gpui"), ("tether-ffi", "tether-ui"),
-                           ("tether-desktop", "gpui")):
+                           ("tether-desktop", "gpui"),
+                           # The plugin contract is data: no toolkit, no runtime, no SDK.
+                           ("tether-plugin", "gpui"), ("tether-plugin", "tokio"),
+                           ("tether-plugin", "tether-ffi"),
+                           # A plugin reaches the host only through the contract.
+                           ("tether-plugin-ports", "gpui"), ("tether-plugin-ports", "tokio"),
+                           ("tether-plugin-ports", "tether-ffi"), ("tether-plugin-ports", "russh"),
+                           ("tether-plugin-ports", "tether-desktop")):
         require(backend not in run("cargo", "tree", "--locked", "-p", crate, capture=True),
                 f"{crate} reaches forbidden backend {backend}")
     # The feature is not compiled here. The tree still has to stay in its layer:

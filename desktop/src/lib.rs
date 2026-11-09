@@ -16,6 +16,7 @@ pub mod labels;
 pub mod library;
 pub mod links;
 pub mod login;
+pub mod plugins;
 pub mod selection;
 pub mod settings;
 pub mod split;

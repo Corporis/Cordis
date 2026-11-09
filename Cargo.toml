@@ -16,6 +16,8 @@ members = [
     "crates/tether-render",
     "crates/tether-ui",
     "desktop",
+    "desktop/plugin-api",
+    "desktop/plugins/ports",
 ]
 
 [workspace.package]

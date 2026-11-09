@@ -16,38 +16,45 @@
 //! iOS stays on its own SwiftUI and is not laid out here.
 
 mod chrome;
+mod form;
 mod frame;
+mod icon;
 mod line;
+pub mod panel;
 
 #[cfg(feature = "gpui")]
 mod field;
 #[cfg(feature = "gpui")]
 mod icons;
 #[cfg(feature = "gpui")]
+mod panel_view;
+#[cfg(feature = "gpui")]
 mod settings;
 #[cfg(feature = "gpui")]
 mod view;
 
 pub use chrome::Chrome;
+pub use form::{Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, Tone};
 pub use frame::{
     Canvas, Frame, Hit, Kind, Placement, Rect, Region, Role, Side, Tab, Workspace, layout,
 };
+pub use icon::Icon;
 pub use line::Line;
 
 #[cfg(feature = "gpui")]
 pub use field::{FieldEvent, FormStyle, TextField};
 #[cfg(feature = "gpui")]
-pub use icons::{Assets, Drawn, Icon, Style, Symbols};
+pub use icons::{Assets, Drawn, Style, Symbols};
 #[cfg(feature = "gpui")]
-pub use settings::{
-    Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, SettingsInk, SettingsView, Tone,
-};
+pub use panel_view::PanelView;
+#[cfg(feature = "gpui")]
+pub use settings::{SettingsInk, SettingsView};
 #[cfg(feature = "gpui")]
 pub mod settings_metrics {
     pub use crate::settings::{APP_ICON, HEIGHT, MIN_HEIGHT, MIN_WIDTH, SIDEBAR, WIDTH};
 }
 #[cfg(feature = "gpui")]
-pub use view::{ChromeEvent, ChromeView, HostRow, Ink, Mark, Presence, Rename};
+pub use view::{AccessoryButton, ChromeEvent, ChromeView, HostRow, Ink, Mark, Presence, Rename};
 
 /// The boundary in executable form, beside the `cargo tree` check.
 pub const BOUNDARY: &str = "tether-ui paints shared chrome, leaves the terminal and plugin surfaces empty, and leaves the window and platform services to the host";

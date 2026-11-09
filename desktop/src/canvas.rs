@@ -44,7 +44,12 @@ impl Render for Desktop {
         let (placed, dividers) = self.arrange(&shape, cx);
         self.place_surfaces(&placed, window, cx);
         let ink = self.ink(cx);
-        let hole = layout(&shape, &self.chrome.read(cx).tabs).region(Kind::Terminal);
+        let frame = layout(&shape, &self.chrome.read(cx).tabs);
+        let hole = frame.region(Kind::Terminal);
+        // The inspector column: the panel of the plugin whose toggle is on.
+        let inspector = frame.region(Kind::Plugin).map(|rect| {
+            at(rect).bg(rgb(ink.surface)).overflow_hidden().child(self.plugins.panel.clone())
+        });
         let selected = self.workspaces.selected();
         let rules: Vec<gpui::Div> = placed
             .iter()
@@ -94,6 +99,7 @@ impl Render for Desktop {
             .children(rules)
             .children(areas)
             .children(lines)
+            .children(inspector)
             .child(self.chrome.clone())
     }
 }

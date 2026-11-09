@@ -39,11 +39,11 @@ pub(crate) struct Settings {
 }
 
 /// A host being edited: what `HostEditor` holds until Save.
-struct Draft {
+pub(crate) struct Draft {
     edit: HostEdit,
     port: String,
     password: String,
-    key: bool,
+    pub(crate) key: bool,
     /// A key chosen here, written to the keychain only on Save.
     picked: Option<String>,
     problem: Option<String>,
@@ -51,7 +51,7 @@ struct Draft {
 }
 
 impl Draft {
-    fn blank() -> Self {
+    pub(crate) fn blank() -> Self {
         Self {
             edit: HostEdit {
                 id: None,
@@ -76,7 +76,7 @@ impl Draft {
     }
 
     /// `HostEditor.init`: key authentication when a key is configured.
-    fn of(edit: HostEdit, password: String) -> Self {
+    pub(crate) fn of(edit: HostEdit, password: String) -> Self {
         let key = matches!(&edit.key, KeyChoice::Keychain(_))
             || matches!(&edit.key, KeyChoice::File(path) if !path.trim().is_empty());
         Self {
@@ -150,7 +150,7 @@ fn badge(section: Section) -> Icon {
 }
 
 /// The window's content before a page is shown: the sections, and this build.
-fn view() -> SettingsView {
+pub(crate) fn view() -> SettingsView {
     let sections = Section::ALL
         .iter()
         .map(|section| SectionRow {
@@ -242,11 +242,18 @@ impl Desktop {
     }
 
     fn settings_page(&self, route: &Route) -> Page {
+        if route.section == Section::Extensions {
+            return crate::settings_extensions::extensions_page(&self.extensions());
+        }
         let draft = self.settings.as_ref().and_then(|s| s.draft.as_ref());
         page(self.library.as_ref(), draft, route)
     }
 
     fn settings_event(&mut self, event: SettingsEvent, cx: &mut Context<Self>) {
+        if self.extension_event(&event, cx) {
+            self.show_settings(cx);
+            return;
+        }
         let Some(settings) = &mut self.settings else { return };
         let route = settings.route.clone();
         let mut redraw = true;
@@ -522,7 +529,7 @@ impl Desktop {
 }
 
 /// The page `route` is on.
-fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Route) -> Page {
+pub(crate) fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Route) -> Page {
     let section = route.section;
     match route.top() {
         None if section == Section::Identities => identities_page(library),
@@ -785,116 +792,4 @@ fn editor_page(draft: Option<&Draft>) -> Page {
 
 fn text(value: &serde_json::Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
-}
-
-/// Each page drawn off screen to a PNG, to set beside the Mac app's:
-/// `TETHER_SNAPSHOT_DIR=<dir> [TETHER_SNAPSHOT_LIBRARY=<copy of identity.sqlite>]
-/// [TETHER_SNAPSHOT_HEIGHT=<points>]
-/// cargo run -p tether-desktop --features snapshot`. On the main thread, as
-/// the Mac platform must be, so not a test.
-#[cfg(feature = "snapshot")]
-pub(crate) mod snapshot {
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    use gpui::{AppContext, HeadlessAppContext, px, size};
-
-    use super::*;
-
-    pub(crate) fn pages(out: PathBuf) {
-        let library = std::env::var("TETHER_SNAPSHOT_LIBRARY")
-            .ok()
-            .map(|path| Library::open(std::path::Path::new(&path)).expect("library"));
-        let first = library.as_ref().and_then(|l| l.hosts().into_iter().next()).map(|h| h.id);
-        let at = |section: Section| Route::default().choosing(section);
-        let identities = at(Section::Identities);
-        let mut pages = vec![
-            ("general", at(Section::General), None),
-            ("identities", identities.clone(), None),
-            ("new-host", identities.pushed(Route_::NewHost), Some(Draft::blank())),
-        ];
-        if let (Some(id), Some(library)) = (first, library.as_ref()) {
-            let edit = library.edit_of(&id).expect("edit");
-            let mut keyed = Draft::of(edit.clone(), String::new());
-            keyed.key = true;
-            let mut typed = Draft::of(edit, "secret".into());
-            typed.key = false;
-            let host = identities.pushed(Route_::Host(id.clone()));
-            pages.push(("host", host.clone(), None));
-            pages.push(("edit-password", host.pushed(Route_::Edit(id.clone())), Some(typed)));
-            pages.push(("edit-key", host.pushed(Route_::Edit(id)), Some(keyed)));
-        }
-        let text = gpui_platform::current_platform(true).text_system();
-        let mut cx = HeadlessAppContext::with_platform(
-            text,
-            Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        std::fs::create_dir_all(&out).expect("out");
-        for (name, route, draft) in pages {
-            let page = page(library.as_ref(), draft.as_ref(), &route);
-            let index = Section::ALL.iter().position(|s| *s == route.section).unwrap_or(0);
-            let high = std::env::var("TETHER_SNAPSHOT_HEIGHT").ok().and_then(|h| h.parse().ok());
-            let bounds =
-                size(px(settings_metrics::WIDTH), px(high.unwrap_or(settings_metrics::HEIGHT)));
-            let window = cx
-                .open_window(bounds, |_, cx| {
-                    cx.new(|cx| {
-                        let mut view = view();
-                        view.selected = index;
-                        view.show(page, cx);
-                        view
-                    })
-                })
-                .expect("window");
-            for _ in 0..3 {
-                cx.run_until_parked();
-                cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
-            }
-            let image = cx.capture_screenshot(window.into()).expect("capture");
-            image.save(out.join(format!("{name}.png"))).expect("png");
-        }
-        picker(&mut cx, &out);
-    }
-
-    /// The workspace with the host picker open over it.
-    fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
-        use tether_ui::{Chrome, ChromeView, HostRow, Presence, Tab, Workspace};
-        let row = |name: &str, live: bool, current: bool, shortcut: u8, divider: bool| HostRow {
-            name: name.into(),
-            caption: name.into(),
-            live,
-            current,
-            shortcut: Some(shortcut),
-            divider_above: divider,
-        };
-        let bounds = size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT));
-        let window = cx
-            .open_window(bounds, |_, cx| {
-                cx.new(|_| ChromeView {
-                    workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
-                    tabs: vec![Tab::new("localhost").selected()],
-                    host: "localhost".into(),
-                    hosts: vec![
-                        row("localhost", true, true, 1, false),
-                        row("Arrhenius", false, false, 2, true),
-                        row("dardel", false, false, 3, false),
-                    ],
-                    presence: Presence::Live,
-                    host_open: true,
-                    settings_open: false,
-                    ink: crate::workspace::dark_ink(),
-                    symbols: platform::symbols(),
-                    mark: None,
-                    renaming: None,
-                })
-            })
-            .expect("window");
-        for _ in 0..3 {
-            cx.run_until_parked();
-            cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
-        }
-        let image = cx.capture_screenshot(window.into()).expect("capture");
-        image.save(out.join("picker.png")).expect("png");
-    }
 }

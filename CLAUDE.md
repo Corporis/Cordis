@@ -23,6 +23,8 @@ together. Read it before touching architecture.
 - `desktop/` — the Windows and Mac host GPUI owns the window for
   (`Decisions/0022`). It replaces `app-win/` and the SwiftUI Mac shell as
   it reaches them; until then it is a second consumer beside them.
+  `desktop/plugin-api` is its plugin contract and `desktop/plugins/` the
+  built-in plugins, which use that contract and nothing else (`Decisions/0023`).
 - `app/` — the app, a consumer like any other. `app/Packages/TetherFrontend`
   is the plugin kit and shared UI; `app/Packages/TetherPluginHost` is the
   web plugin host; `app/Plugins/` holds the built-in plugins.
@@ -59,7 +61,9 @@ together. Read it before touching architecture.
   `desktop/src/platform/`. `cargo tree` and `check.py` are the test.
 - **The app names no plugin.** A plugin reaches the app through
   `TetherPluginKit`; the one line that knows it by name registers it.
-  `grep -ri tmux app/Sources` is the test.
+  `grep -ri tmux app/Sources` is the test. On the desktop host the same holds
+  through `tether-plugin`, built-in plugins included: `desktop/src/builtins.rs`
+  is the one file that names them.
 - **Errors are ours.** Backend error numbers are diagnostic context, never the
   public API (spec §18).
 - **Keyboard-interactive is generic.** Never encode `keyboard-interactive ==
@@ -116,6 +120,7 @@ cargo tree -p tether-local       # must show no russh either
 cargo tree -p tether-ui          # must show no wgpu and no tether-render
 cargo tree -p tether-render      # must show no gpui
 cargo tree -p tether-desktop     # must show no gpui: the toolkit is --features gui
+cargo tree -p tether-plugin-ports  # the contract only: no gpui, tokio or tether-ffi
 cargo test -p tether-ui --features test-support   # the chrome's click tests
 cargo run -p tether-desktop --features gui        # the GPUI host
 python scripts/bump-gpui.py                       # GPUI to Zed's latest stable tag

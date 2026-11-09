@@ -28,12 +28,15 @@ gui = [
     "dep:block2",
     "dep:security-framework",
 ]
-# Draws Settings off screen to PNGs (`settings_window::snapshot`), by hand.
-snapshot = ["gui", "gpui/test-support", "gpui_platform/test-support"]
+# Draws Settings and the chrome off screen to PNGs (`snapshot.rs`), by hand.
+snapshot = ["gui", "gpui/test-support", "gpui_platform/test-support", "tether-plugin/testing"]
 
 [dependencies]
 tether-ui = { path = "../crates/tether-ui" }
 tether-ffi = { path = "../crates/tether-ffi" }
+tether-plugin = { path = "plugin-api" }
+# The built-in plugins: named once, in `builtins.rs`, and nowhere else.
+tether-plugin-ports = { path = "plugins/ports" }
 serde_json = "1"
 rusqlite = { version = "0.40.1", features = ["bundled"] }
 dirs = "6"

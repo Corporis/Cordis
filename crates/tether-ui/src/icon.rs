@@ -1,0 +1,201 @@
+//! The chrome's marks, named as the Mac app names them. Pure data: the
+//! bundled SVGs are bytes, and drawing is `icons` behind the `gpui` feature.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Icon {
+    Terminal,
+    Close,
+    Plus,
+    ChevronDown,
+    Settings,
+    /// The status bar's mark for a shell that ended.
+    Ended,
+    /// Needs authentication.
+    Key,
+    /// A down terminal's way back.
+    Reconnect,
+    /// The current host in the picker.
+    Check,
+    /// Connecting. No SF Symbol: drawn from the bundle and turned.
+    Spinner,
+    /// Settings ▸ General's badge.
+    General,
+    Appearance,
+    History,
+    KeyBindings,
+    Security,
+    Identities,
+    Extensions,
+    /// A host that cannot be reached as it is.
+    Warning,
+    /// A row that opens a page.
+    ChevronRight,
+    /// Back to the page under this one.
+    ChevronLeft,
+    /// Password authentication.
+    Lock,
+    /// Key authentication.
+    KeyOutline,
+    /// Import SSH Configuration.
+    Import,
+    /// The host picker's Manage Hosts.
+    List,
+    /// Ports' mark.
+    Network,
+    /// Open in the browser.
+    Safari,
+    /// Forward a port.
+    ArrowRight,
+}
+
+impl Icon {
+    pub const ALL: [Self; 27] = [
+        Self::Terminal,
+        Self::Close,
+        Self::Plus,
+        Self::ChevronDown,
+        Self::Settings,
+        Self::Ended,
+        Self::Key,
+        Self::Reconnect,
+        Self::Check,
+        Self::Spinner,
+        Self::General,
+        Self::Appearance,
+        Self::History,
+        Self::KeyBindings,
+        Self::Security,
+        Self::Identities,
+        Self::Extensions,
+        Self::Warning,
+        Self::ChevronRight,
+        Self::ChevronLeft,
+        Self::Lock,
+        Self::KeyOutline,
+        Self::Import,
+        Self::List,
+        Self::Network,
+        Self::Safari,
+        Self::ArrowRight,
+    ];
+
+    /// The mark a symbol name stands for, when one is bundled: how a host
+    /// without SF Symbols draws a name a plugin gave.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|icon| !name.is_empty() && icon.system_name() == name)
+    }
+
+    /// The SF Symbol the Mac app draws for this mark.
+    pub fn system_name(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Close => "xmark",
+            Self::Plus => "plus",
+            Self::ChevronDown => "chevron.down",
+            Self::Settings => "gearshape",
+            Self::Ended => "stop.circle",
+            Self::Key => "key.fill",
+            Self::Reconnect => "arrow.clockwise",
+            Self::Check => "checkmark",
+            Self::Spinner => "",
+            Self::General => "gearshape.fill",
+            Self::Appearance => "paintpalette.fill",
+            Self::History => "clock.arrow.circlepath",
+            Self::KeyBindings => "keyboard.fill",
+            Self::Security => "lock.shield.fill",
+            Self::Identities => "person.badge.key.fill",
+            Self::Extensions => "puzzlepiece.extension.fill",
+            Self::Warning => "exclamationmark.triangle",
+            Self::ChevronRight => "chevron.right",
+            Self::ChevronLeft => "chevron.left",
+            Self::Lock => "lock",
+            Self::KeyOutline => "key",
+            Self::Import => "square.and.arrow.down",
+            Self::List => "list.bullet",
+            Self::Network => "network",
+            Self::Safari => "safari",
+            Self::ArrowRight => "arrow.right",
+        }
+    }
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::Terminal => "icons/terminal.svg",
+            Self::Close => "icons/close.svg",
+            Self::Plus => "icons/plus.svg",
+            Self::ChevronDown => "icons/chevron-down.svg",
+            Self::Settings => "icons/settings.svg",
+            Self::Ended => "icons/ended.svg",
+            Self::Key => "icons/key.svg",
+            Self::Reconnect => "icons/reconnect.svg",
+            Self::Check => "icons/check.svg",
+            Self::Spinner => "icons/spinner.svg",
+            Self::General => "icons/general.svg",
+            Self::Appearance => "icons/appearance.svg",
+            Self::History => "icons/history.svg",
+            Self::KeyBindings => "icons/keyboard.svg",
+            Self::Security => "icons/security.svg",
+            Self::Identities => "icons/identities.svg",
+            Self::Extensions => "icons/extensions.svg",
+            Self::Warning => "icons/warning.svg",
+            Self::ChevronRight => "icons/chevron-right.svg",
+            Self::ChevronLeft => "icons/chevron-left.svg",
+            Self::Lock => "icons/lock.svg",
+            Self::KeyOutline => "icons/key-outline.svg",
+            Self::Import => "icons/import.svg",
+            Self::List => "icons/list.svg",
+            Self::Network => "icons/network.svg",
+            Self::Safari => "icons/safari.svg",
+            Self::ArrowRight => "icons/arrow-right.svg",
+        }
+    }
+
+    /// The bundled SVG.
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Terminal => include_bytes!("../icons/terminal.svg"),
+            Self::Close => include_bytes!("../icons/close.svg"),
+            Self::Plus => include_bytes!("../icons/plus.svg"),
+            Self::ChevronDown => include_bytes!("../icons/chevron-down.svg"),
+            Self::Settings => include_bytes!("../icons/settings.svg"),
+            Self::Ended => include_bytes!("../icons/ended.svg"),
+            Self::Key => include_bytes!("../icons/key.svg"),
+            Self::Reconnect => include_bytes!("../icons/reconnect.svg"),
+            Self::Check => include_bytes!("../icons/check.svg"),
+            Self::Spinner => include_bytes!("../icons/spinner.svg"),
+            Self::General => include_bytes!("../icons/general.svg"),
+            Self::Appearance => include_bytes!("../icons/appearance.svg"),
+            Self::History => include_bytes!("../icons/history.svg"),
+            Self::KeyBindings => include_bytes!("../icons/keyboard.svg"),
+            Self::Security => include_bytes!("../icons/security.svg"),
+            Self::Identities => include_bytes!("../icons/identities.svg"),
+            Self::Extensions => include_bytes!("../icons/extensions.svg"),
+            Self::Warning => include_bytes!("../icons/warning.svg"),
+            Self::ChevronRight => include_bytes!("../icons/chevron-right.svg"),
+            Self::ChevronLeft => include_bytes!("../icons/chevron-left.svg"),
+            Self::Lock => include_bytes!("../icons/lock.svg"),
+            Self::KeyOutline => include_bytes!("../icons/key-outline.svg"),
+            Self::Import => include_bytes!("../icons/import.svg"),
+            Self::List => include_bytes!("../icons/list.svg"),
+            Self::Network => include_bytes!("../icons/network.svg"),
+            Self::Safari => include_bytes!("../icons/safari.svg"),
+            Self::ArrowRight => include_bytes!("../icons/arrow-right.svg"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_symbol_name_finds_its_bundled_mark() {
+        assert_eq!(Icon::named("network"), Some(Icon::Network));
+        assert_eq!(Icon::named("xmark"), Some(Icon::Close));
+        assert_eq!(Icon::named("no.such.symbol"), None);
+        assert_eq!(Icon::named(""), None);
+        for icon in Icon::ALL {
+            assert!(std::str::from_utf8(icon.bytes()).unwrap().starts_with("<svg"), "{icon:?}");
+        }
+    }
+}

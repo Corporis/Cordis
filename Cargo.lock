@@ -6349,6 +6349,8 @@ dependencies = [
  "sha1 0.10.7",
  "sha2 0.10.9",
  "tether-ffi",
+ "tether-plugin",
+ "tether-plugin-ports",
  "tether-ui",
  "tokio",
  "uuid",
@@ -6390,6 +6392,20 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "tether-plugin"
+version = "0.1.0"
+dependencies = [
+ "tether-ui",
+]
+
+[[package]]
+name = "tether-plugin-ports"
+version = "0.1.0"
+dependencies = [
+ "tether-plugin",
 ]
 
 [[package]]

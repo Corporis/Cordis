@@ -52,6 +52,7 @@ pub fn run() -> Result<(), String> {
                 symbols: platform::symbols(),
                 mark: None,
                 renaming: None,
+                accessories: Vec::new(),
             });
             cx.new(|cx| Desktop::new(chrome, runtime.clone(), window, cx))
         });
@@ -143,6 +144,8 @@ pub(crate) struct Desktop {
     pub(crate) marked: String,
     pub(crate) focus: FocusHandle,
     pub(crate) runtime: Arc<Runtime>,
+    /// Every plugin, the built-in ones included, and what each has on which terminal.
+    pub(crate) plugins: crate::plugin_host::Plugins,
     next_pane: u64,
     _chrome_events: Subscription,
 }
@@ -161,6 +164,11 @@ impl Desktop {
         window.focus(&focus, cx);
         let questions = Self::listen(window, cx);
         let library = crate::host_library::open();
+        let plugins = crate::plugin_host::Plugins::new(
+            crate::builtins::registry(),
+            runtime.handle().clone(),
+            cx,
+        );
         let mut desktop = Self {
             chrome,
             workspaces: Workspaces::default(),
@@ -184,6 +192,7 @@ impl Desktop {
             marked: String::new(),
             focus,
             runtime,
+            plugins,
             next_pane: 0,
             _chrome_events: events,
         };
@@ -240,6 +249,7 @@ impl Desktop {
                 self.open_settings(Some(Route::showing(Some(SettingsPage::NewHost))), cx)
             }
             ChromeEvent::ManageHosts => self.open_settings(Some(Route::showing(None)), cx),
+            ChromeEvent::Accessory(index) => self.toggle_inspector(index, cx),
         }
         window.focus(&self.focus, cx);
         self.sync(cx);
@@ -357,6 +367,7 @@ impl Desktop {
         let mut pane = Pane::new(session, layer, self.ink(cx).accent);
         pane.refresh_labels();
         self.panes.insert(id, pane);
+        self.attach_plugins(id);
         self.sync(cx);
     }
 
@@ -396,6 +407,7 @@ impl Desktop {
     }
 
     fn forget(&mut self, id: PaneId) {
+        self.detach_plugins(id);
         if let Some(mut pane) = self.panes.remove(&id) {
             pane.close();
         }
@@ -441,6 +453,7 @@ impl Desktop {
                 cx.notify();
             }
         });
+        self.sync_plugins(cx);
         cx.notify();
     }
 

@@ -1,0 +1,231 @@
+//! Each page drawn off screen to a PNG, to set beside the Mac app's:
+//! `TETHER_SNAPSHOT_DIR=<dir> [TETHER_SNAPSHOT_LIBRARY=<copy of identity.sqlite>]
+//! [TETHER_SNAPSHOT_HEIGHT=<points>] cargo run -p tether-desktop --features snapshot`.
+//! On the main thread, as the Mac platform must be, so not a test.
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{AppContext, HeadlessAppContext, px, size};
+
+use tether_desktop::library::Library;
+use tether_desktop::settings::{Page as Route_, Route, Section};
+use tether_ui::settings_metrics;
+
+use std::task::{Context, Waker};
+use std::time::Duration;
+
+use tether_plugin::testing::FakeHost;
+use tether_plugin::{BoxFuture, Forwarded, Host, Lease, Output, Tab};
+use tether_ui::{Chrome, Page, PanelView};
+
+use crate::platform;
+use crate::settings_extensions::{extension, extensions_page};
+use crate::settings_window::{Draft, page, view};
+use crate::workspace::dark_ink;
+
+/// Tall enough for the sample's rows and some empty list under them.
+const INSPECTOR_HEIGHT: f32 = 240.0;
+
+pub(crate) fn pages(out: PathBuf) {
+    let library = std::env::var("TETHER_SNAPSHOT_LIBRARY")
+        .ok()
+        .map(|path| Library::open(std::path::Path::new(&path)).expect("library"));
+    let first = library.as_ref().and_then(|l| l.hosts().into_iter().next()).map(|h| h.id);
+    let at = |section: Section| Route::default().choosing(section);
+    let identities = at(Section::Identities);
+    let mut pages = vec![
+        ("general", at(Section::General), None),
+        ("identities", identities.clone(), None),
+        ("new-host", identities.pushed(Route_::NewHost), Some(Draft::blank())),
+    ];
+    if let (Some(id), Some(library)) = (first, library.as_ref()) {
+        let edit = library.edit_of(&id).expect("edit");
+        let mut keyed = Draft::of(edit.clone(), String::new());
+        keyed.key = true;
+        let mut typed = Draft::of(edit, "secret".into());
+        typed.key = false;
+        let host = identities.pushed(Route_::Host(id.clone()));
+        pages.push(("host", host.clone(), None));
+        pages.push(("edit-password", host.pushed(Route_::Edit(id.clone())), Some(typed)));
+        pages.push(("edit-key", host.pushed(Route_::Edit(id)), Some(keyed)));
+    }
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = HeadlessAppContext::with_platform(
+        text,
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    std::fs::create_dir_all(&out).expect("out");
+    let mut drawn: Vec<(&str, Section, Page)> = pages
+        .into_iter()
+        .map(|(name, route, draft)| {
+            (name, route.section, page(library.as_ref(), draft.as_ref(), &route))
+        })
+        .collect();
+    drawn.push(("extensions", Section::Extensions, extensions()));
+    for (name, section, page) in drawn {
+        let index = Section::ALL.iter().position(|s| *s == section).unwrap_or(0);
+        let high = std::env::var("TETHER_SNAPSHOT_HEIGHT").ok().and_then(|h| h.parse().ok());
+        let bounds =
+            size(px(settings_metrics::WIDTH), px(high.unwrap_or(settings_metrics::HEIGHT)));
+        let window = cx
+            .open_window(bounds, |_, cx| {
+                cx.new(|cx| {
+                    let mut view = view();
+                    view.selected = index;
+                    view.show(page, cx);
+                    view
+                })
+            })
+            .expect("window");
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
+        }
+        let image = cx.capture_screenshot(window.into()).expect("capture");
+        image.save(out.join(format!("{name}.png"))).expect("png");
+    }
+    picker(&mut cx, &out);
+    inspector(&mut cx, &out);
+}
+
+/// Settings ▸ Extensions with the built-in plugins, each on.
+fn extensions() -> Page {
+    let host = FakeHost::default();
+    let registry = crate::builtins::registry();
+    let list: Vec<_> =
+        registry.plugins().iter().map(|plugin| extension(&**plugin, true, &host)).collect();
+    extensions_page(&list)
+}
+
+/// A host whose work runs once, up to its first wait: a poll's first scan,
+/// and nothing after.
+#[derive(Default)]
+struct Once(FakeHost);
+
+impl Host for Once {
+    fn spawn(&self, mut task: BoxFuture<()>) {
+        let mut context = Context::from_waker(Waker::noop());
+        let _ = task.as_mut().poll(&mut context);
+    }
+
+    fn sleep(&self, _: Duration) -> BoxFuture<()> {
+        Box::pin(std::future::pending())
+    }
+
+    fn refresh(&self) {}
+
+    fn open_url(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn get(&self, key: &str) -> Option<String> {
+        self.0.get(key)
+    }
+
+    fn set(&self, key: &str, value: &str) {
+        self.0.set(key, value);
+    }
+}
+
+/// A session with three servers: one whose port is taken here.
+struct Sample;
+
+impl Lease for Sample {
+    fn id(&self) -> u64 {
+        1
+    }
+
+    fn execute(&self, _: String) -> BoxFuture<Result<Output, String>> {
+        let stdout = b"5173\tnode\n8000\tpython3\n8888\tjupyter-lab\n".to_vec();
+        Box::pin(async move { Ok(Output { status: Some(0), stdout, stderr: Vec::new() }) })
+    }
+
+    fn forward(&self, port: u16) -> BoxFuture<Result<Forwarded, String>> {
+        Box::pin(async move {
+            match port {
+                5173 => Err("address already in use".into()),
+                8888 => Ok(Forwarded { local_port: 8889, already_local: false }),
+                _ => Ok(Forwarded { local_port: port, already_local: false }),
+            }
+        })
+    }
+
+    fn stop(&self, _: u16) {}
+}
+
+/// The inspector's panel as the built-in plugins draw it, over a sample session.
+fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
+    let registry = crate::builtins::registry();
+    let host: Arc<dyn Host> = Arc::new(Once::default());
+    for plugin in registry.plugins() {
+        let tab = Tab {
+            host_id: "sample".into(),
+            host_label: "sample".into(),
+            lease: Some(Arc::new(Sample)),
+            host: Arc::clone(&host),
+        };
+        let mut attachment = plugin.attach(tab);
+        let panel = attachment.inspector();
+        let bounds = size(px(Chrome::INSPECTOR_IDEAL), px(INSPECTOR_HEIGHT));
+        let window = cx
+            .open_window(bounds, |_, cx| {
+                cx.new(|cx| {
+                    let mut view = PanelView::new(dark_ink(), platform::symbols());
+                    view.show(panel, cx);
+                    view
+                })
+            })
+            .expect("window");
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
+        }
+        let image = cx.capture_screenshot(window.into()).expect("capture");
+        let name = plugin.metadata().name.to_lowercase();
+        image.save(out.join(format!("inspector-{name}.png"))).expect("png");
+        attachment.close();
+    }
+}
+
+/// The workspace with the host picker open over it.
+fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
+    use tether_ui::{ChromeView, HostRow, Presence, Tab, Workspace};
+    let row = |name: &str, live: bool, current: bool, shortcut: u8, divider: bool| HostRow {
+        name: name.into(),
+        caption: name.into(),
+        live,
+        current,
+        shortcut: Some(shortcut),
+        divider_above: divider,
+    };
+    let bounds = size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT));
+    let window = cx
+        .open_window(bounds, |_, cx| {
+            cx.new(|_| ChromeView {
+                workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
+                tabs: vec![Tab::new("localhost").selected()],
+                host: "localhost".into(),
+                hosts: vec![
+                    row("localhost", true, true, 1, false),
+                    row("Arrhenius", false, false, 2, true),
+                    row("dardel", false, false, 3, false),
+                ],
+                presence: Presence::Live,
+                host_open: true,
+                settings_open: false,
+                ink: dark_ink(),
+                symbols: platform::symbols(),
+                mark: None,
+                renaming: None,
+                accessories: Vec::new(),
+            })
+        })
+        .expect("window");
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
+    }
+    let image = cx.capture_screenshot(window.into()).expect("capture");
+    image.save(out.join("picker.png")).expect("png");
+}

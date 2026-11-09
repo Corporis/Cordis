@@ -20,7 +20,8 @@ use gpui::{
 
 use crate::Chrome;
 use crate::field::{FieldEvent, FormStyle, TextField};
-use crate::icons::{Icon, Style, Symbols, icon};
+use crate::form::{Footer, Group, Page, Row, SectionRow, SettingsEvent, Tone};
+use crate::icons::{Icon, Style, Symbols, icon, named_symbol as named};
 use crate::view::{Ink, SYSTEM_FONT, paint, tip};
 
 /// `Chrome.settingsSidebarMin`: the sidebar's width.
@@ -64,6 +65,13 @@ const TOOLBAR: f32 = 52.0;
 const FORM_TOP: f32 = 21.5;
 const FORM_GAP: f32 = 31.5;
 const HEADER_GAP: f32 = 10.5;
+/// The Mac switch, measured: its track, its capsule knob, and their colours.
+const SWITCH_WIDTH: f32 = 36.0;
+const SWITCH_HEIGHT: f32 = 15.5;
+const SWITCH_KNOB: f32 = 20.0;
+const SWITCH_INSET: f32 = 2.0;
+const SWITCH_KNOB_RGB: u32 = 0xDFEBFF;
+const SWITCH_OFF_ALPHA: f32 = 0.16;
 /// A push button's row: taller than a text row.
 const BUTTON_ROW_PAD: f32 = 11.0;
 /// The grouped form's margins, row height and corner.
@@ -92,106 +100,6 @@ pub struct SettingsInk {
     pub control_alpha: f32,
     pub success: u32,
     pub danger: u32,
-}
-
-/// One section in the sidebar.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SectionRow {
-    pub title: String,
-    pub icon: Icon,
-    /// The badge's colour.
-    pub tint: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Secondary,
-    Warning,
-    Danger,
-}
-
-/// One row of a group.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Row {
-    /// Opens a page (`NavigationLink`): a title, a mark after it, a chevron.
-    Link {
-        id: String,
-        title: String,
-        icon: Option<Icon>,
-        mark: Option<(Icon, Tone)>,
-        help: Option<String>,
-    },
-    /// `LabeledContent`: a name and what it is.
-    Value { label: String, value: String },
-    /// A `LabeledContent` that is a button: the editor's Key. A click is a
-    /// [`SettingsEvent::Link`].
-    Press { id: String, label: String, value: String },
-    /// A value with icon-only actions after it (`SettingsAction`), each named on hover.
-    Actions { label: String, value: String, actions: Vec<RowAction> },
-    /// A push button.
-    Button { id: String, title: String, destructive: bool },
-    /// A labelled text field.
-    Field { id: String, label: String, value: String, placeholder: String, secure: bool },
-    /// Icon-only choices with a hairline under the chosen one.
-    Choice { id: String, options: Vec<(Icon, String)>, selected: usize },
-    /// A labelled pop-up: the host shows the menu.
-    Picker { id: String, label: String, value: String },
-    /// Text standing alone: a problem.
-    Note { text: String, tone: Tone },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RowAction {
-    pub id: String,
-    pub icon: Icon,
-    pub help: String,
-    pub enabled: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Group {
-    pub header: Option<String>,
-    pub rows: Vec<Row>,
-}
-
-/// A button under the form: Cancel, Save.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Footer {
-    pub id: String,
-    pub title: String,
-    /// Return's, and drawn in the accent.
-    pub default: bool,
-    pub enabled: bool,
-}
-
-/// What the detail column shows.
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct Page {
-    /// Identifies the page: its fields are kept while it stays the same.
-    pub key: String,
-    pub title: String,
-    pub subtitle: String,
-    /// Pushed over the list: a back button, and the title under the toolbar.
-    pub back: bool,
-    pub groups: Vec<Group>,
-    pub buttons: Vec<Footer>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SettingsEvent {
-    Section(usize),
-    Back,
-    Link(String),
-    Action(String),
-    Button(String),
-    /// A field's text after an edit.
-    Changed(String, String),
-    Chose(String, usize),
-    Picker(String),
-    /// Return in a field: the default button.
-    Submit,
-    /// Escape in a field.
-    Cancel,
 }
 
 pub struct SettingsView {
@@ -673,12 +581,53 @@ fn row(view: &mut SettingsView, row: &Row, cx: &mut Context<SettingsView>) -> An
                 )
                 .into_any_element()
         }
+        Row::Toggle { id, label, symbol, on, help } => {
+            let key = id.clone();
+            let flipped = !*on;
+            let mut row = line()
+                .id(gpui::ElementId::Name(format!("toggle-{id}").into()))
+                .children(symbol.as_ref().map(|name| {
+                    named(view.symbols.as_deref(), name, Style::Symbol, ink.chrome.text, 1.0)
+                }))
+                .child(div().flex_1().truncate().child(label.clone()))
+                .child(switch(ink, *on))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(SettingsEvent::Toggled(key.clone(), flipped))
+                }));
+            if let Some(help) = help {
+                row = row.tooltip(tip(help.clone(), ink.chrome));
+            }
+            row.into_any_element()
+        }
         Row::Note { text, tone } => line()
             .py(px(Chrome::SPACE_GROUP))
             .text_color(view.tone(*tone))
             .child(text.clone())
             .into_any_element(),
     }
+}
+
+/// A Mac switch: an accent capsule with its knob at the end it is set to.
+fn switch(ink: SettingsInk, on: bool) -> impl IntoElement {
+    let track =
+        if on { paint(ink.chrome.accent, 1.0) } else { paint(ink.chrome.text, SWITCH_OFF_ALPHA) };
+    div()
+        .flex_none()
+        .w(px(SWITCH_WIDTH))
+        .h(px(SWITCH_HEIGHT))
+        .rounded(px(SWITCH_HEIGHT / 2.0))
+        .bg(track)
+        .flex()
+        .items_center()
+        .px(px(SWITCH_INSET))
+        .when(on, |track| track.justify_end())
+        .child(
+            div()
+                .w(px(SWITCH_KNOB))
+                .h(px(SWITCH_HEIGHT - 2.0 * SWITCH_INSET))
+                .rounded(px(SWITCH_HEIGHT / 2.0))
+                .bg(paint(SWITCH_KNOB_RGB, 1.0)),
+        )
 }
 
 fn footer_button(
