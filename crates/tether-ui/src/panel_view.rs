@@ -7,15 +7,15 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, EventEmitter, IntoElement, MouseButton, Render, Window, div, prelude::*,
-    px,
+    AnyElement, App, Context, ElementId, EventEmitter, Global, IntoElement, MouseButton, Render,
+    Stateful, Window, div, prelude::*, px,
 };
 
-use crate::Chrome;
-use crate::icons::{Style, Symbols, named_symbol as named, spinner};
+use crate::icons::{Style, Symbols, named_symbol as named, spinner, symbol_or};
 use crate::paint::{HOVER_OPACITY, MONO_FONT, SYSTEM_FONT, UI_ROW, paint, tip};
 use crate::panel::{Item, Panel, PanelEvent, TextStyle};
 use crate::view::Ink;
+use crate::{Chrome, Icon};
 
 pub struct PanelView {
     pub panel: Panel,
@@ -27,6 +27,83 @@ pub struct PanelView {
 }
 
 impl EventEmitter<PanelEvent> for PanelView {}
+
+/// A disabled control is drawn this faint, and does nothing.
+const DISABLED_OPACITY: f32 = 0.4;
+
+/// The platform's symbols, for a panel the host did not build: a plugin's
+/// own canvas reads them here, so its controls are the panels' controls.
+pub struct PanelSymbols(pub Option<Arc<dyn Symbols>>);
+
+impl Global for PanelSymbols {}
+
+/// What the host registered as [`PanelSymbols`]; none before it did.
+pub fn panel_symbols(cx: &App) -> Option<Arc<dyn Symbols>> {
+    cx.try_global::<PanelSymbols>().and_then(|symbols| symbols.0.clone())
+}
+
+/// A panel's bar of controls, at the trailing edge, over its hairline.
+pub fn panel_toolbar() -> gpui::Div {
+    div()
+        .flex_none()
+        .h(px(UI_ROW + Chrome::SPACE_GROUP))
+        .px(px(Chrome::SPACE_GROUP))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(Chrome::SPACE_TIGHT))
+}
+
+/// A control's mark: the platform's symbol `name`, else `fallback`, else the
+/// bundled mark of that name. Faint when disabled.
+pub fn panel_mark(
+    symbols: Option<&dyn Symbols>,
+    name: &str,
+    fallback: Option<Icon>,
+    enabled: bool,
+    ink: Ink,
+) -> AnyElement {
+    let alpha = if enabled { ink.subtle_alpha } else { ink.subtle_alpha * DISABLED_OPACITY };
+    let fallback = fallback.or_else(|| Icon::named(name));
+    symbol_or(symbols, name, fallback, Style::Symbol, ink.subtle, alpha)
+}
+
+/// An icon-only control, named on hover. Enabled, it washes under the
+/// pointer; the caller gives it its click.
+pub fn panel_button(
+    id: impl Into<ElementId>,
+    mark: AnyElement,
+    help: &str,
+    enabled: bool,
+    ink: Ink,
+) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(UI_ROW))
+        .rounded(px(Chrome::ROW_RADIUS))
+        .child(mark)
+        .tooltip(tip(help.to_owned(), ink))
+        .when(enabled, |button| {
+            button.cursor_pointer().hover(|style| style.bg(paint(ink.text, HOVER_OPACITY)))
+        })
+}
+
+/// Work under way, in the place of the control that started it.
+pub fn panel_busy(ink: Ink) -> AnyElement {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(UI_ROW))
+        .child(spinner(ink.subtle, ink.subtle_alpha))
+        .into_any_element()
+}
 
 impl PanelView {
     pub fn new(ink: Ink, symbols: Option<Arc<dyn Symbols>>) -> Self {
@@ -92,46 +169,30 @@ impl PanelView {
                 }
             }
             Item::Button { id, symbol, help, enabled } => {
-                let alpha = if *enabled { ink.subtle_alpha } else { ink.subtle_alpha * 0.4 };
-                let pressed = id.clone();
-                div()
-                    .id(gpui::ElementId::Name(format!("panel-{id}").into()))
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("panel-{id}")
-                    })
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(UI_ROW))
-                    .rounded(px(Chrome::ROW_RADIUS))
-                    .child(named(symbols, symbol, Style::Symbol, ink.subtle, alpha))
-                    .tooltip(tip(help.clone(), ink))
-                    // A disabled button is still not the row: its click goes nowhere.
-                    .when(!*enabled, |button| {
-                        button.on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                    })
-                    .when(*enabled, |button| {
-                        // A button in a pressable row is its own press,
-                        // never the row's as well.
-                        button.hover(|style| style.bg(paint(ink.text, HOVER_OPACITY))).on_click(
-                            cx.listener(move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                cx.emit(PanelEvent::Press(pressed.clone()))
-                            }),
-                        )
-                    })
-                    .into_any_element()
+                let (pressed, enabled) = (id.clone(), *enabled);
+                let mark = panel_mark(symbols, symbol, None, enabled, ink);
+                panel_button(
+                    ElementId::Name(format!("panel-{id}").into()),
+                    mark,
+                    help,
+                    enabled,
+                    ink,
+                )
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("panel-{id}")
+                })
+                // A button in a pressable row is its own press, never
+                // the row's as well; a disabled one's click goes nowhere.
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    if enabled {
+                        cx.emit(PanelEvent::Press(pressed.clone()))
+                    }
+                }))
+                .into_any_element()
             }
-            Item::Busy => div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(UI_ROW))
-                .child(spinner(ink.subtle, ink.subtle_alpha))
-                .into_any_element(),
+            Item::Busy => panel_busy(ink),
             Item::Spacer => div().flex_1().into_any_element(),
             Item::Header(text) => div()
                 .min_w(px(0.0))
@@ -255,15 +316,7 @@ impl Render for PanelView {
             .text_size(px(Chrome::DETAIL))
             .text_color(paint(ink.text, ink.text_alpha))
             .child(
-                div()
-                    .flex_none()
-                    .h(px(UI_ROW + Chrome::SPACE_GROUP))
-                    .px(px(Chrome::SPACE_GROUP))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(Chrome::SPACE_TIGHT))
+                panel_toolbar()
                     .bg(paint(ink.surface, if self.glass { 0.0 } else { 1.0 }))
                     .children(bar),
             )

@@ -10,6 +10,11 @@ use crate::sessions::{self, Session};
 use crate::state::Core;
 use crate::{clients, commands};
 
+/// The clients tmux lists now; none when there is no server or no answer.
+async fn client_listing(lease: &dyn Lease) -> String {
+    sessions::capture(lease, clients::LIST).await.unwrap_or_default()
+}
+
 impl Core {
     pub(crate) fn refresh(self: &Arc<Self>) {
         if self.is_closed() {
@@ -189,18 +194,41 @@ impl Core {
             return Ok(());
         }
         let lease = self.lease().ok_or("Not connected.")?;
+        if let Some(tty) = self.tty() {
+            return self.open_on(&lease, &tty, &session, window).await;
+        }
+        // A remote shell never names its tty, so waiting for one only delays
+        // the click. A shell this tab does not know as a client is free:
+        // attach in it, then learn its tty from the client that appears.
+        if self.shell_session().is_none() {
+            let before = client_listing(lease.as_ref()).await;
+            self.attach_by_typing(&session, window)?;
+            self.learn_tty(lease.as_ref(), &before, &session.id).await;
+            return Ok(());
+        }
+        // A client whose tty is not named yet: a local shell still starting.
         if let Some(tty) = self.wait_tty().await {
             return self.open_on(&lease, &tty, &session, window).await;
         }
-        if self.is_closed() {
-            return Ok(());
-        }
-        let output = lease.execute(clients::LIST.to_owned()).await?;
-        let listed = clients::listing(output.status, &output.stdout, &output.stderr);
-        if clients::idle(listed.as_deref()) || clients::no_server(&output.stdout, &output.stderr) {
-            self.attach_by_typing(&session, window)
-        } else {
-            Err("This terminal has no name yet.".into())
+        Err("This terminal has no name yet.".into())
+    }
+
+    /// Polls `list-clients` until the client this terminal just started on
+    /// `session` shows, and keeps its tty so the next switch is
+    /// `switch-client` rather than a line typed into tmux.
+    async fn learn_tty(&self, lease: &dyn Lease, before: &str, session: &str) {
+        for _ in 0..15 {
+            self.host.sleep(Duration::from_millis(200)).await;
+            if self.is_closed() || self.shell_session().is_some() {
+                return;
+            }
+            let after = client_listing(lease).await;
+            if let Some(tty) =
+                self.surface.tty().or_else(|| clients::newcomer(before, &after, session))
+            {
+                self.note_shell(Some(tty), Some(session.to_owned()));
+                return;
+            }
         }
     }
 
@@ -375,6 +403,22 @@ mod tests {
         assert_eq!(local.core.shell_session().as_deref(), Some("$0"));
         assert_eq!(remote.core.lock().error.as_deref(), Some("Not connected."));
         assert!(remote.core.shell_session().is_none());
+    }
+
+    #[test]
+    fn an_unnamed_shell_beside_another_client_attaches_at_once() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        lease.respond(clients::LIST, "/dev/pts/2|$2\n");
+        let surface = Blank::shared();
+        let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
+        let result =
+            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            *surface.lines.lock().unwrap(),
+            ["tmux attach-session -t 'dev' \\; select-window -t @3"]
+        );
     }
 
     #[test]

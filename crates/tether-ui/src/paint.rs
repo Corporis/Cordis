@@ -41,11 +41,12 @@ impl Render for Tip {
     }
 }
 
-pub(crate) fn tip(
-    text: String,
+/// A control's name, shown on hover.
+pub fn tip(
+    text: impl Into<SharedString>,
     ink: Ink,
 ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    let text = SharedString::from(text);
+    let text = text.into();
     move |_, cx| cx.new(|_| Tip { text: text.clone(), ink }).into()
 }
 

@@ -66,6 +66,7 @@ impl FilesView {
                 secure: false,
                 subtle: ink.subtle,
                 subtle_alpha: ink.subtle_alpha,
+                leading: true,
             };
             let field = cx.new(|cx| TextField::form(query, style, ink.text, ink.accent, cx));
             let events = cx.subscribe(&field, |this, _, event: &FieldEvent, _| match event {

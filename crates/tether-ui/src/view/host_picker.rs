@@ -55,6 +55,7 @@ impl ChromeView {
             secure: false,
             subtle: ink.subtle,
             subtle_alpha: ink.subtle_alpha,
+            leading: true,
         };
         let field = cx.new(|cx| TextField::form("", style, ink.text, ink.accent, cx));
         window.focus(&field.read(cx).focus_handle().clone(), cx);
@@ -169,7 +170,7 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
         .child(picker_body(search, rows, footer))
 }
 
-/// The search, in the field's own face.
+/// The search: no box, only a hairline under it, its text at the leading edge.
 fn search_row(ink: Ink, field: &Entity<TextField>) -> gpui::Div {
     div()
         .flex_none()
@@ -178,8 +179,8 @@ fn search_row(ink: Ink, field: &Entity<TextField>) -> gpui::Div {
         .px(px(Chrome::SPACE_GROUP))
         .flex()
         .items_center()
-        .rounded(px(Chrome::ROW_RADIUS))
-        .bg(rgb(ink.text).opacity(crate::paint::HOVER_OPACITY))
+        .border_b_1()
+        .border_color(paint(ink.separator, ink.separator_alpha))
         .text_size(px(Chrome::TITLE))
         .child(div().w_full().child(field.clone()))
 }

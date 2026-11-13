@@ -59,6 +59,7 @@ impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::for_appearance(window.appearance());
         let face = self.inner.face();
+        let symbols = tether_ui::panel_symbols(cx);
         // A field takes the keyboard as it opens: not while this draws.
         if self.fields_stale(&face) {
             cx.defer_in(window, |this, window, cx| this.sync_fields(window, cx));
@@ -79,7 +80,6 @@ impl Render for FilesView {
                     window.focus(&focus, cx);
                 }
             })
-            .bg(color(ink.surface, 1.0))
             .text_color(color(ink.text, ink.text_alpha))
             .text_size(px(Chrome::DETAIL))
             .can_drop(|value, _, _| value.is::<gpui::ExternalPaths>())
@@ -87,7 +87,7 @@ impl Render for FilesView {
                 let sources = paths.paths().iter().map(|path| path.display().to_string()).collect();
                 this.inner.receive(sources);
             }))
-            .child(header::toolbar(&self.inner, &face, ink, cx))
+            .child(header::toolbar(&self.inner, &face, ink, symbols.as_deref(), cx))
             .child(hairline(ink))
             .child(header::middle(
                 &self.inner,

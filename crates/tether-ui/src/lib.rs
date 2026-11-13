@@ -52,7 +52,11 @@ pub use field::{FieldEvent, FormStyle, TextField};
 #[cfg(feature = "gpui")]
 pub use icons::{Assets, Drawn, Style, Symbols};
 #[cfg(feature = "gpui")]
-pub use panel_view::PanelView;
+pub use paint::tip;
+#[cfg(feature = "gpui")]
+pub use panel_view::{
+    PanelSymbols, PanelView, panel_busy, panel_button, panel_mark, panel_symbols, panel_toolbar,
+};
 #[cfg(feature = "gpui")]
 pub use settings::{SettingsInk, SettingsView};
 #[cfg(feature = "gpui")]

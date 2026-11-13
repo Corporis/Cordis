@@ -9,9 +9,8 @@ use gpui::{
     svg, uniform_list,
 };
 use tether_plugin::draw::DraggedPaths;
-use tether_ui::{Chrome, Icon, Ink, TextField};
+use tether_ui::{Chrome, Icon, Ink, TextField, tip};
 
-use super::header::tip;
 use super::{color, hairline};
 use crate::actions::Click;
 use crate::model::{Face, Inner, Row};

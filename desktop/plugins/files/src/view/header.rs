@@ -6,95 +6,96 @@ use std::sync::Arc;
 use std::f32::consts::PI;
 
 use gpui::{
-    App, ClickEvent, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
+    App, ClickEvent, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
     Transformation, Window, div, prelude::*, px, radians, svg,
 };
 use tether_plugin::text;
-use tether_ui::{Chrome, Icon, Ink, TextField};
+use tether_ui::{
+    Chrome, Icon, Ink, Symbols, TextField, panel_busy, panel_button, panel_mark, panel_toolbar,
+};
 
 use super::{FilesView, color};
 use crate::model::{Face, Inner};
 use crate::paths::{Base, Query};
 
-/// A control that has nowhere to go is drawn this faint, and does nothing.
-const DISABLED_OPACITY: f32 = 0.4;
-
-struct Tip {
-    text: SharedString,
-    ink: Ink,
-}
-
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let ink = self.ink;
-        div()
-            .text_size(px(Chrome::DETAIL))
-            .text_color(color(ink.text, ink.text_alpha))
-            .px(px(Chrome::SPACE_INLINE))
-            .py(px(Chrome::SPACE_TIGHT))
-            .rounded(px(Chrome::ROW_RADIUS))
-            .bg(color(ink.surface, 1.0))
-            .border_1()
-            .border_color(color(ink.separator, ink.separator_alpha))
-            .child(self.text.clone())
-    }
-}
-
-/// A control's name, shown on hover.
-pub(super) fn tip(
-    text: impl Into<SharedString>,
-    ink: Ink,
-) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
-    let text = text.into();
-    move |_, cx| cx.new(|_| Tip { text: text.clone(), ink }).into()
-}
-
+/// The panels' bar of controls, with the panels' buttons and marks: a
+/// plugin that paints itself still looks like the ones the host draws.
 pub(super) fn toolbar(
     inner: &Arc<Inner>,
     face: &Face,
     ink: Ink,
+    symbols: Option<&dyn Symbols>,
     cx: &mut Context<FilesView>,
 ) -> gpui::Div {
     let (back, up, home, add, refresh, hidden) =
         (inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone());
-    let hidden_icon = if face.hidden { Icon::Check } else { Icon::Close };
     let above = face.directory.as_deref().is_some_and(|directory| directory != "/");
-    // No arrow up is bundled: the chevron down, turned, is Swift's `arrow.up`.
-    let up_glyph =
-        glyph(Icon::ChevronDown).with_transformation(Transformation::rotate(radians(PI)));
-    div()
-        .flex()
-        .items_center()
-        .h(px(28.0))
-        .px(px(Chrome::SPACE_SMALL))
-        .gap(px(Chrome::SPACE_TIGHT))
-        .child(button("files-back", glyph(Icon::ChevronLeft), "Back", face.can_go_back, ink, cx, {
-            move |_, _, _| back.go_back()
-        }))
-        .child(button("files-up", up_glyph, "Enclosing Folder", above, ink, cx, move |_, _, _| {
+    let (hidden_name, hidden_fallback) =
+        if face.hidden { ("eye", Icon::Check) } else { ("eye.slash", Icon::Close) };
+    let mark = |name: &str, fallback: Option<Icon>, enabled: bool| {
+        panel_mark(symbols, name, fallback, enabled, ink)
+    };
+    // Where the platform has no `arrow.up`, the chevron down, turned.
+    let up_mark = match symbols {
+        Some(_) => mark("arrow.up", None, above),
+        None => up_glyph(above, ink).into_any_element(),
+    };
+    let refresh = if face.loading {
+        panel_busy(ink)
+    } else {
+        button("files-refresh", mark("arrow.clockwise", None, true), "Refresh", true, ink, cx, {
+            move |_, _, _| refresh.reload()
+        })
+        .into_any_element()
+    };
+    panel_toolbar()
+        .child(button(
+            "files-back",
+            mark("chevron.left", None, face.can_go_back),
+            "Back",
+            face.can_go_back,
+            ink,
+            cx,
+            move |_, _, _| back.go_back(),
+        ))
+        .child(button("files-up", up_mark, "Enclosing Folder", above, ink, cx, move |_, _, _| {
             up.go_up()
         }))
-        .child(button("files-home", glyph(Icon::List), "Home", true, ink, cx, move |_, _, _| {
-            home.go_home()
-        }))
-        .child(button("files-add", glyph(Icon::Plus), "Add files or folder", true, ink, cx, {
-            move |_, _, _| add.add_menu()
-        }))
-        .child(button("files-refresh", glyph(Icon::Reconnect), "Refresh", true, ink, cx, {
-            move |_, _, _| refresh.reload()
-        }))
-        .child(button("files-hidden", glyph(hidden_icon), "Hidden Files", true, ink, cx, {
-            move |_, _, _| hidden.toggle_hidden()
-        }))
-        .when(face.loading, |bar| {
-            bar.child(
-                div()
-                    .ml_auto()
-                    .text_size(px(Chrome::DETAIL))
-                    .text_color(color(ink.subtle, ink.subtle_alpha))
-                    .child("…"),
-            )
-        })
+        .child(button(
+            "files-home",
+            mark("house", Some(Icon::List), true),
+            "Home",
+            true,
+            ink,
+            cx,
+            move |_, _, _| home.go_home(),
+        ))
+        .child(button(
+            "files-add",
+            mark("plus", None, true),
+            "Add files or folder",
+            true,
+            ink,
+            cx,
+            move |_, _, _| add.add_menu(),
+        ))
+        .child(refresh)
+        .child(button(
+            "files-hidden",
+            mark(hidden_name, Some(hidden_fallback), true),
+            "Hidden Files",
+            true,
+            ink,
+            cx,
+            move |_, _, _| hidden.toggle_hidden(),
+        ))
+}
+
+fn up_glyph(enabled: bool, ink: Ink) -> gpui::Svg {
+    let alpha = if enabled { ink.subtle_alpha } else { ink.subtle_alpha * 0.4 };
+    glyph(Icon::ChevronDown)
+        .with_transformation(Transformation::rotate(radians(PI)))
+        .text_color(color(ink.subtle, alpha))
 }
 
 /// A bundled mark at the size a control draws it.
@@ -102,31 +103,19 @@ fn glyph(icon: Icon) -> gpui::Svg {
     svg().path(icon.path()).size(px(Chrome::DETAIL))
 }
 
-/// An icon-only control, named on hover. A disabled one is faint and deaf.
-pub(super) fn button(
+/// A panel button that answers a click while enabled.
+fn button(
     id: &'static str,
-    mark: gpui::Svg,
+    mark: gpui::AnyElement,
     name: &'static str,
     enabled: bool,
     ink: Ink,
     cx: &mut Context<FilesView>,
     on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    let alpha = if enabled { ink.text_alpha } else { ink.text_alpha * DISABLED_OPACITY };
-    div()
-        .id(id)
-        .size(px(Chrome::ICON))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(Chrome::ROW_RADIUS))
-        .child(mark.text_color(color(ink.text, alpha)))
-        .tooltip(tip(name, ink))
-        .when(enabled, |control| {
-            control
-                .cursor_pointer()
-                .on_click(cx.listener(move |_, event, window, cx| on(event, window, cx)))
-        })
+    panel_button(id, mark, name, enabled, ink).when(enabled, |control| {
+        control.on_click(cx.listener(move |_, event, window, cx| on(event, window, cx)))
+    })
 }
 
 /// The path, or while finding, the field that replaces it.

@@ -134,6 +134,19 @@ pub(crate) fn named_symbol(
     rgb: u32,
     alpha: f32,
 ) -> AnyElement {
+    symbol_or(symbols, name, Icon::named(name), style, rgb, alpha)
+}
+
+/// The platform's symbol `name`, else the bundled `fallback`, else nothing
+/// in a box of the same size.
+pub(crate) fn symbol_or(
+    symbols: Option<&dyn Symbols>,
+    name: &str,
+    fallback: Option<Icon>,
+    style: Style,
+    rgb: u32,
+    alpha: f32,
+) -> AnyElement {
     if let Some(drawn) = symbols.and_then(|symbols| symbols.draw(name, style, rgb, alpha)) {
         return img(drawn.image)
             .flex_none()
@@ -141,7 +154,7 @@ pub(crate) fn named_symbol(
             .h(px(drawn.height))
             .into_any_element();
     }
-    match Icon::named(name) {
+    match fallback {
         Some(which) => icon(None, which, style, rgb, alpha),
         None => gpui::div().flex_none().size(px(style.points() + 2.0)).into_any_element(),
     }

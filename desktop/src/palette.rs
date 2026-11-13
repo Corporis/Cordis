@@ -62,6 +62,7 @@ impl Palette {
             secure: false,
             subtle: ink.subtle,
             subtle_alpha: ink.subtle_alpha,
+            leading: true,
         };
         let field = cx.new(|cx| TextField::form("", style, ink.text, ink.accent, cx));
         let focus = field.read(cx).focus_handle().clone();

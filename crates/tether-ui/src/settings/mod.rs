@@ -184,6 +184,7 @@ impl SettingsView {
             secure,
             subtle: chrome.subtle,
             subtle_alpha: PLACEHOLDER_ALPHA,
+            leading: false,
         };
         let field = cx.new(|cx| TextField::form(value, style, chrome.text, chrome.accent, cx));
         let key = id.to_owned();

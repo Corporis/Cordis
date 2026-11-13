@@ -164,12 +164,14 @@ impl Lease for Sample {
     fn stop(&self, _: u16) {}
 }
 
-/// The open plugin's view, so a headless window can capture a canvas.
+/// The open plugin's view, so a headless window can capture a canvas, on
+/// the surface the inspector column fills itself with when not glass.
 struct Drawn(AnyView);
 
 impl Render for Drawn {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().size_full().child(self.0.clone())
+        let surface = tether_ui::Ink::for_appearance(gpui::WindowAppearance::Dark).surface;
+        div().size_full().bg(gpui::rgb(surface)).child(self.0.clone())
     }
 }
 
@@ -179,6 +181,7 @@ impl Render for Drawn {
 fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     let registry = crate::builtins::registry();
     let host: Arc<dyn Host> = Arc::new(Once::default());
+    cx.update(|cx| cx.set_global(tether_ui::PanelSymbols(platform::symbols())));
     for plugin in registry.plugins() {
         let tab = Tab {
             host_id: "sample".into(),

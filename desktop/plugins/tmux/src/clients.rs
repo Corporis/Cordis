@@ -66,6 +66,21 @@ pub(crate) fn session_for(tty: &str, text: &str) -> Option<String> {
     None
 }
 
+/// The one client on `session` in `after` whose tty `before` did not list:
+/// the terminal that just attached. Two newcomers name neither.
+pub(crate) fn newcomer(before: &str, after: &str, session: &str) -> Option<String> {
+    let known = |tty: &str| {
+        before.lines().filter_map(|line| line.split_once('|')).any(|(old, _)| same_tty(old, tty))
+    };
+    let mut found = after
+        .lines()
+        .filter_map(|line| line.split_once('|'))
+        .filter(|(tty, on)| on.trim() == session && !tty.trim().is_empty() && !known(tty))
+        .map(|(tty, _)| tty.trim().to_owned());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
 /// `None` when the server did not answer, so a missing tmux does not look
 /// like every client detaching. "no clients" is an empty list.
 pub(crate) fn listing(status: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Option<String> {
@@ -78,18 +93,6 @@ pub(crate) fn listing(status: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Opti
         return Some(String::new());
     }
     None
-}
-
-/// The server answered and no client is attached. Unknown is not idle:
-/// attaching then is how a second client used to cover the one on screen.
-pub(crate) fn idle(listing: Option<&str>) -> bool {
-    listing.is_some_and(|text| text.lines().all(|line| line.trim().is_empty()))
-}
-
-/// No tmux server means no client. A missing binary does not.
-pub(crate) fn no_server(stdout: &[u8], stderr: &[u8]) -> bool {
-    let text = format!("{}\n{}", String::from_utf8_lossy(stdout), String::from_utf8_lossy(stderr));
-    text.to_ascii_lowercase().contains("no server running")
 }
 
 /// One device, however `ps` or tmux spelled it.
@@ -117,15 +120,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn no_client_is_not_the_same_as_a_client_we_cannot_name() {
-        assert!(!idle(None));
-        assert!(idle(Some("")));
-        assert!(idle(Some("\n")));
-        assert!(!idle(Some("pts/5|$1\n")));
-        assert!(no_server(&[], b"no server running"));
-        assert!(no_server(b"No server running on /tmp/tmux-501/default", &[]));
-        assert!(!no_server(b"pts/5|$1", &[]));
-        assert!(!no_server(&[], b"command not found"));
+    fn the_client_that_appeared_on_the_session_is_this_terminal() {
+        assert_eq!(newcomer("", "/dev/pts/4|$1\n", "$1").as_deref(), Some("/dev/pts/4"));
+        assert_eq!(
+            newcomer("/dev/pts/2|$3\n", "/dev/pts/2|$1\n/dev/pts/4|$1\n", "$1").as_deref(),
+            Some("/dev/pts/4")
+        );
+        assert_eq!(newcomer("/dev/pts/2|$1\n", "/dev/pts/2|$1\n", "$1"), None);
+        assert_eq!(newcomer("", "/dev/pts/4|$2\n", "$1"), None);
+        assert_eq!(newcomer("", "/dev/pts/4|$1\n/dev/pts/5|$1\n", "$1"), None);
     }
 
     #[test]

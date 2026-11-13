@@ -35,6 +35,8 @@ pub fn run(open: Option<String>) -> Result<(), String> {
         // The Mac app's preferences come over before anything reads them.
         platform::adopt_legacy_preferences();
         crate::pane::apply_window_look(tether_desktop::quick::Preferences::load().terminal, cx);
+        // A plugin that paints its own inspector draws the panels' symbols.
+        cx.set_global(tether_ui::PanelSymbols(platform::symbols()));
         let opened = cx.open_window(options(cx), |window, cx| {
             let chrome = cx.new(|_| chrome_view(window));
             cx.new(|cx| Desktop::new(chrome, runtime.clone(), open.clone(), window, cx))

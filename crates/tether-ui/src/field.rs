@@ -36,6 +36,9 @@ pub struct FormStyle {
     /// The prompt's colour, and its opacity.
     pub subtle: u32,
     pub subtle_alpha: f32,
+    /// Text starts at the leading edge, as a search's; a settings value sits
+    /// at the trailing edge.
+    pub leading: bool,
 }
 
 pub struct TextField {
@@ -389,13 +392,17 @@ impl Render for TextField {
         let mut field = Self::edit_actions(field, cx);
         field = match &form {
             None => field.max_w(px(Chrome::TAB_TITLE_WIDTH)),
-            Some(_) => field.w_full().justify_end().cursor_text().on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                }),
-            ),
+            Some(style) => field
+                .w_full()
+                .when(!style.leading, |field| field.justify_end())
+                .cursor_text()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        window.focus(&this.focus, cx);
+                        cx.notify();
+                    }),
+                ),
         };
         field
             .child(
@@ -422,7 +429,13 @@ mod input {
     use super::*;
 
     fn style() -> FormStyle {
-        FormStyle { placeholder: String::new(), secure: false, subtle: 0x999999, subtle_alpha: 1.0 }
+        FormStyle {
+            placeholder: String::new(),
+            secure: false,
+            subtle: 0x999999,
+            subtle_alpha: 1.0,
+            leading: false,
+        }
     }
 
     fn focused<'a>(
