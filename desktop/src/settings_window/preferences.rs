@@ -1,0 +1,255 @@
+//! What Settings saves outside the library: window preferences, the
+//! terminal's appearance, history, and key bindings; and the notices and
+//! questions Settings shows on its own window.
+
+use gpui::Context;
+use tether_desktop::dialog::Dialog;
+use tether_desktop::quick::Preferences;
+use tether_desktop::settings::Section;
+use tether_desktop::tab_menu::Entry;
+
+use super::pages::{history_limit_label, last_tab_label};
+use crate::platform;
+use crate::workspace::Desktop;
+
+impl Desktop {
+    pub(super) fn update_window_prefs(
+        &mut self,
+        change: impl FnOnce(&mut tether_desktop::quick::Preferences),
+        cx: &mut Context<Self>,
+    ) {
+        let mut prefs = tether_desktop::quick::Preferences::load();
+        change(&mut prefs);
+        if let Err(error) = prefs.try_save() {
+            self.settings_notice("Could Not Save Settings", &error.to_string(), cx);
+        }
+        platform::apply_preferences();
+    }
+
+    /// A menu of `entries`, each a title and whether it is ticked, at the
+    /// pointer. `chosen` is given the index of the one picked, if any is.
+    pub(super) fn pick_from_menu(
+        &mut self,
+        entries: Vec<(String, bool)>,
+        cx: &mut Context<Self>,
+        chosen: impl FnOnce(&mut Self, usize, &mut Context<Self>) + 'static,
+    ) {
+        let entries: Vec<Entry> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(choice, (title, checked))| Entry::Item { title, enabled: true, checked, choice })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let Some(index) = platform::menu(&entries) else { return };
+            let _ = this.update(cx, |this, cx| chosen(this, index, cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn pick_terminal_appearance(&mut self, id: &str, cx: &mut Context<Self>) {
+        use tether_desktop::appearance_menu::{self, FACE, WIDE_FACE};
+        let faces =
+            if [FACE, WIDE_FACE].contains(&id) { crate::pane::font_faces() } else { Vec::new() };
+        let Some(choices) = appearance_menu::entries(id, &Preferences::load(), &faces) else {
+            return;
+        };
+        let entries = choices.iter().map(|(name, _, checked)| (name.clone(), *checked)).collect();
+        self.pick_from_menu(entries, cx, move |this, index, cx| {
+            let Some((_, chosen, _)) = choices.get(index) else { return };
+            this.change_appearance(|prefs| appearance_menu::apply(chosen.clone(), prefs), cx);
+        });
+    }
+
+    /// Saves an Appearance change and shows it: the window, every terminal,
+    /// and the page.
+    fn change_appearance(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
+        let mut prefs = Preferences::load();
+        change(&mut prefs);
+        if let Err(error) = prefs.try_save() {
+            self.settings_notice("Could Not Save Settings", &error.to_string(), cx);
+        }
+        platform::apply_preferences();
+        crate::pane::apply_window_look(prefs.terminal, cx);
+        self.set_terminal_appearance(prefs.terminal, cx);
+        self.show_settings(cx);
+    }
+
+    /// Import Font: a TrueType or OpenType file, kept here and chosen.
+    pub(super) fn import_terminal_font(&mut self, cx: &mut Context<Self>) {
+        let start = dirs::home_dir().unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let Some(path) = platform::choose_file(&start) else { return };
+            let _ = this.update(cx, |this, cx| match crate::pane::import_font(&path) {
+                Ok(face) => this.change_appearance(|prefs| prefs.fonts.primary = face.id, cx),
+                Err(error) => this.settings_notice("Font Import Failed", &error, cx),
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn pick_history_lines(&mut self, cx: &mut Context<Self>) {
+        let choices = [Some(1_000), Some(10_000), Some(100_000), None];
+        let entries = choices
+            .iter()
+            .map(|lines| (history_limit_label(*lines), *lines == self.history.lines))
+            .collect();
+        self.pick_from_menu(entries, cx, move |this, index, cx| {
+            let Some(lines) = choices.get(index).copied() else { return };
+            let mut prefs = Preferences::load();
+            prefs.history_lines = lines;
+            match prefs.try_save() {
+                Ok(()) => this.history.lines = lines,
+                Err(error) => this.history.report_problem(error.to_string()),
+            }
+            this.show_settings(cx);
+        });
+    }
+
+    pub(super) fn pick_last_tab(&mut self, cx: &mut Context<Self>) {
+        let current = Preferences::load().quit_after_last_tab;
+        let choices = [false, true];
+        let entries =
+            choices.iter().map(|quit| (last_tab_label(*quit).into(), *quit == current)).collect();
+        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+            this.update_window_prefs(|prefs| prefs.quit_after_last_tab = choices[chosen], cx);
+            this.show_settings(cx);
+        });
+    }
+
+    pub(super) fn pick_close_window(&mut self, cx: &mut Context<Self>) {
+        use tether_desktop::quick::CloseWindow;
+        let current = tether_desktop::quick::Preferences::load().close;
+        let choices = [CloseWindow::Hide, CloseWindow::Quit];
+        let entries =
+            choices.iter().map(|close| (close.label().into(), *close == current)).collect();
+        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+            this.update_window_prefs(|prefs| prefs.close = choices[chosen], cx);
+            this.show_settings(cx);
+        });
+    }
+
+    /// `values` as `id`'s two shortcuts, checked against every other
+    /// command's and the system's.
+    pub(super) fn edit_shortcut(
+        &self,
+        id: &str,
+        values: &[String],
+    ) -> Result<crate::commands::Overrides, String> {
+        let plugins = self.plugin_shortcuts();
+        if let Some(shortcut) = plugins.iter().find(|shortcut| shortcut.id == id) {
+            let slots = crate::commands::parse_slots(values)?;
+            let global = self.bindings.global();
+            for binding in slots.iter().flatten() {
+                if global.iter().flatten().any(|existing| existing == binding) {
+                    return Err(format!(
+                        "{} is assigned to Toggle Quick Terminal.",
+                        binding.label()
+                    ));
+                }
+                if let Some(other) = plugins.iter().filter(|other| other.id != id).find(|other| {
+                    self.bindings
+                        .assigned(&other.id, other.defaults.clone())
+                        .iter()
+                        .flatten()
+                        .any(|existing| existing == binding)
+                }) {
+                    return Err(format!("{} is assigned to {}.", binding.label(), other.title));
+                }
+            }
+            return Ok(self.bindings.replace(id, slots, shortcut.defaults.clone()));
+        }
+        let overrides = self.bindings.editing(id, values)?;
+        if id == "quickTerminal" {
+            let global = crate::commands::Bindings::new(overrides.clone()).global();
+            for binding in global.iter().flatten() {
+                if !platform::quick_key_supported(binding) {
+                    return Err(
+                        "That shortcut cannot be registered as a macOS global shortcut.".into()
+                    );
+                }
+                if let Some(plugin) = plugins.iter().find(|shortcut| {
+                    self.bindings
+                        .assigned(&shortcut.id, shortcut.defaults.clone())
+                        .iter()
+                        .flatten()
+                        .any(|existing| existing == binding)
+                }) {
+                    return Err(format!("{} is assigned to {}.", binding.label(), plugin.title));
+                }
+            }
+        }
+        Ok(overrides)
+    }
+
+    pub(super) fn save_bindings(
+        &mut self,
+        overrides: crate::commands::Overrides,
+        cx: &mut Context<Self>,
+    ) {
+        let saved_by_apple = match self.sync_apple_bindings(self.bindings.overrides(), &overrides) {
+            Ok(saved) => saved,
+            Err(error) => {
+                self.settings_notice("Could Not Save Shortcut", &error, cx);
+                return;
+            }
+        };
+        let mut prefs = Preferences::load();
+        prefs.key_bindings = Some(overrides.clone());
+        let saved = prefs.try_save();
+        match if saved_by_apple { Ok(()) } else { saved } {
+            Ok(()) => {
+                self.bindings = crate::commands::Bindings::new(overrides);
+                let was = self.quick_unregistered;
+                self.quick_unregistered = self.apply_global_shortcuts();
+                self.show_settings(cx);
+                // Said once, when it is set; General keeps saying it after.
+                let unregistered = self.unregistered_shortcuts();
+                if self.quick_unregistered != was && !unregistered.is_empty() {
+                    self.settings_notice(
+                        "Could Not Register Shortcut",
+                        &format!("{unregistered} may belong to another app."),
+                        cx,
+                    );
+                }
+            }
+            Err(error) => self.settings_notice("Could Not Save Shortcut", &error.to_string(), cx),
+        }
+    }
+
+    /// The quick terminal's chords the system did not register, as labels.
+    pub(super) fn unregistered_shortcuts(&self) -> String {
+        let labels: Vec<String> = self
+            .bindings
+            .global()
+            .into_iter()
+            .zip(self.quick_unregistered)
+            .filter_map(|(chord, failed)| chord.filter(|_| failed).map(|chord| chord.label()))
+            .collect();
+        labels.join("  ·  ")
+    }
+
+    pub(crate) fn refresh_apple_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.as_ref().is_some_and(|settings| {
+            settings.route.top().is_none()
+                && matches!(settings.route.section, Section::Identities | Section::KeyBindings)
+        }) {
+            self.show_settings(cx);
+        }
+    }
+
+    pub(crate) fn ask_settings(
+        &self,
+        dialog: &Dialog,
+        cx: &mut Context<Self>,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<tether_desktop::dialog::Reply>>> {
+        self.settings.as_ref()?.window.update(cx, |_, window, _| platform::ask(window, dialog)).ok()
+    }
+
+    pub(crate) fn settings_notice(&self, title: &str, message: &str, cx: &mut Context<Self>) {
+        if let Some(settings) = &self.settings {
+            let _ = settings.window.update(cx, |_, window, _| {
+                self.notice(title, message, window);
+            });
+        }
+    }
+}

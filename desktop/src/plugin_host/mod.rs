@@ -1,0 +1,398 @@
+//! The host side of `tether-plugin`: what a plugin may ask, answered here,
+//! and where its panel goes.
+//!
+//! A plugin's [`Host`] runs its work on the session runtime and sends what
+//! needs the window — a redraw, a question, the terminal brought forward —
+//! back over one channel. Its [`Lease`] is the terminal's own session
+//! (`RemoteConnection`). Its [`Surface`] is that session's screen: a line
+//! to run waits its turn behind a key, so the two are not interleaved.
+//! The inspector column draws one path for the plugin whose toggle is on:
+//! the panel the host paints, or the view that plugin painted. On a Mac a
+//! page the attachment names covers that column.
+//! Nothing here names a plugin.
+//!
+//! [`Lease`]: tether_plugin::Lease
+//! [`Surface`]: tether_plugin::Surface
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use gpui::{AnyView, AppContext, Context, Entity, Subscription, Window};
+use tether_desktop::plugins::{Attachments, Registry, Store};
+use tether_desktop::split::PaneId;
+use tether_desktop::sync::lock;
+use tether_ffi::{Session, TerminalInput};
+use tether_plugin::{Host, Plugin};
+use tether_ui::panel::PanelEvent;
+use tether_ui::{AccessoryButton, PanelView};
+use tokio::runtime::Handle;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::{oneshot, watch};
+
+use crate::platform;
+use crate::workspace::Desktop;
+
+#[cfg(target_os = "macos")]
+mod edit;
+mod host;
+mod inspector;
+mod lifecycle;
+#[cfg(target_os = "macos")]
+mod pages;
+mod popup;
+mod requests;
+mod routing;
+mod surface;
+
+#[cfg(target_os = "macos")]
+pub(crate) use edit::{EditAction, EditUi};
+pub(crate) use routing::{FileLink, PluginShortcut};
+
+use host::{DesktopHost, PluginTasks};
+use requests::Request;
+use surface::{InputSeq, Job};
+
+pub(crate) struct Plugins {
+    pub(crate) registry: Registry,
+    store: Arc<Mutex<Store>>,
+    attachments: Attachments,
+    sessions: HashMap<PaneId, watch::Sender<Option<Arc<Session>>>>,
+    files: HashMap<PaneId, Arc<crate::files_shelf::SessionFiles>>,
+    #[cfg(target_os = "macos")]
+    editors: HashMap<tether_desktop::history::Target, Arc<crate::file_edit::Editor>>,
+    reconnects: HashMap<PaneId, Vec<oneshot::Sender<bool>>>,
+    /// The panel the host draws, when the open plugin did not paint its own.
+    pub(crate) panel: Entity<PanelView>,
+    /// The plugin's own view, when the open inspector is one it painted.
+    pub(crate) drawn: Option<AnyView>,
+    drawn_canvas: Option<Arc<tether_plugin::draw::Canvas>>,
+    drawn_for: Option<(PaneId, String)>,
+    /// The plugin the inspector is open on (`inspectorPlugin`).
+    inspector: Option<String>,
+    popup_anchor: Option<tether_ui::Rect>,
+    popup_sizes: HashMap<String, (f32, f32)>,
+    popup_drag: Option<(gpui::Point<gpui::Pixels>, tether_ui::Rect)>,
+    /// The pages covering the inspector and running behind it.
+    #[cfg(target_os = "macos")]
+    pages: pages::PageState,
+    /// The attachment whose panel is on screen, told when it leaves.
+    shown: Option<(PaneId, String)>,
+    runtime: Handle,
+    requests: UnboundedSender<Request>,
+    input: Arc<InputSeq>,
+    tasks: Mutex<HashMap<String, Arc<Mutex<PluginTasks>>>>,
+    input_task: Option<tokio::task::JoinHandle<()>>,
+    request_task: Option<gpui::Task<()>>,
+    pub(crate) shutting_down: bool,
+    _events: Subscription,
+}
+
+impl Drop for Plugins {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+impl Plugins {
+    fn stop_plugin(&mut self, id: &str) {
+        if let Some(tasks) = lock(&self.tasks).remove(id) {
+            lock(&tasks).stop();
+        }
+        #[cfg(target_os = "macos")]
+        self.drop_plugin_pages(id);
+        if let Some(plugin) = self.registry.find(id) {
+            plugin.deactivate();
+        }
+        self.attachments.close_plugin(id);
+        if self.shown.as_ref().is_some_and(|(_, plugin)| plugin == id) {
+            self.shown = None;
+        }
+        if self.drawn_for.as_ref().is_some_and(|(_, plugin)| plugin == id) {
+            self.clear_drawn();
+        }
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        if self.shutting_down {
+            return;
+        }
+        self.shutting_down = true;
+        self.request_task.take();
+        if let Some(task) = self.input_task.take() {
+            task.abort();
+        }
+        for id in
+            self.registry.plugins().iter().map(|plugin| plugin.metadata().id).collect::<Vec<_>>()
+        {
+            self.stop_plugin(&id);
+        }
+        for tasks in lock(&self.tasks).drain().map(|(_, tasks)| tasks) {
+            lock(&tasks).stop();
+        }
+        #[cfg(target_os = "macos")]
+        self.pages.close_all();
+        self.clear_drawn();
+        self.sessions.clear();
+        self.files.clear();
+        self.reconnects.clear();
+        self.inspector = None;
+        self.popup_anchor = None;
+        self.popup_drag = None;
+        self.input.lock().queue.clear();
+    }
+
+    pub(crate) fn grant_network(&mut self, id: &str, urls: &[String]) -> std::io::Result<()> {
+        lock(&self.store).grant_network(id, urls)
+    }
+
+    pub(crate) fn new(
+        registry: Registry,
+        runtime: Handle,
+        window: &mut Window,
+        cx: &mut Context<Desktop>,
+    ) -> Self {
+        let store = open_store(&registry);
+        let panel = cx.new(|_| {
+            PanelView::new(tether_ui::Ink::for_appearance(window.appearance()), platform::symbols())
+        });
+        let events = cx.subscribe(&panel, |this, _, event: &PanelEvent, cx| {
+            this.panel_event(event.clone(), cx);
+        });
+        let (requests, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let input = InputSeq::new();
+        let input_task = spawn_input_worker(&runtime, Arc::clone(&input), requests.clone());
+        let request_task = spawn_request_loop(receiver, window, cx);
+        Self {
+            registry,
+            store: Arc::new(Mutex::new(store)),
+            attachments: Attachments::default(),
+            sessions: HashMap::new(),
+            files: HashMap::new(),
+            #[cfg(target_os = "macos")]
+            editors: HashMap::new(),
+            reconnects: HashMap::new(),
+            panel,
+            drawn: None,
+            drawn_canvas: None,
+            drawn_for: None,
+            inspector: None,
+            popup_anchor: None,
+            popup_sizes: HashMap::new(),
+            popup_drag: None,
+            #[cfg(target_os = "macos")]
+            pages: pages::PageState::new(),
+            shown: None,
+            runtime,
+            requests,
+            input,
+            tasks: Mutex::default(),
+            input_task: Some(input_task),
+            request_task: Some(request_task),
+            shutting_down: false,
+            _events: events,
+        }
+    }
+
+    pub(crate) fn mark(&self, pane: PaneId) -> Option<tether_plugin::Mark> {
+        self.attachments.mark(pane)
+    }
+
+    pub(crate) fn input_waits(&self, pane: PaneId) -> bool {
+        self.attachments.input_waits(pane)
+    }
+
+    pub(crate) fn claim_wheel(
+        &mut self,
+        pane: PaneId,
+        wheel: tether_plugin::Wheel,
+    ) -> tether_plugin::WheelClaim {
+        self.attachments.claim_wheel(pane, wheel)
+    }
+
+    pub(crate) fn link_actions(
+        &self,
+        pane: PaneId,
+        pointed: &tether_plugin::Pointed,
+    ) -> Vec<(String, tether_plugin::LinkAction)> {
+        self.attachments.link_actions(pane, pointed)
+    }
+
+    /// Files from this machine dropped on `pane`, whose shell is elsewhere:
+    /// offered to its attachments in order until one takes them (`receive`).
+    /// `false` when none did.
+    pub(crate) fn offer_files(&mut self, pane: PaneId, paths: &[String]) -> bool {
+        self.enabled().iter().any(|plugin| {
+            let id = plugin.metadata().id;
+            self.attachments
+                .get_mut(pane, &id)
+                .is_some_and(|attachment| attachment.receive_files(paths))
+        })
+    }
+
+    fn clear_drawn(&mut self) {
+        self.drawn = None;
+        self.drawn_canvas = None;
+        self.drawn_for = None;
+    }
+
+    /// The web view is on screen, so the column under it stays empty.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn page_is_up(&self) -> bool {
+        self.pages.web_view.is_some()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn page_is_up(&self) -> bool {
+        false
+    }
+
+    /// Sends now when the queue is idle and the shell is at its prompt.
+    pub(crate) fn dispatch_key(
+        &self,
+        pane: PaneId,
+        input: TerminalInput,
+        waits: bool,
+        send: impl FnOnce(TerminalInput),
+    ) {
+        if let Some(_guard) = self.input.try_fast(waits) {
+            send(input);
+            return;
+        }
+        self.input.enqueue(Job::Send { pane, input });
+    }
+
+    /// The current activation of `plugin`: its tasks, and whether it has been retired.
+    fn activation(&self, plugin: &str) -> Arc<Mutex<PluginTasks>> {
+        lock(&self.tasks)
+            .entry(plugin.to_owned())
+            .or_insert_with(|| {
+                Arc::new(Mutex::new(PluginTasks {
+                    stopped: self.shutting_down,
+                    asking: false,
+                    running: Vec::new(),
+                }))
+            })
+            .clone()
+    }
+
+    /// The host `plugin` sees.
+    pub(crate) fn host(&self, plugin: &str) -> Arc<dyn Host> {
+        let tasks = self.activation(plugin);
+        Arc::new(DesktopHost {
+            plugin: plugin.to_owned(),
+            runtime: self.runtime.clone(),
+            store: Arc::clone(&self.store),
+            requests: self.requests.clone(),
+            tasks,
+        })
+    }
+
+    pub(crate) fn is_enabled(&self, id: &str) -> bool {
+        lock(&self.store).is_enabled(id)
+    }
+
+    /// Drops what an uninstalled plugin kept, without recording it as off.
+    pub(crate) fn forget(&self, id: &str) -> std::io::Result<()> {
+        lock(&self.store).forget(id)
+    }
+
+    fn enabled(&self) -> Vec<Arc<dyn Plugin>> {
+        let plugins = self.registry.plugins().iter();
+        plugins.filter(|plugin| self.is_enabled(&plugin.metadata().id)).cloned().collect()
+    }
+
+    /// The enabled plugins with a toggle on the status bar, in order.
+    fn accessories(&self) -> Vec<(String, AccessoryButton)> {
+        self.enabled()
+            .into_iter()
+            .filter_map(|plugin| {
+                let accessory = plugin.accessory()?;
+                let id = plugin.metadata().id;
+                let showing = self.inspector.as_deref() == Some(id.as_str());
+                let status = plugin.status();
+                Some((
+                    id,
+                    AccessoryButton {
+                        symbol: accessory.symbol,
+                        name: status.as_ref().map_or(accessory.name, |status| status.label.clone()),
+                        showing,
+                        status_meter: plugin.contributes_status_bar(),
+                        ribbon_size: status.as_ref().and_then(|status| status.ribbon_size),
+                        ribbon_sweep: status.as_ref().is_some_and(|status| status.ribbon_sweep),
+                        ribbon_transition: status
+                            .as_ref()
+                            .is_some_and(|status| status.ribbon_transition),
+                        ribbon_idle_color: status
+                            .as_ref()
+                            .and_then(|status| status.ribbon_idle_color),
+                        ribbon_pulses: status
+                            .as_ref()
+                            .map_or_else(Vec::new, |status| status.ribbon_pulses.clone()),
+                        hidden: status.as_ref().is_some_and(|status| status.hidden),
+                        segments: status.map_or_else(Vec::new, |status| status.segments),
+                    },
+                ))
+            })
+            .collect()
+    }
+}
+
+/// The plugins' store, with what a removed package left behind dropped.
+fn open_store(registry: &Registry) -> Store {
+    let store = tether_desktop::plugins::store_path()
+        .map_or_else(Store::in_memory, |path| Store::open(&path));
+    // At launch, with no window to tell: what was not written stays as
+    // it was on disk, and the next change writes the whole store again.
+    let unwritten = |error: std::io::Error| eprintln!("tether-desktop: plugins: {error}");
+    #[cfg(target_os = "macos")]
+    let store = {
+        let mut store = store;
+        platform::inherit_plugin_preferences(&mut store, registry.plugins())
+            .unwrap_or_else(unwritten);
+        store
+    };
+    // A package removed from the command line, or by hand, left its strings
+    // and grants here. One that is on disk but did not load keeps them.
+    let mut store = store;
+    if let Some(on_disk) = tether_desktop::web_plugins::directory()
+        .and_then(|dir| tether_desktop::web_plugins::ids_on_disk(&dir))
+    {
+        store
+            .retain(|id| registry.find(id).is_some() || on_disk.contains(id))
+            .unwrap_or_else(unwritten);
+    }
+    store
+}
+
+/// Types each queued key and line in turn, until the window is gone.
+fn spawn_input_worker(
+    runtime: &Handle,
+    input: Arc<InputSeq>,
+    requests: UnboundedSender<Request>,
+) -> tokio::task::JoinHandle<()> {
+    runtime.spawn(async move {
+        loop {
+            input.wake.notified().await;
+            while let Some(job) = input.next_job() {
+                if !requests::drive(&requests, job).await {
+                    return;
+                }
+            }
+        }
+    })
+}
+
+/// Answers each plugin request on the window, until the window is gone.
+fn spawn_request_loop(
+    mut receiver: UnboundedReceiver<Request>,
+    window: &mut Window,
+    cx: &mut Context<Desktop>,
+) -> gpui::Task<()> {
+    cx.spawn_in(window, async move |this, cx| {
+        while let Some(request) = receiver.recv().await {
+            if !requests::answer(&this, cx, request).await {
+                return;
+            }
+        }
+    })
+}

@@ -12,12 +12,12 @@ Usage: ./scripts/tether.sh [options]
 Dev launcher and verify harness. Nothing runs unless you pass a flag.
 
 Build:
-  --build-app [--config debug|release]       assemble macOS Tether.app (default debug)
+  --build-app [--config debug|release]       assemble macOS Tether.app with GPUI (default debug)
   --build-app-ios [--device <name-or-udid>]  simulator Tether.app + install
                                              (default "iPhone 17 Pro")
   --build-app-ios --phone <name-or-udid>     connected iPhone/iPad Tether.app + install
   --build-xcframework                        TetherFFI.xcframework + checked-in bindings
-  --build-desktop [--config debug|release]   the GPUI host as "Tether GPUI.app"
+  --build-desktop [--config debug|release]   alias for --build-app
   --provision                                ask Xcode for this team's profiles
 
 Signing (builds without a team are ad-hoc: they run, but have no iCloud sync):
@@ -45,7 +45,6 @@ EOF
 
 DO_BUILD_APP=0
 DO_BUILD_APP_IOS=0
-DO_BUILD_DESKTOP=0
 DO_PROVISION=0
 DO_BUILD_XCFRAMEWORK=0
 DO_FUZZ=0
@@ -63,7 +62,7 @@ CORPUS_NAMES=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --build-app)
+    --build-app|--build-desktop)
       DO_BUILD_APP=1
       if [[ "${2:-}" == "--config" ]]; then
         [[ -n "${3:-}" ]] || { echo "--config needs a value" >&2; usage >&2; exit 2; }
@@ -80,7 +79,6 @@ while [[ $# -gt 0 ]]; do
       fi
       ;;
     --provision) DO_PROVISION=1 ;;
-    --build-desktop) DO_BUILD_DESKTOP=1 ;;
     --team)
       [[ -n "${2:-}" ]] || { echo "--team needs a value" >&2; usage >&2; exit 2; }
       TEAM="$2"
@@ -116,7 +114,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ $DO_BUILD_APP -eq 0 && $DO_BUILD_APP_IOS -eq 0 && $DO_BUILD_DESKTOP -eq 0 && $DO_BUILD_XCFRAMEWORK -eq 0 && $DO_PROVISION -eq 0 \
+if [[ $DO_BUILD_APP -eq 0 && $DO_BUILD_APP_IOS -eq 0 && $DO_BUILD_XCFRAMEWORK -eq 0 && $DO_PROVISION -eq 0 \
   && $DO_FUZZ -eq 0 && $DO_VERIFY_CONSUMER -eq 0 \
   && $DO_RECORD_CORPUS -eq 0 && $DO_CHECK -eq 0 && $DO_TEST -eq 0 ]]; then
   usage
@@ -137,11 +135,6 @@ if [[ $DO_BUILD_APP -eq 1 ]]; then
   fi
   echo "== build macOS Tether.app ($CONFIG) =="
   TETHER_TEAM="$TEAM" "$ROOT/scripts/build-app.sh" --config "$CONFIG"
-fi
-
-if [[ $DO_BUILD_DESKTOP -eq 1 ]]; then
-  echo "== build the GPUI host ($CONFIG) =="
-  TETHER_TEAM="$TEAM" "$ROOT/scripts/build-desktop-app.sh" --config "$CONFIG"
 fi
 
 if [[ $DO_BUILD_APP_IOS -eq 1 ]]; then

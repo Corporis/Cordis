@@ -123,11 +123,15 @@ pub enum Hit {
 pub struct Tab {
     pub title: String,
     pub selected: bool,
+    /// An SF Symbol while a plugin has the shell. Empty keeps the terminal glyph.
+    pub symbol: String,
+    /// A plugin's state for this terminal, drawn before its title.
+    pub indicator: Option<(u32, String)>,
 }
 
 impl Tab {
     pub fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), selected: false }
+        Self { title: title.into(), selected: false, symbol: String::new(), indicator: None }
     }
 
     pub fn selected(mut self) -> Self {

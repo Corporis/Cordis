@@ -13,6 +13,7 @@ use objc2_app_kit::{
     NSRectFillUsingOperation,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use tether_desktop::sync::lock;
 use tether_ui::{Drawn, Style, Symbols};
 
 /// Pixels per point in the PNG. GPUI scales it down to the display.
@@ -28,7 +29,7 @@ pub struct SfSymbols {
 impl Symbols for SfSymbols {
     fn draw(&self, name: &str, style: Style, rgb: u32, alpha: f32) -> Option<Drawn> {
         let key = (name.to_owned(), style, rgb, alpha.to_bits());
-        let mut drawn = self.drawn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut drawn = lock(&self.drawn);
         drawn.entry(key).or_insert_with(|| render(name, style, rgb, alpha)).clone()
     }
 }

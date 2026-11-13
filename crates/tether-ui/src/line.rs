@@ -52,28 +52,89 @@ impl Line {
         self.marked = (!text.is_empty()).then(|| start..start + text.len());
     }
 
+    /// `insert`, over `range` when the input method names one: the accent
+    /// popup replaces the letter that was held.
+    pub fn insert_in(&mut self, range: Option<Range<usize>>, text: &str) {
+        match range.and_then(|range| self.bounded(range)) {
+            Some(range) => {
+                self.marked = None;
+                self.replace(range, text);
+            }
+            None => self.insert(text),
+        }
+    }
+
+    /// `mark`, over `range` when the input method names one.
+    pub fn mark_in(&mut self, range: Option<Range<usize>>, text: &str) {
+        match range.and_then(|range| self.bounded(range)) {
+            Some(range) => {
+                let start = range.start;
+                self.replace(range, text);
+                self.marked = (!text.is_empty()).then(|| start..start + text.len());
+            }
+            None => self.mark(text),
+        }
+    }
+
+    /// `range` when it lies in the text on character boundaries.
+    fn bounded(&self, range: Range<usize>) -> Option<Range<usize>> {
+        (range.start <= range.end
+            && range.end <= self.text.len()
+            && self.text.is_char_boundary(range.start)
+            && self.text.is_char_boundary(range.end))
+        .then_some(range)
+    }
+
     pub fn unmark(&mut self) {
         self.marked = None;
     }
 
     pub fn backspace(&mut self) {
+        self.delete_to(self.previous(self.head));
+    }
+
+    pub fn delete(&mut self) {
+        self.delete_to(self.next(self.head));
+    }
+
+    /// ⌥⌫ and ⌃W: back to the start of the word.
+    pub fn delete_word_backward(&mut self) {
+        self.delete_to(self.previous_word(self.head));
+    }
+
+    /// ⌥⌦ and ⌥D: on to the end of the word.
+    pub fn delete_word_forward(&mut self) {
+        self.delete_to(self.next_word(self.head));
+    }
+
+    /// ⌘⌫ and ⌃U: back to the start of the line.
+    pub fn delete_to_start(&mut self) {
+        self.delete_to(0);
+    }
+
+    /// ⌃K: on to the end of the line.
+    pub fn delete_to_end(&mut self) {
+        self.delete_to(self.text.len());
+    }
+
+    /// The selection when there is one; otherwise from the caret to `to`.
+    fn delete_to(&mut self, to: usize) {
         let range = self.selection();
         if range.is_empty() {
-            let start = self.previous(self.head);
-            self.replace(start..self.head, "");
+            self.replace(self.head.min(to)..self.head.max(to), "");
         } else {
             self.replace(range, "");
         }
     }
 
-    pub fn delete(&mut self) {
+    /// Takes the selection out, for ⌘X; empty when nothing is selected.
+    pub fn cut(&mut self) -> String {
         let range = self.selection();
-        if range.is_empty() {
-            let end = self.next(self.head);
-            self.replace(self.head..end, "");
-        } else {
+        let taken = self.text[range.clone()].to_owned();
+        if !range.is_empty() {
             self.replace(range, "");
         }
+        taken
     }
 
     pub fn left(&mut self, extend: bool) {
@@ -86,6 +147,16 @@ impl Line {
         let range = self.selection();
         let to = if !extend && !range.is_empty() { range.end } else { self.next(self.head) };
         self.move_to(to, extend);
+    }
+
+    /// ⌥← and ⌥B: to the start of this word, or of the one before.
+    pub fn word_left(&mut self, extend: bool) {
+        self.move_to(self.previous_word(self.head), extend);
+    }
+
+    /// ⌥→ and ⌥F: to the end of this word, or of the one after.
+    pub fn word_right(&mut self, extend: bool) {
+        self.move_to(self.next_word(self.head), extend);
     }
 
     pub fn home(&mut self, extend: bool) {
@@ -138,6 +209,38 @@ impl Line {
     fn next(&self, at: usize) -> usize {
         self.text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
     }
+
+    /// Past any gap, then past the word, as AppKit moves by words.
+    fn previous_word(&self, at: usize) -> usize {
+        let before = self.text[..at].char_indices().rev();
+        let mut start = at;
+        let mut in_word = false;
+        for (offset, c) in before {
+            if is_word(c) {
+                in_word = true;
+            } else if in_word {
+                break;
+            }
+            start = offset;
+        }
+        start
+    }
+
+    fn next_word(&self, at: usize) -> usize {
+        let mut in_word = false;
+        for (offset, c) in self.text[at..].char_indices() {
+            if is_word(c) {
+                in_word = true;
+            } else if in_word {
+                return at + offset;
+            }
+        }
+        self.text.len()
+    }
+}
+
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 #[cfg(test)]
@@ -195,6 +298,78 @@ mod tests {
         line.mark("h");
         line.unmark();
         assert_eq!(line.text(), "你h");
+    }
+
+    // Press and hold `e`, pick `é`: the input method replaces the `e`.
+    #[test]
+    fn a_named_range_is_replaced_instead_of_the_selection() {
+        let mut line = Line::selected("😀cafe");
+        line.end(false);
+        line.insert_in(Some(7..8), "é");
+        assert_eq!(line.text(), "😀café");
+        assert_eq!(line.selection(), 9..9);
+        line.mark_in(Some(4..5), "ç");
+        assert_eq!(line.text(), "😀çafé");
+        assert_eq!(line.marked(), Some(4..6));
+        line.insert_in(None, "C");
+        assert_eq!(line.text(), "😀Café");
+        // A range that is not in the text is the selection's, as before.
+        line.insert_in(Some(2..90), "!");
+        assert_eq!(line.text(), "😀C!afé");
+    }
+
+    #[test]
+    fn words_are_runs_of_letters_and_the_gaps_are_crossed() {
+        let mut line = Line::selected("ssh  lab-01.tether_x");
+        line.end(false);
+        line.word_left(false);
+        assert_eq!(line.head(), "ssh  lab-01.".len());
+        line.word_left(false);
+        assert_eq!(line.head(), "ssh  lab-".len());
+        line.word_left(true);
+        assert_eq!(&line.text()[line.selection()], "lab-");
+        line.home(false);
+        line.word_right(false);
+        assert_eq!(line.head(), 3);
+        line.word_right(false);
+        assert_eq!(line.head(), "ssh  lab".len());
+        line.end(false);
+        line.word_right(false);
+        assert_eq!(line.head(), line.text().len());
+    }
+
+    #[test]
+    fn word_and_line_deletes_take_the_selection_first() {
+        let mut line = Line::selected("git push origin");
+        line.end(false);
+        line.delete_word_backward();
+        assert_eq!(line.text(), "git push ");
+        line.home(false);
+        line.delete_word_forward();
+        assert_eq!(line.text(), " push ");
+        line.end(false);
+        line.left(false);
+        line.delete_to_start();
+        assert_eq!(line.text(), " ");
+        let mut line = Line::selected("abc def");
+        line.home(false);
+        line.right(false);
+        line.delete_to_end();
+        assert_eq!(line.text(), "a");
+        let mut line = Line::selected("abc def");
+        line.delete_word_backward();
+        assert_eq!(line.text(), "");
+    }
+
+    #[test]
+    fn cut_takes_the_selection_and_leaves_a_caret() {
+        let mut line = Line::selected("中文ab");
+        line.home(false);
+        line.right(true);
+        assert_eq!(line.cut(), "中");
+        assert_eq!(line.text(), "文ab");
+        assert_eq!(line.cut(), "");
+        assert_eq!(line.text(), "文ab");
     }
 
     #[test]

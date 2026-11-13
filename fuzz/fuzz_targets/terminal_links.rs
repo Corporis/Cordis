@@ -38,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
                 "the link does not cover the point it was found at: {link:?} at {row},{column}"
             );
             if let LinkTarget::Path { path, .. } = &link.target {
-                assert!(!path.is_empty() && !path.contains(char::is_whitespace), "{path:?}");
+                assert!(!path.is_empty() && !path.contains(char::is_control), "{path:?}");
             }
             for span in &link.spans {
                 assert!(span.row < size.rows && span.start < span.end && span.end <= size.columns);

@@ -30,6 +30,12 @@ public enum TetherError: Error, Equatable, Sendable, LocalizedError {
     case timedOut(millis: UInt64)
 
     case unreachable(endpoint: String, cause: String)
+    /// The far side is behind a gateway that wants a person to sign in
+    /// first. No other route was tried: another would not fix this.
+    case signInRequired(host: String, location: String?)
+    /// A route could never work as given — a wrong scheme, a proxy that is
+    /// not `http://`, a header HTTP cannot carry. Nothing was dialled.
+    case routeUnusable(cause: String)
     /// The application's own trust decision, handed back to it. Nothing was
     /// sent: this is not a failed login.
     case hostRejected(endpoint: String)
@@ -67,6 +73,10 @@ public enum TetherError: Error, Equatable, Sendable, LocalizedError {
             return "Timed out after \(millis)ms."
         case .unreachable(_, let cause):
             return "Could not reach the host. \(cause)"
+        case .signInRequired(let host, _):
+            return "\(host) needs you to sign in first."
+        case .routeUnusable(let cause):
+            return "The route cannot be used. \(cause)"
         case .hostRejected:
             return "The host key was not trusted."
         case .authenticationFailed(let remaining, let skipped):
@@ -236,6 +246,8 @@ extension Tether {
         case .Cancelled: .cancelled
         case .TimedOut(let millis): .timedOut(millis: millis)
         case .Unreachable(let endpoint, let cause): .unreachable(endpoint: endpoint, cause: cause)
+        case .SignInRequired(let host, let location): .signInRequired(host: host, location: location)
+        case .RouteUnusable(let cause): .routeUnusable(cause: cause)
         case .HostRejected(let endpoint): .hostRejected(endpoint: endpoint)
         case .AuthenticationFailed(let remaining, let skipped):
             .authenticationFailed(remaining: remaining, skipped: skipped.map(SkippedKey.init))

@@ -310,7 +310,7 @@ struct AppSettings: View {
       if let host = store.hosts.first(where: { $0.id == id }) {
         SettingsPage(title: "Edit Host", subtitle: host.address) {
           HostEditor(host: host, password: (try? secrets.password(for: host.passwordID)) ?? "",
-            onDone: { route.pop() }) { store.save($0, password: $1) }
+            hosts: store.hosts, onDone: { route.pop() }) { store.save($0, password: $1) }
         }
       }
     case .newHost:

@@ -139,7 +139,8 @@ extension HostStore {
   /// Keeps what a person chose from a password manager's export, each on
   /// the host they chose it for. Nothing they left unchosen is stored. The
   /// next sync carries what was kept to their other devices.
-  func adopt(_ choices: [CredentialExchange.Choice]) {
+  @discardableResult
+  func adopt(_ choices: [CredentialExchange.Choice]) -> String? {
     var failure: Error?
     for choice in choices where choice.takesAnything {
       guard let id = choice.host, let host = hosts.first(where: { $0.id == id }) else { continue }
@@ -155,6 +156,7 @@ extension HostStore {
     }
     if let failure { recordProblem(failure) }
     scheduleSync()
+    return failure?.localizedDescription
   }
 
   private func adoptPassword(_ password: String, for host: Host) throws {

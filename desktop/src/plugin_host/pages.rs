@@ -1,0 +1,299 @@
+//! On a Mac, plugins' web pages: the one covering the inspector or its
+//! popup, and those running unseen behind it.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{Context, Window};
+use tether_desktop::plugins::POPUP_SIZE_KEY;
+use tether_desktop::split::PaneId;
+use tether_desktop::sync::lock;
+use tether_plugin::{PageCall, WebPage};
+
+use super::Plugins;
+use super::popup::{POPUP_HEIGHTS, POPUP_WIDTHS, popup_height};
+use crate::platform::{self, PageView};
+use crate::workspace::Desktop;
+
+/// A popup nobody has resized: this wide, and as tall as its page says,
+/// or as this when the page has not said.
+const POPUP_WIDTH: f32 = 460.0;
+const POPUP_CONTENT_HEIGHT: f32 = 96.0;
+
+/// The plugins' web views.
+pub(super) struct PageState {
+    /// The page covering the inspector, when the open plugin names one.
+    pub(super) web_page: Option<WebPage>,
+    pub(super) web_view: Option<PageView>,
+    web_view_for: Option<(WebPage, bool)>,
+    /// A page that failed to open, by its files and its call. It is not tried again.
+    web_failed: Option<(PathBuf, PathBuf, usize)>,
+    background_pages: HashMap<String, Option<PageView>>,
+    pub(super) background_dirty: bool,
+}
+
+impl PageState {
+    pub(super) fn new() -> Self {
+        Self {
+            web_page: None,
+            web_view: None,
+            web_view_for: None,
+            web_failed: None,
+            background_pages: HashMap::new(),
+            background_dirty: true,
+        }
+    }
+
+    fn hide(&mut self) {
+        self.web_view = None;
+        self.web_view_for = None;
+    }
+
+    /// Every view gone, as the window closes.
+    pub(super) fn close_all(&mut self) {
+        self.hide();
+        self.background_pages.clear();
+        self.web_page = None;
+    }
+
+    pub(super) fn flush(&mut self) {
+        if let Some(view) = &mut self.web_view {
+            view.flush();
+        }
+        for view in self.background_pages.values_mut().flatten() {
+            view.flush();
+        }
+    }
+
+    /// The allocation behind `call`. A trait-object pointer is fat, so the
+    /// data address is what distinguishes one attachment from the next.
+    fn call_key(call: &Arc<dyn PageCall>) -> usize {
+        Arc::as_ptr(call) as *const () as usize
+    }
+
+    fn failed(&self, page: &WebPage) -> bool {
+        self.web_failed.as_ref().is_some_and(|(root, entry, call)| {
+            root == &page.root && entry == &page.entry && *call == Self::call_key(&page.call)
+        })
+    }
+
+    /// The view on screen is this page, opened as a popup or not as asked.
+    fn showing(&self, page: &WebPage, popup: bool) -> bool {
+        self.web_view.is_some()
+            && self.web_view_for.as_ref().is_some_and(|(opened, was_popup)| {
+                *was_popup == popup
+                    && opened.root == page.root
+                    && opened.entry == page.entry
+                    && Arc::ptr_eq(&opened.call, &page.call)
+            })
+    }
+
+    /// Opens `page` over `rect`; one that will not open is not tried again.
+    fn open(&mut self, window: &Window, page: WebPage, rect: tether_ui::Rect, popup: bool) {
+        self.hide();
+        match PageView::open(window, &page, rect, false, popup) {
+            Ok(view) => {
+                self.web_view_for = Some((page, popup));
+                self.web_view = Some(view);
+            }
+            Err(error) => {
+                eprintln!("tether-desktop: plugin page: {error}");
+                self.web_failed = Some((page.root, page.entry, Self::call_key(&page.call)));
+                self.hide();
+            }
+        }
+    }
+
+    /// Moves the open view to `rect`.
+    fn place(&mut self, rect: tether_ui::Rect) {
+        let Some(view) = self.web_view.as_mut() else { return };
+        view.place(rect);
+        // It waited for the network rules and they never came: it is a
+        // page that failed to open, like any other.
+        if view.refused() {
+            eprintln!("tether-desktop: plugin page: content rule list did not compile");
+            if let Some(page) = self.web_page.clone() {
+                self.web_failed = Some((page.root, page.entry, Self::call_key(&page.call)));
+            }
+            self.hide();
+        }
+    }
+}
+
+impl Plugins {
+    pub(super) fn drop_plugin_pages(&mut self, id: &str) {
+        self.pages.background_pages.remove(id);
+        if self.inspector.as_deref() == Some(id) {
+            self.pages.hide();
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn status_page(&self, id: &str) -> Option<WebPage> {
+        self.plugins
+            .enabled()
+            .into_iter()
+            .find(|plugin| plugin.metadata().id == id)?
+            .status_page(self.plugins.host(id))
+    }
+
+    pub(crate) fn activate_plugin_notification(
+        &mut self,
+        id: &str,
+        token: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.plugins.is_enabled(id) || self.status_page(id).is_none() {
+            return;
+        }
+        // After Hide the window is ordered out and off the Dock: bring both back.
+        platform::reveal();
+        window.activate_window();
+        self.show_plugin(id, cx);
+        if let Some(page) = &self.plugins.pages.web_page {
+            page.call.activate(token);
+        }
+        self.sync(cx);
+    }
+
+    /// The open attachment's page covers the column. `false` leaves the
+    /// panel or the painted view in place.
+    pub(super) fn present_page(
+        &mut self,
+        wanted: Option<&(PaneId, String)>,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let page = open
+            .then(|| self.plugins.inspector.as_deref().and_then(|id| self.status_page(id)))
+            .flatten()
+            .or_else(|| {
+                wanted.and_then(|(pane, plugin)| {
+                    self.plugins
+                        .attachments
+                        .get(*pane, plugin)
+                        .and_then(|attachment| attachment.web_page())
+                })
+            });
+        let Some(page) = page.filter(|page| !self.plugins.pages.failed(page)) else {
+            if self.plugins.pages.web_page.take().is_some() {
+                cx.notify();
+            }
+            return false;
+        };
+        self.plugins.clear_drawn();
+        let panel = wanted
+            .and_then(|(pane, plugin)| self.plugins.attachments.get(*pane, plugin))
+            .map(|attachment| attachment.inspector())
+            .unwrap_or_default();
+        self.plugins.panel.update(cx, |view, cx| view.show(panel, cx));
+        self.plugins.pages.web_page = Some(page);
+        // A reply from the page is flushed on the next frame.
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn plugin_popup(
+        &self,
+        status: tether_ui::Rect,
+        width: f32,
+    ) -> Option<(tether_ui::Rect, tether_ui::Rect)> {
+        let mut anchor = self.plugins.popup_anchor?;
+        let page = self.plugins.pages.web_page.as_ref()?;
+        anchor.y = status.y;
+        let plugin = self.plugins.inspector.as_ref()?;
+        let (preferred_width, preferred_height) = self
+            .plugins
+            .popup_sizes
+            .get(plugin)
+            .copied()
+            .or_else(|| {
+                let store = lock(&self.plugins.store);
+                let value = store.get(plugin, POPUP_SIZE_KEY)?;
+                serde_json::from_str::<(f32, f32)>(&value).ok().filter(|(width, height)| {
+                    POPUP_WIDTHS.contains(width) && POPUP_HEIGHTS.contains(height)
+                })
+            })
+            .unwrap_or_else(|| {
+                let content = page.call.panel_height().unwrap_or(POPUP_CONTENT_HEIGHT);
+                (POPUP_WIDTH, popup_height(content + 16.0))
+            });
+        let panel_width = preferred_width.min((width - 16.0).max(0.0));
+        let panel_height = preferred_height.min((status.y - 12.0).max(0.0));
+        let x = (anchor.x + anchor.width * 0.5 - panel_width * 0.5)
+            .clamp(8.0, (width - panel_width - 8.0).max(8.0));
+        let rect = tether_ui::Rect {
+            x,
+            y: status.y - panel_height - 4.0,
+            width: panel_width,
+            height: panel_height,
+        };
+        Some((anchor, rect))
+    }
+
+    /// Lays the open page over `rect`. No rect, or no page, removes the view.
+    pub(crate) fn place_plugin_page(
+        &mut self,
+        rect: Option<tether_ui::Rect>,
+        obscured: bool,
+        window: &Window,
+    ) {
+        self.place_background_pages(window);
+        let pages = &mut self.plugins.pages;
+        let (Some(rect), Some(page)) = (rect, pages.web_page.as_ref()) else {
+            pages.hide();
+            return;
+        };
+        if pages.failed(page) {
+            pages.hide();
+            return;
+        }
+        let popup = self.plugins.popup_anchor.is_some();
+        let same = pages.showing(page, popup);
+        if obscured {
+            if same && let Some(view) = pages.web_view.as_mut() {
+                view.place(tether_ui::Rect { width: 0.0, ..rect });
+            } else {
+                pages.hide();
+            }
+            return;
+        }
+        if same {
+            pages.place(rect);
+        } else {
+            let page = page.clone();
+            pages.open(window, page, rect, popup);
+        }
+    }
+
+    fn place_background_pages(&mut self, window: &Window) {
+        let rect = tether_ui::Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+        if std::mem::take(&mut self.plugins.pages.background_dirty) {
+            let enabled = self.plugins.enabled();
+            self.plugins
+                .pages
+                .background_pages
+                .retain(|id, _| enabled.iter().any(|plugin| plugin.metadata().id == *id));
+            for plugin in enabled {
+                let id = plugin.metadata().id;
+                if self.plugins.pages.background_pages.contains_key(&id) {
+                    continue;
+                }
+                let view = plugin.background_page(self.plugins.host(&id)).and_then(|page| {
+                    PageView::open(window, &page, rect, true, false)
+                        .map_err(|error| {
+                            eprintln!("tether-desktop: plugin background page: {error}")
+                        })
+                        .ok()
+                });
+                self.plugins.pages.background_pages.insert(id, view);
+            }
+        }
+        for view in self.plugins.pages.background_pages.values_mut().flatten() {
+            view.place(rect);
+        }
+    }
+}

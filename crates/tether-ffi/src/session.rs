@@ -161,31 +161,7 @@ pub async fn connect(
     secrets: Vec<Secret>,
     jumps: Vec<Jump>,
 ) -> Result<Arc<Session>, TetherError> {
-    let size = ScreenSize::new(destination.columns, destination.rows);
-    let verifier = Arc::new(ForeignVerifier(trust));
-    let through = jumps
-        .into_iter()
-        .map(|jump| tether_core::Jump {
-            endpoint: tether_core::ssh::Endpoint::new(jump.host, jump.port),
-            user: jump.user,
-            credentials: jump.secrets.into_iter().map(credential).collect(),
-        })
-        .collect();
-
-    let session = Dial::new(
-        tether_core::ssh::Endpoint::new(destination.host, destination.port),
-        destination.user,
-    )
-    .verifier(verifier)
-    .through(through)
-    .term(destination.term)
-    .size(size)
-    .options(Options { scrollback_lines: destination.scrollback_lines as usize })
-    .history(destination.history.map(|h| h.inner.clone()))
-    .connect(secrets.into_iter().map(credential).collect())
-    .await?;
-
-    Ok(Arc::new(Session { inner: session }))
+    connect_routes(destination, trust, secrets, vec![Route::jumps(jumps)]).await
 }
 
 /// Cancellation-aware entry point; the original connect remains source compatible.
@@ -197,10 +173,125 @@ pub async fn connect_cancellable(
     jumps: Vec<Jump>,
     cancellation: Arc<crate::CancellationToken>,
 ) -> Result<Arc<Session>, TetherError> {
+    connect_routes_cancellable(destination, trust, secrets, vec![Route::jumps(jumps)], cancellation)
+        .await
+}
+
+/// One header a WebSocket route's upgrade request carries. Its value is
+/// often a token: the SDK never logs it.
+#[derive(Clone, uniffi::Record)]
+pub struct RouteHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// One way to reach a [`Destination`] (Decisions/0024).
+///
+/// `proxy` is an `http://[user:password@]host[:port]` proxy that answers
+/// `CONNECT`, or `None` to go direct. Which proxy applies is the
+/// application's decision; the SDK reads no environment for it.
+#[derive(uniffi::Enum)]
+pub enum Route {
+    /// TCP to the destination's own address.
+    Direct { proxy: Option<String> },
+    /// Through jump hosts, first to last; each logs in with its own secrets.
+    Jumps { jumps: Vec<Jump> },
+    /// A WebSocket whose binary messages carry the destination's SSH port —
+    /// what an edge in front of the machine forwards. `https://` or
+    /// `wss://`; plain `ws://` only to this machine.
+    WebSocket { url: String, headers: Vec<RouteHeader>, proxy: Option<String> },
+}
+
+impl Route {
+    fn jumps(jumps: Vec<Jump>) -> Self {
+        if jumps.is_empty() { Self::Direct { proxy: None } } else { Self::Jumps { jumps } }
+    }
+
+    fn resolve(
+        self,
+        destination: &tether_core::ssh::Endpoint,
+    ) -> Result<tether_core::Route, TetherError> {
+        use tether_core::tunnel::{ProxyServer, Transport};
+        let proxy = |text: Option<String>| -> Result<Option<ProxyServer>, TetherError> {
+            text.filter(|text| !text.trim().is_empty())
+                .map(|text| ProxyServer::parse(&text))
+                .transpose()
+                .map_err(Into::into)
+        };
+        Ok(match self {
+            Self::Direct { proxy: None } => tether_core::Route::direct(),
+            Self::Direct { proxy: Some(text) } => match proxy(Some(text))? {
+                Some(server) => tether_core::Route::over(
+                    Transport::tcp(destination.host.clone(), destination.port).proxy(Some(server)),
+                ),
+                None => tether_core::Route::direct(),
+            },
+            Self::Jumps { jumps } => tether_core::Route::through(
+                jumps
+                    .into_iter()
+                    .map(|jump| tether_core::Jump {
+                        endpoint: tether_core::ssh::Endpoint::new(jump.host, jump.port),
+                        user: jump.user,
+                        credentials: jump.secrets.into_iter().map(credential).collect(),
+                    })
+                    .collect(),
+            ),
+            Self::WebSocket { url, headers, proxy: text } => {
+                let mut transport = Transport::websocket(&url)?;
+                for header in headers {
+                    transport = transport.header(header.name, header.value)?;
+                }
+                tether_core::Route::over(transport.proxy(proxy(text)?))
+            }
+        })
+    }
+}
+
+/// Connects by the first of `routes` that reaches the destination.
+///
+/// The next route is tried only when one could not reach the far side. A
+/// host key the application refuses, a refused login, or a gateway that
+/// wants a sign-in ([`TetherError::SignInRequired`]) ends the attempt where
+/// it stands. [`Session::route`] says which route carried the session.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn connect_routes(
+    destination: Destination,
+    trust: Arc<dyn HostTrust>,
+    secrets: Vec<Secret>,
+    routes: Vec<Route>,
+) -> Result<Arc<Session>, TetherError> {
+    let size = ScreenSize::new(destination.columns, destination.rows);
+    let verifier = Arc::new(ForeignVerifier(trust));
+    let endpoint = tether_core::ssh::Endpoint::new(destination.host, destination.port);
+    let routes =
+        routes.into_iter().map(|route| route.resolve(&endpoint)).collect::<Result<Vec<_>, _>>()?;
+
+    let session = Dial::new(endpoint, destination.user)
+        .verifier(verifier)
+        .routes(routes)
+        .term(destination.term)
+        .size(size)
+        .options(Options { scrollback_lines: destination.scrollback_lines as usize })
+        .history(destination.history.map(|h| h.inner.clone()))
+        .connect(secrets.into_iter().map(credential).collect())
+        .await?;
+
+    Ok(Arc::new(Session { inner: session }))
+}
+
+/// [`connect_routes`], cancellable.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn connect_routes_cancellable(
+    destination: Destination,
+    trust: Arc<dyn HostTrust>,
+    secrets: Vec<Secret>,
+    routes: Vec<Route>,
+    cancellation: Arc<crate::CancellationToken>,
+) -> Result<Arc<Session>, TetherError> {
     tokio::select! {
         biased;
         _ = cancellation.inner.cancelled() => Err(TetherError::Cancelled),
-        result = connect(destination, trust, secrets, jumps) => result,
+        result = connect_routes(destination, trust, secrets, routes) => result,
     }
 }
 
@@ -439,6 +530,12 @@ impl Session {
 impl Session {
     pub fn connection(&self) -> Option<Arc<crate::RemoteConnection>> {
         self.inner.connection().map(crate::RemoteConnection::from_connection)
+    }
+
+    /// Which of the routes given to `connect_routes` carried this session,
+    /// counting from zero. `None` for a session that was not dialled.
+    pub fn route(&self) -> Option<u32> {
+        self.inner.route().and_then(|route| u32::try_from(route).ok())
     }
 
     /// The local shell's tty path, for matching tmux clients to this tab.

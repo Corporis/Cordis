@@ -10,7 +10,11 @@ publish = false
 [features]
 # A fake host and a `block_on`, for a plugin's own tests.
 testing = []
+# The drawn inspector. Off in the default build, so the contract still links
+# no UI toolkit. A plugin that paints, and the gui host, turn it on.
+draw = ["dep:gpui"]
 
 [dependencies]
 # The panel and form vocabulary, as data. Default features: no UI toolkit.
 tether-ui = { path = "../../crates/tether-ui" }
+gpui = { workspace = true, optional = true }

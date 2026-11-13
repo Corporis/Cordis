@@ -15,6 +15,8 @@ gui = [
     "dep:gpui",
     "dep:gpui_platform",
     "tether-ui/gpui",
+    "tether-plugin/draw",
+    "tether-plugin-files/gpui",
     "tether-ffi/render",
     "dep:tokio",
     "dep:async-trait",
@@ -22,22 +24,35 @@ gui = [
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
+    "dep:objc2-user-notifications",
     "dep:objc2-quartz-core",
     "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
     "dep:libc",
     "dep:block2",
+    "dep:dispatch2",
     "dep:security-framework",
+    "dep:wry",
+    "dep:objc2-web-kit",
+    "web",
 ]
 # Draws Settings and the chrome off screen to PNGs (`snapshot.rs`), by hand.
 snapshot = ["gui", "gpui/test-support", "gpui_platform/test-support", "tether-plugin/testing"]
+# The page runner. Off the commit-gate compile; `gui` includes it, so the app runs pages.
+web = ["dep:boa_engine"]
 
 [dependencies]
 tether-ui = { path = "../crates/tether-ui" }
 tether-ffi = { path = "../crates/tether-ffi" }
+# Which proxy a tunnel goes through: the SDK's rules (curl's), not a copy.
+tether-tunnel = { path = "../crates/tether-tunnel" }
 tether-plugin = { path = "plugin-api" }
 # The built-in plugins: named once, in `builtins.rs`, and nowhere else.
 tether-plugin-ports = { path = "plugins/ports" }
+tether-plugin-tmux = { path = "plugins/tmux" }
+tether-plugin-files = { path = "plugins/files" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 rusqlite = { version = "0.40.1", features = ["bundled"] }
 dirs = "6"
 hmac = "0.12"
@@ -45,18 +60,39 @@ sha1 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"
 glob = "0.3"
+url = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+# Create SSH Key: a P-256 key as the Mac app makes one (`library::keygen`).
+# The version russh already builds; no new crate.
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "getrandom", "pem", "pkcs8", "std"] }
+# A GitHub release's zip archive, inflated (`web_plugins::package::zip`). russh's.
+flate2 = "1"
+# Access sign-in: the token comes back sealed in a NaCl box to a key made
+# for that one sign-in, as cloudflared receives it (`cloudflare::access`).
+# The box is X25519, HSalsa20, XSalsa20 and Poly1305: the versions russh
+# already builds, so no crate is added to the tree.
+curve25519-dalek = { version = "5", default-features = false }
+salsa20 = "0.11"
+poly1305 = "0.9"
+getrandom = "0.4"
 gpui = { workspace = true, optional = true }
 # `font-kit` is the Mac text system. Without it GPUI installs one that draws no glyphs.
 gpui_platform = { workspace = true, optional = true, features = ["font-kit"] }
 tokio = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 raw-window-handle = { version = "0.6", optional = true }
+boa_engine = { version = "0.20.0", default-features = false, optional = true }
+
+[dev-dependencies]
+tether-plugin = { path = "plugin-api", features = ["testing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { version = "0.2", optional = true }
 block2 = { version = "0.6", optional = true }
+# The main queue, for work AppKit must see on its next turn (`platform::mac::later`).
+# The version GPUI's Mac platform already builds.
+dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std"] }
 security-framework = { version = "3", optional = true, features = ["OSX_10_15"] }
 objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
@@ -80,10 +116,17 @@ objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false,
     "NSMenuItem",
     "NSResponder",
     "NSSecureTextField",
+    "NSTextContent",
     "NSTextField",
     "NSStringDrawing",
     "NSScreen",
     "NSScrollView",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSRunningApplication",
+    "NSWorkspace",
+    "objc2-core-foundation",
     "NSOpenPanel",
     "NSSavePanel",
     "NSPanel",
@@ -100,11 +143,16 @@ objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false,
 ] }
 objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
     "NSArray",
+    "NSBundle",
     "NSURL",
     "NSAttributedString",
     "NSData",
     "NSDictionary",
+    "NSError",
+    "NSFileCoordinator",
     "NSGeometry",
+    "NSUserDefaults",
+    "block2",
     "NSValue",
     "NSString",
     "objc2-core-foundation",
@@ -113,13 +161,40 @@ objc2-quartz-core = { version = "=0.3.2", optional = true, default-features = fa
     "std",
     "CALayer",
     "CAMetalLayer",
+    "CAShapeLayer",
     "CATextLayer",
     "CATransaction",
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
+objc2-core-graphics = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "CGPath",
+    "objc2",
+] }
 objc2-core-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
     "CFCGTypes",
+    "CFPreferences",
+] }
+objc2-user-notifications = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
+    "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound",
+    "UNNotificationTrigger", "UNUserNotificationCenter",
+] }
+# The inspector's web view. Off the commit-gate compile: `gui` names it,
+# and only a Mac builds it. Devtools, transparency and fullscreen stay off;
+# those call private WebKit entry points.
+wry = { version = "0.53.5", optional = true }
+# The web view's content rule list (`mac_page_isolation.rs`); wry has no API
+# for one. The version wry itself builds against.
+objc2-web-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "WKContentRuleList",
+    "WKContentRuleListStore",
+    "WKUserContentController",
+    "WKWebView",
+    "WKWebViewConfiguration",
 ] }
 
 [[bin]]

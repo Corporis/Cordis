@@ -23,11 +23,17 @@ mod line;
 pub mod panel;
 
 #[cfg(feature = "gpui")]
+mod editing;
+#[cfg(feature = "gpui")]
 mod field;
 #[cfg(feature = "gpui")]
 mod icons;
 #[cfg(feature = "gpui")]
+mod paint;
+#[cfg(feature = "gpui")]
 mod panel_view;
+#[cfg(feature = "gpui")]
+pub mod picking;
 #[cfg(feature = "gpui")]
 mod settings;
 #[cfg(feature = "gpui")]
@@ -42,6 +48,8 @@ pub use icon::Icon;
 pub use line::Line;
 
 #[cfg(feature = "gpui")]
+pub use editing::edit;
+#[cfg(feature = "gpui")]
 pub use field::{FieldEvent, FormStyle, TextField};
 #[cfg(feature = "gpui")]
 pub use icons::{Assets, Drawn, Style, Symbols};
@@ -54,7 +62,10 @@ pub mod settings_metrics {
     pub use crate::settings::{APP_ICON, HEIGHT, MIN_HEIGHT, MIN_WIDTH, SIDEBAR, WIDTH};
 }
 #[cfg(feature = "gpui")]
-pub use view::{AccessoryButton, ChromeEvent, ChromeView, HostRow, Ink, Mark, Presence, Rename};
+pub use view::{
+    AccessoryButton, ChromeEvent, ChromeView, Dragging, HostRow, Ink, Mark, Note, Notes, Picker,
+    Presence, Rename, host_picker_frame, notes_frame,
+};
 
 /// The boundary in executable form, beside the `cargo tree` check.
 pub const BOUNDARY: &str = "tether-ui paints shared chrome, leaves the terminal and plugin surfaces empty, and leaves the window and platform services to the host";

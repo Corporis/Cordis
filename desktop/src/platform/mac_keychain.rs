@@ -5,6 +5,7 @@
 //! (`scripts/build-desktop-app.sh`).
 
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
+use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
 use security_framework::passwords::{
     PasswordOptions, delete_generic_password_options, generic_password,
     set_generic_password_options,
@@ -68,4 +69,38 @@ pub fn forget(service: &str, account: &str) -> Result<(), String> {
         )))?;
     }
     Ok(())
+}
+
+/// Every item of `service`, as its account and label: what Settings ▸
+/// Security lists. Never the data — this reads no password. The
+/// data-protection keychain first, then the legacy one older items are in.
+pub fn saved(service: &str) -> Result<Vec<(String, String)>, String> {
+    let mut found: Vec<(String, String)> = Vec::new();
+    for protected in [true, false] {
+        let mut options = ItemSearchOptions::new();
+        options
+            .class(ItemClass::generic_password())
+            .service(service)
+            .load_attributes(true)
+            .limit(Limit::All);
+        if protected {
+            options.ignore_legacy_keychains();
+        }
+        let results = match options.search() {
+            Ok(results) => results,
+            Err(error) if error.code() == NOT_FOUND => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+        for attributes in results.iter().filter_map(|result| result.simplify_dict()) {
+            let Some(account) = attributes.get("acct").filter(|a| uuid::Uuid::parse_str(a).is_ok())
+            else {
+                continue;
+            };
+            if !found.iter().any(|(known, _)| known == account) {
+                let label = attributes.get("labl").cloned().unwrap_or_else(|| account.clone());
+                found.push((account.clone(), label));
+            }
+        }
+    }
+    Ok(found)
 }

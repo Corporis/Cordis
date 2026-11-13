@@ -17,6 +17,8 @@ pub struct SectionRow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Secondary,
+    /// What is in order: a host that connects.
+    Success,
     Warning,
     Danger,
 }
@@ -39,6 +41,10 @@ pub enum Row {
     Press { id: String, label: String, value: String },
     /// A value with icon-only actions after it (`SettingsAction`), each named on hover.
     Actions { label: String, value: String, actions: Vec<RowAction> },
+    /// A name over a detail in a monospaced caption that wraps rather than
+    /// truncates — a fingerprint is checked character by character — with
+    /// icon-only actions after both.
+    Detail { title: String, detail: String, actions: Vec<RowAction> },
     /// A push button.
     Button { id: String, title: String, destructive: bool },
     /// A labelled text field.

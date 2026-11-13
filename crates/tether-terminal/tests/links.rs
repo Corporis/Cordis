@@ -6,7 +6,7 @@
 //! the file exists is the frontend's question — it is the one holding the
 //! connection — so this is shape, not truth, and errs toward answering.
 
-use tether_terminal::{LinkTarget, Position, ScreenSize, Terminal};
+use tether_terminal::{LinkTarget, Position, ScreenSize, Scroll, Terminal};
 
 fn terminal(columns: u16, rows: u16, bytes: &str) -> Terminal {
     let mut terminal = Terminal::new(ScreenSize::new(columns, rows));
@@ -64,6 +64,25 @@ fn quotes_mentions_and_sentence_punctuation_are_not_part_of_it() {
     assert_eq!(path_at(&terminal, 1, 30).unwrap().0, "~/notes/todo.md");
     assert_eq!(path_at(&terminal, 2, 22).unwrap().0, "figures/fig1.svg");
     assert_eq!(path_at(&terminal, 3, 5).unwrap().0, "output/result.csv");
+}
+
+#[test]
+fn a_path_in_fullwidth_parentheses_is_the_path_inside_them() {
+    let terminal = terminal(
+        80,
+        4,
+        concat!(
+            "见图（images/gudla-windows.png）。\r\n",
+            "（images/gudla-windows.png）\r\n",
+            "平均的 p（T）。\r\n",
+        ),
+    );
+    assert_eq!(path_at(&terminal, 0, 6).unwrap().0, "images/gudla-windows.png");
+    assert_eq!(path_at(&terminal, 1, 4).unwrap().0, "images/gudla-windows.png");
+    assert_eq!(terminal.link_at(Position::new(0, 2)), None, "the words before it");
+    assert_eq!(terminal.link_at(Position::new(1, 0)), None, "the opening parenthesis");
+    assert_eq!(terminal.link_at(Position::new(2, 7)), None, "p before （T）");
+    assert_eq!(terminal.link_at(Position::new(2, 10)), None, "T inside （T）");
 }
 
 #[test]
@@ -293,4 +312,162 @@ fn a_wide_character_pushed_to_the_edge_stays_on_the_screen() {
     let widths: u16 =
         terminal.screen().rows().next().unwrap().iter().map(|cell| u16::from(cell.width)).sum();
     assert_eq!(widths, 4);
+}
+
+#[test]
+fn relative_paths_include_escaped_spaces_quoted_names_and_dotfiles() {
+    let screen = terminal(
+        80,
+        5,
+        concat!(
+            "Wrote --output=../figs/fit\\ final.png:12:3\r\n",
+            "Open \"./paper figures/结果.png\" or .gitignore\r\n",
+            "Use Makefile and ../src/.\r\n",
+        ),
+    );
+    for col in 15..38 {
+        assert_eq!(
+            path_at(&screen, 0, col),
+            Some(("../figs/fit final.png".into(), Some(12), Some(3))),
+            "column {col}"
+        );
+    }
+    assert_eq!(screen.link_at(Position::new(0, 12)), None);
+    assert_eq!(path_at(&screen, 1, 15).unwrap().0, "./paper figures/结果.png");
+    assert_eq!(path_at(&screen, 1, 25).unwrap().0, "./paper figures/结果.png");
+    assert_eq!(path_at(&screen, 1, 37).unwrap().0, ".gitignore");
+    assert_eq!(path_at(&screen, 2, 7).unwrap().0, "Makefile");
+    assert_eq!(path_at(&screen, 2, 23).unwrap().0, "../src/.");
+}
+
+#[test]
+fn an_indented_continuation_and_a_location_suffix_join_in_both_directions() {
+    let screen = terminal(80, 5, "wrote ../results/figu\r\n    re.png\r\n    :17:4\r\n");
+    for (row, column) in [(0, 12), (1, 7), (2, 5)] {
+        assert_eq!(
+            path_at(&screen, row, column),
+            Some(("../results/figure.png".into(), Some(17), Some(4)))
+        );
+        let link = screen.link_at(Position::new(row, column)).unwrap();
+        assert_eq!(link.spans.len(), 3);
+        assert_eq!(link.text, "../results/figure.png:17:4");
+    }
+    assert!(screen.link_at(Position::new(1, 2)).is_none(), "indent is outside the link");
+
+    let screen = terminal(80, 4, "wrote ./results/turbul\r\n    ence.txt:1\r\n");
+    for (row, col) in [(0, 11), (1, 7), (1, 13)] {
+        assert_eq!(
+            path_at(&screen, row, col),
+            Some(("./results/turbulence.txt".into(), Some(1), None))
+        );
+    }
+}
+
+#[test]
+fn an_explicit_shell_continuation_and_a_split_escape_keep_the_complete_target() {
+    let screen = terminal(
+        90,
+        6,
+        "Wrote ./results/kinet\\\r\n  ics.csv\r\nLink HTTP://[::1]:8080/wiki/Test_(a)?redirect=%2\r\n  Ffoo&line=5.\r\n",
+    );
+    for (row, col) in [(0, 9), (0, 21), (1, 4)] {
+        assert_eq!(path_at(&screen, row, col).unwrap().0, "./results/kinetics.csv");
+    }
+    for (row, col) in [(2, 13), (2, 34), (3, 4)] {
+        assert_eq!(
+            screen.link_at(Position::new(row, col)).unwrap().target,
+            LinkTarget::Url("HTTP://[::1]:8080/wiki/Test_(a)?redirect=%2Ffoo&line=5".into())
+        );
+    }
+}
+
+#[test]
+fn markdown_urls_and_printed_file_uris_keep_url_punctuation() {
+    let screen = terminal(
+        90,
+        5,
+        "[docs](https://example.org/wiki/Foo_(bar)?q=one,two;z=3), www.example.org.\r\nfile:///tmp/fit%20final.png\r\n",
+    );
+    for (row, col, url) in [
+        (0, 36, "https://example.org/wiki/Foo_(bar)?q=one,two;z=3"),
+        (0, 64, "https://www.example.org"),
+        (1, 11, "file:///tmp/fit%20final.png"),
+    ] {
+        assert_eq!(
+            screen.link_at(Position::new(row, col)).unwrap().target,
+            LinkTarget::Url(url.into())
+        );
+    }
+    assert!(screen.link_at(Position::new(0, 6)).is_none(), "the Markdown delimiter");
+}
+
+#[test]
+fn hard_lines_do_not_join_across_quotes_blank_rows_or_separate_paths() {
+    let screen = terminal(
+        80,
+        8,
+        concat!(
+            "see `./results/`\r\n",
+            "    another.csv\r\n",
+            "/tmp/first-\r\n",
+            "/tmp/second.txt\r\n",
+            "https://example.org/path/\r\n",
+            "\r\n",
+            "  /another.txt",
+        ),
+    );
+    for (row, col, path) in [
+        (0, 10, "./results/"),
+        (1, 6, "another.csv"),
+        (2, 3, "/tmp/first-"),
+        (3, 3, "/tmp/second.txt"),
+        (6, 5, "/another.txt"),
+    ] {
+        assert_eq!(path_at(&screen, row, col).unwrap().0, path);
+    }
+    assert_eq!(
+        screen.link_at(Position::new(4, 15)).unwrap().target,
+        LinkTarget::Url("https://example.org/path/".into())
+    );
+}
+
+#[test]
+fn a_soft_wrap_uses_offscreen_rows_but_only_marks_visible_cells() {
+    let url = "https://example.org/download/a-long-name?q=1234567890";
+    let mut screen = terminal(20, 2, url);
+    let last = screen.link_at(Position::new(1, 5)).unwrap();
+    assert_eq!(last.target, LinkTarget::Url(url.into()));
+    assert_eq!(last.spans.len(), 2);
+    assert_eq!(last.spans[0].row, 0);
+    screen.scroll(Scroll::Oldest);
+    let first = screen.link_at(Position::new(0, 5)).unwrap();
+    assert_eq!(first.target, last.target);
+    assert_eq!(first.spans.len(), 2);
+    assert_eq!(first.spans[1].end, 20);
+}
+
+#[test]
+fn a_link_after_a_long_wrapped_record_is_still_found() {
+    let url = "https://example.org/after-long-output";
+    let screen = terminal(40, 150, &format!("{} {url}", "x".repeat(5000)));
+    let link = screen.link_at(Position::new(125, 10)).unwrap();
+    assert_eq!(link.target, LinkTarget::Url(url.into()));
+    assert_eq!(link.spans[0].start, 1);
+}
+
+#[test]
+fn a_path_that_reaches_a_pane_border_stops_there() {
+    let path = "./results/first-file.txt";
+    assert_eq!(path.len(), 24);
+    let screen = terminal(
+        50,
+        5,
+        &format!(
+            "\x1b[1;1H{path}│\x1b[2;1H{}┼\x1b[3;1H./other.txt\x1b[3;25H│\x1b[4;25H│",
+            "─".repeat(24)
+        ),
+    );
+    assert_eq!(path_at(&screen, 0, 23).unwrap().0, path);
+    assert!(screen.link_at(Position::new(1, 5)).is_none());
+    assert_eq!(path_at(&screen, 2, 4).unwrap().0, "./other.txt");
 }

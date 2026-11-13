@@ -46,10 +46,16 @@ pub enum Icon {
     Safari,
     /// Forward a port.
     ArrowRight,
+    /// Settings ▸ Files' badge.
+    Files,
+    /// Clear what can be fetched again.
+    Trash,
+    /// Open in Finder.
+    OpenOutside,
 }
 
 impl Icon {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 30] = [
         Self::Terminal,
         Self::Close,
         Self::Plus,
@@ -77,6 +83,9 @@ impl Icon {
         Self::Network,
         Self::Safari,
         Self::ArrowRight,
+        Self::Files,
+        Self::Trash,
+        Self::OpenOutside,
     ];
 
     /// The mark a symbol name stands for, when one is bundled: how a host
@@ -115,6 +124,9 @@ impl Icon {
             Self::Network => "network",
             Self::Safari => "safari",
             Self::ArrowRight => "arrow.right",
+            Self::Files => "folder.fill",
+            Self::Trash => "trash",
+            Self::OpenOutside => "arrow.up.right.square",
         }
     }
 
@@ -147,6 +159,9 @@ impl Icon {
             Self::Network => "icons/network.svg",
             Self::Safari => "icons/safari.svg",
             Self::ArrowRight => "icons/arrow-right.svg",
+            Self::Files => "icons/folder.svg",
+            Self::Trash => "icons/trash.svg",
+            Self::OpenOutside => "icons/open-outside.svg",
         }
     }
 
@@ -180,6 +195,9 @@ impl Icon {
             Self::Network => include_bytes!("../icons/network.svg"),
             Self::Safari => include_bytes!("../icons/safari.svg"),
             Self::ArrowRight => include_bytes!("../icons/arrow-right.svg"),
+            Self::Files => include_bytes!("../icons/folder.svg"),
+            Self::Trash => include_bytes!("../icons/trash.svg"),
+            Self::OpenOutside => include_bytes!("../icons/open-outside.svg"),
         }
     }
 }
@@ -192,6 +210,8 @@ mod tests {
     fn a_symbol_name_finds_its_bundled_mark() {
         assert_eq!(Icon::named("network"), Some(Icon::Network));
         assert_eq!(Icon::named("xmark"), Some(Icon::Close));
+        assert_eq!(Icon::named("folder.fill"), Some(Icon::Files));
+        assert_eq!(Icon::named("trash"), Some(Icon::Trash));
         assert_eq!(Icon::named("no.such.symbol"), None);
         assert_eq!(Icon::named(""), None);
         for icon in Icon::ALL {

@@ -1,0 +1,317 @@
+//! The wheel over an attached pane: tmux's own copy mode, driven from here.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tether_plugin::{BoxFuture, Lease, LinkLocation, Wheel, WheelClaim};
+
+use crate::client::client_of;
+use crate::state::Core;
+use crate::{sessions, wheel};
+
+impl Core {
+    pub(crate) fn claim(self: &Arc<Self>, wheel: Wheel) -> WheelClaim {
+        let tty = self.surface.tty();
+        let (connected, session, known) = {
+            let state = self.lock();
+            (state.lease.is_some(), state.shell_session.clone(), state.shell_tty.clone())
+        };
+        if wheel::claims(connected, session.as_deref(), tty.as_deref(), known.as_deref()) {
+            return self.claim_known(wheel);
+        }
+        if !connected {
+            return WheelClaim::Pass;
+        }
+        self.lookup_client();
+        let (lookup, session, known, tty) = {
+            let state = self.lock();
+            (state.lookup, state.shell_session.clone(), state.shell_tty.clone(), self.surface.tty())
+        };
+        if wheel::holds(true, tty.as_deref(), known.as_deref(), session.as_deref(), lookup) {
+            if wheel.lines != 0 {
+                self.lock().scroll.notches.add(wheel.lines, wheel.column, wheel.row);
+            }
+            return WheelClaim::Taken;
+        }
+        WheelClaim::Pass
+    }
+
+    pub(crate) fn claim_known(self: &Arc<Self>, wheel: Wheel) -> WheelClaim {
+        let panes = self.lock().scroll.panes.clone();
+        if let Some(panes) = panes {
+            if self.lock().scroll.panes_at.elapsed() >= wheel::PANE_TTL {
+                self.schedule_panes();
+            }
+            return match wheel::decide(&panes, i32::from(wheel.column), i32::from(wheel.row)) {
+                wheel::Target::Report => WheelClaim::Report,
+                wheel::Target::Stop | wheel::Target::Ignore => WheelClaim::Taken,
+                wheel::Target::Scroll(_) => {
+                    if wheel.lines != 0 {
+                        self.lock().scroll.notches.add(wheel.lines, wheel.column, wheel.row);
+                        self.start_drain();
+                    }
+                    WheelClaim::Taken
+                }
+            };
+        }
+        if wheel.lines != 0 {
+            self.lock().scroll.notches.add(wheel.lines, wheel.column, wheel.row);
+        }
+        self.start_drain();
+        WheelClaim::Taken
+    }
+
+    pub(crate) fn schedule_panes(self: &Arc<Self>) {
+        let (generation, session, lease) = {
+            let mut state = self.lock();
+            if state.scroll.pane_loading || state.closed {
+                return;
+            }
+            let (Some(session), Some(lease)) = (state.shell_session.clone(), state.lease.clone())
+            else {
+                return;
+            };
+            state.scroll.pane_loading = true;
+            (state.scroll.pane_generation, session, lease)
+        };
+        let core = Arc::clone(self);
+        self.host.spawn(Box::pin(async move {
+            core.fetch_panes(generation, &session, lease).await;
+            let mut state = core.lock();
+            if state.scroll.pane_generation == generation {
+                state.scroll.pane_loading = false;
+            }
+        }));
+    }
+
+    pub(crate) async fn fetch_panes(&self, generation: u64, session: &str, lease: Arc<dyn Lease>) {
+        let Some(command) = wheel::list_command(session) else { return };
+        let Ok(text) = sessions::capture(lease.as_ref(), &command).await else { return };
+        if self.is_closed()
+            || self.lock().scroll.pane_generation != generation
+            || self.shell_session().as_deref() != Some(session)
+        {
+            return;
+        }
+        if let Some(panes) = wheel::parse(&text) {
+            let mut state = self.lock();
+            if state.scroll.pane_generation == generation {
+                state.scroll.panes = Some(panes);
+                state.scroll.panes_at = Instant::now();
+            }
+        }
+    }
+
+    pub(crate) fn start_drain(self: &Arc<Self>) {
+        {
+            let mut state = self.lock();
+            if state.scroll.draining || state.closed {
+                return;
+            }
+            state.scroll.draining = true;
+            state.scroll.stop_drain = false;
+        }
+        let core = Arc::clone(self);
+        self.host.spawn(Box::pin(async move {
+            core.drain().await;
+            core.lock().scroll.draining = false;
+        }));
+    }
+
+    pub(crate) async fn drain(self: &Arc<Self>) {
+        loop {
+            if self.lock().scroll.stop_drain || self.is_closed() {
+                break;
+            }
+            let held = self.coalesce().await;
+            if held.lines == 0 || self.lock().scroll.stop_drain || self.is_closed() {
+                break;
+            }
+            self.apply_held(held).await;
+        }
+    }
+
+    pub(crate) async fn coalesce(&self) -> wheel::Held {
+        let mut seen = self.lock().scroll.notches.lines();
+        for _ in 0..2 {
+            if seen == 0 || self.lock().scroll.stop_drain {
+                return wheel::Held::empty();
+            }
+            self.host.sleep(Duration::from_millis(16)).await;
+            if self.lock().scroll.stop_drain {
+                return wheel::Held::empty();
+            }
+            let now = self.lock().scroll.notches.lines();
+            if now == seen {
+                break;
+            }
+            seen = now;
+        }
+        if self.lock().scroll.stop_drain {
+            wheel::Held::empty()
+        } else {
+            self.lock().scroll.notches.take()
+        }
+    }
+
+    pub(crate) async fn apply_held(self: &Arc<Self>, held: wheel::Held) {
+        let Some(panes) = self.panes_now().await else { return };
+        match wheel::decide(&panes, i32::from(held.column), i32::from(held.row)) {
+            wheel::Target::Ignore | wheel::Target::Stop => {}
+            wheel::Target::Report => {
+                self.surface.report_wheel(held.lines, held.column, held.row);
+            }
+            wheel::Target::Scroll(pane) => self.scroll_pane(&pane, held).await,
+        }
+    }
+
+    pub(crate) async fn panes_now(self: &Arc<Self>) -> Option<Vec<wheel::Pane>> {
+        if let Some(panes) = self.lock().scroll.panes.clone() {
+            if self.lock().scroll.panes_at.elapsed() >= wheel::PANE_TTL {
+                self.schedule_panes();
+            }
+            return Some(panes);
+        }
+        let (session, lease, generation) = {
+            let state = self.lock();
+            (state.shell_session.clone()?, state.lease.clone()?, state.scroll.pane_generation)
+        };
+        self.fetch_panes(generation, &session, lease).await;
+        self.lock().scroll.panes.clone()
+    }
+
+    pub(crate) async fn directory_at(
+        &self,
+        lease: &dyn Lease,
+        at: &LinkLocation,
+    ) -> Option<String> {
+        if let Some(tty) = self.surface.tty() {
+            let session = client_of(lease, &tty).await.ok()??;
+            let entries = pane_directories(lease, &session).await?;
+            return Some(wheel::cell(&entries, at)?.entry.directory.clone());
+        }
+
+        // An SSH shell may not have a known tty. Match the row in tmux
+        // before adopting a directory from an attached session.
+        if at.fragment.trim().is_empty() {
+            return None;
+        }
+        let listed = sessions::capture(lease, sessions::LIST_SESSIONS).await.ok()?;
+        let attached: Vec<_> = sessions::assemble(&listed, "")
+            .ok()?
+            .into_iter()
+            .filter(|session| session.attached)
+            .collect();
+        if attached.len() > 8 {
+            return None;
+        }
+        let mut found = None;
+        for session in attached {
+            let Some(entries) = pane_directories(lease, &session.id).await else { continue };
+            let Some(cell) = wheel::cell(&entries, at) else { continue };
+            let command = wheel::capture_line(&cell.entry.pane.id, cell.row)?;
+            let line = sessions::capture(lease, &command).await.ok()?;
+            if !line.contains(&at.fragment) {
+                continue;
+            }
+            if found.as_ref().is_some_and(|path| path != &cell.entry.directory) {
+                return None;
+            }
+            found = Some(cell.entry.directory.clone());
+        }
+        found
+    }
+
+    pub(crate) async fn scroll_pane(&self, pane: &str, held: wheel::Held) {
+        let Some(built) = wheel::scroll_command(pane, held.lines) else { return };
+        if let Some(rest) = held.lines.checked_sub(built.applied)
+            && rest != 0
+        {
+            self.lock().scroll.notches.add(rest, held.column, held.row);
+        }
+        if self.lock().scroll.stop_drain {
+            return;
+        }
+        let Some(lease) = self.lease() else { return };
+        match sessions::capture(lease.as_ref(), &built.text).await {
+            Ok(_) => {
+                if built.applied > 0 {
+                    self.lock().scroll.copied.insert(pane.to_owned());
+                }
+            }
+            Err(_) if built.applied > 0 => {
+                self.hold();
+                self.note_shell(None, None);
+            }
+            Err(_) => {
+                self.lock().scroll.copied.remove(pane);
+            }
+        }
+    }
+
+    pub(crate) fn restore_input(&self) -> BoxFuture<()> {
+        let (panes, lease) = {
+            let mut state = self.lock();
+            state.scroll.stop_drain = true;
+            state.scroll.notches = wheel::Notches::default();
+            let panes: Vec<String> = state.scroll.copied.iter().cloned().collect();
+            state.scroll.copied.clear();
+            (panes, state.lease.clone())
+        };
+        let Some(lease) = lease else { return Box::pin(async {}) };
+        Box::pin(async move {
+            for pane in panes {
+                if let Some(command) = wheel::cancel(&pane) {
+                    let _ = sessions::capture(lease.as_ref(), &command).await;
+                }
+            }
+        })
+    }
+}
+
+async fn pane_directories(lease: &dyn Lease, session: &str) -> Option<Vec<wheel::Directory>> {
+    let command = wheel::directories_command(session)?;
+    let text = sessions::capture(lease, &command).await.ok()?;
+    wheel::parse_directories(&text)
+}
+
+#[cfg(test)]
+mod tests {
+    use tether_plugin::Attachment;
+    use tether_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
+
+    use super::*;
+    use crate::clients;
+    use crate::fixtures::opened;
+
+    #[test]
+    fn opening_a_relative_link_uses_the_tmux_pane_that_drew_it() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let surface = Blank::shared();
+        let (_, tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
+        let layout =
+            "%0|0|0|30|9|0|0|0|1|0|9|top|on|/left\n%1|31|0|49|9|0|0|0|0|0|9|top|on|/right\n";
+        let position = LinkLocation {
+            row: 3,
+            column: 42,
+            fragment: "./figures/plot.png".into(),
+            alternate_screen: true,
+        };
+        let directory = || block_on(tab.link_directory(&position).unwrap());
+        let panes = wheel::directories_command("$1").unwrap();
+        lease.respond(&panes, layout);
+        lease.respond(clients::LIST, "/dev/ttys004|$1\n");
+        *surface.tty.lock().unwrap() = Some("/dev/ttys004".into());
+        assert_eq!(directory().as_deref(), Some("/right"));
+        assert_eq!(lease.commands(), [clients::LIST, &panes]);
+
+        *surface.tty.lock().unwrap() = None;
+        lease.respond(sessions::LIST_SESSIONS, "$1|1|running\n");
+        let capture = wheel::capture_line("%1", 2).unwrap();
+        lease.respond(&capture, "Wrote ./figures/plot.png\n");
+        assert_eq!(directory().as_deref(), Some("/right"));
+        lease.respond(&capture, "Different line\n");
+        assert_eq!(directory(), None);
+    }
+}

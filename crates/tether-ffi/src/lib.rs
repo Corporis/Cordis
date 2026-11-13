@@ -37,9 +37,11 @@ pub use screen::{
     ScreenRow, StyledRun, UnderlineStyle, UpdatedRow,
 };
 pub use session::{
-    Destination, HostIdentity, HostTrust, Jump, LocalShell, Secret, Session, SessionEnding,
-    connect, connect_cancellable, connect_over_ssh_client, connect_over_ssh_client_cancellable,
-    local_shell_available, open_local, open_local_with_arguments, ssh_master_running,
+    ColorValue, Destination, HostIdentity, HostTrust, Jump, LocalShell, Route, RouteHeader,
+    ScrollTo, Secret, Session, SessionEnding, TerminalPalette, connect, connect_cancellable,
+    connect_over_ssh_client, connect_over_ssh_client_cancellable, connect_routes,
+    connect_routes_cancellable, local_shell_available, open_local, open_local_with_arguments,
+    ssh_master_running,
 };
 
 /// One prompt from an interactive authentication exchange.
@@ -154,6 +156,21 @@ pub enum TetherError {
 
     #[error("protocol failure: {cause}")]
     Protocol { cause: String },
+
+    // New variants go last: a variant's position is its number across the
+    // seam, and the generated Swift and C# must not renumber the old ones.
+    /// The far side is behind a gateway that wants a person to sign in
+    /// first: it answered with a redirect or a refusal rather than a
+    /// stream. `location` is where it sent the request, when it said.
+    /// Trying another route would not help, so none was tried.
+    #[error("{host} wants a sign-in first")]
+    SignInRequired { host: String, location: Option<String> },
+
+    /// A route could never work as given — an address with the wrong
+    /// scheme, a proxy that is not `http://`, a header HTTP cannot carry.
+    /// Nothing was dialled.
+    #[error("the route cannot be used: {cause}")]
+    RouteUnusable { cause: String },
 }
 
 impl From<tether_core::local_shell::LocalError> for TetherError {
@@ -211,8 +228,21 @@ impl From<tether_core::DialError> for TetherError {
             },
             DialError::MoreFactorsNeeded { remaining } => Self::MoreFactorsNeeded { remaining },
             DialError::NothingToOffer => Self::NothingToOffer,
+            DialError::Transport(error) => error.into(),
             DialError::Ssh(error) => error.into(),
         }
+    }
+}
+
+impl From<tether_core::tunnel::TunnelError> for TetherError {
+    fn from(error: tether_core::tunnel::TunnelError) -> Self {
+        use tether_core::tunnel::TunnelError;
+        if error.needs_authorization()
+            && let TunnelError::Refused { host, location, .. } = &error
+        {
+            return Self::SignInRequired { host: host.clone(), location: location.clone() };
+        }
+        Self::RouteUnusable { cause: error.to_string() }
     }
 }
 

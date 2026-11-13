@@ -53,6 +53,10 @@ struct Host: Identifiable, Hashable, Codable {
   var otpSecretID: UUID?
   var passwordSecretID: UUID?
   var passwordID: UUID { passwordSecretID ?? id }
+  /// The library hosts this one is reached through, first to last, as
+  /// `rebuildHosts` found them (`profile.jumpHosts`). Each logs in as itself
+  /// (Decisions/0019). `nil` when it has none.
+  var jumps: [Host]?
   var connectionProblem: String?
   var accountScope: String = "local"
   var configurationVersion: String?
@@ -210,6 +214,21 @@ final class HostStore {
   /// difference changes, or the app is opened again.
   var declinedImport: String?
   private var cloud: HostCloudSync?
+#if TETHER_DESKTOP_SERVICES
+  @ObservationIgnored var desktopChanged: (() -> Void)?
+
+  func adoptDesktopLibrary() throws {
+    guard let database else { return }
+    let active = try database.read(String.self, scope: "active-account") ?? "local"
+    guard active == scope else { return }
+    let current = try database.read(IdentitySnapshot.self, scope: scope) ?? IdentitySnapshot()
+    if current != snapshot {
+      snapshot = current
+      rebuildHosts()
+      handoff.refresh()
+    }
+  }
+#endif
   private(set) var keyBindings: KeyBindingStore?
   private(set) var continuity: ContinuityService?
   /// Nearby handoff. Not started here: a test builds many stores, and a
@@ -333,6 +352,9 @@ final class HostStore {
     keyBindings?.switchAccount(account)
     accountGeneration += 1
     rebuildHosts()
+#if TETHER_DESKTOP_SERVICES
+    desktopChanged?()
+#endif
   }
 
   /// Every change to the library goes through here, and so does letting go
@@ -341,6 +363,9 @@ final class HostStore {
   /// never before, so a failed write cannot leave a host without its key.
   func update(skippingUnchanged: Bool = false, _ change: (inout IdentitySnapshot) throws -> Void) throws {
     guard let database else { throw IdentityError.storage("Identity database unavailable.") }
+#if TETHER_DESKTOP_SERVICES
+    try adoptDesktopLibrary()
+#endif
     var next = snapshot
     try change(&next)
     next.prune()
@@ -364,6 +389,9 @@ final class HostStore {
     }
     release(credentials: released, passwords: forgotten)
     rebuildHosts()
+#if TETHER_DESKTOP_SERVICES
+    desktopChanged?()
+#endif
   }
 
   /// Every library but the active one.
@@ -533,7 +561,6 @@ final class HostStore {
       let otp = p.authentication.otp.flatMap { snapshot.bindings[$0.id] }
       var issue: String?
       if !record.conflicts.isEmpty { issue = "Resolve configuration conflict" }
-      else if !p.jumpHosts.isEmpty { issue = IdentityError.unsupportedRoute.localizedDescription }
       // No key or code seed on this device is not a problem to block on: the
       // login asks the person for what this device cannot answer itself.
       result.append(Host(id: p.id, label: p.label, hostname: p.hostname, port: p.port,
@@ -543,7 +570,25 @@ final class HostStore {
         passwordSecretID: snapshot.passwordBindings[p.id], connectionProblem: issue, accountScope: scope,
         configurationVersion: p.versionDigest))
     }
-    hosts = result.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    hosts = Self.resolvingJumps(result).sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+  }
+
+  /// Each host's jump hosts, as the hosts in `hosts`. A hop that is no
+  /// longer there is a problem to show, never a hop to skip: dialling past
+  /// it would reach the host some other way than the one chosen.
+  static func resolvingJumps(_ hosts: [Host]) -> [Host] {
+    let byID = Dictionary(hosts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return hosts.map { host in
+      guard let ids = host.profile?.jumpHosts, !ids.isEmpty else { return host }
+      var host = host
+      let hops = ids.compactMap { byID[$0] }
+      if hops.count == ids.count {
+        host.jumps = hops
+      } else if host.connectionProblem == nil {
+        host.connectionProblem = "A jump host is no longer in the library."
+      }
+      return host
+    }
   }
 
   /// The password an ssh-config entry had saved, copied to be the host's

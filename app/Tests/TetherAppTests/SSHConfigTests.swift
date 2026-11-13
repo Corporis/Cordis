@@ -31,6 +31,53 @@ struct SSHConfigTests {
   /// ssh resolves a setting from the first stanza that matches, wildcard
   /// stanzas included. A client that ignored them would offer to connect as
   /// a different user than `ssh` would, which is a worse answer than none.
+  /// The same cases as the desktop host's
+  /// `a_jump_chain_of_this_files_hosts_is_followed_and_any_other_is_not`:
+  /// the two readers must agree, since both write the same library.
+  @Test func jumpChains() {
+    let config = SSHConfig("""
+      Host box
+        HostName 10.0.0.9
+        ProxyJump inner
+      Host inner
+        HostName 10.0.0.2
+        ProxyJump outer
+      Host outer
+        HostName bastion.example.org
+      Host pair
+        ProxyJump outer,inner
+      Host direct
+        ProxyJump none
+      Host named
+        ProxyJump admin@outer
+      Host ported
+        ProxyJump outer:2222
+      Host stranger
+        ProxyJump elsewhere.example.org
+      Host loop
+        ProxyJump loop
+      Host twice
+        ProxyJump outer,outer
+      Host *
+        User ada
+      """)
+    #expect(config.jumpAliases(alias: "box") == ["outer", "inner"])
+    #expect(config.jumpAliases(alias: "outer") == [])
+    #expect(config.jumpAliases(alias: "direct") == [])
+    // `inner` brings its own hop: visited first, then not twice.
+    #expect(config.jumpAliases(alias: "pair") == nil)
+    for unfollowable in ["named", "ported", "stranger", "loop", "twice"] {
+      #expect(config.jumpAliases(alias: unfollowable) == nil, "\(unfollowable)")
+    }
+    let entries = config.entries
+    #expect(entries.first { $0.alias == "box" }?.jumps == ["outer", "inner"])
+    #expect(entries.first { $0.alias == "named" }?.jumps == [])
+    #expect(config.importLimitations(alias: "box").isEmpty)
+    #expect(config.importLimitations(alias: "direct").isEmpty)
+    #expect(config.importLimitations(alias: "named") == ["proxyjump"])
+    #expect(config.importLimitations(alias: "stranger") == ["proxyjump"])
+  }
+
   @Test("a wildcard stanza supplies what a host leaves unsaid")
   func wildcardsApply() {
     let entries = SSHConfig(Self.sample).entries

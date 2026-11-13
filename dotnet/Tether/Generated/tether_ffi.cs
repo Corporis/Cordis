@@ -1009,6 +1009,12 @@ static class _UniFFILib {
     
     
     
+    
+    
+    
+    
+    
+    
 
     static _UniFFILib() {
         _UniFFILib.uniffiCheckContractApiVersion();
@@ -1831,6 +1837,17 @@ static class _UniFFILib {
     [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     RustBuffer uniffi_tether_ffi_fn_method_session_route(ulong @ptr,ref UniffiRustCallStatus _uniffi_out_err
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("tether_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      void uniffi_tether_ffi_fn_method_session_scroll(ulong @ptr,RustBuffer @to,ref UniffiRustCallStatus _uniffi_out_err
     );
 
@@ -2338,6 +2355,28 @@ static class _UniFFILib {
     public static extern
 #endif
      ulong uniffi_tether_ffi_fn_func_connect_over_ssh_client_cancellable(RustBuffer @target,RustBuffer @shell,ulong @cancellation
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("tether_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_tether_ffi_fn_func_connect_routes(RustBuffer @destination,ulong @trust,RustBuffer @secrets,RustBuffer @routes
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("tether_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ulong uniffi_tether_ffi_fn_func_connect_routes_cancellable(RustBuffer @destination,ulong @trust,RustBuffer @secrets,RustBuffer @routes,ulong @cancellation
     );
 
     #if NET8_0_OR_GREATER
@@ -3107,6 +3146,28 @@ static class _UniFFILib {
     [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_tether_ffi_checksum_func_connect_routes(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("tether_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
+     ushort uniffi_tether_ffi_checksum_func_connect_routes_cancellable(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("tether_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_tether_ffi_checksum_func_local_shell_available(
     );
 
@@ -3657,6 +3718,17 @@ static class _UniFFILib {
     [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
     public static extern
 #endif
+     ushort uniffi_tether_ffi_checksum_method_session_route(
+    );
+
+    #if NET8_0_OR_GREATER
+    [LibraryImport("tether_ffi")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    public static partial
+#else
+    [DllImport("tether_ffi", CallingConvention = CallingConvention.Cdecl)]
+    public static extern
+#endif
      ushort uniffi_tether_ffi_checksum_method_session_scroll(
     );
 
@@ -4133,6 +4205,18 @@ static class _UniFFILib {
             }
         }
         {
+            var checksum = _UniFFILib.uniffi_tether_ffi_checksum_func_connect_routes();
+            if (checksum != 21629) {
+                throw new UniffiContractChecksumException($"uniffi.tether_ffi: uniffi bindings expected function `uniffi_tether_ffi_checksum_func_connect_routes` checksum `21629`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_tether_ffi_checksum_func_connect_routes_cancellable();
+            if (checksum != 63175) {
+                throw new UniffiContractChecksumException($"uniffi.tether_ffi: uniffi bindings expected function `uniffi_tether_ffi_checksum_func_connect_routes_cancellable` checksum `63175`, library returned `{checksum}`");
+            }
+        }
+        {
             var checksum = _UniFFILib.uniffi_tether_ffi_checksum_func_local_shell_available();
             if (checksum != 51057) {
                 throw new UniffiContractChecksumException($"uniffi.tether_ffi: uniffi bindings expected function `uniffi_tether_ffi_checksum_func_local_shell_available` checksum `51057`, library returned `{checksum}`");
@@ -4430,6 +4514,12 @@ static class _UniFFILib {
             var checksum = _UniFFILib.uniffi_tether_ffi_checksum_method_session_resume();
             if (checksum != 43488) {
                 throw new UniffiContractChecksumException($"uniffi.tether_ffi: uniffi bindings expected function `uniffi_tether_ffi_checksum_method_session_resume` checksum `43488`, library returned `{checksum}`");
+            }
+        }
+        {
+            var checksum = _UniFFILib.uniffi_tether_ffi_checksum_method_session_route();
+            if (checksum != 21517) {
+                throw new UniffiContractChecksumException($"uniffi.tether_ffi: uniffi bindings expected function `uniffi_tether_ffi_checksum_method_session_route` checksum `21517`, library returned `{checksum}`");
             }
         }
         {
@@ -7455,6 +7545,11 @@ internal interface ISession {
     /// </summary>
     void Resume();
     /// <summary>
+    /// Which of the routes given to `connect_routes` carried this session,
+    /// counting from zero. `None` for a session that was not dialled.
+    /// </summary>
+    uint? Route();
+    /// <summary>
     /// Moves the viewport over the scrollback.
     ///
     /// Nothing to report: the engine clamps at both ends, so a wheel at the
@@ -7767,6 +7862,18 @@ internal class Session : ISession, IDisposable {
 ));
     }
     
+    
+    
+    /// <summary>
+    /// Which of the routes given to `connect_routes` carried this session,
+    /// counting from zero. `None` for a session that was not dialled.
+    /// </summary>
+    public uint? Route() {
+        return CallWithPointer(thisPtr => FfiConverterOptionalUInt32.INSTANCE.Lift(
+    _UniffiHelpers.RustCall( (ref UniffiRustCallStatus _status) =>
+    _UniFFILib.uniffi_tether_ffi_fn_method_session_route(thisPtr,  ref _status)
+)));
+    }
     
     
     /// <summary>
@@ -9545,6 +9652,40 @@ class FfiConverterTypeRgbaDto: FfiConverterRustBuffer<RgbaDto> {
             FfiConverterFloat.INSTANCE.Write(value.Green, stream);
             FfiConverterFloat.INSTANCE.Write(value.Blue, stream);
             FfiConverterFloat.INSTANCE.Write(value.Alpha, stream);
+    }
+}
+
+
+
+/// <summary>
+/// One header a WebSocket route's upgrade request carries. Its value is
+/// often a token: the SDK never logs it.
+/// </summary>
+internal record RouteHeader (
+    string Name, 
+    string Value
+) {
+}
+
+class FfiConverterTypeRouteHeader: FfiConverterRustBuffer<RouteHeader> {
+    public static FfiConverterTypeRouteHeader INSTANCE = new FfiConverterTypeRouteHeader();
+
+    public override RouteHeader Read(BigEndianStream stream) {
+        return new RouteHeader(
+            Name: FfiConverterString.INSTANCE.Read(stream),
+            Value: FfiConverterString.INSTANCE.Read(stream)
+        );
+    }
+
+    public override int AllocationSize(RouteHeader value) {
+        return 0
+            + FfiConverterString.INSTANCE.AllocationSize(value.Name)
+            + FfiConverterString.INSTANCE.AllocationSize(value.Value);
+    }
+
+    public override void Write(RouteHeader value, BigEndianStream stream) {
+            FfiConverterString.INSTANCE.Write(value.Name, stream);
+            FfiConverterString.INSTANCE.Write(value.Value, stream);
     }
 }
 
@@ -11540,6 +11681,136 @@ class FfiConverterTypeRenderFailure : FfiConverterRustBuffer<RenderFailure>, Cal
 
 
 /// <summary>
+/// One way to reach a [`Destination`] (Decisions/0024).
+///
+/// `proxy` is an `http://[user:password@]host[:port]` proxy that answers
+/// `CONNECT`, or `None` to go direct. Which proxy applies is the
+/// application's decision; the SDK reads no environment for it.
+/// </summary>
+internal record Route: IDisposable  {
+    
+    /// <summary>
+    /// TCP to the destination's own address.
+    /// </summary>
+    public record Direct (
+        string? Proxy
+    ) : Route {}
+    
+    /// <summary>
+    /// Through jump hosts, first to last; each logs in with its own secrets.
+    /// </summary>
+    public record Jumps (
+        Jump[] JumpsValue
+    ) : Route {}
+    
+    /// <summary>
+    /// A WebSocket whose binary messages carry the destination's SSH port —
+    /// what an edge in front of the machine forwards. `https://` or
+    /// `wss://`; plain `ws://` only to this machine.
+    /// </summary>
+    public record WebSocket (
+        string Url,
+        RouteHeader[] Headers,
+        string? Proxy
+    ) : Route {}
+    
+
+    
+    public void Dispose() {
+        switch (this) {
+            case Route.Direct variant_value:
+                FFIObjectUtil.DisposeAll(
+                    variant_value.Proxy);
+                break;
+            case Route.Jumps variant_value:
+                FFIObjectUtil.DisposeAll(
+                    variant_value.JumpsValue);
+                break;
+            case Route.WebSocket variant_value:
+                FFIObjectUtil.DisposeAll(
+                    variant_value.Url,
+                    variant_value.Headers,
+                    variant_value.Proxy);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in Route.Dispose()", this));
+        }
+    }
+    
+}
+
+class FfiConverterTypeRoute : FfiConverterRustBuffer<Route>{
+    public static FfiConverterRustBuffer<Route> INSTANCE = new FfiConverterTypeRoute();
+
+    public override Route Read(BigEndianStream stream) {
+        var value = stream.ReadInt();
+        switch (value) {
+            case 1:
+                return new Route.Direct(
+                    FfiConverterOptionalString.INSTANCE.Read(stream)
+                );
+            case 2:
+                return new Route.Jumps(
+                    FfiConverterSequenceTypeJump.INSTANCE.Read(stream)
+                );
+            case 3:
+                return new Route.WebSocket(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterSequenceTypeRouteHeader.INSTANCE.Read(stream),
+                    FfiConverterOptionalString.INSTANCE.Read(stream)
+                );
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRoute.Read()", value));
+        }
+    }
+
+    public override int AllocationSize(Route value) {
+        switch (value) {
+            case Route.Direct variant_value:
+                return 4
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.Proxy);
+            case Route.Jumps variant_value:
+                return 4
+                    + FfiConverterSequenceTypeJump.INSTANCE.AllocationSize(variant_value.JumpsValue);
+            case Route.WebSocket variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.Url)
+                    + FfiConverterSequenceTypeRouteHeader.INSTANCE.AllocationSize(variant_value.Headers)
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.Proxy);
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRoute.AllocationSize()", value));
+        }
+    }
+
+    public override void Write(Route value, BigEndianStream stream) {
+        switch (value) {
+            case Route.Direct variant_value:
+                stream.WriteInt(1);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.Proxy, stream);
+                break;
+            case Route.Jumps variant_value:
+                stream.WriteInt(2);
+                FfiConverterSequenceTypeJump.INSTANCE.Write(variant_value.JumpsValue, stream);
+                break;
+            case Route.WebSocket variant_value:
+                stream.WriteInt(3);
+                FfiConverterString.INSTANCE.Write(variant_value.Url, stream);
+                FfiConverterSequenceTypeRouteHeader.INSTANCE.Write(variant_value.Headers, stream);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.Proxy, stream);
+                break;
+            default:
+                throw new InternalException(String.Format("invalid enum value '{0}' in FfiConverterTypeRoute.Write()", value));
+        }
+    }
+}
+
+
+
+
+
+
+
+/// <summary>
 /// Where to put the viewport over the scrollback.
 ///
 /// Named by intent, not by line arithmetic: how much a page is depends on the
@@ -12163,6 +12434,50 @@ internal class TetherException: UniffiException {
         }
     }
     
+    /// <summary>
+    /// The far side is behind a gateway that wants a person to sign in
+    /// first: it answered with a redirect or a refusal rather than a
+    /// stream. `location` is where it sent the request, when it said.
+    /// Trying another route would not help, so none was tried.
+    /// </summary>
+    
+    public class SignInRequired : TetherException {
+        // Members
+        public string @host;
+        public string? @location;
+
+        // Constructor
+        public SignInRequired(
+                string @host, 
+                string? @location) : base(
+                "@host" + "=" + @host+ ", " +
+                "@location" + "=" + @location) {
+
+            this.@host = @host;
+
+            this.@location = @location;
+        }
+    }
+    
+    /// <summary>
+    /// A route could never work as given — an address with the wrong
+    /// scheme, a proxy that is not `http://`, a header HTTP cannot carry.
+    /// Nothing was dialled.
+    /// </summary>
+    
+    public class RouteUnusable : TetherException {
+        // Members
+        public string @cause;
+
+        // Constructor
+        public RouteUnusable(
+                string @cause) : base(
+                "@cause" + "=" + @cause) {
+
+            this.@cause = @cause;
+        }
+    }
+    
 
     
 }
@@ -12207,6 +12522,13 @@ class FfiConverterTypeTetherError : FfiConverterRustBuffer<TetherException>, Cal
                 return new TetherException.SessionEnded();
             case 12:
                 return new TetherException.Protocol(
+                    FfiConverterString.INSTANCE.Read(stream));
+            case 13:
+                return new TetherException.SignInRequired(
+                    FfiConverterString.INSTANCE.Read(stream),
+                    FfiConverterOptionalString.INSTANCE.Read(stream));
+            case 14:
+                return new TetherException.RouteUnusable(
                     FfiConverterString.INSTANCE.Read(stream));
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeTetherError.Read()", value));
@@ -12262,6 +12584,15 @@ class FfiConverterTypeTetherError : FfiConverterRustBuffer<TetherException>, Cal
             case TetherException.Protocol variant_value:
                 return 4
                     + FfiConverterString.INSTANCE.AllocationSize(variant_value.@cause);
+
+            case TetherException.SignInRequired variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@host)
+                    + FfiConverterOptionalString.INSTANCE.AllocationSize(variant_value.@location);
+
+            case TetherException.RouteUnusable variant_value:
+                return 4
+                    + FfiConverterString.INSTANCE.AllocationSize(variant_value.@cause);
             default:
                 throw new InternalException(String.Format("invalid error value '{0}' in FfiConverterTypeTetherError.AllocationSize()", value));
         }
@@ -12314,6 +12645,15 @@ class FfiConverterTypeTetherError : FfiConverterRustBuffer<TetherException>, Cal
                 break;
             case TetherException.Protocol variant_value:
                 stream.WriteInt(12);
+                FfiConverterString.INSTANCE.Write(variant_value.@cause, stream);
+                break;
+            case TetherException.SignInRequired variant_value:
+                stream.WriteInt(13);
+                FfiConverterString.INSTANCE.Write(variant_value.@host, stream);
+                FfiConverterOptionalString.INSTANCE.Write(variant_value.@location, stream);
+                break;
+            case TetherException.RouteUnusable variant_value:
+                stream.WriteInt(14);
                 FfiConverterString.INSTANCE.Write(variant_value.@cause, stream);
                 break;
             default:
@@ -13605,6 +13945,52 @@ class FfiConverterSequenceTypeRgbaDto: FfiConverterRustBuffer<RgbaDto[]> {
 
 
 
+class FfiConverterSequenceTypeRouteHeader: FfiConverterRustBuffer<RouteHeader[]> {
+    public static FfiConverterSequenceTypeRouteHeader INSTANCE = new FfiConverterSequenceTypeRouteHeader();
+
+    public override RouteHeader[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new RouteHeader[length];
+        var readFn = FfiConverterTypeRouteHeader.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(RouteHeader[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeRouteHeader.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(RouteHeader[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeRouteHeader.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
 class FfiConverterSequenceTypeScreenRow: FfiConverterRustBuffer<ScreenRow[]> {
     public static FfiConverterSequenceTypeScreenRow INSTANCE = new FfiConverterSequenceTypeScreenRow();
 
@@ -13966,6 +14352,52 @@ class FfiConverterSequenceTypeUpdatedRow: FfiConverterRustBuffer<UpdatedRow[]> {
 
         stream.WriteInt(value.Length);
         var writerFn = FfiConverterTypeUpdatedRow.INSTANCE.Write;
+        value.ForEach(item => writerFn(item, stream));
+    }
+}
+
+
+
+
+class FfiConverterSequenceTypeRoute: FfiConverterRustBuffer<Route[]> {
+    public static FfiConverterSequenceTypeRoute INSTANCE = new FfiConverterSequenceTypeRoute();
+
+    public override Route[]  Read(BigEndianStream stream) {
+        var length = stream.ReadInt();
+        if (length == 0) {
+            return [];
+        }
+
+        var result = new Route[length];
+        var readFn = FfiConverterTypeRoute.INSTANCE.Read;
+        for (int i = 0; i < length; i++) {
+            result[i] = readFn(stream);
+        }
+        return result;
+    }
+
+    public override int AllocationSize(Route[]  value) {
+        var sizeForLength = 4;
+
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            return sizeForLength;
+        }
+
+        var allocationSizeFn = FfiConverterTypeRoute.INSTANCE.AllocationSize;
+        var sizeForItems = value.Sum(item => allocationSizeFn(item));
+        return sizeForLength + sizeForItems;
+    }
+
+    public override void Write(Route[] value, BigEndianStream stream) {
+        // details/1-empty-list-as-default-method-parameter.md
+        if (value == null) {
+            stream.WriteInt(0);
+            return;
+        }
+
+        stream.WriteInt(value.Length);
+        var writerFn = FfiConverterTypeRoute.INSTANCE.Write;
         value.ForEach(item => writerFn(item, stream));
     }
 }
@@ -14358,6 +14790,57 @@ internal static class TetherFfiMethods {
     return await _UniFFIAsync.UniffiRustCallAsync(
         // Get rust future
         _UniFFILib.uniffi_tether_ffi_fn_func_connect_over_ssh_client_cancellable(FfiConverterString.INSTANCE.Lower(@target), FfiConverterTypeLocalShell.INSTANCE.Lower(@shell), FfiConverterTypeCancellationToken.INSTANCE.Lower(@cancellation)),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_tether_ffi_rust_future_poll_u64(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_tether_ffi_rust_future_complete_u64(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_tether_ffi_rust_future_free_u64(future),
+        // Lift
+        (result) => FfiConverterTypeSession.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeTetherError.INSTANCE
+    );
+   }
+    /// <summary>
+    /// Connects by the first of `routes` that reaches the destination.
+    ///
+    /// The next route is tried only when one could not reach the far side. A
+    /// host key the application refuses, a refused login, or a gateway that
+    /// wants a sign-in ([`TetherError::SignInRequired`]) ends the attempt where
+    /// it stands. [`Session::route`] says which route carried the session.
+    /// </summary>
+    /// <exception cref="TetherException"></exception>
+   public static async Task<Session> ConnectRoutes(Destination @destination, HostTrust @trust, Secret[] @secrets, Route[] @routes) 
+   {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        _UniFFILib.uniffi_tether_ffi_fn_func_connect_routes(FfiConverterTypeDestination.INSTANCE.Lower(@destination), FfiConverterTypeHostTrust.INSTANCE.Lower(@trust), FfiConverterSequenceTypeSecret.INSTANCE.Lower(@secrets), FfiConverterSequenceTypeRoute.INSTANCE.Lower(@routes)),
+        // Poll
+        (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_tether_ffi_rust_future_poll_u64(future, continuation, data),
+        // Complete
+        (ulong future, ref UniffiRustCallStatus status) => {
+            return _UniFFILib.ffi_tether_ffi_rust_future_complete_u64(future, ref status);
+        },
+        // Free
+        (ulong future) => _UniFFILib.ffi_tether_ffi_rust_future_free_u64(future),
+        // Lift
+        (result) => FfiConverterTypeSession.INSTANCE.Lift(result),
+        // Error
+        FfiConverterTypeTetherError.INSTANCE
+    );
+   }
+    /// <summary>
+    /// [`connect_routes`], cancellable.
+    /// </summary>
+    /// <exception cref="TetherException"></exception>
+   public static async Task<Session> ConnectRoutesCancellable(Destination @destination, HostTrust @trust, Secret[] @secrets, Route[] @routes, CancellationToken @cancellation) 
+   {
+    return await _UniFFIAsync.UniffiRustCallAsync(
+        // Get rust future
+        _UniFFILib.uniffi_tether_ffi_fn_func_connect_routes_cancellable(FfiConverterTypeDestination.INSTANCE.Lower(@destination), FfiConverterTypeHostTrust.INSTANCE.Lower(@trust), FfiConverterSequenceTypeSecret.INSTANCE.Lower(@secrets), FfiConverterSequenceTypeRoute.INSTANCE.Lower(@routes), FfiConverterTypeCancellationToken.INSTANCE.Lower(@cancellation)),
         // Poll
         (ulong future, IntPtr continuation, ulong data) => _UniFFILib.ffi_tether_ffi_rust_future_poll_u64(future, continuation, data),
         // Complete

@@ -166,7 +166,9 @@ import TmuxPlugin
   }
 #endif
 
+#if !TETHER_DESKTOP_SERVICES
 @main
+#endif
 struct TetherApp: App {
   #if os(macOS)
     @NSApplicationDelegateAdaptor(TetherAppDelegate.self) private var appDelegate

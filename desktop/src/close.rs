@@ -36,6 +36,7 @@ impl Desktop {
         let Some(session) = self.live(id) else {
             self.close_terminal(id);
             self.sync(cx);
+            self.quit_if_emptied(cx);
             return;
         };
         self.closing = true;
@@ -47,6 +48,7 @@ impl Desktop {
                     this.closing = false;
                     this.close_terminal(id);
                     this.sync(cx);
+                    this.quit_if_emptied(cx);
                     return;
                 };
                 let name = this.titles.get(&id).cloned().unwrap_or_default();
@@ -62,6 +64,7 @@ impl Desktop {
                 this.confirm(dialog, window, cx, move |this, cx| {
                     this.close_terminal(id);
                     this.sync(cx);
+                    this.quit_if_emptied(cx);
                 });
             });
         })
@@ -108,6 +111,7 @@ impl Desktop {
                     this.closing = false;
                     this.close_page(page);
                     this.sync(cx);
+                    this.quit_if_emptied(cx);
                     return;
                 }
                 let dialog = Dialog::confirm(
@@ -120,6 +124,7 @@ impl Desktop {
                 this.confirm(dialog, window, cx, move |this, cx| {
                     this.close_page(page);
                     this.sync(cx);
+                    this.quit_if_emptied(cx);
                 });
             });
         })
@@ -146,6 +151,67 @@ impl Desktop {
             });
         })
         .detach();
+    }
+
+    /// ⌘Q, and Quit from When the Window Closes. Nothing live quits at once.
+    ///
+    /// A Dock Quit, a logout or a restart is held by AppKit until it hears
+    /// yes or no, so every way out of here answers it (`answer_terminate`).
+    pub(crate) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing {
+            // Another question is up. It is not this one's to answer: no.
+            platform::answer_terminate(false);
+            return;
+        }
+        let live = self.panes.keys().filter(|id| self.is_live(**id)).count();
+        let Some(message) = tether_desktop::quick::quit_message(live) else {
+            self.quit_now(cx);
+            return;
+        };
+        self.closing = true;
+        platform::present_for_question();
+        let dialog = Dialog::confirm(
+            "Quit Tether?",
+            Some(message),
+            "Quit",
+            Role::Destructive,
+            vec![Shortcut::Command('q')],
+        );
+        let answer = platform::ask(window, &dialog);
+        cx.spawn(async move |this, cx| {
+            let reply = answer.await.ok().flatten();
+            let asked = this.update(cx, |this, cx| {
+                this.closing = false;
+                if reply.as_ref().is_some_and(|reply| dialog.affirms(reply)) {
+                    this.quit_now(cx);
+                } else {
+                    platform::answer_terminate(false);
+                }
+            });
+            if asked.is_err() {
+                platform::answer_terminate(false);
+            }
+        })
+        .detach();
+    }
+
+    /// When the Last Tab Closes ▸ Quit, once nothing is open on any host.
+    /// Nothing live is left to ask about.
+    pub(crate) fn quit_if_emptied(&mut self, cx: &mut Context<Self>) {
+        if self.workspaces.pages().is_empty()
+            && tether_desktop::quick::Preferences::load().quit_after_last_tab
+        {
+            self.quit_now(cx);
+        }
+    }
+
+    /// Yes to the quit AppKit holds, or a quit of our own when it holds none.
+    fn quit_now(&mut self, cx: &mut Context<Self>) {
+        self.checkpoint_for_quit();
+        platform::allow_close();
+        if !platform::answer_terminate(true) {
+            cx.quit();
+        }
     }
 
     /// The session of a terminal whose shell is still running.

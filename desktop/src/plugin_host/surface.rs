@@ -1,0 +1,280 @@
+//! The terminal a plugin writes to, and the queue its keys and lines wait in.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use gpui::{AsyncWindowContext, WeakEntity};
+use tether_desktop::split::PaneId;
+use tether_desktop::sync::lock;
+use tether_ffi::{
+    CancellationToken, KeyModifiers, KeyPress, MouseTracking, RemoteConnection, ScrollTo, Session,
+    TerminalInput,
+};
+use tether_plugin::{BoxFuture, Forwarded, Lease, Output, Surface};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{Notify, oneshot, watch};
+
+use super::host::{PluginTasks, request_active};
+use super::requests::Request;
+use crate::workspace::Desktop;
+
+/// One key, or a whole line, waiting to be typed into a terminal.
+pub(super) enum Job {
+    Send { pane: PaneId, input: TerminalInput },
+    Line { pane: PaneId, line: String },
+}
+
+pub(super) struct InputState {
+    pub(super) queue: VecDeque<Job>,
+    processing: bool,
+}
+
+/// Keys and lines for every terminal, in the order they were asked for.
+pub(super) struct InputSeq {
+    state: Mutex<InputState>,
+    pub(super) wake: Notify,
+}
+
+impl InputSeq {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(InputState { queue: VecDeque::new(), processing: false }),
+            wake: Notify::new(),
+        })
+    }
+
+    pub(super) fn lock(&self) -> MutexGuard<'_, InputState> {
+        lock(&self.state)
+    }
+
+    /// The guard is held across the send, so a line cannot slip in ahead of it.
+    /// `None` when a job is already waiting, or the shell is showing history.
+    pub(super) fn try_fast(&self, waits: bool) -> Option<MutexGuard<'_, InputState>> {
+        let state = self.lock();
+        if waits || state.processing || !state.queue.is_empty() { None } else { Some(state) }
+    }
+
+    pub(super) fn enqueue(&self, job: Job) {
+        let mut state = self.lock();
+        state.queue.push_back(job);
+        if !state.processing {
+            state.processing = true;
+            self.wake.notify_one();
+        }
+    }
+
+    /// The next job in line. `None` when the queue is empty, which ends this run.
+    pub(super) fn next_job(&self) -> Option<Job> {
+        let mut state = self.lock();
+        let job = state.queue.pop_front();
+        if job.is_none() {
+            state.processing = false;
+        }
+        job
+    }
+}
+
+/// The terminal a plugin writes to: the session it is attached to.
+pub(super) struct SessionSurface {
+    pub(super) pane: PaneId,
+    pub(super) plugin: String,
+    pub(super) session: watch::Receiver<Option<Arc<Session>>>,
+    pub(super) requests: UnboundedSender<Request>,
+    pub(super) input: Arc<InputSeq>,
+    /// The activation this surface was handed to. Retired, it asks for nothing.
+    pub(super) tasks: Arc<Mutex<PluginTasks>>,
+}
+
+impl SessionSurface {
+    fn request(&self, request: Request) -> bool {
+        request_active(&self.tasks, &self.requests, request)
+    }
+}
+
+impl Surface for SessionSurface {
+    fn tty(&self) -> Option<String> {
+        self.session.borrow().as_ref()?.terminal_name()
+    }
+
+    fn directory(&self) -> Option<String> {
+        shell_directory(self.session.borrow().as_deref()?)
+    }
+
+    fn mouse(&self) -> bool {
+        self.session
+            .borrow()
+            .as_ref()
+            .is_some_and(|session| session.frame().mouse != MouseTracking::Off)
+    }
+
+    fn reconnect(&self) -> BoxFuture<bool> {
+        let (reply, answer) = oneshot::channel();
+        self.request(Request::Reconnect { pane: self.pane, plugin: self.plugin.clone(), reply });
+        Box::pin(async move { answer.await.unwrap_or(false) })
+    }
+
+    fn run_line(&self, line: &str) {
+        if !lock(&self.tasks).stopped {
+            self.input.enqueue(Job::Line { pane: self.pane, line: line.to_owned() });
+        }
+    }
+
+    fn paste(&self, text: &str) {
+        if !lock(&self.tasks).stopped {
+            let input = TerminalInput::Paste { text: text.to_owned() };
+            self.input.enqueue(Job::Send { pane: self.pane, input });
+        }
+    }
+
+    fn new_shell(&self) {
+        self.request(Request::NewShell(self.pane));
+    }
+
+    fn rename(&self, name: &str) {
+        self.request(Request::Rename { pane: self.pane, name: name.to_owned() });
+    }
+
+    fn report_wheel(&self, lines: i32, column: u16, row: u16) {
+        if let Some(session) = self.session.borrow().as_ref() {
+            crate::pane::report_wheel(session, lines, column, row);
+        }
+    }
+
+    fn scroll_history(&self, lines: i32) {
+        if let Some(session) = self.session.borrow().as_ref() {
+            session.scroll(ScrollTo::Lines { count: lines });
+        }
+    }
+
+    fn focus(&self) {
+        self.request(Request::Focus(self.pane));
+    }
+
+    fn show(&self) {
+        self.request(Request::Show { plugin: self.plugin.clone() });
+    }
+
+    fn dismiss(&self) {
+        self.request(Request::Dismiss { plugin: self.plugin.clone() });
+    }
+}
+
+/// A terminal's session, as a plugin may use it.
+struct SessionLease(Arc<RemoteConnection>);
+
+impl Lease for SessionLease {
+    fn id(&self) -> u64 {
+        self.0.lease_id()
+    }
+
+    fn execute(&self, command: String) -> BoxFuture<Result<Output, String>> {
+        let connection = Arc::clone(&self.0);
+        Box::pin(async move {
+            let output = connection
+                .execute(command, CancellationToken::new())
+                .await
+                .map_err(|error| error.to_string())?;
+            Ok(Output { status: output.status, stdout: output.stdout, stderr: output.stderr })
+        })
+    }
+
+    fn forward(&self, port: u16) -> BoxFuture<Result<Forwarded, String>> {
+        let connection = Arc::clone(&self.0);
+        Box::pin(async move {
+            let forwarded =
+                connection.forward_port(port).await.map_err(|error| error.to_string())?;
+            Ok(Forwarded {
+                local_port: forwarded.local_port,
+                already_local: forwarded.already_local,
+            })
+        })
+    }
+
+    fn stop(&self, port: u16) {
+        self.0.stop_forward(port);
+    }
+}
+
+pub(super) fn shell_directory(session: &Session) -> Option<String> {
+    session.current_directory().or_else(|| session.working_directory())
+}
+
+pub(super) fn lease(session: &tether_ffi::Session) -> Option<Arc<dyn Lease>> {
+    session.connection().map(|connection| Arc::new(SessionLease(connection)) as Arc<dyn Lease>)
+}
+
+/// Clears the prompt's draft, types `line` and presses Return.
+pub(super) fn typed_line(line: &str) -> Vec<TerminalInput> {
+    vec![
+        control('e'),
+        control('u'),
+        TerminalInput::Paste { text: line.to_owned() },
+        TerminalInput::Key { key: KeyPress::Enter, modifiers: KeyModifiers::default() },
+    ]
+}
+
+fn control(letter: char) -> TerminalInput {
+    TerminalInput::Key {
+        key: KeyPress::Char { text: letter.to_string() },
+        modifiers: KeyModifiers { control: true, ..KeyModifiers::default() },
+    }
+}
+
+/// Whether `pane`'s input waits on an attachment. `false` when the window is gone.
+pub(super) fn answer_waits(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    pane: PaneId,
+    reply: oneshot::Sender<bool>,
+) -> bool {
+    match this.update_in(cx, |this, _, _| this.plugins.attachments.input_waits(pane)) {
+        Ok(waits) => {
+            let _ = reply.send(waits);
+            true
+        }
+        Err(_) => {
+            let _ = reply.send(false);
+            false
+        }
+    }
+}
+
+/// What puts `pane` back at its prompt before a job is typed.
+pub(super) fn answer_prepare(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    pane: PaneId,
+    reply: oneshot::Sender<BoxFuture<()>>,
+) -> bool {
+    match this.update_in(cx, |this, _, _| this.plugins.attachments.restore(pane)) {
+        Ok(future) => {
+            let _ = reply.send(future);
+            true
+        }
+        Err(_) => {
+            let _ = reply.send(Box::pin(async {}));
+            false
+        }
+    }
+}
+
+/// Types a job's inputs into `pane`'s session.
+pub(super) fn answer_deliver(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    pane: PaneId,
+    inputs: Vec<TerminalInput>,
+    done: oneshot::Sender<()>,
+) -> bool {
+    let updated = this.update_in(cx, |this, _, _| {
+        if let Some(target) = this.panes.get(&pane) {
+            for input in inputs {
+                if let Err(error) = target.session.send(input) {
+                    eprintln!("tether-desktop: input: {error}");
+                }
+            }
+        }
+    });
+    let _ = done.send(());
+    updated.is_ok()
+}

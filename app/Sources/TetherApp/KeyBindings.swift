@@ -241,6 +241,20 @@ final class KeyBindingStore {
     for id in overrides.keys { change(id, bindings: nil) }
   }
 
+#if TETHER_DESKTOP_SERVICES
+  func applyDesktopOverrides(_ values: [String: [KeyBinding?]], for ids: [String]) {
+    for id in ids {
+      let next = values[id]
+      guard overrides[id] != next else { continue }
+      if let next {
+        guard next.count == 2, next.compactMap({ $0 }).allSatisfy(\.isValid),
+          Set(next.compactMap({ $0 })).count == next.compactMap({ $0 }).count else { continue }
+      }
+      change(id, bindings: next)
+    }
+  }
+#endif
+
   /// The command a chord runs. `offered` names the plugin commands the
   /// window is offering now; one of those holding the chord is tried before
   /// the window's own. A plugin command nobody is offering runs nothing, and

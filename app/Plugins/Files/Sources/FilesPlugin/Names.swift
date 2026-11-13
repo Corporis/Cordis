@@ -2,6 +2,13 @@ import Foundation
 import Tether
 import UniformTypeIdentifiers
 
+#if os(macOS)
+  /// The GPUI host uses the same document-launch policy as the Files browser.
+  public func allowsExternalEditing(_ name: String) -> Bool {
+    !Names.isRisky(name)
+  }
+#endif
+
 /// What a name from the far side may be turned into.
 ///
 /// A file name is the far side's data (spec §18). It may hold escape

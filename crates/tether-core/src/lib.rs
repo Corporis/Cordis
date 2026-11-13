@@ -39,7 +39,7 @@ mod session;
 mod ssh_client;
 
 pub use connection::{Capture, Channel, Connection, ConnectionError};
-pub use dial::{Credential, Dial, DialError, Jump, SkippedKey};
+pub use dial::{Credential, Dial, DialError, Jump, Route, SkippedKey};
 pub use forward::Listener;
 pub use local::Local;
 pub use producer::{Output, Producer, ProducerError};
@@ -49,6 +49,7 @@ pub use ssh_client::SshClient;
 pub use tether_local as local_shell;
 pub use tether_ssh as ssh;
 pub use tether_terminal as terminal;
+pub use tether_tunnel as tunnel;
 
 /// What this build is composed of, for diagnostics and about screens.
 pub fn composition() -> Vec<String> {

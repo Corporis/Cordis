@@ -2843,6 +2843,12 @@ public protocol SessionProtocol: AnyObject, Sendable {
     func resume() 
     
     /**
+     * Which of the routes given to `connect_routes` carried this session,
+     * counting from zero. `None` for a session that was not dialled.
+     */
+    func route()  -> UInt32?
+    
+    /**
      * Moves the viewport over the scrollback.
      *
      * Nothing to report: the engine clamps at both ends, so a wheel at the
@@ -3112,6 +3118,18 @@ open func resume()  {try! rustCall() {
             self.uniffiCloneHandle(),$0
     )
 }
+}
+    
+    /**
+     * Which of the routes given to `connect_routes` carried this session,
+     * counting from zero. `None` for a session that was not dialled.
+     */
+open func route() -> UInt32?  {
+    return try!  FfiConverterOptionUInt32.lift(try! rustCall() {
+    uniffi_tether_ffi_fn_method_session_route(
+            self.uniffiCloneHandle(),$0
+    )
+})
 }
     
     /**
@@ -5315,6 +5333,64 @@ public func FfiConverterTypeRgbaDto_lift(_ buf: RustBuffer) throws -> RgbaDto {
 #endif
 public func FfiConverterTypeRgbaDto_lower(_ value: RgbaDto) -> RustBuffer {
     return FfiConverterTypeRgbaDto.lower(value)
+}
+
+
+/**
+ * One header a WebSocket route's upgrade request carries. Its value is
+ * often a token: the SDK never logs it.
+ */
+public struct RouteHeader: Equatable, Hashable {
+    public let name: String
+    public let value: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, value: String) {
+        self.name = name
+        self.value = value
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RouteHeader: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRouteHeader: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RouteHeader {
+        return
+            try RouteHeader(
+                name: FfiConverterString.read(from: &buf), 
+                value: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RouteHeader, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRouteHeader_lift(_ buf: RustBuffer) throws -> RouteHeader {
+    return try FfiConverterTypeRouteHeader.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRouteHeader_lower(_ value: RouteHeader) -> RustBuffer {
+    return FfiConverterTypeRouteHeader.lower(value)
 }
 
 
@@ -7690,6 +7766,109 @@ public func FfiConverterTypeRenderFailure_lower(_ value: RenderFailure) -> RustB
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * One way to reach a [`Destination`] (Decisions/0024).
+ *
+ * `proxy` is an `http://[user:password@]host[:port]` proxy that answers
+ * `CONNECT`, or `None` to go direct. Which proxy applies is the
+ * application's decision; the SDK reads no environment for it.
+ */
+
+public enum Route {
+    
+    /**
+     * TCP to the destination's own address.
+     */
+    case direct(proxy: String?
+    )
+    /**
+     * Through jump hosts, first to last; each logs in with its own secrets.
+     */
+    case jumps(jumps: [Jump]
+    )
+    /**
+     * A WebSocket whose binary messages carry the destination's SSH port —
+     * what an edge in front of the machine forwards. `https://` or
+     * `wss://`; plain `ws://` only to this machine.
+     */
+    case webSocket(url: String, headers: [RouteHeader], proxy: String?
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Route: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRoute: FfiConverterRustBuffer {
+    typealias SwiftType = Route
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Route {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .direct(proxy: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        case 2: return .jumps(jumps: try FfiConverterSequenceTypeJump.read(from: &buf)
+        )
+        
+        case 3: return .webSocket(url: try FfiConverterString.read(from: &buf), headers: try FfiConverterSequenceTypeRouteHeader.read(from: &buf), proxy: try FfiConverterOptionString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Route, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .direct(proxy):
+            writeInt(&buf, Int32(1))
+            FfiConverterOptionString.write(proxy, into: &buf)
+            
+        
+        case let .jumps(jumps):
+            writeInt(&buf, Int32(2))
+            FfiConverterSequenceTypeJump.write(jumps, into: &buf)
+            
+        
+        case let .webSocket(url,headers,proxy):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(url, into: &buf)
+            FfiConverterSequenceTypeRouteHeader.write(headers, into: &buf)
+            FfiConverterOptionString.write(proxy, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRoute_lift(_ buf: RustBuffer) throws -> Route {
+    return try FfiConverterTypeRoute.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRoute_lower(_ value: Route) -> RustBuffer {
+    return FfiConverterTypeRoute.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Where to put the viewport over the scrollback.
  *
  * Named by intent, not by line arithmetic: how much a page is depends on the
@@ -8133,6 +8312,21 @@ public enum TetherError: Swift.Error, Equatable, Hashable, Foundation.LocalizedE
     case SessionEnded
     case Protocol(cause: String
     )
+    /**
+     * The far side is behind a gateway that wants a person to sign in
+     * first: it answered with a redirect or a refusal rather than a
+     * stream. `location` is where it sent the request, when it said.
+     * Trying another route would not help, so none was tried.
+     */
+    case SignInRequired(host: String, location: String?
+    )
+    /**
+     * A route could never work as given — an address with the wrong
+     * scheme, a proxy that is not `http://`, a header HTTP cannot carry.
+     * Nothing was dialled.
+     */
+    case RouteUnusable(cause: String
+    )
 
     
 
@@ -8192,6 +8386,13 @@ public struct FfiConverterTypeTetherError: FfiConverterRustBuffer {
             )
         case 11: return .SessionEnded
         case 12: return .Protocol(
+            cause: try FfiConverterString.read(from: &buf)
+            )
+        case 13: return .SignInRequired(
+            host: try FfiConverterString.read(from: &buf), 
+            location: try FfiConverterOptionString.read(from: &buf)
+            )
+        case 14: return .RouteUnusable(
             cause: try FfiConverterString.read(from: &buf)
             )
 
@@ -8262,6 +8463,17 @@ public struct FfiConverterTypeTetherError: FfiConverterRustBuffer {
         
         case let .Protocol(cause):
             writeInt(&buf, Int32(12))
+            FfiConverterString.write(cause, into: &buf)
+            
+        
+        case let .SignInRequired(host,location):
+            writeInt(&buf, Int32(13))
+            FfiConverterString.write(host, into: &buf)
+            FfiConverterOptionString.write(location, into: &buf)
+            
+        
+        case let .RouteUnusable(cause):
+            writeInt(&buf, Int32(14))
             FfiConverterString.write(cause, into: &buf)
             
         }
@@ -9212,6 +9424,31 @@ fileprivate struct FfiConverterSequenceTypeRgbaDto: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeRouteHeader: FfiConverterRustBuffer {
+    typealias SwiftType = [RouteHeader]
+
+    public static func write(_ value: [RouteHeader], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRouteHeader.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [RouteHeader] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [RouteHeader]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRouteHeader.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeScreenRow: FfiConverterRustBuffer {
     typealias SwiftType = [ScreenRow]
 
@@ -9404,6 +9641,31 @@ fileprivate struct FfiConverterSequenceTypeUpdatedRow: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeUpdatedRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeRoute: FfiConverterRustBuffer {
+    typealias SwiftType = [Route]
+
+    public static func write(_ value: [Route], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeRoute.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Route] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Route]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeRoute.read(from: &buf))
         }
         return seq
     }
@@ -9752,6 +10014,45 @@ public func connectOverSshClientCancellable(target: String, shell: LocalShell, c
         )
 }
 /**
+ * Connects by the first of `routes` that reaches the destination.
+ *
+ * The next route is tried only when one could not reach the far side. A
+ * host key the application refuses, a refused login, or a gateway that
+ * wants a sign-in ([`TetherError::SignInRequired`]) ends the attempt where
+ * it stands. [`Session::route`] says which route carried the session.
+ */
+public func connectRoutes(destination: Destination, trust: HostTrust, secrets: [Secret], routes: [Route])async throws  -> Session  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tether_ffi_fn_func_connect_routes(FfiConverterTypeDestination_lower(destination),FfiConverterTypeHostTrust_lower(trust),FfiConverterSequenceTypeSecret.lower(secrets),FfiConverterSequenceTypeRoute.lower(routes)
+                )
+            },
+            pollFunc: ffi_tether_ffi_rust_future_poll_u64,
+            completeFunc: ffi_tether_ffi_rust_future_complete_u64,
+            freeFunc: ffi_tether_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeSession_lift,
+            errorHandler: FfiConverterTypeTetherError_lift
+        )
+}
+/**
+ * [`connect_routes`], cancellable.
+ */
+public func connectRoutesCancellable(destination: Destination, trust: HostTrust, secrets: [Secret], routes: [Route], cancellation: CancellationToken)async throws  -> Session  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_tether_ffi_fn_func_connect_routes_cancellable(FfiConverterTypeDestination_lower(destination),FfiConverterTypeHostTrust_lower(trust),FfiConverterSequenceTypeSecret.lower(secrets),FfiConverterSequenceTypeRoute.lower(routes),FfiConverterTypeCancellationToken_lower(cancellation)
+                )
+            },
+            pollFunc: ffi_tether_ffi_rust_future_poll_u64,
+            completeFunc: ffi_tether_ffi_rust_future_complete_u64,
+            freeFunc: ffi_tether_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeSession_lift,
+            errorHandler: FfiConverterTypeTetherError_lift
+        )
+}
+/**
  * Whether this platform lets an application start a shell.
  *
  * A question, so a consumer can leave the feature out of its interface
@@ -9881,6 +10182,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tether_ffi_checksum_func_connect_over_ssh_client_cancellable() != 33331) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tether_ffi_checksum_func_connect_routes() != 21629) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tether_ffi_checksum_func_connect_routes_cancellable() != 63175) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tether_ffi_checksum_func_local_shell_available() != 51057) {
@@ -10031,6 +10338,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tether_ffi_checksum_method_session_resume() != 43488) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_tether_ffi_checksum_method_session_route() != 21517) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_tether_ffi_checksum_method_session_scroll() != 51227) {

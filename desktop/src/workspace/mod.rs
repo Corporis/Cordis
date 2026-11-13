@@ -1,0 +1,445 @@
+//! The window and the workspace in it, as the Mac `TabSet` keeps it: one
+//! chip per terminal, tabs that lay terminals out, and the chrome.
+//!
+//! The chrome reports clicks as [`ChromeEvent`]s; this view applies them to
+//! [`Workspaces`] and hands the chrome the chips. Each terminal's child
+//! surface is laid over its share of the terminal rect. Drawing is
+//! `canvas.rs`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{App, Context, Entity, FocusHandle, Subscription, Window};
+use tether_desktop::labels::{self, Label};
+use tether_desktop::quick::{Preferences, TerminalAppearance};
+use tether_desktop::settings::{Page as SettingsPage, Route};
+use tether_desktop::split::{PaneId, Path};
+use tether_desktop::workspaces::{WorkspaceId, Workspaces};
+use tether_ui::{ChromeEvent, ChromeView, Ink};
+use tokio::runtime::Runtime;
+
+use crate::hosting::Stage;
+use crate::palette::Palette;
+use crate::pane::Pane;
+use crate::platform;
+
+mod chrome_input;
+mod input;
+mod panes;
+mod session_history;
+mod window;
+
+pub(crate) use session_history::Launch as HistoryLaunch;
+pub use window::run;
+
+/// A divider being dragged: whose tab, which branch.
+pub(crate) struct Drag {
+    pub page: WorkspaceId,
+    pub path: Path,
+}
+
+/// What a chip's rename field names: its terminal, or the tab it is the
+/// focused terminal of (Rename Tab).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Renaming {
+    Terminal(PaneId),
+    Tab(WorkspaceId),
+}
+
+pub(crate) struct Desktop {
+    pub(crate) chrome: Entity<ChromeView>,
+    pub(crate) workspaces: Workspaces,
+    pub(crate) panes: HashMap<PaneId, Pane>,
+    /// Chip titles, worked out together so twins are numbered.
+    pub(crate) titles: HashMap<PaneId, String>,
+    /// Where each terminal is in its life. An ended one stays, as on a Mac, with the last screen.
+    pub(crate) stages: HashMap<PaneId, Stage>,
+    /// How each terminal's connection reached its host, when that was not
+    /// the host's own address (`connect::route_label`). A terminal on a
+    /// lease came the way the lease did.
+    pub(crate) routes: HashMap<PaneId, String>,
+    /// The library, this machine first.
+    pub(crate) hosts: Vec<tether_desktop::hosts::Host>,
+    /// The host library, written here; `None` when it could not be opened.
+    pub(crate) library: Option<tether_desktop::library::Library>,
+    /// The Settings window, once opened.
+    pub(crate) settings: Option<crate::settings_window::Settings>,
+    /// The host the window shows; the strip is its terminals.
+    pub(crate) current: String,
+    pub(crate) host_of: HashMap<PaneId, String>,
+    /// Each host's terminal to return to (`lastByHost`).
+    pub(crate) last_by_host: HashMap<String, PaneId>,
+    /// The host ids behind the picker's rows, in order.
+    picker_ids: Vec<String>,
+    /// Hosts whose keep-password question was answered Not Now this run.
+    pub(crate) kept_declined: std::collections::HashSet<String>,
+    /// Where a login's questions go.
+    pub(crate) questions: tokio::sync::mpsc::UnboundedSender<crate::connect::Question>,
+    /// A close is being checked or asked; another waits for it.
+    pub(crate) closing: bool,
+    /// `Terminal N`, numbered per host as terminals open.
+    serials: HashMap<PaneId, String>,
+    /// Names given with Rename Terminal. While set, activity does not change the chip.
+    pinned: HashMap<PaneId, String>,
+    /// The chip that is a rename field: the name is its, wherever the chip is by then.
+    renaming: Option<Renaming>,
+    pub(crate) drag: Option<Drag>,
+    /// The terminal a press began on, which hears the drag and the release.
+    pub(crate) pointer_pane: Option<PaneId>,
+    /// What the input method is composing, drawn at the cursor and not sent.
+    pub(crate) marked: String,
+    pub(crate) focus: FocusHandle,
+    pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
+    pub(crate) bindings: crate::commands::Bindings,
+    /// The quick terminal's chords, by slot, that the system would not
+    /// register: Settings ▸ General says so.
+    pub(crate) quick_unregistered: [bool; 2],
+    appearance: TerminalAppearance,
+    pub(crate) runtime: Arc<Runtime>,
+    /// Every plugin, the built-in ones included, and what each has on which terminal.
+    pub(crate) plugins: crate::plugin_host::Plugins,
+    pub(crate) history: session_history::History,
+    pub(crate) apple: crate::apple::Apple,
+    pub(crate) handoff_plugins: HashMap<PaneId, Vec<(String, Vec<u8>)>>,
+    /// The menu bar as installed, replaced when the window's state changes it.
+    pub(crate) menu_bar: Option<crate::menu_bar::MenuBar>,
+    /// `--open NAME`, until the host is listed or the wait for it is over.
+    open_at_launch: Option<(String, std::time::Instant)>,
+    next_pane: u64,
+    _chrome_events: Subscription,
+}
+
+impl Desktop {
+    fn new(
+        chrome: Entity<ChromeView>,
+        runtime: Arc<Runtime>,
+        open: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (events, focus, questions) = Self::wire(&chrome, window, cx);
+        let (library, unopened) = Self::open_library();
+        let plugins = Self::load_plugins(&runtime, window, cx);
+        let preferences = Preferences::load();
+        let bindings = Self::initial_bindings(preferences.key_bindings, library.as_ref());
+        let mut desktop = Self {
+            chrome,
+            workspaces: Workspaces::default(),
+            panes: HashMap::new(),
+            titles: HashMap::new(),
+            stages: HashMap::new(),
+            routes: HashMap::new(),
+            current: tether_desktop::hosts::LOCAL_ID.to_owned(),
+            hosts: Vec::new(),
+            library,
+            settings: None,
+            host_of: HashMap::new(),
+            last_by_host: HashMap::new(),
+            picker_ids: Vec::new(),
+            kept_declined: std::collections::HashSet::new(),
+            questions,
+            closing: false,
+            serials: HashMap::new(),
+            pinned: HashMap::new(),
+            renaming: None,
+            drag: None,
+            pointer_pane: None,
+            marked: String::new(),
+            focus,
+            palette: None,
+            bindings: crate::commands::Bindings::new(bindings),
+            quick_unregistered: [false; 2],
+            appearance: preferences.terminal,
+            runtime,
+            plugins,
+            history: session_history::History::open(preferences.history_lines),
+            apple: Default::default(),
+            handoff_plugins: HashMap::new(),
+            menu_bar: None,
+            open_at_launch: open.map(|name| (name, std::time::Instant::now())),
+            next_pane: 0,
+            _chrome_events: events,
+        };
+        desktop.finish_launch(preferences.terminal, preferences.open_local, unopened, window, cx);
+        desktop
+    }
+
+    /// The chrome's clicks, the keyboard focus and the login questions' channel.
+    fn wire(
+        chrome: &Entity<ChromeView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Subscription, FocusHandle, tokio::sync::mpsc::UnboundedSender<crate::connect::Question>)
+    {
+        let events = cx.subscribe_in(chrome, window, |this, _, event, window, cx| {
+            this.chrome_event(event.clone(), window, cx);
+        });
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let questions = Self::listen(window, cx);
+        (events, focus, questions)
+    }
+
+    fn open_library() -> (Option<tether_desktop::library::Library>, Option<String>) {
+        match crate::host_library::open() {
+            Ok(library) => (Some(library), None),
+            Err(problem) => (None, Some(problem)),
+        }
+    }
+
+    fn load_plugins(
+        runtime: &Runtime,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> crate::plugin_host::Plugins {
+        let mut registry = crate::builtins::registry();
+        tether_desktop::web_plugins::register_installed(&mut registry);
+        crate::plugin_host::Plugins::new(registry, runtime.handle().clone(), window, cx)
+    }
+
+    fn initial_bindings(
+        saved: Option<tether_desktop::keys::KeyBindings>,
+        library: Option<&tether_desktop::library::Library>,
+    ) -> tether_desktop::keys::KeyBindings {
+        saved.unwrap_or_else(|| {
+            platform::legacy_key_bindings(library.map_or("local", |library| library.scope()))
+        })
+    }
+
+    /// The hosts listed, the first terminal or the first sync, and what launch has to say.
+    fn finish_launch(
+        &mut self,
+        terminal: TerminalAppearance,
+        open_local: bool,
+        unopened: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.hosts = self.listed();
+        self.set_terminal_appearance(terminal, cx);
+        self.restore_column_widths(cx);
+        if !self.open_named_host(window, cx) {
+            if self.open_at_launch.is_none() && open_local {
+                self.open(None, window, cx);
+            } else {
+                self.sync(cx);
+            }
+        }
+        if let Some(problem) = unopened {
+            let dialog =
+                tether_desktop::dialog::Dialog::notice(crate::host_library::UNOPENED, problem);
+            self.tell(dialog, cx);
+        }
+        self.offer_import(cx);
+    }
+
+    fn chrome_event(&mut self, event: ChromeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let strip = self.strip();
+        match event {
+            // A second click on the selected chip opens its menu (`handleTabClick`).
+            ChromeEvent::Select(index) => match strip.get(index) {
+                Some(id) if self.workspaces.selected() == Some(*id) => {
+                    self.open_tab_menu(*id, window, cx)
+                }
+                Some(id) => self.workspaces = self.workspaces.selecting(*id),
+                None => {}
+            },
+            ChromeEvent::Menu(index) => {
+                if let Some(id) = strip.get(index) {
+                    self.open_tab_menu(*id, window, cx);
+                }
+            }
+            ChromeEvent::Close(index) => {
+                if let Some(id) = strip.get(index) {
+                    self.request_close(*id, window, cx);
+                }
+            }
+            ChromeEvent::NewTab => self.open(None, window, cx),
+            ChromeEvent::Renamed(_, name) => self.finish_rename(&name),
+            ChromeEvent::RenameCancelled => self.renaming = None,
+            ChromeEvent::PickHost(index) => {
+                if let Some(id) = self.picker_ids.get(index).cloned() {
+                    self.choose_host(&id, window, cx);
+                }
+            }
+            ChromeEvent::Reconnect => self.reconnect(window, cx),
+            ChromeEvent::Settings => self.open_settings(None, cx),
+            // Hosts are managed in Settings ▸ Identities (`SettingsRoute.show`).
+            ChromeEvent::AddHost => {
+                self.open_settings(Some(Route::showing(Some(SettingsPage::NewHost))), cx)
+            }
+            ChromeEvent::ManageHosts => self.open_settings(Some(Route::showing(None)), cx),
+            ChromeEvent::Accessory(index) => self.toggle_inspector(index, None, cx),
+            ChromeEvent::StatusAccessory(index, anchor) => {
+                self.toggle_inspector(index, Some(anchor), cx)
+            }
+            other => self.chrome_gesture(other, window, cx),
+        }
+        window.focus(&self.focus, cx);
+        self.sync(cx);
+    }
+
+    /// `rename`: an empty terminal name clears the pin; an empty tab name
+    /// keeps the old one.
+    fn finish_rename(&mut self, name: &str) {
+        match self.renaming.take() {
+            Some(Renaming::Terminal(id)) => self.pin_name(id, name),
+            Some(Renaming::Tab(page)) => {
+                self.workspaces = self.workspaces.renaming_page(page, name)
+            }
+            None => {}
+        }
+    }
+
+    /// A terminal's own name, as Rename Terminal gives it; empty clears it.
+    pub(crate) fn pin_name(&mut self, id: PaneId, name: &str) {
+        if !self.host_of.contains_key(&id) {
+            return;
+        }
+        let name = name.trim();
+        if name.is_empty() {
+            self.pinned.remove(&id);
+        } else {
+            self.pinned.insert(id, name.to_owned());
+        }
+    }
+
+    /// The one place the chips are worked out (`TerminalLabels`) and handed
+    /// to the chrome, which is a separate view and draws from its own copy.
+    pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
+        // Every refresh of the list ends here, whoever read it.
+        self.leave_missing_host();
+        self.persist_history();
+        let home = std::env::var("HOME").ok();
+        let strip = self.strip();
+        let rows: Vec<Label> = strip.iter().map(|id| self.label(*id, home.as_deref())).collect();
+        self.titles = labels::titles(&rows);
+        let (mark, presence) = self.status();
+        let route = self.route_shown();
+        let (rows, ids) = self.host_rows();
+        self.picker_ids = ids;
+        let host = self.current_host().display_name();
+        self.chrome.update(cx, |view, cx| {
+            if view.mark != mark
+                || view.presence != presence
+                || view.hosts != rows
+                || view.host != host
+                || view.route != route
+            {
+                view.mark = mark;
+                view.presence = presence;
+                view.hosts = rows;
+                view.host = host;
+                view.route = route;
+                cx.notify();
+            }
+        });
+        self.sync_plugins(cx);
+        self.refresh_menu_bar(cx);
+        cx.notify();
+    }
+
+    /// The chip a rename field is on: its terminal's, or its tab's focused one.
+    fn renaming_chip(&self, renaming: Renaming) -> Option<PaneId> {
+        match renaming {
+            Renaming::Terminal(id) => Some(id),
+            Renaming::Tab(page) => {
+                self.workspaces.pages().iter().find(|p| p.id == page).map(|p| p.focused)
+            }
+        }
+    }
+
+    pub(crate) fn sync_tab_chips(&self, cx: &mut Context<Self>) {
+        let selected = self.shown();
+        let strip = self.strip();
+        // A rename's field stays on its chip, or ends with it.
+        let renaming = self.renaming.map(|renaming| {
+            let chip = self.renaming_chip(renaming)?;
+            strip.iter().position(|other| *other == chip)
+        });
+        let chips: Vec<tether_ui::Tab> = strip
+            .into_iter()
+            .map(|id| {
+                let mark = self.plugins.mark(id);
+                let indicator = self.plugin_indicator(id).map(|mark| (mark.color, mark.label));
+                tether_ui::Tab {
+                    title: mark
+                        .as_ref()
+                        .map(|mark| mark.title.clone())
+                        .unwrap_or_else(|| self.titles.get(&id).cloned().unwrap_or_default()),
+                    selected: selected == Some(id),
+                    symbol: mark.map(|mark| mark.symbol).unwrap_or_default(),
+                    indicator,
+                }
+            })
+            .collect();
+        self.chrome.update(cx, |view, cx| {
+            if let Some(index) = renaming {
+                view.move_rename(index, cx);
+            }
+            if view.tabs != chips {
+                view.tabs = chips;
+                cx.notify();
+            }
+        });
+    }
+
+    /// What a chip is named from (`TabSet.label(for:)`).
+    fn label(&self, id: PaneId, home: Option<&str>) -> Label {
+        let pane = self.panes.get(&id);
+        Label {
+            id: Some(id),
+            pinned: self.pinned.get(&id).cloned(),
+            command: pane.and_then(|pane| pane.command.clone()),
+            directory: labels::directory_name(
+                pane.and_then(|pane| pane.directory.as_deref()),
+                home,
+            ),
+            serial: self.serials.get(&id).cloned().unwrap_or_default(),
+            ..Label::default()
+        }
+    }
+
+    /// ⌘R, Rename Terminal: the chip becomes a field holding its name
+    /// without a twin number (`renameSeed`).
+    pub(crate) fn begin_rename(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.strip().iter().position(|other| *other == id) else {
+            return;
+        };
+        let home = std::env::var("HOME").ok();
+        let seed = labels::seed(&self.label(id, home.as_deref()));
+        self.renaming = Some(Renaming::Terminal(id));
+        self.reveal_tab_bar(cx);
+        self.chrome.update(cx, |view, cx| view.begin_rename(index, &seed, window, cx));
+    }
+
+    /// Rename Tab: the tab's name, edited on its focused chip (`beginRenamingTab`).
+    pub(crate) fn begin_rename_tab(
+        &mut self,
+        page: WorkspaceId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.workspaces.pages().iter().find(|p| p.id == page) else { return };
+        let Some(index) = self.strip().iter().position(|other| *other == tab.focused) else {
+            return;
+        };
+        let seed = tab.name.clone();
+        self.renaming = Some(Renaming::Tab(page));
+        self.reveal_tab_bar(cx);
+        self.chrome.update(cx, |view, cx| view.begin_rename(index, &seed, window, cx));
+    }
+
+    /// A field on a chip needs the strip on screen (`revealTabBar`).
+    fn reveal_tab_bar(&self, cx: &mut Context<Self>) {
+        self.chrome.update(cx, |view, cx| {
+            view.workspace.zen = false;
+            view.workspace.tab_bar = true;
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn ink(&self, cx: &App) -> Ink {
+        self.chrome.read(cx).ink
+    }
+}

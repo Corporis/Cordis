@@ -1,0 +1,553 @@
+//! The menu bar, laid out as the Mac app's `WorkspaceCommands`: every item
+//! sends a [`Command`] to the same dispatcher the keyboard and the palette
+//! use, so the menus are not a second set of buttons. The Plugins menu has a
+//! submenu per plugin with its panel and the commands its attachment offers
+//! on the terminal in front.
+//!
+//! Titles follow the window (`TabSet.title(for:)`) and each item shows its
+//! chord. GPUI draws a menu item's chord from its key map, so the chords go
+//! there under a context no view declares: the menu shows them, and the
+//! window's own key handling stays the only thing that answers them.
+
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBindingContextPredicate, Menu, MenuItem, OsAction};
+use tether_desktop::keys::KeyBinding;
+use tether_desktop::split::Direction;
+use tether_ui::edit;
+
+use crate::commands::{self, Command, HideApp, HideOthers, KeyboardShortcuts, PluginItem, ShowAll};
+use crate::workspace::Desktop;
+
+/// The key context the menu's chords are filed under. No view declares it.
+const MENU_ONLY: &str = "TetherMenuBar";
+
+/// What the menus' titles and items depend on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct State {
+    pub zen: bool,
+    pub tab_bar: bool,
+    pub on_top: bool,
+    /// The terminal in front is on this machine: Reconnect is Restart.
+    pub local: bool,
+    /// The library's hosts, in ⌘1… order.
+    pub hosts: Vec<String>,
+    pub plugins: Vec<PluginMenu>,
+}
+
+/// One plugin's submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PluginMenu {
+    pub id: String,
+    pub name: String,
+    /// Its panel's item (`Files…`), with the chord that opens it.
+    pub panel: Option<(String, Option<KeyBinding>)>,
+    /// What its attachment offers on the terminal in front: id, title, chord.
+    pub commands: Vec<(String, String, Option<KeyBinding>)>,
+}
+
+/// What an item sends.
+#[derive(Clone, Debug, PartialEq)]
+enum Act {
+    Command(Command),
+    Plugin(PluginItem),
+    Edit(Edit),
+    App(AppVerb),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppVerb {
+    About,
+    Shortcuts,
+    Hide,
+    HideOthers,
+    ShowAll,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Spec {
+    Item { title: String, act: Act, chord: Option<KeyBinding> },
+    Submenu { title: String, items: Vec<Spec> },
+    Services,
+    Separator,
+}
+
+/// The whole bar, compared with what is installed before it is replaced.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MenuBar(Vec<(&'static str, Vec<Spec>)>);
+
+/// `TabSet.title(for:)`: the name a command has in the window's state now.
+pub(crate) fn title(command: Command, state: &State) -> String {
+    match command {
+        Command::Zen if state.zen => "Exit Zen Mode".into(),
+        Command::ToggleTabs if state.tab_bar => "Hide Tab Bar".into(),
+        Command::ToggleTabs => "Show Tab Bar".into(),
+        Command::Reconnect if state.local => "Restart".into(),
+        Command::KeepOnTop if state.on_top => "Stop Keeping Window on Top".into(),
+        Command::Host(slot) => state.hosts.get(slot).cloned().unwrap_or_default(),
+        _ => commands::title(command).into(),
+    }
+}
+
+/// Builds the bar for `state`. `chord` names a command's chord.
+pub(crate) fn build(state: &State, chord: &dyn Fn(Command) -> Option<KeyBinding>) -> MenuBar {
+    let item = |command: Command| Spec::Item {
+        title: title(command, state),
+        act: Act::Command(command),
+        chord: chord(command),
+    };
+    let items = |commands: &[Command]| commands.iter().map(|command| item(*command)).collect();
+    use Command::*;
+    let mut menus = vec![
+        ("Tether", app_menu(&item)),
+        ("File", items(&[OpenPath, NewTab, RenameTab])).then_extend(
+            Spec::Separator,
+            items(&[CloseTerminal, CloseTab, CloseWindow, ReopenTab]),
+        ),
+        ("Edit", edit_menu(chord)),
+        ("View", items(&[Palette, QuickSwitch, ToggleTabs, Inspector]))
+            .then_extend(Spec::Separator, items(&[Zen])),
+        ("Host", host_menu(state, &items)),
+        ("Terminal", terminal_menu(&items)),
+    ];
+    if !state.plugins.is_empty() {
+        menus.push(("Plugins", state.plugins.iter().map(plugin_menu).collect()));
+    }
+    menus.push(
+        ("Window", items(&[Minimize, FullScreen]))
+            .then_extend(Spec::Separator, items(&[QuickTerminal, KeepOnTop]))
+            .then_extend(Spec::Separator, items(&[PreviousTab, NextTab])),
+    );
+    menus.push(("Help", vec![verb("Keyboard Shortcuts", AppVerb::Shortcuts, None)]));
+    MenuBar(menus)
+}
+
+trait Extend {
+    fn then_extend(self, separator: Spec, more: Vec<Spec>) -> Self;
+}
+
+impl Extend for (&'static str, Vec<Spec>) {
+    fn then_extend(mut self, separator: Spec, more: Vec<Spec>) -> Self {
+        self.1.push(separator);
+        self.1.extend(more);
+        self
+    }
+}
+
+fn verb(title: &str, verb: AppVerb, chord: Option<&str>) -> Spec {
+    Spec::Item {
+        title: title.into(),
+        act: Act::App(verb),
+        chord: chord.and_then(KeyBinding::parse),
+    }
+}
+
+/// About, Settings, Services, hiding, and Quit, as AppKit's app menu.
+/// About and hiding are a Mac's.
+fn app_menu(item: &dyn Fn(Command) -> Spec) -> Vec<Spec> {
+    let mac = cfg!(target_os = "macos");
+    let about = [verb("About Tether", AppVerb::About, None), Spec::Separator];
+    let mut menu: Vec<Spec> = about.into_iter().filter(|_| mac).collect();
+    menu.extend([item(Command::Settings), Spec::Separator, Spec::Services, Spec::Separator]);
+    if mac {
+        menu.extend([
+            verb("Hide Tether", AppVerb::Hide, Some("Cmd+h")),
+            verb("Hide Others", AppVerb::HideOthers, Some("Cmd+Alt+h")),
+            verb("Show All", AppVerb::ShowAll, None),
+            Spec::Separator,
+        ]);
+    }
+    menu.push(item(Command::Quit));
+    menu
+}
+
+/// The text verbs. Copy and Paste keep the chords set for the terminal.
+fn edit_menu(chord: &dyn Fn(Command) -> Option<KeyBinding>) -> Vec<Spec> {
+    let entry = |title: &str, edit: Edit, key: Option<KeyBinding>| Spec::Item {
+        title: title.into(),
+        act: Act::Edit(edit),
+        chord: key,
+    };
+    vec![
+        entry("Undo", Edit::Undo, KeyBinding::parse("Cmd+z")),
+        entry("Redo", Edit::Redo, KeyBinding::parse("Cmd+Shift+z")),
+        Spec::Separator,
+        entry("Cut", Edit::Cut, KeyBinding::parse("Cmd+x")),
+        entry("Copy", Edit::Copy, chord(Command::Copy)),
+        entry("Paste", Edit::Paste, chord(Command::Paste)),
+        entry("Select All", Edit::SelectAll, KeyBinding::parse("Cmd+a")),
+    ]
+}
+
+/// Change and Manage, then a switch per listed host, under its name.
+fn host_menu(state: &State, items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec> {
+    let mut menu = items(&[Command::ChangeHost, Command::ManageHosts]);
+    let switches: Vec<Command> = (0..state.hosts.len().min(9)).map(Command::Host).collect();
+    if !switches.is_empty() {
+        menu.push(Spec::Separator);
+        menu.extend(items(&switches));
+    }
+    menu
+}
+
+fn terminal_menu(items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec> {
+    use Command::*;
+    let mut menu = items(&[NewTerminal, Rename, Reconnect, TakeOver]);
+    menu.push(Spec::Separator);
+    menu.extend(items(&[PreviousTerminal, NextTerminal]));
+    menu.push(Spec::Separator);
+    let splits = [Direction::Left, Direction::Right, Direction::Up, Direction::Down].map(Split);
+    menu.extend(items(&splits));
+    menu.extend(items(&[JoinSplits]));
+    menu
+}
+
+/// The plugin's panel, then its commands (`WorkspaceCommands`' Plugins menu).
+fn plugin_menu(plugin: &PluginMenu) -> Spec {
+    let item = |title: &str, command: Option<String>, chord: Option<KeyBinding>| Spec::Item {
+        title: title.into(),
+        act: Act::Plugin(PluginItem { plugin: plugin.id.clone(), command }),
+        chord,
+    };
+    let mut items: Vec<Spec> =
+        plugin.panel.iter().map(|(title, chord)| item(title, None, chord.clone())).collect();
+    if !items.is_empty() && !plugin.commands.is_empty() {
+        items.push(Spec::Separator);
+    }
+    items.extend(
+        plugin
+            .commands
+            .iter()
+            .map(|(id, title, chord)| item(title, Some(id.clone()), chord.clone())),
+    );
+    Spec::Submenu { title: plugin.name.clone(), items }
+}
+
+impl Act {
+    fn action(&self) -> Box<dyn Action> {
+        match self {
+            Act::Command(command) => Box::new(*command),
+            Act::Plugin(item) => Box::new(item.clone()),
+            Act::Edit(Edit::Undo) => Box::new(edit::Undo),
+            Act::Edit(Edit::Redo) => Box::new(edit::Redo),
+            Act::Edit(Edit::Cut) => Box::new(edit::Cut),
+            Act::Edit(Edit::Copy) => Box::new(edit::Copy),
+            Act::Edit(Edit::Paste) => Box::new(edit::Paste),
+            Act::Edit(Edit::SelectAll) => Box::new(edit::SelectAll),
+            Act::App(AppVerb::About) => Box::new(commands::About),
+            Act::App(AppVerb::Shortcuts) => Box::new(KeyboardShortcuts),
+            Act::App(AppVerb::Hide) => Box::new(HideApp),
+            Act::App(AppVerb::HideOthers) => Box::new(HideOthers),
+            Act::App(AppVerb::ShowAll) => Box::new(ShowAll),
+        }
+    }
+
+    /// The standard selector, so a native view in front (a plugin's page)
+    /// answers the text verbs as it would in any Mac app.
+    fn os_action(&self) -> Option<OsAction> {
+        match self {
+            Act::Edit(Edit::Undo) => Some(OsAction::Undo),
+            Act::Edit(Edit::Redo) => Some(OsAction::Redo),
+            Act::Edit(Edit::Cut) => Some(OsAction::Cut),
+            Act::Edit(Edit::Copy) => Some(OsAction::Copy),
+            Act::Edit(Edit::Paste) => Some(OsAction::Paste),
+            Act::Edit(Edit::SelectAll) => Some(OsAction::SelectAll),
+            _ => None,
+        }
+    }
+}
+
+impl MenuBar {
+    /// Installs the bar and the chords it shows.
+    pub(crate) fn install(&self, cx: &mut App) -> Result<(), String> {
+        let context = KeyBindingContextPredicate::parse(MENU_ONLY)
+            .map_err(|error| format!("menu chords: {error}"))?;
+        let context = Rc::new(context);
+        let mut chords = Vec::new();
+        for spec in self.0.iter().flat_map(|(_, items)| items.iter()).flat_map(flatten) {
+            if let Spec::Item { act, chord: Some(chord), .. } = spec {
+                let text = keystroke(chord);
+                let binding = gpui::KeyBinding::load(
+                    &text,
+                    act.action(),
+                    Some(context.clone()),
+                    false,
+                    None,
+                    cx,
+                )
+                .map_err(|error| format!("menu chord {text}: {error}"))?;
+                chords.push(binding);
+            }
+        }
+        cx.clear_key_bindings();
+        cx.bind_keys(chords);
+        cx.set_menus(
+            self.0.iter().map(|(name, items)| Menu::new(*name).items(items.iter().map(menu_item))),
+        );
+        Ok(())
+    }
+}
+
+fn flatten(spec: &Spec) -> Vec<&Spec> {
+    match spec {
+        Spec::Submenu { items, .. } => items.iter().flat_map(flatten).collect(),
+        other => vec![other],
+    }
+}
+
+fn menu_item(spec: &Spec) -> MenuItem {
+    match spec {
+        Spec::Item { title, act, .. } => MenuItem::Action {
+            name: title.clone().into(),
+            action: act.action(),
+            os_action: act.os_action(),
+            checked: false,
+            disabled: false,
+        },
+        Spec::Submenu { title, items } => {
+            MenuItem::submenu(Menu::new(title.clone()).items(items.iter().map(menu_item)))
+        }
+        Spec::Services => MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
+        Spec::Separator => MenuItem::separator(),
+    }
+}
+
+/// A chord as GPUI's key map writes it: `ctrl-alt-shift-cmd-k`.
+fn keystroke(chord: &KeyBinding) -> String {
+    let mut text = String::new();
+    for (bit, name) in [
+        (KeyBinding::CONTROL, "ctrl-"),
+        (KeyBinding::ALT, "alt-"),
+        (KeyBinding::SHIFT, "shift-"),
+        (KeyBinding::COMMAND, "cmd-"),
+    ] {
+        if chord.modifiers & bit != 0 {
+            text.push_str(name);
+        }
+    }
+    text.push_str(if chord.key == "plus" { "+" } else { &chord.key });
+    text
+}
+
+/// `localizedCapitalized`: each word starts with a capital.
+fn capitalized(name: &str) -> String {
+    name.split(' ')
+        .map(|word| {
+            let mut chars = word.chars();
+            chars
+                .next()
+                .map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl Desktop {
+    /// What the menus depend on, from where things stand.
+    pub(crate) fn menu_state(&self, cx: &App) -> State {
+        let workspace = &self.chrome.read(cx).workspace;
+        let local = self
+            .shown()
+            .and_then(|id| self.host_of.get(&id))
+            .is_some_and(|host| host == tether_desktop::hosts::LOCAL_ID);
+        State {
+            zen: workspace.zen,
+            tab_bar: workspace.tab_bar && !workspace.zen,
+            on_top: tether_desktop::quick::Preferences::load().always_on_top,
+            local,
+            hosts: self.hosts.iter().map(tether_desktop::hosts::Host::display_name).collect(),
+            plugins: self.plugin_menus(),
+        }
+    }
+
+    /// Each enabled plugin with a panel: its panel's item, then what its
+    /// attachment offers on the terminal in front.
+    fn plugin_menus(&self) -> Vec<PluginMenu> {
+        let shortcuts: Vec<crate::plugin_host::PluginShortcut> = self.plugin_shortcuts();
+        let chord = |id: &str| {
+            let defaults = shortcuts
+                .iter()
+                .find(|shortcut| shortcut.id == id)
+                .map_or([None, None], |shortcut| shortcut.defaults.clone());
+            self.bindings.assigned(id, defaults).into_iter().flatten().next()
+        };
+        // Nothing to offer a plugin's items to without a terminal in front.
+        let Some(shown) = self.shown() else { return Vec::new() };
+        let offers = self.command_offers(shown);
+        self.plugins
+            .registry
+            .plugins()
+            .iter()
+            .filter(|plugin| self.plugins.is_enabled(&plugin.metadata().id))
+            .filter_map(|plugin| {
+                let accessory = plugin.accessory()?;
+                let metadata = plugin.metadata();
+                let launch = chord(&format!("plugin.{}.launch", metadata.id));
+                let commands = offers
+                    .iter()
+                    .filter(|offer| offer.plugin == metadata.id)
+                    .map(|offer| {
+                        let id = format!("plugin.{}.command.{}", metadata.id, offer.id);
+                        (offer.id.clone(), offer.title.clone(), chord(&id))
+                    })
+                    .collect();
+                Some(PluginMenu {
+                    panel: Some((format!("{}…", capitalized(&accessory.name)), launch)),
+                    commands,
+                    id: metadata.id,
+                    name: metadata.name,
+                })
+            })
+            .collect()
+    }
+
+    /// The bar for where things stand, installed when it changed.
+    pub(crate) fn refresh_menu_bar(&mut self, cx: &mut App) {
+        let state = self.menu_state(cx);
+        let taken: Vec<KeyBinding> = state
+            .plugins
+            .iter()
+            .flat_map(|plugin| plugin.commands.iter().filter_map(|(_, _, chord)| chord.clone()))
+            .collect();
+        let bar = build(&state, &|command| self.bindings.menu_chord(command, &taken));
+        if self.menu_bar.as_ref() == Some(&bar) {
+            return;
+        }
+        match bar.install(cx) {
+            Ok(()) => {
+                #[cfg(target_os = "macos")]
+                crate::platform::add_character_palette();
+                self.menu_bar = Some(bar);
+            }
+            Err(error) => eprintln!("tether-desktop: menu bar: {error}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(bar: &MenuBar, menu: &str) -> Vec<String> {
+        let (_, items) = bar.0.iter().find(|(name, _)| *name == menu).expect(menu);
+        items
+            .iter()
+            .map(|spec| match spec {
+                Spec::Item { title, chord, .. } => match chord {
+                    Some(chord) => format!("{title} {}", chord.label()),
+                    None => title.clone(),
+                },
+                Spec::Submenu { title, items } => format!("{title} ▸ {}", items.len()),
+                Spec::Services => "Services".into(),
+                Spec::Separator => "—".into(),
+            })
+            .collect()
+    }
+
+    fn defaults() -> commands::Bindings {
+        commands::Bindings::new(commands::Overrides::new())
+    }
+
+    #[test]
+    fn the_menus_are_the_mac_apps_with_their_chords() {
+        let bindings = defaults();
+        let state = State {
+            tab_bar: true,
+            local: true,
+            hosts: vec!["localhost".into()],
+            ..State::default()
+        };
+        let bar = build(&state, &|command| bindings.menu_chord(command, &[]));
+        assert_eq!(
+            titles(&bar, "File"),
+            [
+                "Open Path… Cmd+o",
+                "New Tab Cmd+t",
+                "Rename Tab",
+                "—",
+                "Close Terminal Cmd+w",
+                "Close Tab Alt+Cmd+w",
+                "Close Window Shift+Cmd+w",
+                "Reopen Closed Tab Shift+Cmd+t",
+            ]
+        );
+        assert_eq!(
+            titles(&bar, "Edit"),
+            [
+                "Undo Cmd+z",
+                "Redo Shift+Cmd+z",
+                "—",
+                "Cut Cmd+x",
+                "Copy Cmd+c",
+                "Paste Cmd+v",
+                "Select All Cmd+a"
+            ]
+        );
+        assert_eq!(titles(&bar, "Host")[3], "localhost Cmd+1");
+        assert!(titles(&bar, "Terminal").contains(&"Restart".to_owned()));
+        assert!(titles(&bar, "Terminal").contains(&"Take Over".to_owned()));
+        assert!(titles(&bar, "View").contains(&"Hide Tab Bar".to_owned()));
+        assert!(titles(&bar, "Window").contains(&"Keep Window on Top".to_owned()));
+        assert!(!bar.0.iter().any(|(name, _)| *name == "Plugins"));
+        if cfg!(target_os = "macos") {
+            let app = titles(&bar, "Tether");
+            assert!(app.contains(&"Hide Tether Cmd+h".to_owned()));
+            assert!(app.contains(&"Hide Others Alt+Cmd+h".to_owned()));
+            assert!(app.contains(&"Show All".to_owned()));
+        }
+    }
+
+    #[test]
+    fn titles_follow_the_window() {
+        let state = State { zen: true, on_top: true, ..State::default() };
+        assert_eq!(title(Command::Zen, &state), "Exit Zen Mode");
+        assert_eq!(title(Command::ToggleTabs, &state), "Show Tab Bar");
+        assert_eq!(title(Command::KeepOnTop, &state), "Stop Keeping Window on Top");
+        assert_eq!(title(Command::Reconnect, &state), "Reconnect");
+    }
+
+    /// A plugin's submenu: its panel, then its commands, each with its chord.
+    /// A chord a plugin command holds leaves the built-in item it shadows.
+    #[test]
+    fn a_plugin_has_a_submenu_and_its_chord_leaves_the_built_in() {
+        let bindings = defaults();
+        let detach = KeyBinding::parse("Cmd+d");
+        let state = State {
+            plugins: vec![PluginMenu {
+                id: "tmux".into(),
+                name: "tmux".into(),
+                panel: Some(("Sessions…".into(), None)),
+                commands: vec![("detach".into(), "Detach".into(), detach.clone())],
+            }],
+            ..State::default()
+        };
+        let bar = build(&state, &|command| bindings.menu_chord(command, &[]));
+        let (_, plugins) = bar.0.iter().find(|(name, _)| *name == "Plugins").expect("plugins");
+        let Spec::Submenu { title, items } = &plugins[0] else { panic!("{plugins:?}") };
+        assert_eq!(title, "tmux");
+        assert_eq!(items.len(), 3);
+        assert!(matches!(&items[2], Spec::Item { chord, .. } if *chord == detach));
+        let taken = [KeyBinding::parse("Cmd+t").unwrap()];
+        assert_eq!(bindings.menu_chord(Command::NewTab, &taken), None);
+    }
+
+    #[test]
+    fn chords_are_written_as_gpui_reads_them() {
+        let chord = |text| keystroke(&KeyBinding::parse(text).unwrap());
+        assert_eq!(chord("Cmd+Shift+\\"), "shift-cmd-\\");
+        assert_eq!(chord("Ctrl+`"), "ctrl-`");
+        assert_eq!(chord("Cmd+Alt+left"), "alt-cmd-left");
+        assert_eq!(chord("Cmd+plus"), "cmd-+");
+        assert_eq!(capitalized("files browser"), "Files Browser");
+    }
+}

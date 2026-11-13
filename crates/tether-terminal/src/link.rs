@@ -1,15 +1,11 @@
-//! Finding what a point on the screen names.
-//!
-//! Shape, not truth: this says "the text under the pointer looks like a path
-//! and here is where it is", and never whether the file exists. That is a
-//! question for whoever holds the connection, and a terminal that asked it
-//! would be a terminal that reached a network (spec §3).
-//!
-//! Everything read here is remote text (spec §18). The finder walks a
-//! bounded window of cells, allocates in proportion to it, and has its own
-//! fuzz target.
+//! Finds destinations in terminal text. Grid reconstruction is in `grid`.
+//! Existence and opening belong to the consumer that owns the connection.
+
+mod grid;
 
 use std::ops::Range;
+
+pub(crate) use grid::at;
 
 /// Where a link is drawn: one span per screen row it occupies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +23,7 @@ pub struct LinkSpan {
 pub enum LinkTarget {
     /// The URI a program attached with `OSC 8`, exactly as it sent it.
     Hyperlink(String),
-    /// A web address in the text.
+    /// A web address or file URI in the text.
     Url(String),
     /// Text shaped like a path, relative or absolute, with the line and
     /// column it carried (`src/main.rs:12:5`) kept apart.
@@ -43,186 +39,345 @@ pub struct Link {
     pub spans: Vec<LinkSpan>,
 }
 
-/// One drawn character of a logical line, and where it is.
-#[derive(Debug, Clone)]
-pub(crate) struct Glyph {
-    pub text: String,
-    pub row: u16,
-    pub column: u16,
-    pub width: u16,
+struct Token {
+    range: Range<usize>,
+    quote: Option<char>,
 }
 
-/// Longest line the finder will read, in characters. A path longer than
-/// this is not one anybody points at, and a program that prints a
-/// megabyte without a newline should not make pointing slow.
-pub(crate) const LINE_LIMIT: usize = 4096;
-
-/// The link in `line` covering the glyph at `hit`, if its text is shaped
-/// like one.
-pub(crate) fn find(line: &[Glyph], hit: usize) -> Option<Link> {
-    let token = token_around(line, hit)?;
-    let (core, suffix) = trim(line, token);
-    if core.is_empty() || !covers(&core, &suffix, hit) {
-        return None;
-    }
-    let text: String = line[core.clone()].iter().map(|glyph| glyph.text.as_str()).collect();
-    let tail = suffix.clone().map(|range| line[range].iter().map(|g| g.text.as_str()).collect());
-    let target = classify(&text, &tail)?;
-    // Underlined whole, `:12:5` included: it is what the person pointed at,
-    // even though the path is only what comes before it.
-    let drawn = core.start..suffix.map_or(core.end, |range| range.end);
-    Some(Link { text, target, spans: spans(&line[drawn]) })
-}
-
-/// Whether the pointer is on the path or on its `:12:5`.
-fn covers(core: &Range<usize>, suffix: &Option<Range<usize>>, hit: usize) -> bool {
-    core.contains(&hit) || suffix.as_ref().is_some_and(|range| range.contains(&hit))
-}
-
-/// Characters that end a word someone could mean as a path. Not `:` —
-/// URLs and line numbers use it — and not `.`, which names use.
-pub(crate) fn breaks_token(text: &str) -> bool {
-    text.chars().all(|c| {
-        c.is_whitespace()
-            || matches!(
-                c,
-                '"' | '\'' | '`' | '<' | '>' | '|' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'
-            )
+/// Lexical candidates, including fragments that only make sense after a join.
+/// Positions are byte offsets into the reconstructed text, before unescaping.
+fn tokens(text: &str) -> impl Iterator<Item = Token> {
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        while start < text.len() {
+            let rest = &text[start..];
+            let first = rest.chars().next()?;
+            if matches!(first, '\'' | '"' | '`')
+                && let Some(end) = quoted_end(rest, first)
+                && classify(&rest[1..end], Some(first)).is_some()
+            {
+                let token = Token { range: start + 1..start + end, quote: Some(first) };
+                start += end + 1;
+                return Some(token);
+            }
+            if separator(first) {
+                start += first.len_utf8();
+                continue;
+            }
+            if let Some(option) = rest.strip_prefix("--") {
+                let name =
+                    option.bytes().take_while(|c| c.is_ascii_alphanumeric() || *c == b'-').count();
+                if name != 0 && option.as_bytes().get(name) == Some(&b'=') {
+                    start += 3 + name;
+                    continue;
+                }
+            }
+            let url = url_prefix(rest.trim_start_matches('@')).is_some();
+            let len = word_end(rest, url);
+            if len == 0 {
+                start += first.len_utf8();
+                continue;
+            }
+            let token = Token { range: start..start + len, quote: None };
+            start += len;
+            return Some(token);
+        }
+        None
     })
 }
 
-/// The next line keeps going as the same path.
-///
-/// `previous` is the last glyph of the path so far. `next` is the whole
-/// token on the following line, indent already skipped. A program breaks a
-/// long path after `-` or `%`, after a directory `/`, or on `_` `+` `=` `#`
-/// `@`, and sometimes straight into a `%2F`. A new absolute path is a
-/// different path. So is a word: `/runs/` and then `later` are not one file.
-pub(crate) fn continues(previous: &str, next: &str) -> bool {
-    if previous.is_empty() || next.is_empty() || breaks_token(next) {
-        return false;
-    }
-    if next.starts_with('/') || next.starts_with('~') {
-        return false;
-    }
-    // The piece after `-` or `%` is often not a path until it is joined
-    // (`run-` then `42`, or a uuid). `%2F` is the encoding continuing.
-    if previous.ends_with('-') || previous.ends_with('%') || next.starts_with('%') {
-        return true;
-    }
-    if previous.ends_with(['/', '_', '+', '=', '#', '@']) {
-        return looks_like_path(next);
-    }
-    false
-}
-
-fn token_around(line: &[Glyph], hit: usize) -> Option<Range<usize>> {
-    if hit >= line.len() || breaks_token(&line[hit].text) {
-        return None;
-    }
-    let mut start = hit;
-    while start > 0 && !breaks_token(&line[start - 1].text) {
-        start -= 1;
-    }
-    let mut end = hit + 1;
-    while end < line.len() && !breaks_token(&line[end].text) {
-        end += 1;
-    }
-    Some(start..end)
-}
-
-/// Strips what surrounds a path in prose — a leading `@` (an agent's file
-/// mention), trailing sentence punctuation — and separates a `:line:column`
-/// suffix. Returns the path's glyphs and the suffix's, if any.
-fn trim(line: &[Glyph], mut token: Range<usize>) -> (Range<usize>, Option<Range<usize>>) {
-    while token.start < token.end && line[token.start].text == "@" {
-        token.start += 1;
-    }
-    while token.start < token.end
-        && matches!(line[token.end - 1].text.as_str(), "." | ":" | "!" | "?")
-    {
-        token.end -= 1;
-    }
-
-    // `:12` or `:12:5` at the end, read from the right.
-    let mut cut = token.end;
-    let mut numbers = 0;
-    loop {
-        let mut digits = cut;
-        while digits > token.start && line[digits - 1].text.chars().all(|c| c.is_ascii_digit()) {
-            digits -= 1;
+fn quoted_end(text: &str, quote: char) -> Option<usize> {
+    let mut chars = text[1..].char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        if c == quote {
+            return Some(index + 1);
         }
-        if digits == cut || digits == token.start || line[digits - 1].text != ":" || numbers == 2 {
-            break;
+        if c == '\\' {
+            chars.next_if(|(_, next)| escapes(*next, Some(quote)));
         }
-        cut = digits - 1;
-        numbers += 1;
     }
-    if numbers > 0 && cut > token.start {
-        (token.start..cut, Some(cut..token.end))
-    } else {
-        (token, None)
+    None
+}
+
+fn word_end(text: &str, url: bool) -> usize {
+    let mut chars = text.char_indices().peekable();
+    let (mut parentheses, mut brackets) = (0usize, 0usize);
+    while let Some((index, c)) = chars.next() {
+        if c == '\\' && !url && chars.next_if(|(_, next)| escapes(*next, None)).is_some() {
+            continue;
+        }
+        if url {
+            match c {
+                '(' => parentheses += 1,
+                ')' if parentheses > 0 => parentheses -= 1,
+                '[' => brackets += 1,
+                ']' if brackets > 0 => brackets -= 1,
+                ',' | ';' | '*' => {}
+                _ if separator(c) => return index,
+                _ => {}
+            }
+        } else if separator(c) {
+            return index;
+        }
+    }
+    text.len()
+}
+
+fn separator(c: char) -> bool {
+    c.is_whitespace()
+        || invisible(c)
+        || matches!(
+            c,
+            '"' | '\''
+                | '`'
+                | '<'
+                | '>'
+                | '|'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | ','
+                | ';'
+                | '*'
+                | '（'
+                | '）'
+                | '［'
+                | '］'
+                | '｛'
+                | '｝'
+                | '＜'
+                | '＞'
+                | '＂'
+                | '＇'
+                | '，'
+                | '；'
+                | '｜'
+                | '【'
+                | '】'
+                | '「'
+                | '」'
+                | '『'
+                | '』'
+                | '《'
+                | '》'
+                | '〈'
+                | '〉'
+                | '〔'
+                | '〕'
+                | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '。'
+                | '、'
+                | '：'
+                | '！'
+                | '？'
+                | '─'..='╿'
+        )
+}
+
+fn invisible(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn escapes(c: char, quote: Option<char>) -> bool {
+    match quote {
+        None => !invisible(c) && (separator(c) || matches!(c, '\\' | '$' | '&' | '!' | '?' | '#')),
+        Some('"') => matches!(c, '"' | '\\' | '$' | '`'),
+        _ => false,
     }
 }
 
-fn classify(text: &str, suffix: &Option<String>) -> Option<LinkTarget> {
-    if text.starts_with("https://") || text.starts_with("http://") {
-        let url = match suffix {
-            Some(suffix) => format!("{text}{suffix}"),
-            None => text.to_owned(),
-        };
-        return (url.len() > "https://".len()).then_some(LinkTarget::Url(url));
+fn escaped_break(text: &str) -> bool {
+    text.bytes().rev().take_while(|byte| *byte == b'\\').count() % 2 == 1
+}
+
+/// Returns the trimmed display range and the destination. File locations use
+/// `:line[:column]`. URL ports and numeric query values are kept in the URL.
+fn classify(raw: &str, quote: Option<char>) -> Option<(Range<usize>, LinkTarget)> {
+    let quoted = quote.is_some();
+    let mut text = if quoted { raw } else { raw.trim_start_matches('@') };
+    let start = raw.len() - text.len();
+    if !quoted {
+        while let Some(end) = text.strip_suffix(['.', ':', '!', '?', ',', ';']) {
+            if escaped_break(end) || matches!(text.rsplit_once('/'), Some((_, "." | ".."))) {
+                break;
+            }
+            text = end;
+        }
+    }
+    let display = start..start + text.len();
+    if let Some(prefix) = url_prefix(text) {
+        let target = url_target(text, prefix)?;
+        return Some((display, target));
     }
     if text.contains("://") {
         return None;
     }
-    if !looks_like_path(text) {
+    let (name, line, column) = if quoted { (text, None, None) } else { file_location(text) };
+    let path = path_text(name, quote)?;
+    looks_like_path(&path).then_some((display, LinkTarget::Path { path, line, column }))
+}
+
+fn file_location(text: &str) -> (&str, Option<u32>, Option<u32>) {
+    let Some((name, last)) = location(text) else { return (text, None, None) };
+    match location(name) {
+        Some((name, line)) => (name, Some(line), Some(last)),
+        None => (name, Some(last), None),
+    }
+}
+
+fn location(text: &str) -> Option<(&str, u32)> {
+    let (path, number) = text.rsplit_once(':')?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let mut numbers = suffix
-        .as_deref()
-        .unwrap_or("")
-        .split(':')
-        .filter(|part| !part.is_empty())
-        .map(|part| part.parse::<u32>().ok());
-    let line = numbers.next().flatten();
-    let column = numbers.next().flatten();
-    Some(LinkTarget::Path { path: text.to_owned(), line, column })
+    Some((path, number.parse().ok()?))
 }
 
-/// A separator, a home-relative start, or a name with an extension that has
-/// a letter in it — so `plot.png` is a file and `3.14` is a number.
+fn path_text(raw: &str, quote: Option<char>) -> Option<String> {
+    let mut chars = raw.chars().peekable();
+    let mut path = String::with_capacity(raw.len());
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(next) = chars.next_if(|next| escapes(*next, quote))
+        {
+            path.push(next);
+        } else if invisible(c) || (quote.is_none() && !path_char(c)) {
+            return None;
+        } else {
+            path.push(c);
+        }
+    }
+    Some(path)
+}
+
+fn path_char(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphanumeric() || "/._-~+@%=#$&".contains(c)
+    } else {
+        !separator(c)
+    }
+}
+
 fn looks_like_path(text: &str) -> bool {
-    if matches!(text, "/" | "." | ".." | "~") {
+    if matches!(text, "/" | "." | ".." | "~" | "") {
         return false;
     }
-    if !text.chars().all(|c| c.is_alphanumeric() || "/._-~+@%=#".contains(c)) {
-        return false;
+    if let Some((first, _)) = text.split_once('/') {
+        // A quoted sentence containing an absolute path is still prose.
+        return !first.ends_with(char::is_whitespace) && !first.starts_with(char::is_whitespace);
     }
-    if text.contains('/') || text.starts_with('~') {
+    let name = text.trim_start_matches('.');
+    if name != text && !name.is_empty() && name.chars().any(char::is_alphabetic) {
         return true;
     }
-    match text.rsplit_once('.') {
-        Some((stem, extension)) => {
-            !stem.is_empty()
-                && !extension.is_empty()
-                && extension.len() <= 10
-                && extension.chars().any(|c| c.is_alphabetic())
-                && extension.chars().all(|c| c.is_alphanumeric())
-        }
-        None => false,
-    }
+    named_file(name)
 }
 
-/// The glyphs' screen extent, one span per row.
-pub(crate) fn spans(glyphs: &[Glyph]) -> Vec<LinkSpan> {
-    let mut spans: Vec<LinkSpan> = Vec::new();
-    for glyph in glyphs {
-        let end = glyph.column + glyph.width;
-        match spans.last_mut() {
-            Some(span) if span.row == glyph.row => span.end = end,
-            _ => spans.push(LinkSpan { row: glyph.row, start: glyph.column, end }),
-        }
+fn named_file(text: &str) -> bool {
+    matches!(
+        text,
+        "Makefile"
+            | "makefile"
+            | "Dockerfile"
+            | "Containerfile"
+            | "README"
+            | "LICENSE"
+            | "CHANGELOG"
+            | "Gemfile"
+            | "Rakefile"
+            | "Procfile"
+    ) || text.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty()
+            && (1..=16).contains(&extension.chars().count())
+            && extension.chars().any(char::is_alphabetic)
+            && extension.chars().all(char::is_alphanumeric)
+    })
+}
+
+fn url_prefix(text: &str) -> Option<&'static str> {
+    ["https://", "http://", "file://", "www."].into_iter().find(|prefix| {
+        text.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
+}
+
+fn url_target(text: &str, prefix: &str) -> Option<LinkTarget> {
+    if text.chars().any(|c| c.is_whitespace() || invisible(c)) {
+        return None;
     }
-    spans
+    let rest = if prefix == "www." { text } else { &text[prefix.len()..] };
+    if prefix == "file://" {
+        return rest.contains('/').then(|| LinkTarget::Url(text.to_owned()));
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    if !host.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '[')
+        || (prefix == "www." && host.len() <= prefix.len())
+    {
+        return None;
+    }
+    let address = if prefix == "www." { format!("https://{text}") } else { text.to_owned() };
+    Some(LinkTarget::Url(address))
+}
+
+/// A hard newline needs evidence on its two sides. Bare words and a new
+/// absolute path or URL on the next row are left as separate output.
+fn continues(left: &str, right: &str, indented: bool) -> bool {
+    if left.is_empty()
+        || right.is_empty()
+        || right.starts_with(['~', '@'])
+        || url_prefix(right).is_some()
+    {
+        return false;
+    }
+    let url = url_prefix(left).is_some();
+    if right.starts_with('/') {
+        return url && (left.ends_with("://") || indented);
+    }
+    if let Some(suffix) = right.strip_prefix(':') {
+        let numbers = |text: &str| {
+            text.split(':')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+        };
+        return (looks_like_path(left) || left.strip_prefix(':').is_some_and(numbers))
+            && numbers(suffix);
+    }
+    let percent = |text: &str| {
+        text.rsplit_once('%')
+            .is_some_and(|(_, tail)| tail.len() < 2 && tail.bytes().all(|c| c.is_ascii_hexdigit()))
+    };
+    if percent(left) || right.starts_with('%') || escaped_break(left) {
+        return true;
+    }
+    if url {
+        return left.ends_with(['?', '&', '=', '#', '-', '_', '+', '@'])
+            || left.ends_with("://")
+            || (left.ends_with('/') && looks_like_path(right))
+            || right.starts_with(['?', '&', '#'])
+            || (left.contains('?') && right.contains('&') && right.contains('='))
+            || indented;
+    }
+    let (left_path, line, _) = file_location(left);
+    let right_is_path = looks_like_path(file_location(right).0);
+    let name = left_path.rsplit('/').next().unwrap_or(left_path);
+    let left_complete = line.is_some() || named_file(name);
+    if left.ends_with(['-', '_', '+', '=', '#', '@']) {
+        return looks_like_path(left_path) || right_is_path;
+    }
+    if left.ends_with('/') {
+        return right_is_path || (indented && right.chars().all(path_char));
+    }
+    if left.ends_with('.') && !named_file(name.trim_end_matches('.')) {
+        return looks_like_path(left) && right.chars().next().is_some_and(char::is_alphanumeric);
+    }
+    if right.starts_with(['-', '_', '.']) {
+        return looks_like_path(left_path) && !left_complete && right_is_path;
+    }
+    indented && looks_like_path(left_path) && !left_complete && right_is_path
 }

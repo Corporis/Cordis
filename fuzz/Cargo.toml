@@ -16,6 +16,8 @@ libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 tether-terminal = { path = "../crates/tether-terminal" }
 tether-tmux = { path = "../crates/tether-tmux", features = ["fuzzing"] }
+# Without `gui`: the release readers, and no UI toolkit (`cargo tree -p tether-desktop`).
+tether-desktop = { path = "../desktop", default-features = false }
 
 # Fuzzing an unoptimised parser measures the debug build. These are cargo-fuzz's
 # own recommendations, stated here so a run is reproducible.
@@ -53,6 +55,20 @@ bench = false
 [[bin]]
 name = "terminal_links"
 path = "fuzz_targets/terminal_links.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "web_plugin_zip"
+path = "fuzz_targets/web_plugin_zip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "github_release"
+path = "fuzz_targets/github_release.rs"
 test = false
 doc = false
 bench = false

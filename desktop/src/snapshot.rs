@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{AppContext, HeadlessAppContext, px, size};
+use gpui::{
+    AnyView, AppContext, HeadlessAppContext, IntoElement, ParentElement, Render, Styled, Window,
+    div, px, size,
+};
 
 use tether_desktop::library::Library;
 use tether_desktop::settings::{Page as Route_, Route, Section};
@@ -14,14 +17,13 @@ use tether_ui::settings_metrics;
 use std::task::{Context, Waker};
 use std::time::Duration;
 
-use tether_plugin::testing::FakeHost;
+use tether_plugin::testing::{Blank, FakeHost};
 use tether_plugin::{BoxFuture, Forwarded, Host, Lease, Output, Tab};
-use tether_ui::{Chrome, Page, PanelView};
+use tether_ui::{Assets, Chrome, Page, PanelView};
 
 use crate::platform;
 use crate::settings_extensions::{extension, extensions_page};
 use crate::settings_window::{Draft, page, view};
-use crate::workspace::dark_ink;
 
 /// Tall enough for the sample's rows and some empty list under them.
 const INSPECTOR_HEIGHT: f32 = 240.0;
@@ -35,6 +37,9 @@ pub(crate) fn pages(out: PathBuf) {
     let identities = at(Section::Identities);
     let mut pages = vec![
         ("general", at(Section::General), None),
+        ("files", at(Section::Files), None),
+        ("network", at(Section::Network), None),
+        ("security", at(Section::Security), None),
         ("identities", identities.clone(), None),
         ("new-host", identities.pushed(Route_::NewHost), Some(Draft::blank())),
     ];
@@ -52,7 +57,7 @@ pub(crate) fn pages(out: PathBuf) {
     let text = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
         text,
-        Arc::new(()),
+        Arc::new(Assets),
         gpui_platform::current_headless_renderer,
     );
     std::fs::create_dir_all(&out).expect("out");
@@ -63,6 +68,7 @@ pub(crate) fn pages(out: PathBuf) {
         })
         .collect();
     drawn.push(("extensions", Section::Extensions, extensions()));
+    drawn.push(("network-access", Section::Network, crate::settings_window::network_sample()));
     for (name, section, page) in drawn {
         let index = Section::ALL.iter().position(|s| *s == section).unwrap_or(0);
         let high = std::env::var("TETHER_SNAPSHOT_HEIGHT").ok().and_then(|h| h.parse().ok());
@@ -71,7 +77,7 @@ pub(crate) fn pages(out: PathBuf) {
         let window = cx
             .open_window(bounds, |_, cx| {
                 cx.new(|cx| {
-                    let mut view = view();
+                    let mut view = view(gpui::WindowAppearance::Dark);
                     view.selected = index;
                     view.show(page, cx);
                     view
@@ -126,6 +132,10 @@ impl Host for Once {
     fn set(&self, key: &str, value: &str) {
         self.0.set(key, value);
     }
+
+    fn confirm(&self, title: &str, verb: &str) -> BoxFuture<bool> {
+        self.0.confirm(title, verb)
+    }
 }
 
 /// A session with three servers: one whose port is taken here.
@@ -154,7 +164,18 @@ impl Lease for Sample {
     fn stop(&self, _: u16) {}
 }
 
-/// The inspector's panel as the built-in plugins draw it, over a sample session.
+/// The open plugin's view, so a headless window can capture a canvas.
+struct Drawn(AnyView);
+
+impl Render for Drawn {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// The inspector as the built-in plugins draw it, over a sample session.
+/// A plugin that paints is mounted and not told it is on screen: the
+/// snapshot is the idle view, and a load is not started.
 fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     let registry = crate::builtins::registry();
     let host: Arc<dyn Host> = Arc::new(Once::default());
@@ -164,28 +185,54 @@ fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
             host_label: "sample".into(),
             lease: Some(Arc::new(Sample)),
             host: Arc::clone(&host),
+            surface: Blank::shared(),
+            files: None,
         };
         let mut attachment = plugin.attach(tab);
-        let panel = attachment.inspector();
-        let bounds = size(px(Chrome::INSPECTOR_IDEAL), px(INSPECTOR_HEIGHT));
-        let window = cx
-            .open_window(bounds, |_, cx| {
-                cx.new(|cx| {
-                    let mut view = PanelView::new(dark_ink(), platform::symbols());
-                    view.show(panel, cx);
-                    view
-                })
-            })
-            .expect("window");
-        for _ in 0..3 {
-            cx.run_until_parked();
-            cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
-        }
-        let image = cx.capture_screenshot(window.into()).expect("capture");
         let name = plugin.metadata().name.to_lowercase();
-        image.save(out.join(format!("inspector-{name}.png"))).expect("png");
+        let bounds = size(px(Chrome::INSPECTOR_IDEAL), px(INSPECTOR_HEIGHT));
+        if let Some(any) = attachment.canvas()
+            && let Ok(canvas) = any.downcast::<tether_plugin::draw::Canvas>()
+        {
+            let window = cx
+                .open_window(bounds, move |_, app| {
+                    let view = canvas.mount(app);
+                    app.new(|_| Drawn(view))
+                })
+                .expect("window");
+            paint(cx, window, out, &name);
+        } else {
+            let panel = attachment.inspector();
+            let window = cx
+                .open_window(bounds, |_, cx| {
+                    cx.new(|cx| {
+                        let mut view = PanelView::new(
+                            tether_ui::Ink::for_appearance(gpui::WindowAppearance::Dark),
+                            platform::symbols(),
+                        );
+                        view.show(panel, cx);
+                        view
+                    })
+                })
+                .expect("window");
+            paint(cx, window, out, &name);
+        }
         attachment.close();
     }
+}
+
+fn paint<V: 'static>(
+    cx: &mut HeadlessAppContext,
+    window: gpui::WindowHandle<V>,
+    out: &std::path::Path,
+    name: &str,
+) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
+    }
+    let image = cx.capture_screenshot(window.into()).expect("capture");
+    image.save(out.join(format!("inspector-{name}.png"))).expect("png");
 }
 
 /// The workspace with the host picker open over it.
@@ -203,8 +250,10 @@ fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     let window = cx
         .open_window(bounds, |_, cx| {
             cx.new(|_| ChromeView {
+                status_ribbons: Default::default(),
                 workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
                 tabs: vec![Tab::new("localhost").selected()],
+                tab_scroll: Default::default(),
                 host: "localhost".into(),
                 hosts: vec![
                     row("localhost", true, true, 1, false),
@@ -214,11 +263,17 @@ fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
                 presence: Presence::Live,
                 host_open: true,
                 settings_open: false,
-                ink: dark_ink(),
+                ink: tether_ui::Ink::for_appearance(gpui::WindowAppearance::Dark),
+                glass: false,
+                glass_opacity: 1.0,
                 symbols: platform::symbols(),
                 mark: None,
+                route: None,
                 renaming: None,
                 accessories: Vec::new(),
+                picker: Default::default(),
+                dragging: Default::default(),
+                notes: Default::default(),
             })
         })
         .expect("window");

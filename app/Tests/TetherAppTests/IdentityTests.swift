@@ -32,6 +32,44 @@ struct IdentityTests {
     #expect(record.profile.authentication.confirmation == .confirmConnection)
   }
 
+  /// The desktop host reads and writes the same records, and hashes them
+  /// itself (`desktop/src/library/tests.rs`, the same text): a tunnel is
+  /// encoded exactly so, and a host without one has no `tunnel` key at all.
+  @Test func aTunnelIsPartOfTheRouteAndEncodedAsTheDesktopReadsIt() throws {
+    let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+    let tunnel = TunnelRoute(hostname: "box.example.org", tunnelID: "c0ffee")
+    #expect(String(decoding: try encoder.encode(tunnel), as: UTF8.self)
+      == #"{"hostname":"box.example.org","tunnelID":"c0ffee"}"#)
+
+    let plain = profile()
+    let encoded = String(decoding: try encoder.encode(plain), as: UTF8.self)
+    #expect(!encoded.contains("tunnel"))
+
+    var routed = plain
+    routed.tunnel = tunnel
+    try routed.validate()
+    #expect(routed.securityDigest != plain.securityDigest)
+    let decoded = try JSONDecoder().decode(HostProfile.self, from: try JSONEncoder().encode(routed))
+    #expect(decoded.tunnel == tunnel)
+
+    for bad in ["", "box example.org", "https://box.example.org"] {
+      var invalid = plain
+      invalid.tunnel = TunnelRoute(hostname: bad)
+      #expect(throws: (any Error).self) { try invalid.validate() }
+    }
+  }
+
+  /// Two devices setting a different tunnel is a conflict to resolve, like
+  /// any other change to how a host is reached.
+  @Test func crossedTunnelEditsConflict() throws {
+    let original = profile()
+    var local = original; local.tunnel = TunnelRoute(hostname: "a.example.org")
+    var remote = original; remote.tunnel = TunnelRoute(hostname: "b.example.org")
+    var record = SharedHostRecord(profile: local, base: original)
+    try record.merge(remote, deleted: false, systemFields: nil)
+    #expect(record.conflicts.keys.contains("tunnel"))
+  }
+
   @Test func cosmeticEditsKeepAnOpenSession() {
     let original = profile()
     var host = Host(id: original.id, label: original.label, hostname: original.hostname, port: original.port,

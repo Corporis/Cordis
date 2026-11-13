@@ -7,7 +7,9 @@
 //! line, then the app's pin, then the system file. A new key is a question;
 //! a changed one is refused without one.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
@@ -15,6 +17,8 @@ use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
+
+use crate::sync::lock;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -30,7 +34,7 @@ pub const CHANGED_SYSTEM: &str =
     "This host’s key differs from the one ssh recorded in known_hosts.";
 
 pub fn pins_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|dir| dir.join("Tether").join("known_hosts.json"))
+    crate::storage::support_dir().map(|dir| dir.join("known_hosts.json"))
 }
 
 pub fn system_path() -> Option<PathBuf> {
@@ -79,6 +83,22 @@ pub fn verdict(
     }
 }
 
+/// For a key that is [`Verdict::Unknown`]: what the system file records for
+/// this host under other algorithms, as a line for the Trust question. As
+/// `ssh` does, a key of a type never seen is new, and said to be beside
+/// "keys of different type already known for this host".
+pub fn other_keys(system: &str, host: &str, port: u16, algorithm: &str) -> Option<String> {
+    let mut others: Vec<String> = system_records(system, host, port)
+        .into_iter()
+        .filter(|record| !record.revoked && record.algorithm != algorithm)
+        .map(|record| record.algorithm)
+        .collect();
+    others.sort();
+    others.dedup();
+    (!others.is_empty())
+        .then(|| format!("known_hosts has another key for this host: {}.", others.join(", ")))
+}
+
 /// The pins with this one in place of any earlier pin for the endpoint,
 /// written the way the Mac app writes them: pretty, keys sorted.
 pub fn remembered(pins: &str, host: &str, port: u16, algorithm: &str, print: &str) -> String {
@@ -96,6 +116,81 @@ fn parse_pins(pins: &str) -> Vec<Value> {
 
 pub fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pin {
+    pub endpoint: String,
+    pub algorithm: String,
+    pub fingerprint: String,
+}
+
+pub fn load_pins(path: &Path) -> io::Result<String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok("[]".into()),
+        Err(error) => return Err(error),
+    };
+    serde_json::from_str::<Vec<Value>>(&text)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(text)
+}
+
+pub fn pins(text: &str) -> Vec<Pin> {
+    parse_pins(text)
+        .iter()
+        .filter_map(|entry| {
+            Some(Pin {
+                endpoint: entry["endpoint"].as_str()?.into(),
+                algorithm: entry["algorithm"].as_str()?.into(),
+                fingerprint: entry["fingerprint"].as_str()?.into(),
+            })
+        })
+        .collect()
+}
+
+/// After the user confirms, check again under the write lock. A concurrent
+/// confirmation for a different key must not replace the first.
+pub fn remember(
+    path: &Path,
+    host: &str,
+    port: u16,
+    algorithm: &str,
+    fingerprint: &str,
+) -> io::Result<()> {
+    let _guard = lock(&PIN_WRITES);
+    let text = load_pins(path)?;
+    let target = endpoint(host, port);
+    if let Some(old) = pins(&text).into_iter().find(|pin| pin.endpoint == target) {
+        return if old.algorithm == algorithm && old.fingerprint == fingerprint {
+            Ok(())
+        } else {
+            Err(io::Error::other(CHANGED_PIN))
+        };
+    }
+    write_pins(path, &remembered(&text, host, port, algorithm, fingerprint))
+}
+
+pub fn forget(path: &Path, pin: &Pin) -> io::Result<()> {
+    let _guard = lock(&PIN_WRITES);
+    let text = load_pins(path)?;
+    let mut records = parse_pins(&text);
+    let before = records.len();
+    records.retain(|entry| {
+        !(entry["endpoint"] == pin.endpoint
+            && entry["algorithm"] == pin.algorithm
+            && entry["fingerprint"] == pin.fingerprint)
+    });
+    if records.len() != before {
+        write_pins(path, &serde_json::to_string_pretty(&records).map_err(io::Error::other)?)?;
+    }
+    Ok(())
+}
+
+static PIN_WRITES: Mutex<()> = Mutex::new(());
+
+fn write_pins(path: &Path, text: &str) -> io::Result<()> {
+    crate::storage::write_atomically(path, text.as_bytes())
 }
 
 struct SystemRecord {
@@ -181,6 +276,24 @@ fn glob(pattern: &str, name: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn confirming_a_stale_key_cannot_replace_a_newer_pin() {
+        let dir = std::env::temp_dir().join(format!("tether-pins-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("known_hosts.json");
+        remember(&path, "server", 22, "ssh-ed25519", "SHA256:first").unwrap();
+        let old = pins(&load_pins(&path).unwrap()).pop().unwrap();
+        assert!(remember(&path, "server", 22, "ssh-ed25519", "SHA256:other").is_err());
+        assert_eq!(pins(&load_pins(&path).unwrap()), std::slice::from_ref(&old));
+        forget(&path, &old).unwrap();
+        remember(&path, "server", 22, "ssh-ed25519", "SHA256:other").unwrap();
+        forget(&path, &old).unwrap();
+        assert_eq!(pins(&load_pins(&path).unwrap())[0].fingerprint, "SHA256:other");
+        std::fs::write(&path, "broken JSON").unwrap();
+        assert!(remember(&path, "server", 22, "ssh-ed25519", "SHA256:first").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken JSON");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
     const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIBtE4DtBWLk2l4Ny8FaypNsFNxrjE1j1N3bFvMVtVTXb";
 
@@ -237,6 +350,26 @@ mod tests {
             verdict("[]", &hashed, "other.example", 22, "ssh-ed25519", &print(KEY)),
             Verdict::Unknown
         );
+    }
+
+    // Only an RSA key on record, and the server presents ed25519: still a
+    // question, as for `ssh`, but one that says another key is on record.
+    #[test]
+    fn a_key_of_another_type_is_new_and_says_what_is_on_record() {
+        const RSA: &str = "AAAAB3NzaC1yc2EAAAADAQABAAAAAQC7";
+        let system = format!("h.example ssh-rsa {RSA}\nother.example ssh-rsa {RSA}\n");
+        assert_eq!(
+            verdict("[]", &system, "h.example", 22, "ssh-ed25519", &print(KEY)),
+            Verdict::Unknown
+        );
+        assert_eq!(
+            other_keys(&system, "h.example", 22, "ssh-ed25519").as_deref(),
+            Some("known_hosts has another key for this host: ssh-rsa.")
+        );
+        assert_eq!(other_keys(&system, "new.example", 22, "ssh-ed25519"), None);
+        assert_eq!(other_keys(&system, "h.example", 22, "ssh-rsa"), None);
+        let revoked = format!("@revoked h.example ssh-rsa {RSA}\n");
+        assert_eq!(other_keys(&revoked, "h.example", 22, "ssh-ed25519"), None);
     }
 
     #[test]

@@ -1,0 +1,276 @@
+//! The inspector column and the status bar's toggles: which plugin is
+//! shown, and what it shows.
+
+use std::sync::Arc;
+
+use gpui::{AsyncWindowContext, Context, WeakEntity};
+use tether_desktop::split::PaneId;
+use tether_ui::AccessoryButton;
+use tether_ui::panel::PanelEvent;
+
+use crate::workspace::Desktop;
+
+/// A plugin closing its own panel. `false` when the window is gone.
+pub(super) fn answer_dismiss(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    plugin: String,
+) -> bool {
+    this.update_in(cx, |this, _, cx| {
+        if this.plugins.inspector.as_deref() == Some(plugin.as_str()) {
+            if this.dismiss_plugin_popup(cx) {
+                return;
+            }
+            this.close_inspector(cx);
+        }
+        this.sync_plugins(cx);
+    })
+    .is_ok()
+}
+
+/// A plugin opening its own panel, docked. `false` when the window is gone.
+pub(super) fn answer_show(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    plugin: String,
+) -> bool {
+    this.update_in(cx, |this, _, cx| {
+        this.plugins.popup_anchor = None;
+        this.plugins.inspector = Some(plugin);
+        this.chrome.update(cx, |view, cx| {
+            view.workspace.inspector = true;
+            view.workspace.zen = false;
+            cx.notify();
+        });
+        this.sync_plugins(cx);
+    })
+    .is_ok()
+}
+
+impl Desktop {
+    /// No plugin is shown in the inspector, and the chrome closes it.
+    pub(super) fn close_inspector(&mut self, cx: &mut Context<Self>) {
+        self.plugins.inspector = None;
+        self.chrome.update(cx, |view, cx| {
+            view.workspace.inspector = false;
+            cx.notify();
+        });
+    }
+
+    /// Every enabled plugin on every open terminal: after one was turned
+    /// on, installed, updated or reloaded.
+    pub(crate) fn attach_plugins_everywhere(&mut self) {
+        for pane in self.panes.keys().copied().collect::<Vec<_>>() {
+            self.attach_plugins(pane);
+        }
+    }
+
+    /// A toggle on the status bar (`TabSet.toggleInspector`): the inspector
+    /// on that plugin, or closed if it already is. Zen is left, since asking
+    /// for the inspector is asking to leave it.
+    pub(crate) fn toggle_inspector(
+        &mut self,
+        index: usize,
+        anchor: Option<tether_ui::Rect>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, _)) = self.plugins.accessories().into_iter().nth(index) else { return };
+        #[cfg(target_os = "macos")]
+        let anchor = anchor.or_else(|| {
+            self.status_page(&id).map(|_| {
+                self.chrome.read(cx).status_anchor(index).unwrap_or(tether_ui::Rect {
+                    x: 75.0,
+                    y: 0.0,
+                    width: 40.0,
+                    height: 24.0,
+                })
+            })
+        });
+        if self.shown().is_none() && anchor.is_none() {
+            return;
+        }
+        let open = self.chrome.read(cx).workspace.inspector || self.plugins.popup_anchor.is_some();
+        let showing = open && self.plugins.inspector.as_deref() == Some(id.as_str());
+        self.plugins.popup_anchor =
+            if cfg!(target_os = "macos") && !showing { anchor } else { None };
+        self.plugins.popup_drag = None;
+        self.plugins.inspector = (!showing).then_some(id);
+        let docked = !showing && self.plugins.popup_anchor.is_none();
+        self.chrome.update(cx, |view, cx| {
+            view.workspace.inspector = docked;
+            if !showing {
+                view.workspace.zen = false;
+            }
+            cx.notify();
+        });
+        self.sync_plugins(cx);
+        cx.notify();
+    }
+
+    /// The inspector's panel and the status bar's toggles, from where things stand.
+    pub(crate) fn sync_plugins(&mut self, cx: &mut Context<Self>) {
+        if self.plugins.shutting_down {
+            return;
+        }
+        self.settle_reconnects();
+        #[cfg(target_os = "macos")]
+        {
+            self.plugins.pages.background_dirty = true;
+        }
+        let open = {
+            let workspace = &self.chrome.read(cx).workspace;
+            (workspace.inspector || self.plugins.popup_anchor.is_some()) && !workspace.zen
+        };
+        if self.plugins.inspector.is_none() {
+            self.plugins.popup_anchor = None;
+            self.plugins.popup_drag = None;
+        }
+        let wanted = match (&self.plugins.inspector, self.shown()) {
+            (Some(plugin), Some(pane)) if open => Some((pane, plugin.clone())),
+            _ => None,
+        };
+        self.mark_shown(&wanted);
+        self.present(wanted.as_ref(), open, cx);
+        #[cfg(target_os = "macos")]
+        if wanted.is_some()
+            && self.plugins.pages.web_page.is_none()
+            && self.plugins.popup_anchor.take().is_some()
+        {
+            self.chrome.update(cx, |view, cx| {
+                view.workspace.inspector = true;
+                cx.notify();
+            });
+        }
+        let buttons: Vec<AccessoryButton> =
+            self.plugins.accessories().into_iter().map(|(_, button)| button).collect();
+        self.chrome.update(cx, |view, cx| {
+            if view.accessories != buttons {
+                view.accessories = buttons;
+                cx.notify();
+            }
+        });
+        self.sync_tab_chips(cx);
+    }
+
+    /// Answers the plugins waiting on a reconnect that has finished, either way.
+    fn settle_reconnects(&mut self) {
+        use crate::hosting::Stage;
+        self.plugins.reconnects.retain(|pane, waiters| match self.stages.get(pane) {
+            Some(Stage::Connecting | Stage::Asking) => {
+                waiters.retain(|reply| !reply.is_closed());
+                !waiters.is_empty()
+            }
+            stage => {
+                let connected = stage == Some(&Stage::Connected);
+                for reply in waiters.drain(..) {
+                    let _ = reply.send(connected);
+                }
+                false
+            }
+        });
+    }
+
+    /// Tells the attachment leaving the inspector, and the one arriving.
+    fn mark_shown(&mut self, wanted: &Option<(PaneId, String)>) {
+        if *wanted == self.plugins.shown {
+            return;
+        }
+        if let Some((pane, plugin)) = self.plugins.shown.take()
+            && let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin)
+        {
+            attachment.shown(false);
+        }
+        if let Some((pane, plugin)) = wanted
+            && let Some(attachment) = self.plugins.attachments.get_mut(*pane, plugin)
+        {
+            attachment.shown(true);
+        }
+        self.plugins.shown = wanted.clone();
+    }
+
+    /// Puts the open plugin's inspector in the column: its view, or its panel.
+    /// `open` asks for the shown plugin's status page first; only a Mac
+    /// shows web pages.
+    fn present(
+        &mut self,
+        wanted: Option<&(PaneId, String)>,
+        #[cfg_attr(not(target_os = "macos"), expect(unused_variables))] open: bool,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(target_os = "macos")]
+        if self.present_page(wanted, open, cx) {
+            return;
+        }
+        let before = (self.plugins.drawn.is_some(), self.plugins.drawn_for.clone());
+        match wanted {
+            Some((pane, plugin)) => match self.plugins.attachments.column(*pane, plugin) {
+                tether_desktop::plugins::Column::Panel(panel) => {
+                    self.plugins.clear_drawn();
+                    self.plugins.panel.update(cx, |view, cx| view.show(panel, cx));
+                }
+                tether_desktop::plugins::Column::Drawn(any) => {
+                    self.mount_or_redraw(*pane, plugin, any, cx);
+                }
+            },
+            None => {
+                self.plugins.clear_drawn();
+                self.plugins.panel.update(cx, |view, cx| view.show(Default::default(), cx));
+            }
+        }
+        let after = (self.plugins.drawn.is_some(), self.plugins.drawn_for.clone());
+        if before != after {
+            cx.notify();
+        }
+    }
+
+    fn mount_or_redraw(
+        &mut self,
+        pane: PaneId,
+        plugin: &str,
+        any: Arc<dyn std::any::Any + Send + Sync>,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(canvas) = any.downcast::<tether_plugin::draw::Canvas>() else {
+            self.plugins.clear_drawn();
+            let panel = self
+                .plugins
+                .attachments
+                .get_mut(pane, plugin)
+                .map(|attachment| attachment.inspector())
+                .unwrap_or_default();
+            self.plugins.panel.update(cx, |view, cx| view.show(panel, cx));
+            return;
+        };
+        let key = (pane, plugin.to_owned());
+        let same = self.plugins.drawn_for.as_ref() == Some(&key)
+            && self.plugins.drawn_canvas.as_ref().is_some_and(|have| Arc::ptr_eq(have, &canvas));
+        if same {
+            canvas.redraw(cx);
+        } else {
+            self.plugins.drawn = Some(canvas.mount(cx));
+            self.plugins.drawn_canvas = Some(canvas);
+            self.plugins.drawn_for = Some(key);
+        }
+    }
+
+    pub(super) fn panel_event(&mut self, event: PanelEvent, cx: &mut Context<Self>) {
+        if let Some((pane, plugin)) = self.plugins.shown.clone()
+            && let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin)
+        {
+            attachment.event(event);
+        }
+        self.sync_plugins(cx);
+    }
+
+    pub(crate) fn show_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.plugins.inspector.as_deref() == Some(id)
+            && (self.chrome.read(cx).workspace.inspector || self.plugins.popup_anchor.is_some())
+        {
+            return;
+        }
+        if let Some(index) = self.plugins.accessories().iter().position(|(plugin, _)| plugin == id)
+        {
+            self.toggle_inspector(index, None, cx);
+        }
+    }
+}

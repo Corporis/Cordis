@@ -6,18 +6,23 @@
 
 use gpui::Context;
 use tether_desktop::config_import::{self, Importer};
-use tether_desktop::dialog::{Action, Dialog, Role};
+use tether_desktop::dialog::{Dialog, Role};
 use tether_desktop::hosts::{self, Host};
 use tether_desktop::library::Library;
 
 use crate::platform::DeviceKeychain;
 use crate::workspace::Desktop;
 
-/// The library on this machine; `None` when it cannot be opened, and the
-/// list is this machine alone.
-pub(crate) fn open() -> Option<Library> {
-    let path = hosts::library_path()?;
-    Library::open(&path).map_err(|error| eprintln!("tether-desktop: library: {error}")).ok()
+/// What a person is told when the library cannot be opened at launch.
+pub(crate) const UNOPENED: &str = "Could Not Open Hosts";
+const IMPORT_FAILED: &str = "Could Not Import SSH Configuration";
+
+/// The library on this machine, or why it cannot be opened — the list is
+/// then this machine alone.
+pub(crate) fn open() -> Result<Library, String> {
+    let path = hosts::library_path()
+        .ok_or_else(|| "This account has no Application Support folder.".to_owned())?;
+    Library::open(&path).inspect_err(|error| eprintln!("tether-desktop: library: {error}"))
 }
 
 impl Desktop {
@@ -28,6 +33,7 @@ impl Desktop {
     }
 
     pub(crate) fn refresh_hosts(&mut self, cx: &mut Context<Self>) {
+        let _ = crate::platform::apple_service(&serde_json::json!({"action":"libraryChanged"}));
         self.hosts = self.listed();
         self.sync(cx);
     }
@@ -49,10 +55,14 @@ impl Desktop {
         self.refresh_hosts(cx);
         if let Some(problem) = failed {
             let title = format!("Could Not Save Password for {}", host.display_name());
-            let dialog = Dialog::new(title, Some(problem), Vec::new(), vec![Action::cancel("OK")]);
-            let asker = self.asker(None);
-            cx.spawn(async move |_, _| drop(asker.ask(dialog).await)).detach();
+            self.tell(Dialog::notice(title, problem), cx);
         }
+    }
+
+    /// A notice over the workspace, from code that holds no window.
+    pub(crate) fn tell(&self, dialog: Dialog, cx: &mut Context<Self>) {
+        let asker = self.asker(None);
+        cx.spawn(async move |_, _| drop(asker.ask(dialog).await)).detach();
     }
 
     /// What changed in `~/.ssh/config`, read into the library quietly: an
@@ -89,22 +99,34 @@ impl Desktop {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                this.import_config();
+                let imported = this.import_config();
                 this.refresh_hosts(cx);
+                if let Err(error) = imported {
+                    this.tell(Dialog::notice(IMPORT_FAILED, error), cx);
+                }
             });
         })
         .detach();
     }
 
-    /// Copies the file over the hosts it names (`importConfiguration`).
-    pub(crate) fn import_config(&mut self) {
-        let (Some(library), Some(location)) = (self.library.as_mut(), config_import::location())
-        else {
-            return;
-        };
-        let Some(mut importer) = Importer::new(library, &DeviceKeychain, &location) else { return };
-        if let Err(error) = importer.import_all() {
-            eprintln!("tether-desktop: ssh config import: {error}");
+    /// Copies the file over the hosts it names (`importConfiguration`), or
+    /// says why it could not.
+    pub(crate) fn import_config(&mut self) -> Result<(), String> {
+        let library =
+            self.library.as_mut().ok_or_else(|| "The host library is not open.".to_owned())?;
+        let location = config_import::location()
+            .ok_or_else(|| "This account has no home folder.".to_owned())?;
+        let mut importer = Importer::new(library, &DeviceKeychain, &location)
+            .ok_or_else(|| format!("{} could not be read.", location.display()))?;
+        importer.import_all().map_err(|error| error.to_string())
+    }
+
+    /// Settings ▸ Import: the same copy, its failure told over Settings.
+    pub(crate) fn import_config_from_settings(&mut self, cx: &mut Context<Self>) {
+        let imported = self.import_config();
+        self.refresh_hosts(cx);
+        if let Err(error) = imported {
+            self.settings_notice(IMPORT_FAILED, &error, cx);
         }
     }
 }

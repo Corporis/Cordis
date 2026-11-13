@@ -56,6 +56,15 @@ struct HostIdentitySettings: View {
           LabeledContent("Host", value: host.hostname)
           LabeledContent("User", value: host.username)
           LabeledContent("Port", value: String(host.port))
+          // The way there, only when it is not the address alone.
+          if let chain = host.profile?.jumpHosts, !chain.isEmpty {
+            LabeledContent("Jump Host", value: chain.map { id in
+              store.hosts.first { $0.id == id }.map { $0.label.isEmpty ? $0.hostname : $0.label } ?? "Missing Host"
+            }.joined(separator: " → "))
+          }
+          if let tunnel = host.profile?.tunnel {
+            LabeledContent("Tunnel", value: tunnel.hostname)
+          }
           if let issue = host.connectionProblem { Text(issue).foregroundStyle(Theme.warning) }
           if host.isManaged {
             NavigationLink(value: SettingsRoute.Page.edit(host.id)) { Text("Edit Host") }

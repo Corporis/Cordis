@@ -48,6 +48,11 @@ pub enum Item {
     Busy,
     /// Pushes what follows to the trailing edge.
     Spacer,
+    /// A section's name, leading its row: what follows it in the list
+    /// belongs to it (`header`). A header row is not pressed.
+    Header(String),
+    /// A hairline across the list between two sections, alone in its row.
+    Divider,
 }
 
 impl Item {
@@ -68,4 +73,7 @@ impl Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelEvent {
     Press(String),
+    /// A secondary click on a row, by the id its pressable text carried:
+    /// the plugin may show that row's menu.
+    Menu(String),
 }

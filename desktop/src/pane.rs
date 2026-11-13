@@ -4,20 +4,27 @@
 //! thread, initialize the device asynchronously, then measure, fit and draw.
 //! Sizes handed to the renderer are physical pixels.
 
+mod fonts;
+mod look;
+
 use std::sync::Arc;
 
+use tether_desktop::appearance::{Colors, TerminalFonts};
+use tether_desktop::quick::TerminalAppearance;
 use tether_desktop::selection::{self, Selection};
 use tether_ffi::{
-    FontMetricsDto, LinkUnderlineDto, OverlayDto, PaletteDto, RenderSurface, RgbaDto, ScreenFrame,
-    SelectionDto, Session, TerminalLink,
+    FontMetricsDto, FrameUpdate, KeyModifiers, LinkUnderlineDto, OverlayDto, PointerButton,
+    PointerPhase, RenderSurface, RgbaDto, ScreenFrame, SelectionDto, Session, TerminalInput,
+    TerminalLink,
 };
-use tether_ui::{Chrome, Rect};
+use tether_ui::Rect;
 
+pub(crate) use self::fonts::{faces as font_faces, import as import_font};
+use self::look::srgb;
+pub(crate) use self::look::{apply_window_look, glass, window_background};
 use crate::platform::TerminalLayer;
 use crate::pointer::Pointer;
 
-/// `terminalFontSize`'s default on a Mac, in points.
-const FONT_POINTS: f32 = 13.0;
 const MAX_COLUMNS: f32 = 1000.0;
 const MAX_ROWS: f32 = 500.0;
 /// `UIStyle.textSelectionOpacity`: over glyphs, and still readable.
@@ -28,6 +35,10 @@ pub struct Pane {
     layer: TerminalLayer,
     surface: Option<Arc<RenderSurface>>,
     starting: bool,
+    visible: bool,
+    full_redraw: bool,
+    appearance: TerminalAppearance,
+    remeasure: bool,
     pub(crate) metrics: Option<FontMetricsDto>,
     pixels: (u32, u32),
     pub(crate) scale: f32,
@@ -44,19 +55,50 @@ pub struct Pane {
     pub(crate) pointer: Pointer,
     /// The screen last drawn: what a selection is read from.
     pub(crate) frame: Option<ScreenFrame>,
-    /// The web link under the pointer while ⌘ is held: underlined, and what ⌘-click opens.
+    /// The cell and the detected link under the link modifier.
+    pub(crate) hover_cell: Option<(u16, u16)>,
     pub(crate) hovered: Option<TerminalLink>,
     /// The overlay's colours: the accent, and the accent at `textSelectionOpacity`.
     accent: u32,
+    /// Whether the window is dark, once it has been drawn.
+    window_dark: Option<bool>,
+    /// The colours the far side was last told.
+    told: Option<Colors>,
+    fonts: TerminalFonts,
+    /// Frosted Glass's opacity while the window is see-through.
+    glass: Option<f32>,
 }
 
 impl Pane {
-    pub fn new(session: Arc<Session>, layer: TerminalLayer, accent: u32) -> Self {
+    pub fn new(
+        session: Arc<Session>,
+        layer: TerminalLayer,
+        accent: u32,
+        appearance: TerminalAppearance,
+    ) -> Self {
+        let mut pane = Self::with(session, layer, accent, appearance);
+        pane.fonts = fonts::chosen();
+        pane.glass = look::glass(appearance);
+        pane.apply_glass();
+        pane.tell_palette();
+        pane
+    }
+
+    fn with(
+        session: Arc<Session>,
+        layer: TerminalLayer,
+        accent: u32,
+        appearance: TerminalAppearance,
+    ) -> Self {
         Self {
             session,
             layer,
             surface: None,
             starting: false,
+            visible: false,
+            full_redraw: true,
+            appearance,
+            remeasure: false,
             metrics: None,
             pixels: (0, 0),
             scale: 1.0,
@@ -68,29 +110,62 @@ impl Pane {
             selection: None,
             pointer: Pointer::default(),
             frame: None,
+            hover_cell: None,
             hovered: None,
             accent,
+            window_dark: None,
+            told: None,
+            fonts: TerminalFonts::default(),
+            glass: None,
         }
+    }
+
+    /// Settings changed. The faces are read with them: they are kept apart
+    /// from `appearance`, which is copied into every pane.
+    pub fn set_appearance(&mut self, appearance: TerminalAppearance) {
+        let fonts = fonts::chosen();
+        self.remeasure |= self.appearance.font_points != appearance.font_points
+            || self.appearance.padding != appearance.padding
+            || self.fonts != fonts;
+        self.appearance = appearance;
+        self.use_fonts(fonts);
+        self.glass = look::glass(appearance);
+        self.apply_glass();
+        self.tell_palette();
+        self.full_redraw = true;
     }
 
     /// Lays the surface over `rect`. Returns a surface to initialize the
     /// first time the pane has a size; the caller awaits it and hands it to
     /// [`Pane::ready`].
     pub fn place(&mut self, rect: Rect, scale: f32, visible: bool) -> Option<Arc<RenderSurface>> {
-        self.layer.place(rect, scale, visible);
-        self.scale = scale;
-        self.rect = rect;
         let pixels = ((rect.width * scale).round() as u32, (rect.height * scale).round() as u32);
-        if pixels.0 == 0 || pixels.1 == 0 {
+        let visible = visible && pixels.0 > 0 && pixels.1 > 0;
+        let reappeared = visible && !self.visible;
+        self.visible = visible;
+        self.layer.place(rect, scale, visible);
+        self.rect = rect;
+        if !visible {
             return None;
         }
+        let metrics_changed = self.scale != scale || self.remeasure;
+        self.scale = scale;
         let resized = pixels != self.pixels;
         self.pixels = pixels;
-        if let Some(surface) = &self.surface {
+        if let Some(surface) = self.surface.clone() {
+            if metrics_changed {
+                surface.set_grid_padding(f32::from(self.appearance.padding) * scale);
+                self.metrics = self.measure(&surface);
+                self.remeasure = false;
+            }
             if resized {
                 surface.resize(pixels.0, pixels.1);
+            }
+            if resized || metrics_changed {
                 self.fit();
-                // Redraw at the new size now; the session's own change follows.
+            }
+            if resized || metrics_changed || reappeared {
+                self.full_redraw = true;
                 self.draw();
             }
             return None;
@@ -111,8 +186,21 @@ impl Pane {
     }
 
     /// Another tab is showing. The surface keeps its size.
-    pub fn hide(&self) {
+    pub fn hide(&mut self) {
+        if !self.visible {
+            return;
+        }
+        self.visible = false;
+        self.hover_cell = None;
+        self.hovered = None;
         self.layer.hide();
+        self.reveal(None);
+    }
+
+    /// `hole` is the host picker, in window points. The surface covers what
+    /// GPUI draws inside its frame, so that rect has to stay clear.
+    pub fn reveal(&self, hole: Option<Rect>) {
+        self.layer.reveal(self.rect, hole);
     }
 
     pub fn pixels(&self) -> (u32, u32) {
@@ -122,13 +210,15 @@ impl Pane {
     /// The surface finished initializing.
     pub fn ready(&mut self, surface: Arc<RenderSurface>) {
         self.starting = false;
-        surface.set_grid_padding(Chrome::SPACE_INSET * self.scale);
+        fonts::apply(&surface, &self.fonts);
+        surface.set_grid_padding(f32::from(self.appearance.padding) * self.scale);
+        self.remeasure = false;
         surface.resize(self.pixels.0, self.pixels.1);
-        match surface.measure(self.font_pixels()) {
-            Ok(metrics) => self.metrics = Some(metrics),
-            Err(error) => eprintln!("tether-desktop: measure: {error}"),
+        if let Some(metrics) = self.measure(&surface) {
+            self.metrics = Some(metrics);
         }
         self.surface = Some(surface);
+        self.apply_glass();
         self.fit();
     }
 
@@ -142,25 +232,32 @@ impl Pane {
         (line > 0.0).then_some(line)
     }
 
-    /// Wheel travel in rows, positive toward history as AppKit gives it.
-    /// Whole lines only, carrying the rest, as `KeyCaptureMac.scrollWheel`;
-    /// the engine sends them to the far side's mouse protocol or scrolls this
-    /// side's history. `local` (Shift) always scrolls history.
-    pub fn wheel(&mut self, rows: f32, x: f32, y: f32, local: bool) {
+    /// Whole lines of wheel travel, positive toward history, carrying the rest.
+    /// `None` until a line has accumulated, or when the grid is not ready.
+    pub fn take_lines(&mut self, rows: f32) -> Option<i32> {
         if self.metrics.is_none() || !rows.is_finite() {
-            return;
+            return None;
         }
         self.carried += rows;
         let lines = self.carried.trunc();
         if lines == 0.0 {
-            return;
+            return None;
         }
         self.carried -= lines;
-        let (row, column) = self.cell_at(x, y);
-        // The engine's positive is toward the live screen; AppKit's is toward history.
-        if let Err(error) = self.session.wheel(-(lines as i32), row, column, local) {
+        Some(lines as i32)
+    }
+
+    /// The engine's positive is toward the live screen; `lines` is toward history.
+    /// `local` (Shift) always scrolls this terminal's history.
+    pub fn apply_wheel(&self, lines: i32, row: u16, column: u16, local: bool) {
+        if let Err(error) = self.session.wheel(-lines, row, column, local) {
             eprintln!("tether-desktop: wheel: {error}");
         }
+    }
+
+    /// Reports the wheel to the program. At most three presses; positive goes back.
+    pub fn report_wheel(&self, lines: i32, column: u16, row: u16) {
+        report_wheel(&self.session, lines, column, row);
     }
 
     /// The cell under a window point, clamped to the grid.
@@ -181,13 +278,30 @@ impl Pane {
         inside.then(|| (row.floor() as u16, column.floor() as u16))
     }
 
+    pub(crate) fn link_location(&self, link: &TerminalLink) -> Option<tether_plugin::LinkLocation> {
+        let frame = self.frame.as_ref().filter(|frame| frame.viewport_offset == 0)?;
+        let span = link.spans.first()?;
+        let row = usize::from(span.row);
+        let fragment = selection::text(
+            frame,
+            Selection {
+                anchor: selection::Point::new(row, usize::from(span.start)),
+                head: selection::Point::new(row, usize::from(span.end.checked_sub(1)?)),
+            },
+        );
+        Some(tether_plugin::LinkLocation {
+            row: span.row,
+            column: span.start,
+            fragment,
+            alternate_screen: frame.alternate_screen,
+        })
+    }
+
     /// The cursor's cell, in this terminal's points from its top left.
     pub(crate) fn caret(&self) -> Option<Rect> {
         let metrics = self.metrics.as_ref()?;
         let frame = self.frame.as_ref()?;
-        let (columns, rows) = self.grid;
-        let left = (self.pixels.0 as f32 - f32::from(columns) * metrics.cell_width) / 2.0;
-        let top = self.pixels.1 as f32 - f32::from(rows) * metrics.line_height;
+        let (left, top) = self.grid_origin(metrics);
         Some(Rect {
             x: (left + frame.cursor_column as f32 * metrics.cell_width) / self.scale,
             y: (top + frame.cursor_row as f32 * metrics.line_height) / self.scale,
@@ -212,12 +326,20 @@ impl Pane {
     /// width and rests it on the bottom edge.
     fn cell_offset(&self, x: f32, y: f32) -> Option<(f32, f32)> {
         let metrics = self.metrics.as_ref()?;
-        let (columns, rows) = self.grid;
-        let left = (self.pixels.0 as f32 - f32::from(columns) * metrics.cell_width) / 2.0;
-        let top = self.pixels.1 as f32 - f32::from(rows) * metrics.line_height;
+        let (left, top) = self.grid_origin(metrics);
         let px = (x - self.rect.x) * self.scale - left;
         let py = (y - self.rect.y) * self.scale - top;
         Some((py / metrics.line_height, px / metrics.cell_width))
+    }
+
+    fn grid_origin(&self, metrics: &FontMetricsDto) -> (f32, f32) {
+        let (columns, rows) = self.grid;
+        let inset = f32::from(self.appearance.padding) * self.scale;
+        let spare = self.pixels.0 as f32 - 2.0 * inset - f32::from(columns) * metrics.cell_width;
+        (
+            inset + (spare.max(0.0) / 2.0).floor(),
+            (self.pixels.1 as f32 - f32::from(rows) * metrics.line_height).max(0.0),
+        )
     }
 
     /// Reads what the chip is named from. True when it changed.
@@ -230,20 +352,44 @@ impl Pane {
         changed
     }
 
+    /// What a program asked to copy (`OSC 52`) since the last wake. Taken
+    /// even while another tab is showing, so showing this one later does
+    /// not copy a stale one; given out only while this terminal is on
+    /// screen. The engine refuses reads and oversized copies.
+    pub fn take_copy(&self) -> Option<String> {
+        self.session.take_clipboard().filter(|_| self.visible)
+    }
+
     /// Draws the session's current screen.
     pub fn draw(&mut self) {
-        let Some(surface) = self.surface.as_ref() else { return };
-        let frame = self.session.frame();
-        // A different width moves every cell; the highlight would be on other text.
-        if self.frame.as_ref().is_some_and(|last| last.columns != frame.columns) {
+        if self.remeasure {
+            return;
+        }
+        let Some(surface) = self.surface.clone().filter(|_| self.visible) else { return };
+        let highlighted = self.selection.and_then(|_| self.frame.clone());
+        let dirty = apply_update(&mut self.frame, self.session.update());
+        let frame = self.frame.take().unwrap_or_else(|| self.session.frame());
+        // A selection is cells of the viewport. Once they hold other text —
+        // new output, a scroll, another width — it would highlight and copy that.
+        if let Some(chosen) = self.selection
+            && !highlighted.is_some_and(|before| selection_holds(&before, &frame, chosen))
+        {
             self.selection = None;
+        }
+        if dirty.as_ref().is_none_or(|rows| !rows.is_empty()) {
+            self.hovered = self.hover_cell.and_then(|cell| self.link_at_cell(cell));
         }
         let overlay = self.overlay(&frame);
         self.frame = Some(frame.clone());
-        match surface.draw_update(frame, soft_dark(), overlay, self.font_pixels(), None) {
-            // A skipped acquire keeps nothing back: the next change draws the whole screen.
-            Ok(_) => {}
-            Err(error) => eprintln!("tether-desktop: draw: {error}"),
+        let dirty = if self.full_redraw { None } else { dirty };
+        self.layer.prepare_draw();
+        let palette = self.render_palette();
+        match surface.draw_update(frame, palette, overlay, self.font_pixels(), dirty) {
+            Ok(presented) => self.full_redraw = !presented,
+            Err(error) => {
+                self.full_redraw = true;
+                eprintln!("tether-desktop: draw: {error}");
+            }
         }
     }
 
@@ -260,16 +406,18 @@ impl Pane {
             }),
             _ => None,
         };
-        // A web link is known to exist, so its underline is solid.
+        // File candidates are dotted until an open action checks the path.
         let underlines: Vec<LinkUnderlineDto> = self
             .hovered
             .iter()
-            .flat_map(|link| &link.spans)
-            .map(|span| LinkUnderlineDto {
-                row: span.row.into(),
-                start: span.start.into(),
-                end: span.end.into(),
-                confirmed: true,
+            .flat_map(|link| {
+                let confirmed = tether_desktop::links::web_address(link).is_some();
+                link.spans.iter().map(move |span| LinkUnderlineDto {
+                    row: span.row.into(),
+                    start: span.start.into(),
+                    end: span.end.into(),
+                    confirmed,
+                })
             })
             .collect();
         if selection.is_none() && underlines.is_empty() {
@@ -292,14 +440,14 @@ impl Pane {
     }
 
     fn font_pixels(&self) -> f32 {
-        FONT_POINTS * self.scale
+        f32::from(self.appearance.font_points) * self.scale
     }
 
     /// Columns across what the side margins leave; rows down the whole
     /// height, so the last row meets the status bar.
     fn fit(&mut self) {
         let Some(metrics) = &self.metrics else { return };
-        let margin = Chrome::SPACE_INSET * self.scale * 2.0;
+        let margin = f32::from(self.appearance.padding) * self.scale * 2.0;
         let columns = fitted(self.pixels.0 as f32 - margin, metrics.cell_width, MAX_COLUMNS);
         let rows = fitted(self.pixels.1 as f32, metrics.line_height, MAX_ROWS);
         if (columns, rows) == self.grid {
@@ -312,6 +460,101 @@ impl Pane {
     }
 }
 
+/// Whether `selection`'s rows show in `after` the text they showed in
+/// `before`. Scrolled back, history growing under the viewport moves
+/// neither; anything else that moves the viewport does.
+fn selection_holds(before: &ScreenFrame, after: &ScreenFrame, selection: Selection) -> bool {
+    let grown = i64::from(after.history_lines) - i64::from(before.history_lines);
+    let moved = i64::from(after.viewport_offset) - i64::from(before.viewport_offset);
+    let pinned = before.viewport_offset > 0 && moved == grown;
+    before.columns == after.columns
+        && before.alternate_screen == after.alternate_screen
+        && (pinned || (grown == 0 && moved == 0))
+        && (selection.start().row..=selection.end().row)
+            .all(|row| before.lines.get(row).is_some_and(|line| after.lines.get(row) == Some(line)))
+}
+
+/// Patch the pane's cached frame from the session's damage feed.
+fn apply_update(frame: &mut Option<ScreenFrame>, update: FrameUpdate) -> Option<Vec<u32>> {
+    let (
+        rows,
+        cursor_row,
+        cursor_column,
+        cursor_shape,
+        cursor_visible,
+        title,
+        viewport_offset,
+        history_lines,
+        mouse,
+    ) = match update {
+        FrameUpdate::Full { frame: full } => {
+            *frame = Some(full);
+            return None;
+        }
+        FrameUpdate::Rows {
+            rows,
+            cursor_row,
+            cursor_column,
+            cursor_shape,
+            cursor_visible,
+            title,
+            viewport_offset,
+            history_lines,
+            mouse,
+        } => (
+            rows,
+            cursor_row,
+            cursor_column,
+            cursor_shape,
+            cursor_visible,
+            title,
+            viewport_offset,
+            history_lines,
+            mouse,
+        ),
+        FrameUpdate::Idle {
+            cursor_row,
+            cursor_column,
+            cursor_shape,
+            cursor_visible,
+            title,
+            viewport_offset,
+            history_lines,
+            mouse,
+        } => (
+            Vec::new(),
+            cursor_row,
+            cursor_column,
+            cursor_shape,
+            cursor_visible,
+            title,
+            viewport_offset,
+            history_lines,
+            mouse,
+        ),
+    };
+    let line_count = frame.as_ref()?.lines.len();
+    if rows.iter().any(|row| row.row as usize >= line_count) {
+        *frame = None;
+        return None;
+    }
+    let frame = frame.as_mut()?;
+    let mut dirty = Vec::with_capacity(rows.len());
+    for row in rows {
+        frame.lines[row.row as usize] = row.line;
+        dirty.push(row.row);
+    }
+    frame.cursor_row = cursor_row;
+    frame.cursor_column = cursor_column;
+    frame.cursor_shape = cursor_shape;
+    frame.cursor_visible = cursor_visible;
+    frame.title = title;
+    frame.viewport_offset = viewport_offset;
+    frame.history_lines = history_lines;
+    frame.mouse = mouse;
+    Some(dirty)
+}
+
 fn fitted(extent: f32, pitch: f32, cap: f32) -> u16 {
     if pitch <= 0.0 || !extent.is_finite() {
         return 1;
@@ -319,21 +562,132 @@ fn fitted(extent: f32, pitch: f32, cap: f32) -> u16 {
     (extent / pitch).floor().clamp(1.0, cap) as u16
 }
 
-/// `Palette.softDark`, the Mac default. Settings choose a theme later.
-fn soft_dark() -> PaletteDto {
-    const NORMAL: [u32; 8] =
-        [0x353D4B, 0xE58C91, 0xA3C99C, 0xEBCB8B, 0x8DB4E2, 0xC5A0D8, 0x88C6CA, 0xCBD3DF];
-    const BRIGHT: [u32; 8] =
-        [0x758298, 0xF0A5AA, 0xB9DBB3, 0xF5DAA2, 0xACCBEE, 0xDBBCE9, 0xA5DBDF, 0xEEF2F8];
-    PaletteDto {
-        background: srgb(0x171B22),
-        foreground: srgb(0xD8DEE9),
-        cursor: srgb(0xD8DEE9),
-        ansi: NORMAL.iter().chain(BRIGHT.iter()).map(|&hex| srgb(hex)).collect(),
+/// Reports a wheel to the program under the pointer. At most three presses;
+/// positive `lines` goes back.
+pub(crate) fn report_wheel(session: &Session, lines: i32, column: u16, row: u16) {
+    let count = lines.unsigned_abs().min(3);
+    if count == 0 {
+        return;
+    }
+    let button = if lines > 0 { PointerButton::WheelUp } else { PointerButton::WheelDown };
+    for _ in 0..count {
+        let input = TerminalInput::Pointer {
+            button,
+            phase: PointerPhase::Press,
+            column,
+            row,
+            modifiers: KeyModifiers::default(),
+        };
+        if let Err(error) = session.send(input) {
+            eprintln!("tether-desktop: wheel: {error}");
+            return;
+        }
     }
 }
 
-fn srgb(hex: u32) -> RgbaDto {
-    let channel = |shift: u32| ((hex >> shift) & 0xFF) as f32 / 255.0;
-    RgbaDto { red: channel(16), green: channel(8), blue: channel(0), alpha: 1.0 }
+#[cfg(test)]
+mod tests {
+    use tether_ffi::{CaretShape, MouseTracking, ScreenRow, UpdatedRow};
+
+    use super::*;
+
+    #[test]
+    fn a_row_delta_preserves_the_other_lines_and_updates_the_caret() {
+        let line = ScreenRow { runs: Vec::new() };
+        let mut frame = None;
+        let full = ScreenFrame {
+            columns: 80,
+            rows: 2,
+            cursor_row: 0,
+            cursor_column: 0,
+            cursor_shape: CaretShape::Block,
+            cursor_visible: true,
+            alternate_screen: false,
+            mouse: MouseTracking::Off,
+            viewport_offset: 0,
+            history_lines: 0,
+            title: String::new(),
+            lines: vec![line.clone(), line.clone()],
+        };
+        assert_eq!(apply_update(&mut frame, FrameUpdate::Full { frame: full }), None);
+        let delta = FrameUpdate::Rows {
+            rows: vec![UpdatedRow { row: 1, line: line.clone() }],
+            cursor_row: 1,
+            cursor_column: 12,
+            cursor_shape: CaretShape::Block,
+            cursor_visible: false,
+            title: "editor".into(),
+            viewport_offset: 3,
+            history_lines: 20,
+            mouse: MouseTracking::Drag,
+        };
+        assert_eq!(apply_update(&mut frame, delta), Some(vec![1]));
+        let frame = frame.unwrap();
+        assert_eq!(frame.lines[0], line);
+        assert_eq!((frame.cursor_row, frame.cursor_column), (1, 12));
+        assert!(!frame.cursor_visible);
+        assert_eq!(frame.title, "editor");
+        assert_eq!((frame.viewport_offset, frame.history_lines), (3, 20));
+        assert_eq!(frame.mouse, MouseTracking::Drag);
+    }
+
+    fn screen(lines: &[&str], viewport_offset: u32, history_lines: u32) -> ScreenFrame {
+        let line = |text: &&str| ScreenRow {
+            runs: vec![tether_ffi::StyledRun {
+                text: (*text).to_owned(),
+                columns: text.chars().count() as u32,
+                style: tether_ffi::CellStyle {
+                    foreground: tether_ffi::CellColor::Named {
+                        name: tether_ffi::ColorName::Foreground,
+                    },
+                    background: tether_ffi::CellColor::Named {
+                        name: tether_ffi::ColorName::Background,
+                    },
+                    underline: tether_ffi::UnderlineStyle::None,
+                    underline_color: None,
+                    bold: false,
+                    dim: false,
+                    italic: false,
+                    strikethrough: false,
+                    inverse: false,
+                    hidden: false,
+                },
+            }],
+        };
+        ScreenFrame {
+            columns: 80,
+            rows: lines.len() as u32,
+            cursor_row: 0,
+            cursor_column: 0,
+            cursor_shape: CaretShape::Block,
+            cursor_visible: true,
+            alternate_screen: false,
+            mouse: MouseTracking::Off,
+            viewport_offset,
+            history_lines,
+            title: String::new(),
+            lines: lines.iter().map(line).collect(),
+        }
+    }
+
+    #[test]
+    fn a_selection_does_not_outlive_the_text_under_it() {
+        use selection::Point;
+        let chosen = Selection { anchor: Point::new(1, 4), head: Point::new(1, 0) };
+        let before = screen(&["one", "two", "three"], 0, 10);
+        // Output elsewhere on the screen leaves it.
+        assert!(selection_holds(&before, &screen(&["one", "two", "more"], 0, 10), chosen));
+        // New output scrolled other text under it, or rewrote its row.
+        assert!(!selection_holds(&before, &screen(&["two", "three", ""], 0, 11), chosen));
+        assert!(!selection_holds(&before, &screen(&["one", "TWO", "three"], 0, 10), chosen));
+        // The same rows after a scroll are other lines, even when they read the same.
+        assert!(!selection_holds(&before, &screen(&["one", "two", "three"], 3, 10), chosen));
+        assert!(!selection_holds(&before, &screen(&["one", "two", "three"], 0, 11), chosen));
+        // Scrolled back, output arriving below pushes history and the viewport alike.
+        let back = screen(&["one", "two", "three"], 5, 10);
+        assert!(selection_holds(&back, &screen(&["one", "two", "three"], 7, 12), chosen));
+        assert!(!selection_holds(&back, &screen(&["one", "two", "three"], 4, 10), chosen));
+        // A row that is no longer on the screen.
+        assert!(!selection_holds(&before, &screen(&["one"], 0, 10), chosen));
+    }
 }

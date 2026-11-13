@@ -36,6 +36,8 @@ pub struct Pointer {
     /// A click that never moved stays unarmed.
     armed: bool,
     start: (f32, f32),
+    /// A force click opens once per press, not once per pressure change.
+    forced: bool,
 }
 
 /// What a press carried besides its place.
@@ -145,12 +147,41 @@ impl Pane {
         self.session.link_at(row, column)
     }
 
-    /// ⌘ over a web link underlines it; anything else clears the underline.
-    pub fn hover(&mut self, x: f32, y: f32, command: bool) {
-        let link = command
-            .then(|| self.link_at(x, y))
-            .flatten()
-            .filter(|link| links::web_address(link).is_some());
+    /// The link a force click opens: the one under it, once per press, and
+    /// again only after the pressure has eased (`pressureChange`).
+    pub fn force(&mut self, forced: bool, x: f32, y: f32) -> Option<TerminalLink> {
+        if !forced {
+            self.pointer.forced = false;
+            return None;
+        }
+        if self.pointer.forced {
+            return None;
+        }
+        let link = self.link_at(x, y).filter(links::can_open)?;
+        self.pointer.forced = true;
+        Some(link)
+    }
+
+    /// Files dropped on a shell on this machine: their paths, typed.
+    pub fn type_paths(&self, paths: &[&std::path::Path]) {
+        let Some(text) = tether_desktop::dropped::typed(paths) else { return };
+        if let Err(error) = self.session.send(TerminalInput::Paste { text }) {
+            eprintln!("tether-desktop: drop: {error}");
+        }
+    }
+
+    pub(crate) fn link_at_cell(&self, (row, column): (u16, u16)) -> Option<TerminalLink> {
+        self.session.link_at(row, column).filter(links::can_open)
+    }
+
+    /// Repeated pointer events in one cell reuse the result until the screen changes.
+    pub fn hover(&mut self, x: f32, y: f32, active: bool) {
+        let cell = if active { self.cell_within(x, y) } else { None };
+        if cell == self.hover_cell {
+            return;
+        }
+        self.hover_cell = cell;
+        let link = cell.and_then(|cell| self.link_at_cell(cell));
         if link != self.hovered {
             self.hovered = link;
             self.draw();
@@ -160,10 +191,10 @@ impl Pane {
     /// What the pointer looks like here (`resetCursorRects`): an arrow for a
     /// program that takes the mouse, a hand over a link, a text beam otherwise.
     pub fn cursor(&self) -> Cursor {
-        if self.tracking() != MouseTracking::Off {
-            Cursor::Arrow
-        } else if self.hovered.is_some() {
+        if self.hovered.is_some() {
             Cursor::Hand
+        } else if self.tracking() != MouseTracking::Off {
+            Cursor::Arrow
         } else {
             Cursor::Text
         }

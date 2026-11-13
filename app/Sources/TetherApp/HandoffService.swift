@@ -64,6 +64,8 @@ final class HandoffService {
     return pending
   }
 
+  var received: HandoffSnapshot? { pending }
+
   func send(_ snapshot: HandoffSnapshot, to peer: UUID) {
     outbound[peer] = snapshot
     if let link = links.first(where: { $0.peerID == peer && $0.exchange.phase == .open }) {

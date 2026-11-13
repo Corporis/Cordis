@@ -148,8 +148,9 @@ def source_checks():
 
 
 def ui_boundaries(root=ROOT):
-    # Chrome paints no window and no platform service. `desktop/` owns both
-    # (Decisions/0022), and there only `desktop/src/platform/` names an OS.
+    # Chrome paints no window and no platform service: `crates/tether-ui`
+    # names none of the window and platform APIs below. `desktop/` owns both
+    # (Decisions/0022).
     forbidden = (
         "open_window",
         "gpui_platform",
@@ -171,9 +172,15 @@ def ui_boundaries(root=ROOT):
         if path == builtins:
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            require(not re.search(r"tether_plugin_ports|\bPorts\b|dev\.tether\.ports", line),
+            require(not re.search(
+                r"tether_plugin_ports|\bPorts\b|dev\.tether\.ports"
+                r"|tether_plugin_tmux|dev\.tether\.tmux"
+                r"|tether_plugin_files|dev\.tether\.files", line),
                     f"Plugin boundary violation: {path}:{number}")
-    # The host's workspace names no OS. What a platform alone has is one module.
+    # Outside `desktop/src/platform/` the host names no AppKit or Win32 API:
+    # none of the words below, and only these are checked. `std::os::unix`
+    # still appears outside it: Unix file modes behind `cfg(unix)`, and
+    # `file_edit.rs`, which is compiled on a Mac alone.
     platform = root / "desktop/src/platform"
     for path in (root / "desktop/src").rglob("*.rs"):
         if platform in path.parents:
@@ -217,7 +224,13 @@ def dependency_boundaries():
                            # A plugin reaches the host only through the contract.
                            ("tether-plugin-ports", "gpui"), ("tether-plugin-ports", "tokio"),
                            ("tether-plugin-ports", "tether-ffi"), ("tether-plugin-ports", "russh"),
-                           ("tether-plugin-ports", "tether-desktop")):
+                           ("tether-plugin-ports", "tether-desktop"),
+                           ("tether-plugin-tmux", "gpui"), ("tether-plugin-tmux", "tokio"),
+                           ("tether-plugin-tmux", "tether-ffi"), ("tether-plugin-tmux", "russh"),
+                           ("tether-plugin-tmux", "tether-desktop"),
+                           ("tether-plugin-files", "gpui"), ("tether-plugin-files", "tokio"),
+                           ("tether-plugin-files", "tether-ffi"), ("tether-plugin-files", "russh"),
+                           ("tether-plugin-files", "tether-desktop")):
         require(backend not in run("cargo", "tree", "--locked", "-p", crate, capture=True),
                 f"{crate} reaches forbidden backend {backend}")
     # The feature is not compiled here. The tree still has to stay in its layer:
@@ -229,6 +242,13 @@ def dependency_boundaries():
     for backend in ("wgpu", "russh", "tether-render", "tether-terminal", "gpui_platform",
                     "gpui_macos", "gpui_windows", "gpui_linux", "portable-pty"):
         require(backend not in featured, f"tether-ui gpui feature reaches {backend}")
+    # Files paints its inspector. The feature may reach GPUI. It still does
+    # not reach the SDK, SSH, or the host.
+    drawn = run("cargo", "tree", "--locked", "-p", "tether-plugin-files", "--features", "gpui",
+                capture=True)
+    require("gpui v" in drawn, "tether-plugin-files gpui feature does not reach its UI toolkit")
+    for backend in ("russh", "tether-ffi", "tether-desktop"):
+        require(backend not in drawn, f"tether-plugin-files gpui feature reaches {backend}")
 
 
 def desktop():
@@ -236,6 +256,16 @@ def desktop():
     # `--features gui`, so a GPUI release that moved an API breaks here.
     run("cargo", "clippy", "--locked", "-p", "tether-desktop", "--features", "gui",
         "--all-targets", "--", "-D", "warnings")
+    # Clippy on the host does not lint these crates. The draw feature and
+    # the painted inspector stay out of the default workspace compile.
+    run("cargo", "clippy", "--locked", "-p", "tether-plugin", "--features", "draw",
+        "--all-targets", "--", "-D", "warnings")
+    run("cargo", "clippy", "--locked", "-p", "tether-plugin-files", "--features", "gpui",
+        "--all-targets", "--", "-D", "warnings")
+    # The page runner stays off the commit-gate compile. This job runs it.
+    run("cargo", "test", "--locked", "-p", "tether-desktop", "--features", "web", "--lib")
+    # Native page caching and plugin task teardown use the GUI configuration.
+    run("cargo", "test", "--locked", "-p", "tether-desktop", "--features", "gui", "--lib", "--bins")
     run("cargo", "test", "--locked", "-p", "tether-ui", "--features", "test-support")
 
 

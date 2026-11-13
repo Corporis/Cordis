@@ -8,6 +8,7 @@ resolver = "3"
 members = [
     "crates/tether-terminal",
     "crates/tether-ssh",
+    "crates/tether-tunnel",
     "crates/tether-local",
     "crates/tether-core",
     "crates/tether-ffi",
@@ -18,6 +19,8 @@ members = [
     "desktop",
     "desktop/plugin-api",
     "desktop/plugins/ports",
+    "desktop/plugins/tmux",
+    "desktop/plugins/files",
 ]
 
 [workspace.package]

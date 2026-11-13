@@ -5,16 +5,19 @@
 //! field waits for a click, reports every change, and shows its prompt
 //! while empty; a secure one shows a dot per character. Typing and an
 //! input method's composing text arrive through GPUI's input handler;
-//! editing keys are handled here.
+//! editing keys are `editing`'s, and the Edit menu's verbs reach the
+//! focused field as [`edit`] actions. The clipboard is GPUI's, as the host
+//! hands it to every view.
 
 use std::ops::Range;
 
 use gpui::{
     Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    KeyDownEvent, Pixels, Render, Subscription, UTF16Selection, Window, canvas, div, prelude::*,
-    px, rgb,
+    KeyDownEvent, Pixels, Render, Role, Stateful, Subscription, UTF16Selection, Window, canvas,
+    div, prelude::*, px, rgb,
 };
 
+use crate::editing::{self, History, Op, edit};
 use crate::{Chrome, Line};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +45,7 @@ pub struct TextField {
     accent: u32,
     done: bool,
     form: Option<FormStyle>,
+    history: History,
     _blur: Option<Subscription>,
 }
 
@@ -66,6 +70,7 @@ impl TextField {
             accent,
             done: false,
             form: None,
+            history: History::default(),
             _blur: Some(blur),
         }
     }
@@ -87,6 +92,7 @@ impl TextField {
             accent,
             done: false,
             form: Some(style),
+            history: History::default(),
             _blur: None,
         }
     }
@@ -97,6 +103,21 @@ impl TextField {
 
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus
+    }
+
+    pub(crate) fn set_colors(
+        &mut self,
+        text: u32,
+        accent: u32,
+        subtle: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.text = text;
+        self.accent = accent;
+        if let Some(form) = &mut self.form {
+            form.subtle = subtle;
+        }
+        cx.notify();
     }
 
     fn changed(&self, cx: &mut Context<Self>) {
@@ -126,35 +147,95 @@ impl TextField {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let modifiers = event.keystroke.modifiers;
-        let extend = modifiers.shift;
-        match event.keystroke.key.as_str() {
-            "enter" => self.finish(true, cx),
-            "escape" => self.finish(false, cx),
-            "backspace" => {
-                self.line.backspace();
-                self.changed(cx);
-            }
-            "delete" => {
-                self.line.delete();
-                self.changed(cx);
-            }
-            "left" if modifiers.platform => self.line.home(extend),
-            "right" if modifiers.platform => self.line.end(extend),
-            "left" => self.line.left(extend),
-            "right" => self.line.right(extend),
-            "home" | "up" => self.line.home(extend),
-            "end" | "down" => self.line.end(extend),
-            "a" if modifiers.platform => self.line.select_all(),
-            // Text goes to the input handler; other chords to whoever owns them.
-            _ => return,
+        // Text goes to the input handler; other chords to whoever owns them.
+        let Some(op) = editing::op(&event.keystroke) else { return };
+        // Keys an input method is composing with are its own.
+        if self.line.marked().is_some() && !matches!(op, Op::Submit | Op::Cancel) {
+            return;
         }
+        self.apply(op, cx);
         cx.stop_propagation();
+    }
+
+    pub(crate) fn apply(&mut self, op: Op, cx: &mut Context<Self>) {
+        match op {
+            Op::Submit => self.finish(true, cx),
+            Op::Cancel => self.finish(false, cx),
+            Op::Move(toward, extend) => {
+                self.history.settle();
+                editing::move_to(&mut self.line, toward, extend);
+            }
+            Op::Delete(toward) => self.edit(cx, |line| editing::delete(line, toward)),
+            Op::SelectAll => self.line.select_all(),
+            Op::Copy => {
+                if let Some(text) = self.selected_text() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                }
+            }
+            Op::Cut => {
+                if let Some(text) = self.selected_text() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    self.edit(cx, |line| drop(line.cut()));
+                }
+            }
+            Op::Paste => {
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let first = text.lines().next().unwrap_or_default().to_owned();
+                    self.edit(cx, |line| line.insert(&first));
+                }
+            }
+            Op::Undo | Op::Redo => {
+                let step = if op == Op::Undo {
+                    self.history.undo(&self.line)
+                } else {
+                    self.history.redo(&self.line)
+                };
+                if let Some(line) = step {
+                    self.line = line;
+                    self.changed(cx);
+                }
+            }
+        }
         cx.notify();
+    }
+
+    /// What ⌘C and ⌘X take: the selection, never a secure field's.
+    fn selected_text(&self) -> Option<String> {
+        let secure = self.form.as_ref().is_some_and(|style| style.secure);
+        let selected = &self.line.text()[self.line.selection()];
+        (!secure && !selected.is_empty()).then(|| selected.to_owned())
+    }
+
+    /// One step that can be undone, reported when it changed the text.
+    fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Line)) {
+        let before = self.line.clone();
+        change(&mut self.line);
+        if self.line.text() != before.text() {
+            self.history.record(&before, false);
+            self.changed(cx);
+        }
+    }
+
+    /// The Edit menu, while this field has the keyboard.
+    fn edit_actions(field: Stateful<gpui::Div>, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        field
+            .on_action(cx.listener(|this, _: &edit::Undo, _, cx| this.apply(Op::Undo, cx)))
+            .on_action(cx.listener(|this, _: &edit::Redo, _, cx| this.apply(Op::Redo, cx)))
+            .on_action(cx.listener(|this, _: &edit::Cut, _, cx| this.apply(Op::Cut, cx)))
+            .on_action(cx.listener(|this, _: &edit::Copy, _, cx| this.apply(Op::Copy, cx)))
+            .on_action(cx.listener(|this, _: &edit::Paste, _, cx| this.apply(Op::Paste, cx)))
+            .on_action(
+                cx.listener(|this, _: &edit::SelectAll, _, cx| this.apply(Op::SelectAll, cx)),
+            )
     }
 
     fn utf16_range(&self, range: Range<usize>) -> Range<usize> {
         self.line.utf16(range.start)..self.line.utf16(range.end)
+    }
+
+    /// An input method's UTF-16 range, as byte offsets on characters.
+    fn byte_range(&self, range: Range<usize>) -> Range<usize> {
+        self.line.from_utf16(range.start)..self.line.from_utf16(range.end)
     }
 }
 
@@ -166,7 +247,7 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let bytes = self.line.from_utf16(range.start)..self.line.from_utf16(range.end);
+        let bytes = self.byte_range(range);
         *adjusted = Some(self.utf16_range(bytes.clone()));
         Some(self.line.text()[bytes].to_owned())
     }
@@ -191,25 +272,35 @@ impl EntityInputHandler for TextField {
 
     fn replace_text_in_range(
         &mut self,
-        _: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.line.insert(text);
+        let range = range.map(|range| self.byte_range(range));
+        let before = self.line.clone();
+        self.line.insert_in(range, text);
+        // A commit continues the step its composing began.
+        if before.marked().is_none() {
+            self.history.record(&before, true);
+        }
         self.changed(cx);
         cx.notify();
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        _: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         _: Option<Range<usize>>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.line.mark(text);
+        let range = range.map(|range| self.byte_range(range));
+        if self.line.marked().is_none() {
+            self.history.record(&self.line, true);
+        }
+        self.line.mark_in(range, text);
         cx.notify();
     }
 
@@ -275,8 +366,19 @@ impl Render for TextField {
                 .text_color(rgb(style.subtle).opacity(style.subtle_alpha))
                 .child(style.placeholder.clone())
         });
-        let mut field = div()
+        let field = div()
             .id("text-field")
+            .role(if self.form.as_ref().is_some_and(|style| style.secure) {
+                Role::PasswordInput
+            } else {
+                Role::TextInput
+            })
+            .when_some(form.as_ref(), |field, style| {
+                field.aria_placeholder(style.placeholder.clone())
+            })
+            .when(!form.as_ref().is_some_and(|style| style.secure), |field| {
+                field.aria_value(self.line.text().to_owned())
+            })
             .relative()
             .flex()
             .flex_row()
@@ -284,6 +386,7 @@ impl Render for TextField {
             .overflow_hidden()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down));
+        let mut field = Self::edit_actions(field, cx);
         field = match &form {
             None => field.max_w(px(Chrome::TAB_TITLE_WIDTH)),
             Some(_) => field.w_full().justify_end().cursor_text().on_mouse_down(
@@ -309,5 +412,90 @@ impl Render for TextField {
             .child(span(0..cut.start))
             .child(middle)
             .child(span(cut.end..shown.len()))
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod input {
+    use gpui::TestAppContext;
+
+    use super::*;
+
+    fn style() -> FormStyle {
+        FormStyle { placeholder: String::new(), secure: false, subtle: 0x999999, subtle_alpha: 1.0 }
+    }
+
+    fn focused<'a>(
+        text: &'static str,
+        cx: &'a mut TestAppContext,
+    ) -> (gpui::Entity<TextField>, &'a mut gpui::VisualTestContext) {
+        let (field, cx) =
+            cx.add_window_view(|_, cx| TextField::form(text, style(), 0xFFFFFF, 0x0A84FF, cx));
+        cx.update(|window, cx| window.focus(&field.read(cx).focus_handle().clone(), cx));
+        cx.run_until_parked();
+        (field, cx)
+    }
+
+    fn text(field: &gpui::Entity<TextField>, cx: &mut gpui::VisualTestContext) -> String {
+        cx.update(|_, cx| field.read(cx).text().to_owned())
+    }
+
+    #[gpui::test]
+    fn word_keys_undo_and_the_clipboard(cx: &mut TestAppContext) {
+        let (field, cx) = focused("git push origin", cx);
+        cx.simulate_keystrokes("cmd-right alt-backspace");
+        assert_eq!(text(&field, cx), "git push ");
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text(&field, cx), "git push origin");
+        cx.simulate_keystrokes("cmd-shift-z");
+        assert_eq!(text(&field, cx), "git push ");
+        cx.simulate_keystrokes("alt-b alt-shift-f cmd-x");
+        assert_eq!(text(&field, cx), "git  ");
+        cx.simulate_keystrokes("ctrl-a cmd-v");
+        assert_eq!(text(&field, cx), "pushgit  ");
+        cx.simulate_keystrokes("ctrl-w ctrl-u");
+        assert_eq!(text(&field, cx), "git  ");
+    }
+
+    /// The Edit menu reaches the focused field.
+    #[gpui::test]
+    fn edit_actions_reach_the_focused_field(cx: &mut TestAppContext) {
+        let (field, cx) = focused("lab", cx);
+        cx.dispatch_action(edit::SelectAll);
+        cx.dispatch_action(edit::Cut);
+        assert_eq!(text(&field, cx), "");
+        cx.dispatch_action(edit::Paste);
+        cx.dispatch_action(edit::Paste);
+        assert_eq!(text(&field, cx), "lablab");
+        cx.dispatch_action(edit::Undo);
+        assert_eq!(text(&field, cx), "lab");
+    }
+
+    /// The accent popup names the held letter in UTF-16 units; the field
+    /// replaces that letter and reports the text once.
+    #[gpui::test]
+    fn an_input_method_range_is_replaced(cx: &mut TestAppContext) {
+        let (field, cx) =
+            cx.add_window_view(|_, cx| TextField::form("😀cafe", style(), 0xFFFFFF, 0x0A84FF, cx));
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&field, move |_, event: &FieldEvent, _| {
+                sink.borrow_mut().push(event.clone())
+            })
+            .detach();
+        });
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(Some(5..6), "é", None, window, cx);
+                assert_eq!(field.marked_text_range(window, cx), Some(5..6));
+                field.replace_text_in_range(Some(5..6), "é", window, cx);
+                field.replace_text_in_range(None, "s", window, cx);
+            })
+        });
+        assert_eq!(
+            *seen.borrow(),
+            [FieldEvent::Changed("😀café".into()), FieldEvent::Changed("😀cafés".into())]
+        );
     }
 }

@@ -10,7 +10,13 @@ use tether_desktop::tab_menu::{self, Choice, Menu, Terminals};
 use tether_ffi::TerminalLink;
 
 use crate::platform;
+use crate::plugin_host::FileLink;
 use crate::workspace::Desktop;
+
+struct MenuLink {
+    link: TerminalLink,
+    file: Option<FileLink>,
+}
 
 impl Terminals for Desktop {
     fn menu_title(&self, id: PaneId) -> String {
@@ -18,9 +24,11 @@ impl Terminals for Desktop {
         format!("{} — {state}", self.titles.get(&id).cloned().unwrap_or_default())
     }
 
-    /// Every terminal here is on this machine.
-    fn can_split(&self, _: PaneId) -> bool {
-        true
+    /// A split opens another terminal beside this one: on this machine
+    /// always, on another only while this one is connected (`canPerform`).
+    fn can_split(&self, id: PaneId) -> bool {
+        self.is_live(id)
+            || self.host_of.get(&id).is_some_and(|host| host == tether_desktop::hosts::LOCAL_ID)
     }
 
     fn can_rename(&self) -> bool {
@@ -35,11 +43,13 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let menu = tab_menu::tab_menu(&self.workspaces, id, self);
+        let commands = self.command_offers(id);
+        let menu = tab_menu::tab_menu(&self.workspaces, id, self, &commands);
         self.show_menu(menu, id, None, window, cx);
     }
 
-    /// `link` is the link under the pointer; only a web link adds its items.
+    /// `link` is the link under the pointer. A web address adds Open and Copy.
+    /// A path adds what the plugins offer for it, and Copy.
     pub(crate) fn open_terminal_menu(
         &mut self,
         id: PaneId,
@@ -47,16 +57,40 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let link = link.filter(|link| links::web_address(link).is_some());
-        let menu = tab_menu::terminal_menu(&self.workspaces, id, self, link.is_some());
+        let link = link.map(|link| MenuLink { file: self.file_link(id, &link), link });
+        let web = link.as_ref().is_some_and(|link| links::web_address(&link.link).is_some());
+        let files = link
+            .as_ref()
+            .and_then(|link| link.file.as_ref())
+            .map(|file| self.file_offers(id, &file.pointed))
+            .unwrap_or_default();
+        let commands = self.command_offers(id);
+        let menu = tab_menu::terminal_menu(&self.workspaces, id, self, web, &files, &commands);
         self.show_menu(menu, id, link, window, cx);
+    }
+
+    /// What the plugins on `id` will do with `path`, in registration order.
+    fn file_offers(
+        &self,
+        id: PaneId,
+        pointed: &tether_plugin::Pointed,
+    ) -> Vec<tab_menu::FileOffer> {
+        self.plugins
+            .link_actions(id, pointed)
+            .into_iter()
+            .map(|(plugin, action)| tab_menu::FileOffer {
+                plugin,
+                id: action.id,
+                title: action.title,
+            })
+            .collect()
     }
 
     fn show_menu(
         &mut self,
         menu: Menu,
         id: PaneId,
-        link: Option<TerminalLink>,
+        link: Option<MenuLink>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -67,8 +101,13 @@ impl Desktop {
             else {
                 return;
             };
+            let picked = match choice {
+                Choice::Plugin(index) => menu.plugin(index),
+                Choice::Link(index) => menu.file(index),
+                _ => None,
+            };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.choose(id, choice, link.as_ref(), window, cx)
+                this.choose(id, choice, picked, link, window, cx)
             });
         })
         .detach();
@@ -78,7 +117,8 @@ impl Desktop {
         &mut self,
         id: PaneId,
         choice: Choice,
-        link: Option<&TerminalLink>,
+        picked: Option<(String, String)>,
+        link: Option<MenuLink>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -102,13 +142,24 @@ impl Desktop {
             Choice::Rename => self.begin_rename(id, window, cx),
             Choice::Close => self.request_close(id, window, cx),
             Choice::OpenLink => {
-                if let Some(address) = link.and_then(links::web_address) {
+                if let Some(address) = link.as_ref().and_then(|link| links::web_address(&link.link))
+                {
                     cx.open_url(address);
                 }
             }
             Choice::CopyLink => {
                 if let Some(link) = link {
-                    cx.write_to_clipboard(ClipboardItem::new_string(link.text.clone()));
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.link.text));
+                }
+            }
+            Choice::Plugin(_) => {
+                if let Some((plugin, command)) = picked {
+                    self.run_plugin_command(id, &plugin, &command);
+                }
+            }
+            Choice::Link(_) => {
+                if let (Some(file), Some(picked)) = (link.and_then(|link| link.file), picked) {
+                    self.open_printed_path(id, file, Some(picked));
                 }
             }
         }

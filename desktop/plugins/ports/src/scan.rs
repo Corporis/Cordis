@@ -58,21 +58,11 @@ pub fn ignored(text: &str) -> BTreeSet<u16> {
         .collect()
 }
 
-/// A process name as plain text: no controls, no direction overrides.
+/// A process name fit to show (`tether_plugin::text::display`), at most
+/// `NAME_LIMIT` characters.
 fn clean(raw: &str) -> String {
-    let kept: String = raw
-        .chars()
-        .filter(|c| {
-            let value = *c as u32;
-            !(value < 0x20
-                || value == 0x7F
-                || (0x202A..=0x202E).contains(&value)
-                || (0x2066..=0x2069).contains(&value)
-                || value == 0x200E
-                || value == 0x200F)
-        })
-        .collect();
-    let text = kept.trim();
+    let shown = tether_plugin::text::display(raw);
+    let text = shown.trim();
     if text.is_empty() { "?".to_owned() } else { text.chars().take(NAME_LIMIT).collect() }
 }
 
@@ -98,7 +88,7 @@ mod tests {
     #[test]
     fn a_repeated_port_is_one_row_and_a_name_stays_plain_text() {
         let text = "8000\tmo\u{0007}lab\n8000\tother\n9000\tname\u{202E}exe";
-        assert_eq!(parse(text), Some(vec![heard(8000, "molab"), heard(9000, "nameexe")]));
+        assert_eq!(parse(text), Some(vec![heard(8000, "mo\u{FFFD}lab"), heard(9000, "nameexe")]));
     }
 
     #[test]

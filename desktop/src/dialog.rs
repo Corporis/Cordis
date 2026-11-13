@@ -5,6 +5,9 @@
 //! destructive verb has no Return unless the caller opts in. The platform
 //! shows it (`platform::ask`); this is what is shown.
 
+/// A notice's one button.
+const NOTICE_DISMISS: &str = "OK";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Confirm,
@@ -124,6 +127,19 @@ impl Dialog {
         }
     }
 
+    /// `Dialog.notice`: something that has already happened, and OK, which
+    /// is the way out. An empty message is none.
+    pub fn notice(title: impl Into<String>, message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            title: title.into(),
+            message: (!message.is_empty()).then_some(message),
+            detail: None,
+            fields: Vec::new(),
+            actions: vec![Action::cancel(NOTICE_DISMISS)],
+        }
+    }
+
     /// An explicit Enter action, or the first ordinary confirmation.
     pub fn default_action(&self) -> Option<usize> {
         self.actions
@@ -143,7 +159,8 @@ impl Dialog {
         let primary = self
             .default_action()
             .or_else(|| self.actions.iter().position(|action| action.role == Role::Destructive));
-        let cancel = self.cancel_action();
+        // A question whose Return is its Cancel has that button once.
+        let cancel = self.cancel_action().filter(|cancel| Some(*cancel) != primary);
         let rest = (0..self.actions.len())
             .filter(|index| Some(*index) != primary && Some(*index) != cancel);
         primary.into_iter().chain(cancel).chain(rest).collect()
@@ -166,6 +183,30 @@ mod tests {
         assert_eq!(dialog.default_action(), None);
         assert_eq!(dialog.cancel_action(), Some(0));
         assert_eq!(dialog.button_order(), [1, 0]);
+    }
+
+    #[test]
+    fn a_cancel_that_is_also_returns_is_one_button() {
+        let later =
+            Action { title: "Later".into(), role: Role::Cancel, shortcuts: vec![Shortcut::Enter] };
+        let keep = Action { title: "Keep".into(), role: Role::Confirm, shortcuts: Vec::new() };
+        let dialog = Dialog::new("Changed", None, Vec::new(), vec![keep, later]);
+        assert_eq!(dialog.default_action(), Some(1));
+        assert_eq!(dialog.button_order(), [1, 0]);
+    }
+
+    #[test]
+    fn a_notice_is_its_title_its_reason_and_ok_as_the_way_out() {
+        let dialog = Dialog::notice("Could Not Connect", "Connection refused.");
+        assert_eq!(dialog.title, "Could Not Connect");
+        assert_eq!(dialog.message.as_deref(), Some("Connection refused."));
+        assert_eq!(dialog.actions, [Action::cancel("OK")]);
+        assert!(dialog.fields.is_empty());
+        assert_eq!(dialog.cancel_action(), Some(0));
+        assert_eq!(dialog.default_action(), None);
+        assert_eq!(dialog.button_order(), [0]);
+        assert!(!dialog.affirms(&Reply { action: 0, values: Vec::new() }));
+        assert_eq!(Dialog::notice("Done", "").message, None);
     }
 
     #[test]

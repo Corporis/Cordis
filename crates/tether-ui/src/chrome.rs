@@ -48,9 +48,14 @@ impl Chrome {
     pub const RULE: f32 = 2.0;
     pub const PRESENCE: f32 = 7.0;
     pub const ICON: f32 = 18.0;
+    pub const STATUS_LAMP_HEIGHT: f32 = 7.0;
+    pub const STATUS_LAMP_WIDTH: f32 = 25.6;
 
     /// `UIStyle.rowRadius`. A selected chip washes the accent through this rect.
     pub const ROW_RADIUS: f32 = 4.0;
+    /// A popover's corners (`UIStyle.panelRadius`) — the host picker, a
+    /// note: the window's own rounding, so what floats over the terminal reads as the window's.
+    pub const POPOVER_RADIUS: f32 = 10.0;
     /// `UIStyle.selectionOpacity`.
     pub const SELECTION_OPACITY: f32 = 0.12;
     /// `UIStyle.title` on a Mac. Horizontal chips draw it at medium weight.

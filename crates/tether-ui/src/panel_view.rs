@@ -6,30 +6,31 @@
 
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, EventEmitter, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, EventEmitter, IntoElement, MouseButton, Render, Window, div, prelude::*,
+    px,
+};
 
 use crate::Chrome;
-use crate::form::Tone;
 use crate::icons::{Style, Symbols, named_symbol as named, spinner};
+use crate::paint::{HOVER_OPACITY, MONO_FONT, SYSTEM_FONT, UI_ROW, paint, tip};
 use crate::panel::{Item, Panel, PanelEvent, TextStyle};
-use crate::view::{HOVER_OPACITY, Ink, SYSTEM_FONT, UI_ROW, paint, tip};
-
-/// `NSColor.systemRed` in dark.
-const DANGER: u32 = 0xFF453A;
-/// `.monospaced()` on the system font.
-const MONO_FONT: &str = "SF Mono";
+use crate::view::Ink;
 
 pub struct PanelView {
     pub panel: Panel,
     pub ink: Ink,
     pub symbols: Option<Arc<dyn Symbols>>,
+    /// The window is glass: the toolbar leaves the backdrop showing, as the
+    /// chrome's bars do.
+    pub glass: bool,
 }
 
 impl EventEmitter<PanelEvent> for PanelView {}
 
 impl PanelView {
     pub fn new(ink: Ink, symbols: Option<Arc<dyn Symbols>>) -> Self {
-        Self { panel: Panel::default(), ink, symbols }
+        Self { panel: Panel::default(), ink, symbols, glass: false }
     }
 
     /// Draws `panel` from now on.
@@ -37,14 +38,6 @@ impl PanelView {
         if panel != self.panel {
             self.panel = panel;
             cx.notify();
-        }
-    }
-
-    fn tone(&self, tone: Tone) -> (u32, f32) {
-        match tone {
-            Tone::Secondary => (self.ink.subtle, self.ink.subtle_alpha),
-            Tone::Warning => (self.ink.warning, 1.0),
-            Tone::Danger => (DANGER, 1.0),
         }
     }
 
@@ -72,9 +65,11 @@ impl PanelView {
                 match press {
                     Some(id) => {
                         let id = id.clone();
+                        // Once: the row it sits in would report it again.
                         label
                             .cursor_pointer()
                             .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
                                 cx.emit(PanelEvent::Press(id.clone()))
                             }))
                             .into_any_element()
@@ -83,7 +78,7 @@ impl PanelView {
                 }
             }
             Item::Symbol { name, tone, help } => {
-                let (rgb, alpha) = self.tone(*tone);
+                let (rgb, alpha) = self.ink.tone(*tone);
                 let mark = div().id(gpui::ElementId::Name(key.into())).flex_none().child(named(
                     symbols,
                     name,
@@ -113,9 +108,16 @@ impl PanelView {
                     .rounded(px(Chrome::ROW_RADIUS))
                     .child(named(symbols, symbol, Style::Symbol, ink.subtle, alpha))
                     .tooltip(tip(help.clone(), ink))
+                    // A disabled button is still not the row: its click goes nowhere.
+                    .when(!*enabled, |button| {
+                        button.on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    })
                     .when(*enabled, |button| {
+                        // A button in a pressable row is its own press,
+                        // never the row's as well.
                         button.hover(|style| style.bg(paint(ink.text, HOVER_OPACITY))).on_click(
                             cx.listener(move |_, _, _, cx| {
+                                cx.stop_propagation();
                                 cx.emit(PanelEvent::Press(pressed.clone()))
                             }),
                         )
@@ -131,6 +133,72 @@ impl PanelView {
                 .child(spinner(ink.subtle, ink.subtle_alpha))
                 .into_any_element(),
             Item::Spacer => div().flex_1().into_any_element(),
+            Item::Header(text) => div()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(Chrome::DETAIL))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(paint(ink.subtle, ink.subtle_alpha))
+                .child(text.clone())
+                .into_any_element(),
+            Item::Divider => div()
+                .flex_1()
+                .h(px(Chrome::HAIRLINE))
+                .bg(paint(ink.separator, ink.separator_alpha))
+                .into_any_element(),
+        }
+    }
+}
+
+impl PanelView {
+    /// One row of the list. A row whose text can be pressed is pressed
+    /// anywhere on it, and shows it: a wash under the pointer, a deeper one
+    /// while held — as a Mac list row does. Its buttons still answer for
+    /// themselves. A secondary click anywhere on it reports the same id,
+    /// so the plugin can show that row's menu.
+    fn row(&self, row: usize, items: &[Item], cx: &mut Context<Self>) -> AnyElement {
+        let ink = self.ink;
+        let cells: Vec<AnyElement> = items
+            .iter()
+            .enumerate()
+            .map(|(at, item)| self.item(format!("row-{row}-{at}"), item, cx))
+            .collect();
+        let press = items.iter().find_map(|item| match item {
+            Item::Text { press: Some(id), .. } => Some(id.clone()),
+            _ => None,
+        });
+        let header = matches!(items.first(), Some(Item::Header(_)));
+        let line = div()
+            .id(("panel-row", row))
+            .debug_selector(move || format!("panel-row-{row}"))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(Chrome::SPACE_INLINE))
+            .min_h(px(if matches!(items, [Item::Divider]) { Chrome::HAIRLINE } else { UI_ROW }))
+            .px(px(Chrome::SPACE_INLINE))
+            .rounded(px(Chrome::ROW_RADIUS))
+            .when(header, |line| line.mt(px(Chrome::SPACE_SMALL)))
+            .children(cells);
+        match press {
+            Some(id) if !header => {
+                let menu = id.clone();
+                line.cursor_pointer()
+                    .hover(|style| style.bg(paint(ink.text, HOVER_OPACITY)))
+                    .active(|style| style.bg(paint(ink.accent, Chrome::SELECTION_OPACITY * 2.0)))
+                    .on_click(
+                        cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::Press(id.clone()))),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |_, _, _, cx| {
+                            cx.emit(PanelEvent::Menu(menu.clone()));
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .into_any_element()
+            }
+            _ => line.into_any_element(),
         }
     }
 }
@@ -166,21 +234,7 @@ impl Render for PanelView {
                     .rows
                     .iter()
                     .enumerate()
-                    .map(|(row, items)| {
-                        let cells: Vec<AnyElement> = items
-                            .iter()
-                            .enumerate()
-                            .map(|(at, item)| self.item(format!("row-{row}-{at}"), item, cx))
-                            .collect();
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(Chrome::SPACE_INLINE))
-                            .min_h(px(UI_ROW))
-                            .children(cells)
-                            .into_any_element()
-                    })
+                    .map(|(row, items)| self.row(row, items, cx))
                     .collect();
                 div()
                     .id("panel-list")
@@ -210,7 +264,7 @@ impl Render for PanelView {
                     .items_center()
                     .justify_end()
                     .gap(px(Chrome::SPACE_TIGHT))
-                    .bg(paint(ink.surface, 1.0))
+                    .bg(paint(ink.surface, if self.glass { 0.0 } else { 1.0 }))
                     .children(bar),
             )
             .child(
@@ -241,6 +295,7 @@ mod clicks {
             surface: 0x1E1E1E,
             presence: 0x30D158,
             warning: 0xFF9F0A,
+            danger: 0xFF453A,
             text_alpha: 0.85,
             subtle_alpha: 0.55,
             separator_alpha: 0.10,
@@ -293,12 +348,78 @@ mod clicks {
         let text = gpui::point(px(Chrome::SPACE_GROUP + 6.0), px(UI_ROW + 20.0));
         cx.simulate_click(text, Modifiers::default());
         cx.run_until_parked();
+        // A secondary click anywhere on the row asks for that row's menu.
+        let spacer = gpui::point(px(140.0), px(UI_ROW + 20.0));
+        cx.simulate_mouse_down(spacer, gpui::MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
         assert_eq!(
             *seen.borrow(),
             [
                 PanelEvent::Press("refresh".into()),
                 PanelEvent::Press("close-8000".into()),
                 PanelEvent::Press("open-8000".into()),
+                PanelEvent::Menu("open-8000".into()),
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn a_row_is_pressed_anywhere_once_and_a_header_not_at_all(cx: &mut TestAppContext) {
+        let pressable = |id: &str| Item::Text {
+            text: id.into(),
+            style: TextStyle::Body,
+            press: Some(id.into()),
+            help: None,
+        };
+        let panel = Panel {
+            toolbar: Vec::new(),
+            rows: vec![
+                vec![
+                    Item::Header("tmux sessions".into()),
+                    Item::Spacer,
+                    Item::button("new", "plus", "New"),
+                ],
+                vec![pressable("work"), Item::Spacer, Item::button("end-work", "xmark", "End")],
+                vec![Item::Divider],
+            ],
+            empty: None,
+        };
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = PanelView::new(ink(), None);
+            view.show(panel, cx);
+            view
+        });
+        cx.simulate_resize(size(px(280.0), px(400.0)));
+        cx.run_until_parked();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &PanelEvent, _| {
+                sink.borrow_mut().push(event.clone())
+            })
+            .detach();
+        });
+        let header = cx.debug_bounds("panel-row-0").expect("header row");
+        cx.simulate_click(
+            gpui::point(header.origin.x + px(40.0), header.center().y),
+            Modifiers::default(),
+        );
+        let row = cx.debug_bounds("panel-row-1").expect("session row");
+        // The empty middle of the row, the text, then its End button.
+        cx.simulate_click(row.center(), Modifiers::default());
+        cx.simulate_click(
+            gpui::point(row.origin.x + px(12.0), row.center().y),
+            Modifiers::default(),
+        );
+        let end = cx.debug_bounds("panel-end-work").expect("end button");
+        cx.simulate_click(end.center(), Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            *seen.borrow(),
+            [
+                PanelEvent::Press("work".into()),
+                PanelEvent::Press("work".into()),
+                PanelEvent::Press("end-work".into()),
             ]
         );
     }

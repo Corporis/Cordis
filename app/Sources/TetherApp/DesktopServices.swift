@@ -1,0 +1,384 @@
+#if TETHER_DESKTOP_SERVICES && os(macOS)
+import AppKit
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import ObjectiveC
+import FilesPlugin
+
+/// Apple services owned by the application's main actor. Rust calls this
+/// through a JSON ABI and supplies the workspace and Settings UI.
+@MainActor
+private final class DesktopServices {
+  static let shared = DesktopServices()
+  private let store = HostStore()
+  private let bindings = KeyBindingStore()
+  private var revision: UInt64 = 0
+  private var started = false
+  private var importing: UUID?
+  private var pending: Pending?
+  private var credentialProblem: String?
+  private var recoveredHandoff = HandoffArchive().load()
+  /// One-time codes asked of another device, by request: Rust collects each.
+  private var codeRequests: [UUID: CodeRequest] = [:]
+
+  private enum CodeRequest {
+    case waiting(Task<Void, Never>)
+    case answered(String)
+    case failed(Error)
+  }
+
+  private struct Pending {
+    let id: UUID
+    let scope: String
+    let exporter: String
+    let choices: [CredentialExchange.Choice]
+  }
+
+  func start() {
+    guard !started else { return }
+    started = true
+    store.desktopChanged = { [weak self] in self?.revision &+= 1 }
+    store.useKeyBindings(bindings)
+    installActivityReceiver()
+    store.handoff.start(store)
+    Task { await store.startSync(); store.handoff.start(store) }
+  }
+
+  private func installActivityReceiver() {
+    guard let delegate = NSApplication.shared.delegate else { return }
+    let cls: AnyClass = type(of: delegate)
+    let will = NSSelectorFromString("application:willContinueUserActivityWithType:")
+    let willBlock: @convention(block) (AnyObject, NSApplication, NSString) -> Bool = { _, _, type in
+      type as String == ASCredentialExchangeActivity
+    }
+    let addedWill = class_addMethod(cls, will, imp_implementationWithBlock(willBlock), "B@:@@")
+    let resume = NSSelectorFromString("application:continueUserActivity:restorationHandler:")
+    typealias Restore = @convention(block) (NSArray) -> Void
+    let resumeBlock: @convention(block) (AnyObject, NSApplication, NSUserActivity, Restore) -> Bool = { _, _, activity, _ in
+      MainActor.assumeIsolated { DesktopServices.shared.receive(activity) }
+    }
+    let addedResume = class_addMethod(cls, resume, imp_implementationWithBlock(resumeBlock), "B@:@@@?")
+    if addedWill || addedResume {
+      // AppKit caches which optional methods the delegate implements.
+      NSApplication.shared.delegate = nil
+      NSApplication.shared.delegate = delegate
+    }
+  }
+
+  private func receive(_ activity: NSUserActivity) -> Bool {
+    guard activity.activityType == ASCredentialExchangeActivity,
+      let token = activity.userInfo?[ASCredentialImportToken] as? UUID else { return false }
+    let request = UUID()
+    importing = request
+    pending = nil
+    credentialProblem = nil
+    let scope = store.scope
+    Task {
+      defer { if importing == request { importing = nil } }
+      do {
+        let data = try await ASCredentialImportManager().importCredentials(token: token)
+        guard importing == request, store.scope == scope else { return }
+        try store.adoptDesktopLibrary()
+        let choices = CredentialExchange.choices(for: CredentialExchange.items(in: data), hosts: store.hosts)
+        if choices.isEmpty { credentialProblem = "Nothing to import." }
+        else { pending = Pending(id: request, scope: scope, exporter: data.exporterDisplayName, choices: choices) }
+      } catch let error as ASAuthorizationError where error.code == .canceled {
+      } catch is CancellationError {
+      } catch {
+        if importing == request { credentialProblem = "The credential export could not be read." }
+      }
+    }
+    return true
+  }
+
+  private func state() throws -> [String: Any] {
+    var result: [String: Any] = [
+      "revision": revision,
+      "scope": store.scope,
+      "localMachine": LocalMachine.name,
+      "sync": store.syncStatus,
+      "handoffReceived": store.handoff.received != nil || recoveredHandoff != nil,
+      "nearby": store.handoff.nearby.map { ["id": $0.id.uuidString, "name": $0.name] },
+      "trusted": store.continuity?.peers.filter { !$0.revoked }.map { ["id": $0.id.uuidString, "name": $0.card.name] } ?? [],
+      "discovered": store.continuity?.discovered.map { card in
+        ["id": card.id.uuidString, "name": card.name,
+          "fingerprint": SHA256.hash(data: card.signingKey + card.agreementKey).map { String(format: "%02X", $0) }.joined()]
+      } ?? [],
+      "deviceEnabled": store.continuity?.local != nil,
+      "shortcuts": try object(bindings.overrides),
+    ]
+    result["syncFailure"] = store.syncFailure
+    result["syncing"] = store.syncing
+    result["lastSynced"] = store.lastSynced?.timeIntervalSince1970
+    result["keyBindingsPending"] = bindings.pending.count
+    result["handoffToken"] = store.handoff.receivedToken.uuidString
+    result["handoffSaved"] = recoveredHandoff != nil
+    result.merge(deviceState()) { _, new in new }
+    result["credentialProblem"] = credentialProblem
+    if let pending, pending.scope == store.scope {
+      result["credential"] = [
+        "id": pending.id.uuidString,
+        "exporter": pending.exporter,
+        "items": pending.choices.map { choice -> [String: Any] in
+          var item: [String: Any] = ["id": choice.id.base64EncodedString(), "title": choice.item.title,
+            "hasPassword": choice.item.secrets.password != nil, "hasCode": choice.item.secrets.code != nil,
+            "hasKey": choice.item.secrets.privateKey != nil,
+            "password": choice.password, "code": choice.code, "key": choice.privateKey]
+          item["host"] = choice.host?.uuidString
+          return item
+        },
+      ] as [String: Any]
+    }
+    return result
+  }
+
+  func call(_ request: [String: Any]) throws -> Any {
+    start()
+    let action = request["action"] as? String ?? ""
+    switch action {
+    case "state": return try state()
+    case "canEditDocument":
+      guard let name = request["name"] as? String else { return false }
+      return allowsExternalEditing(name)
+    case "openEditDocument":
+      guard let path = request["path"] as? String, path.hasPrefix("/"),
+        allowsExternalEditing(URL(fileURLWithPath: path).lastPathComponent)
+      else { return false }
+      let url = URL(fileURLWithPath: path)
+      let application = NSWorkspace.shared.urlForApplication(toOpen: url)
+      let identifier = application.flatMap { Bundle(url: $0)?.bundleIdentifier }
+      var opened: [String: Any] = ["opened": NSWorkspace.shared.open(url)]
+      if let identifier { opened["editor"] = identifier }
+      return opened
+    case "editApplications":
+      return NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier)
+    case "focusExternalTerminal":
+      guard let host = request["host"] as? String, host.lowercased() == LocalMachine.name,
+        let terminal = request["terminal"] as? String
+      else { return false }
+      return ExternalTerminal.focus(device: terminal)
+    case "libraryChanged":
+      try store.adoptDesktopLibrary()
+      store.scheduleSync()
+    case "sync":
+      Task { await store.syncEverything() }
+    case "devices":
+      Task { await store.continuity?.refresh(); store.handoff.start(store) }
+    case "setUpDevices":
+      Task { await store.startSync() }
+    case "enableDevice":
+      let named = (request["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      store.continuity?.enable(name: named.isEmpty ? Foundation.Host.current().localizedName ?? "Mac" : named)
+      store.handoff.start(store)
+      Task { await store.continuity?.refresh() }
+    case "reviewDevice", "trustDevice", "respond":
+      return try deviceCall(action, request)
+    case "otpRequest":
+      return try requestCode(request)
+    case "otpResult":
+      return try collectCode(request)
+    case "otpCancel":
+      if let id = uuid(request["id"]), case .waiting(let task)? = codeRequests.removeValue(forKey: id) {
+        task.cancel()
+      }
+    case "pair":
+      guard let id = uuid(request["id"]), let card = store.continuity?.discovered.first(where: { $0.id == id }),
+        let fingerprint = request["fingerprint"] as? String,
+        fingerprint == self.fingerprint(card)
+      else { throw IdentityError.untrustedDevice }
+      store.continuity?.pair(card)
+      store.handoff.refresh()
+    case "revoke":
+      if let id = uuid(request["id"]) { store.continuity?.revoke(id); store.handoff.refresh() }
+    case "handoffSend":
+      guard let peer = uuid(request["peer"]), store.handoff.nearby.contains(where: { $0.id == peer }),
+        let raw = request["snapshot"] else { throw IdentityError.untrustedDevice }
+      let snapshot = try JSONDecoder().decode(HandoffSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
+      store.handoff.send(snapshot, to: peer)
+    case "handoffPeek":
+      guard let snapshot = store.handoff.received ?? recoveredHandoff else { return NSNull() }
+      return try object(snapshot)
+    case "handoffConsume":
+      _ = store.handoff.takeReceived()
+      recoveredHandoff = nil
+      HandoffArchive().consume()
+    case "credentialCancel":
+      if pending?.id == uuid(request["id"]) { pending = nil }
+    case "credentialImport":
+      try applyCredentials(request)
+    case "shortcuts":
+      guard let raw = request["bindings"], let ids = request["ids"] as? [String],
+        request["scope"] as? String == store.scope else { throw IdentityError.invalidConfiguration }
+      let values = try JSONDecoder().decode([String: [KeyBinding?]].self,
+        from: JSONSerialization.data(withJSONObject: raw))
+      bindings.applyDesktopOverrides(values, for: ids)
+    case "carbonKey":
+      guard let key = request["key"] as? String, let modifiers = request["modifiers"] as? Int
+      else { throw IdentityError.invalidConfiguration }
+      let native = KeyBinding(key, KeyModifiers(rawValue: modifiers))
+      if let code = native.carbonKeyCode { return Int(code) }
+    default: throw IdentityError.invalidConfiguration
+    }
+    return NSNull()
+  }
+
+  private func applyCredentials(_ request: [String: Any]) throws {
+    guard let pending, pending.id == uuid(request["id"]), pending.scope == store.scope,
+      let items = request["items"] as? [[String: Any]] else { throw IdentityError.invalidConfiguration }
+    try store.adoptDesktopLibrary()
+    // Two items may go to one host: its password in one, its code in another.
+    var taken: [UUID: CredentialExchange.Secrets] = [:]
+    var choices: [CredentialExchange.Choice] = []
+    for item in items {
+      guard let id = item["id"] as? String,
+        let original = pending.choices.first(where: { $0.id.base64EncodedString() == id }),
+        let host = uuid(item["host"]),
+        store.hosts.contains(where: { $0.id == host && !$0.isLocal }) else { throw IdentityError.invalidConfiguration }
+      var choice = original
+      choice.host = host
+      choice.password = item["password"] as? Bool == true && choice.item.secrets.password != nil
+      choice.code = item["code"] as? Bool == true && choice.item.secrets.code != nil
+      choice.privateKey = item["key"] as? Bool == true && choice.item.secrets.privateKey != nil
+      let secrets = choice.item.secrets
+      var kept = taken[host] ?? CredentialExchange.Secrets()
+      try Self.claim(&choice.password, secrets.password, &kept.password)
+      try Self.claim(&choice.code, secrets.code, &kept.code)
+      try Self.claim(&choice.privateKey, secrets.privateKey, &kept.privateKey)
+      taken[host] = kept
+      if choice.takesAnything { choices.append(choice) }
+    }
+    guard !choices.isEmpty else { return }
+    credentialProblem = store.adopt(choices)
+    self.pending = nil
+  }
+
+  /// One secret of a kind for a host. The same one chosen twice is taken
+  /// once; two different ones are a conflict only the person can settle.
+  private static func claim<Secret: Equatable>(_ chosen: inout Bool, _ secret: Secret?, _ kept: inout Secret?) throws {
+    guard chosen, let secret else { return }
+    if let kept {
+      guard kept == secret else { throw IdentityError.invalidConfiguration }
+      chosen = false
+    } else {
+      kept = secret
+    }
+  }
+
+  /// Trusted Devices as `DeviceSettings` shows them: this device's card,
+  /// and the other devices' requests for a one-time code.
+  private func deviceState() -> [String: Any] {
+    var result: [String: Any] = ["deviceAvailable": store.continuity != nil,
+      "localRevoked": store.snapshot.trust.localRevoked]
+    result["deviceProblem"] = store.continuity?.problem
+    guard let center = store.continuity, let device = center.local else { return result }
+    result["deviceFingerprint"] = fingerprint(device)
+    result["deviceName"] = device.name
+    result["pairingCode"] = device.pairingCode
+    result["requests"] = center.requests.map { request -> [String: Any] in
+      ["id": request.id.uuidString,
+        "device": center.peers.first(where: { $0.id == request.sender })?.card.name ?? "Unknown device",
+        "account": "\(request.username)@\(request.hostname):\(request.port)",
+        "fingerprint": request.hostFingerprint]
+    }
+    return result
+  }
+
+  /// A pairing code read, trusted, and another device's request answered.
+  /// A card is trusted only with the fingerprint the person was shown.
+  private func deviceCall(_ action: String, _ request: [String: Any]) throws -> Any {
+    guard let center = store.continuity, center.local != nil else { throw IdentityError.untrustedDevice }
+    switch action {
+    case "reviewDevice":
+      let card = try DeviceCard.parse(request["code"] as? String ?? "")
+      return ["id": card.id.uuidString, "name": card.name, "fingerprint": fingerprint(card)]
+    case "trustDevice":
+      let card = try DeviceCard.parse(request["code"] as? String ?? "")
+      guard request["fingerprint"] as? String == fingerprint(card) else { throw IdentityError.untrustedDevice }
+      center.pair(card)
+      store.handoff.refresh()
+    default:
+      guard let id = uuid(request["id"]), let approve = request["approve"] as? Bool,
+        let pending = center.requests.first(where: { $0.id == id }) else { throw IdentityError.expired }
+      Task { await center.respond(pending, approve: approve, known: KnownHosts()) }
+    }
+    return NSNull()
+  }
+
+  /// A login's code from the MFA Device its host names, as
+  /// `AuthenticationCoordinator.savedAnswer` asks for one: started here for
+  /// the host key the login verified, then collected by `otpResult`. That
+  /// device being this one is said, and this device's seed answers.
+  private func requestCode(_ request: [String: Any]) throws -> Any {
+    guard let id = uuid(request["host"]), let fingerprint = request["fingerprint"] as? String,
+      !fingerprint.isEmpty, let host = store.hosts.first(where: { $0.id == id }),
+      let recipient = host.profile?.authentication.remoteApprovalDevice
+    else { throw IdentityError.invalidConfiguration }
+    guard let center = store.continuity, let local = center.local else { throw IdentityError.untrustedDevice }
+    if recipient == local.id { return ["local": true] }
+    let token = UUID()
+    codeRequests[token] = .waiting(Task { [weak self] in
+      let outcome: CodeRequest
+      do { outcome = .answered(try await center.requestOTP(host: host, fingerprint: fingerprint)) }
+      catch { outcome = .failed(error) }
+      // Withdrawn meanwhile: nobody collects it, and the code is not kept.
+      guard let self, case .waiting? = self.codeRequests[token] else { return }
+      self.codeRequests[token] = outcome
+    })
+    return ["id": token.uuidString]
+  }
+
+  /// A code once, then the request is gone; `waiting` until the device answers.
+  private func collectCode(_ request: [String: Any]) throws -> Any {
+    guard let id = uuid(request["id"]), let state = codeRequests[id] else { throw IdentityError.expired }
+    switch state {
+    case .waiting:
+      return ["waiting": true]
+    case .answered(let code):
+      codeRequests[id] = nil
+      return ["code": code]
+    case .failed(let error):
+      codeRequests[id] = nil
+      throw error
+    }
+  }
+
+  private func uuid(_ value: Any?) -> UUID? { (value as? String).flatMap(UUID.init(uuidString:)) }
+
+  private func fingerprint(_ card: DeviceCard) -> String {
+    SHA256.hash(data: card.signingKey + card.agreementKey).map { String(format: "%02X", $0) }.joined()
+  }
+
+  private func object<T: Encodable>(_ value: T) throws -> Any {
+    try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)
+  }
+}
+
+@_cdecl("tether_desktop_services_v1")
+public func tetherDesktopServicesV1(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+  guard Thread.isMainThread else { return nil }
+  let data = Data(String(cString: request).utf8)
+  let response: Data? = MainActor.assumeIsolated {
+    let result: [String: Any]
+    do {
+      guard let message = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw IdentityError.invalidConfiguration
+      }
+      result = ["value": try DesktopServices.shared.call(message)]
+    } catch {
+      result = ["error": error.localizedDescription]
+    }
+    return try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+  }
+  return response.flatMap { strdup(String(decoding: $0, as: UTF8.self)) }
+}
+
+@_cdecl("tether_desktop_menu_bar_icon_v1")
+public func tetherDesktopMenuBarIconV1() -> UnsafeMutableRawPointer? {
+  guard Thread.isMainThread else { return nil }
+  let address = MainActor.assumeIsolated {
+    UInt(bitPattern: Unmanaged.passRetained(MenuBarMark.image).toOpaque())
+  }
+  return UnsafeMutableRawPointer(bitPattern: address)
+}
+#endif

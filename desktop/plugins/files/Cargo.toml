@@ -1,0 +1,21 @@
+[package]
+name = "tether-plugin-files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Files: browse, preview and move files where the shell is."
+publish = false
+
+[features]
+# The inspector this plugin paints. Off by default, so the commit gate
+# compiles the browser without a UI toolkit. The gui host turns it on.
+gpui = ["dep:gpui", "dep:tether-ui", "tether-plugin/draw"]
+
+[dependencies]
+tether-plugin = { path = "../../plugin-api" }
+gpui = { workspace = true, optional = true }
+tether-ui = { path = "../../../crates/tether-ui", optional = true, features = ["gpui"] }
+
+[dev-dependencies]
+tether-plugin = { path = "../../plugin-api", features = ["testing"] }

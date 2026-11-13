@@ -11,12 +11,14 @@
 //! capability that was awkward to reach (spec §16).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tether_ssh::{
     Connection, Endpoint, HostVerifier, KeyError, KeyUnlocker, PrivateKey, Prompter, SshError,
     Step, WindowSize,
 };
 use tether_terminal::{Options, ScreenSize};
+use tether_tunnel::{Transport, TunnelError};
 
 use crate::session::TerminalSession;
 
@@ -95,9 +97,81 @@ pub enum DialError {
     #[error("no credentials were offered")]
     NothingToOffer,
 
+    /// A route's transport could not be used, for a reason trying another
+    /// route would not fix: it wants a sign-in, or its address is wrong.
+    /// A transport that is merely unreachable is [`SshError::Unreachable`],
+    /// as a socket that is unreachable always was.
+    #[error(transparent)]
+    Transport(TunnelError),
+
     #[error(transparent)]
     Ssh(#[from] SshError),
 }
+
+impl DialError {
+    /// Whether the next route is worth trying. Only a far side that could
+    /// not be reached qualifies: a host key that failed its check, a login
+    /// that was refused, or a sign-in that is needed is the person's to see,
+    /// not a reason to go round it.
+    fn falls_through(&self) -> bool {
+        matches!(self, Self::Ssh(SshError::Unreachable { .. }))
+    }
+}
+
+/// One way to reach the destination.
+///
+/// The first machine in the route — the first jump, or the destination when
+/// there is none — is reached over `transport`, or over TCP to its own
+/// address when that is `None`; each jump after it forwards a channel to
+/// the next (Decisions/0019). Host keys are checked against the machine's
+/// own [`Endpoint`], never against what carried the bytes, so a machine is
+/// the same machine whichever route reached it (Decisions/0024).
+#[derive(Debug, Default)]
+pub struct Route {
+    pub transport: Option<Transport>,
+    pub jumps: Vec<Jump>,
+}
+
+impl Route {
+    /// Straight to the destination's address.
+    pub fn direct() -> Self {
+        Self::default()
+    }
+
+    /// Through jump hosts, first to last.
+    pub fn through(jumps: Vec<Jump>) -> Self {
+        Self { transport: None, jumps }
+    }
+
+    /// Over a transport that ends at the destination's SSH port.
+    pub fn over(transport: Transport) -> Self {
+        Self { transport: Some(transport), jumps: Vec::new() }
+    }
+
+    /// The route in words, for logs and messages. No secret is in it.
+    pub fn describe(&self, destination: &Endpoint) -> String {
+        let first = match (&self.transport, self.jumps.first()) {
+            (Some(transport), _) => transport.describe(),
+            (None, Some(jump)) => jump.endpoint.to_string(),
+            (None, None) => destination.to_string(),
+        };
+        if self.jumps.is_empty() {
+            first
+        } else {
+            let rest: Vec<String> =
+                self.jumps.iter().skip(1).map(|jump| jump.endpoint.to_string()).collect();
+            let mut hops = vec![first];
+            hops.extend(rest);
+            hops.push(destination.to_string());
+            hops.join(" → ")
+        }
+    }
+}
+
+/// How long opening the first stream of a route may take: the socket, a
+/// proxy, TLS and a WebSocket upgrade. Not the handshake after it, which
+/// may wait on a person deciding whether to trust a host key.
+const REACH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How to reach a host and what to become once there.
 ///
@@ -128,7 +202,8 @@ pub struct Dial {
     term: String,
     size: ScreenSize,
     options: Options,
-    jumps: Vec<Jump>,
+    routes: Vec<Route>,
+    reach_timeout: Duration,
     history: Option<crate::history::HistoryArchive>,
 }
 
@@ -151,7 +226,8 @@ impl Dial {
             size: ScreenSize::new(80, 24),
             options: Options::default(),
             history: None,
-            jumps: Vec::new(),
+            routes: vec![Route::direct()],
+            reach_timeout: REACH_TIMEOUT,
         }
     }
 
@@ -169,8 +245,27 @@ impl Dial {
         }
     }
 
-    pub fn through(mut self, jumps: Vec<Jump>) -> Self {
-        self.jumps = jumps;
+    /// One route, through these jump hosts. Shorthand for
+    /// `routes(vec![Route::through(jumps)])`.
+    pub fn through(self, jumps: Vec<Jump>) -> Self {
+        self.routes(vec![Route::through(jumps)])
+    }
+
+    /// The ways to reach the destination, most preferred first.
+    ///
+    /// Each is tried only if every one before it could not reach the far
+    /// side; a refused host key, a refused login or a sign-in the far side
+    /// asks for ends the dial where it stands. Which one carried the session
+    /// is [`TerminalSession::route`]. No routes is one direct route.
+    pub fn routes(mut self, routes: Vec<Route>) -> Self {
+        self.routes = if routes.is_empty() { vec![Route::direct()] } else { routes };
+        self
+    }
+
+    /// How long a route's first stream may take to open before the next
+    /// route is tried.
+    pub fn reach_timeout(mut self, timeout: Duration) -> Self {
+        self.reach_timeout = timeout;
         self
     }
 
@@ -216,7 +311,7 @@ impl Dial {
         let options = self.options;
         let history = self.history.clone();
         let term = self.term.clone();
-        let connection = self.authenticate(credentials).await?;
+        let (connection, route) = self.authenticate_routed(credentials).await?;
         let shell =
             connection.shell(&term, WindowSize::new(size.columns as u32, size.rows as u32)).await?;
         Ok(TerminalSession::start_with(
@@ -227,7 +322,8 @@ impl Dial {
             None,
             None,
             history,
-        ))
+        )
+        .with_route(route))
     }
 
     /// Authenticate once, then open independent channels on this connection.
@@ -239,6 +335,19 @@ impl Dial {
         self,
         credentials: Vec<Credential>,
     ) -> Result<Arc<tether_ssh::Session>, DialError> {
+        self.authenticate_routed(credentials).await.map(|(session, _)| session)
+    }
+
+    /// [`authenticate`](Self::authenticate), and which route reached the
+    /// far side, counting from zero.
+    ///
+    /// When every route was unreachable the error is
+    /// [`SshError::Unreachable`] naming each route and why, in the order
+    /// they were tried.
+    pub async fn authenticate_routed(
+        mut self,
+        credentials: Vec<Credential>,
+    ) -> Result<(Arc<tether_ssh::Session>, usize), DialError> {
         if credentials.is_empty() {
             return Err(DialError::NothingToOffer);
         }
@@ -246,38 +355,96 @@ impl Dial {
         if offers.is_empty() {
             return Err(DialError::Unusable { skipped });
         }
+        let mut routes = std::mem::take(&mut self.routes);
+        if routes.is_empty() {
+            routes.push(Route::direct());
+        }
+        let last = routes.len() - 1;
+        let mut failures = Vec::new();
+        for (index, route) in routes.into_iter().enumerate() {
+            let described = route.describe(&self.endpoint);
+            match self.reach(route).await {
+                Ok(connection) => {
+                    let session = login_prepared(connection, &self.user, offers, skipped).await?;
+                    return Ok((Arc::new(session), index));
+                }
+                Err(error) if error.falls_through() => {
+                    tracing::info!(route = %described, %error, "a route did not reach the far side");
+                    failures.push(format!("{described}: {error}"));
+                    if index == last && failures.len() > 1 {
+                        return Err(SshError::Unreachable {
+                            endpoint: self.endpoint.to_string(),
+                            cause: failures.join("; "),
+                        }
+                        .into());
+                    }
+                    if index == last {
+                        return Err(error);
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("the last route returns")
+    }
+
+    /// The destination, unauthenticated, by one route.
+    async fn reach(&self, route: Route) -> Result<Connection, DialError> {
+        let Route { mut transport, jumps } = route;
         let mut via = None;
-        for jump in self.jumps {
-            let endpoint = jump.endpoint;
+        for jump in jumps {
             let connection = match via.take() {
                 Some(previous) => {
                     Connection::connect_through(
                         previous,
-                        endpoint,
+                        jump.endpoint,
                         Arc::clone(&self.verifier),
                         Arc::clone(&self.config),
                     )
                     .await?
                 }
-                None => {
-                    Connection::connect(
-                        endpoint,
-                        Arc::clone(&self.verifier),
-                        Arc::clone(&self.config),
-                    )
-                    .await?
-                }
+                None => self.open_first(transport.take(), jump.endpoint).await?,
             };
             via = Some(login(connection, &jump.user, jump.credentials).await?);
         }
-        let connection = match via {
-            Some(previous) => {
-                Connection::connect_through(previous, self.endpoint, self.verifier, self.config)
-                    .await?
+        match via {
+            Some(previous) => Ok(Connection::connect_through(
+                previous,
+                self.endpoint.clone(),
+                Arc::clone(&self.verifier),
+                Arc::clone(&self.config),
+            )
+            .await?),
+            None => self.open_first(transport, self.endpoint.clone()).await,
+        }
+    }
+
+    /// The first machine of a route: its stream opened within the reach
+    /// timeout, then a handshake on it verified against `endpoint`.
+    async fn open_first(
+        &self,
+        transport: Option<Transport>,
+        endpoint: Endpoint,
+    ) -> Result<Connection, DialError> {
+        let transport =
+            transport.unwrap_or_else(|| Transport::tcp(endpoint.host.clone(), endpoint.port));
+        let stream = transport.open(self.reach_timeout).await.map_err(|error| {
+            if error.is_unreachable() {
+                DialError::Ssh(SshError::Unreachable {
+                    endpoint: endpoint.to_string(),
+                    cause: error.to_string(),
+                })
+            } else {
+                DialError::Transport(error)
             }
-            None => Connection::connect(self.endpoint, self.verifier, self.config).await?,
-        };
-        Ok(Arc::new(login_prepared(connection, &self.user, offers, skipped).await?))
+        })?;
+        Ok(Connection::connect_over(
+            endpoint,
+            stream,
+            Arc::clone(&self.verifier),
+            Arc::clone(&self.config),
+        )
+        .await?)
     }
 }
 

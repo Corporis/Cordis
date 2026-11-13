@@ -1,0 +1,372 @@
+//! What a plugin's work sends to the window, and the loop that answers it.
+
+use std::path::PathBuf;
+
+use gpui::{AsyncWindowContext, WeakEntity};
+use tether_desktop::split::PaneId;
+use tether_ffi::TerminalInput;
+use tether_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notification};
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::oneshot;
+
+#[cfg(target_os = "macos")]
+use super::edit::{self, EditAction};
+use super::surface::{self, Job, typed_line};
+use super::{host, inspector, lifecycle, routing};
+use crate::platform;
+use crate::workspace::Desktop;
+
+/// What a plugin's work asks of the window, or of the key queue.
+pub(super) enum Request {
+    Refresh,
+    Open(String),
+    OpenSettings(String),
+    FindTerminal {
+        request: FocusRequest,
+        reply: oneshot::Sender<Focused>,
+    },
+    Reconnect {
+        pane: PaneId,
+        plugin: String,
+        reply: oneshot::Sender<bool>,
+    },
+    #[cfg(target_os = "macos")]
+    Edit {
+        action: EditAction,
+        reply: oneshot::Sender<Option<serde_json::Value>>,
+    },
+    Focus(PaneId),
+    Dismiss {
+        plugin: String,
+    },
+    Confirm {
+        plugin: String,
+        title: String,
+        verb: String,
+        reply: oneshot::Sender<bool>,
+    },
+    Choose {
+        plugin: String,
+        /// The title, the verbs, and the way out.
+        question: (String, Vec<String>, String),
+        reply: oneshot::Sender<Option<usize>>,
+    },
+    /// The title, the verb, and what the field starts as.
+    AskText {
+        plugin: String,
+        question: (String, String, String),
+        reply: oneshot::Sender<Option<String>>,
+    },
+    Menu {
+        items: Vec<MenuItem>,
+        reply: oneshot::Sender<Option<usize>>,
+    },
+    /// Another terminal on `pane`'s host.
+    NewShell(PaneId),
+    /// `pane`'s own name; empty gives it back.
+    Rename {
+        pane: PaneId,
+        name: String,
+    },
+    /// A folder for the plugin to keep under `key`.
+    ChooseFolder {
+        plugin: String,
+        key: String,
+    },
+    QuickLook {
+        paths: Vec<String>,
+        reply: oneshot::Sender<bool>,
+    },
+    Notify {
+        plugin: String,
+        notice: Notification,
+        reply: oneshot::Sender<bool>,
+    },
+    NotificationPermission {
+        request: bool,
+        reply: oneshot::Sender<bool>,
+    },
+    CompanionSettings {
+        plugin: String,
+        url: String,
+        reply: oneshot::Sender<Option<String>>,
+    },
+    CompanionService {
+        plugin: String,
+        url: String,
+        reply: oneshot::Sender<Option<PathBuf>>,
+    },
+    CopyText(String),
+    RevealFile {
+        path: String,
+        reply: oneshot::Sender<bool>,
+    },
+    Waits {
+        pane: PaneId,
+        reply: oneshot::Sender<bool>,
+    },
+    Prepare {
+        pane: PaneId,
+        reply: oneshot::Sender<BoxFuture<()>>,
+    },
+    Deliver {
+        pane: PaneId,
+        inputs: Vec<TerminalInput>,
+        done: oneshot::Sender<()>,
+    },
+    Show {
+        plugin: String,
+    },
+}
+
+/// Runs one queued job. `false` when the window is gone.
+pub(super) async fn drive(requests: &UnboundedSender<Request>, job: Job) -> bool {
+    let (pane, inputs) = match job {
+        Job::Send { pane, input } => (pane, vec![input]),
+        Job::Line { pane, line } => (pane, typed_line(&line)),
+    };
+    let Some(waiting) = roundtrip(requests, |reply| Request::Waits { pane, reply }).await else {
+        return false;
+    };
+    if waiting {
+        let Some(restore) = roundtrip(requests, |reply| Request::Prepare { pane, reply }).await
+        else {
+            return false;
+        };
+        restore.await;
+    }
+    let (done, answer) = oneshot::channel();
+    if requests.send(Request::Deliver { pane, inputs, done }).is_err() {
+        return false;
+    }
+    answer.await.is_ok()
+}
+
+pub(super) async fn roundtrip<T: Send>(
+    requests: &UnboundedSender<Request>,
+    request: impl FnOnce(oneshot::Sender<T>) -> Request,
+) -> Option<T> {
+    let (reply, answer) = oneshot::channel();
+    requests.send(request(reply)).ok()?;
+    answer.await.ok()
+}
+
+/// One request. `false` when the window is gone and the loop should stop.
+pub(super) async fn answer(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    request: Request,
+) -> bool {
+    match request {
+        Request::Refresh => refresh(this, cx),
+        Request::Open(url) => open(this, cx, url),
+        Request::OpenSettings(url) => open_settings(this, cx, url),
+        Request::FindTerminal { request, reply } => {
+            routing::answer_find_terminal(this, cx, request, reply)
+        }
+        Request::Focus(pane) => routing::answer_focus(this, cx, pane),
+        Request::Reconnect { pane, plugin, reply } => {
+            lifecycle::answer_reconnect(this, cx, pane, plugin, reply)
+        }
+        #[cfg(target_os = "macos")]
+        Request::Edit { action, reply } => edit::answer_edit(this, cx, action, reply),
+        Request::Dismiss { plugin } => inspector::answer_dismiss(this, cx, plugin),
+        Request::Show { plugin } => inspector::answer_show(this, cx, plugin),
+        Request::Confirm { plugin, title, verb, reply } => {
+            host::answer_confirm(this, cx, plugin, title, verb, reply)
+        }
+        Request::Choose { plugin, question, reply } => {
+            host::answer_choose(this, cx, plugin, question, reply)
+        }
+        Request::AskText { plugin, question, reply } => {
+            host::answer_text(this, cx, plugin, question, reply)
+        }
+        Request::Menu { items, reply } => menu(cx, items, reply),
+        Request::NewShell(pane) => routing::answer_new_shell(this, cx, pane),
+        Request::Rename { pane, name } => routing::answer_rename(this, cx, pane, &name),
+        Request::ChooseFolder { plugin, key } => choose_folder(this, cx, plugin, key),
+        Request::QuickLook { paths, reply } => {
+            let _ = reply.send(platform::quick_look(&paths));
+            true
+        }
+        Request::Notify { plugin, notice, reply } => {
+            // The window's own stack, beside the system's banner (`PluginNoteStack`).
+            let _ = this.update(cx, |this, cx| this.post_note(&plugin, &notice, cx));
+            notify(this, cx, plugin, notice, reply)
+        }
+        Request::NotificationPermission { request, reply } => {
+            notification_permission(request, reply)
+        }
+        Request::CompanionSettings { plugin, url, reply } => companion_settings(plugin, url, reply),
+        Request::CompanionService { plugin, url, reply } => companion_service(plugin, url, reply),
+        Request::CopyText(text) => copy_text(this, cx, text),
+        Request::RevealFile { path, reply } => reveal_file(path, reply),
+        Request::Waits { pane, reply } => surface::answer_waits(this, cx, pane, reply),
+        Request::Prepare { pane, reply } => surface::answer_prepare(this, cx, pane, reply),
+        Request::Deliver { pane, inputs, done } => {
+            surface::answer_deliver(this, cx, pane, inputs, done)
+        }
+    }
+}
+
+fn refresh(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext) -> bool {
+    this.update_in(cx, |this, _, cx| {
+        #[cfg(target_os = "macos")]
+        this.plugins.pages.flush();
+        this.sync_plugins(cx);
+        // A page can change its height or finish loading without changing
+        // the status label. Native child views still need a placement pass.
+        cx.notify();
+    })
+    .is_ok()
+}
+
+fn open(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, url: String) -> bool {
+    this.update_in(cx, |this, _, cx| {
+        cx.open_url(&url);
+        this.sync_plugins(cx);
+    })
+    .is_ok()
+}
+
+fn open_settings(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, url: String) -> bool {
+    this.update_in(cx, |_, _, _| {
+        platform::open_external(&url);
+    })
+    .is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn notify(
+    _: &WeakEntity<Desktop>,
+    _: &mut AsyncWindowContext,
+    plugin: String,
+    notice: Notification,
+    reply: oneshot::Sender<bool>,
+) -> bool {
+    platform::mac_notifications::deliver(&plugin, notice, reply);
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+fn notify(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    plugin: String,
+    notice: Notification,
+    reply: oneshot::Sender<bool>,
+) -> bool {
+    let _ = plugin;
+    let _ = reply.send(false);
+    if notice.activation.is_none() {
+        let _ = this.update_in(cx, |_, window, _| {
+            platform::ask(
+                window,
+                &tether_desktop::dialog::Dialog::notice(notice.title, notice.body),
+            )
+        });
+    }
+    true
+}
+
+fn notification_permission(request: bool, reply: oneshot::Sender<bool>) -> bool {
+    #[cfg(target_os = "macos")]
+    platform::mac_notifications::permission(request, reply);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        let _ = reply.send(false);
+    }
+    true
+}
+
+fn companion_settings(plugin: String, url: String, reply: oneshot::Sender<Option<String>>) -> bool {
+    #[cfg(target_os = "macos")]
+    let value = platform::companion_settings(&plugin, &url);
+    #[cfg(not(target_os = "macos"))]
+    let value = {
+        let _ = (plugin, url);
+        None
+    };
+    let _ = reply.send(value);
+    true
+}
+
+fn companion_service(plugin: String, url: String, reply: oneshot::Sender<Option<PathBuf>>) -> bool {
+    #[cfg(target_os = "macos")]
+    let value = platform::companion_service(&plugin, &url);
+    #[cfg(not(target_os = "macos"))]
+    let value = {
+        let _ = (plugin, url);
+        None
+    };
+    let _ = reply.send(value);
+    true
+}
+
+/// A plugin's menu at the pointer. The platform's tracking loop runs off
+/// this loop, so other requests are answered meanwhile.
+fn menu(
+    cx: &mut AsyncWindowContext,
+    items: Vec<MenuItem>,
+    reply: oneshot::Sender<Option<usize>>,
+) -> bool {
+    use tether_desktop::tab_menu::Entry;
+    let entries: Vec<Entry> = items
+        .into_iter()
+        .enumerate()
+        .map(|(choice, item)| match item {
+            MenuItem::Item { title, enabled } => {
+                Entry::Item { title, enabled, checked: false, choice }
+            }
+            MenuItem::Separator => Entry::Separator,
+        })
+        .collect();
+    cx.spawn(async move |_| _ = reply.send(platform::menu(&entries))).detach();
+    true
+}
+
+/// Asks for a folder, and keeps its path in the plugin's storage under
+/// `key`. Settings shows it at once when open.
+fn choose_folder(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
+    plugin: String,
+    key: String,
+) -> bool {
+    let this = this.clone();
+    let start = dirs::home_dir().unwrap_or_default();
+    cx.spawn(async move |cx| {
+        let Some(path) = platform::choose_directory(&start) else { return };
+        let _ = this.update(cx, |this, cx| {
+            let kept = tether_desktop::sync::lock(&this.plugins.store).set(
+                &plugin,
+                &key,
+                &path.display().to_string(),
+            );
+            if let Err(error) = kept {
+                eprintln!("tether-desktop: plugins: {plugin}: {error}");
+            }
+            this.show_settings(cx);
+        });
+    })
+    .detach();
+    true
+}
+
+fn copy_text(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, text: String) -> bool {
+    this.update_in(cx, |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)))
+        .is_ok()
+}
+
+fn reveal_file(path: String, reply: oneshot::Sender<bool>) -> bool {
+    #[cfg(target_os = "macos")]
+    let shown = platform::reveal_file(&path);
+    #[cfg(not(target_os = "macos"))]
+    let shown = {
+        let _ = path;
+        false
+    };
+    let _ = reply.send(shown);
+    true
+}

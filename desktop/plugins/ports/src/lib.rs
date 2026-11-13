@@ -126,9 +126,12 @@ impl PortsTab {
         self.host.spawn(work(Arc::clone(&self.table)));
     }
 
-    fn open(host: &dyn Host, row: &PortRow) {
-        if let Some(local) = row.local_port {
-            let _ = host.open_url(&format!("http://127.0.0.1:{local}"));
+    /// Opens the forwarded port in the browser; a refusal is shown on its row.
+    fn open(host: &dyn Host, table: &Table, row: &PortRow) {
+        if let Some(local) = row.local_port
+            && let Err(error) = host.open_url(&format!("http://127.0.0.1:{local}"))
+        {
+            table.report(row.port, error);
         }
     }
 }
@@ -155,7 +158,7 @@ impl Attachment for PortsTab {
     }
 
     fn event(&mut self, event: PanelEvent) {
-        let PanelEvent::Press(id) = event;
+        let PanelEvent::Press(id) = event else { return };
         let (verb, port) = match id.split_once(':') {
             Some((verb, port)) => (verb, port.parse::<u16>().ok()),
             None => (id.as_str(), None),
@@ -171,7 +174,7 @@ impl Attachment for PortsTab {
             }
             ("open", Some(port)) => {
                 if let Some(row) = self.table.shown().rows.iter().find(|row| row.port == port) {
-                    Self::open(&*self.host, row);
+                    Self::open(&*self.host, &self.table, row);
                 }
             }
             // The port itself: forward if need be, then open it.
@@ -184,7 +187,7 @@ impl Attachment for PortsTab {
                         if let Some(row) = shown.rows.iter().find(|row| row.port == port)
                             && row.forwarded
                         {
-                            Self::open(&*host, row);
+                            Self::open(&*host, &table, row);
                         }
                     })
                 });
@@ -252,60 +255,9 @@ fn row(row: &PortRow) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
-    use tether_plugin::testing::{FakeHost, block_on};
-    use tether_plugin::{BoxFuture, Forwarded, Output};
+    use tether_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
 
     use super::*;
-
-    #[derive(Default)]
-    struct FakeLease {
-        id: u64,
-        text: Mutex<String>,
-        forwards: Mutex<Vec<u16>>,
-        stops: Mutex<Vec<u16>>,
-    }
-
-    impl FakeLease {
-        fn with(id: u64, text: &str) -> Arc<Self> {
-            let lease = Self { id, ..Self::default() };
-            *lease.text.lock().unwrap() = text.into();
-            Arc::new(lease)
-        }
-
-        fn say(&self, text: &str) {
-            *self.text.lock().unwrap() = text.into();
-        }
-
-        fn forwards(&self) -> Vec<u16> {
-            self.forwards.lock().unwrap().clone()
-        }
-
-        fn stops(&self) -> Vec<u16> {
-            self.stops.lock().unwrap().clone()
-        }
-    }
-
-    impl Lease for FakeLease {
-        fn id(&self) -> u64 {
-            self.id
-        }
-
-        fn execute(&self, _command: String) -> BoxFuture<Result<Output, String>> {
-            let stdout = self.text.lock().unwrap().clone().into_bytes();
-            Box::pin(async move { Ok(Output { status: Some(0), stdout, stderr: Vec::new() }) })
-        }
-
-        fn forward(&self, port: u16) -> BoxFuture<Result<Forwarded, String>> {
-            self.forwards.lock().unwrap().push(port);
-            Box::pin(async move { Ok(Forwarded { local_port: port, already_local: false }) })
-        }
-
-        fn stop(&self, port: u16) {
-            self.stops.lock().unwrap().push(port);
-        }
-    }
 
     fn tab(host: &Arc<FakeHost>, lease: &Arc<FakeLease>) -> Tab {
         Tab {
@@ -313,6 +265,8 @@ mod tests {
             host_label: "web".into(),
             lease: Some(lease.clone() as Arc<dyn Lease>),
             host: host.clone() as Arc<dyn Host>,
+            surface: Blank::shared(),
+            files: None,
         }
     }
 

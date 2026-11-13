@@ -19,6 +19,10 @@ pub struct Entry {
     pub identity_file: Option<String>,
     /// The file whose `Host` line names it.
     pub file: Option<String>,
+    /// The hosts this one is reached through, first to last, by the alias
+    /// this file gives each ([`SshConfig::jump_aliases`]). Empty when it
+    /// has none, or when its `ProxyJump` is one no library host can name.
+    pub jumps: Vec<String>,
 }
 
 /// A file an `Include` names, read.
@@ -77,6 +81,8 @@ const DIVERGENT: [&str; 6] = [
 const DECISIVE: [&str; 5] = ["hostname", "user", "port", "identityfile", "include"];
 /// ssh follows includes this deep and no deeper.
 const MAX_DEPTH: usize = 16;
+/// More hops than this is a mistake, not a route.
+const MAX_JUMPS: usize = 16;
 
 pub struct SshConfig {
     blocks: Vec<Block>,
@@ -159,9 +165,74 @@ impl SshConfig {
                     port: get("port").and_then(|p| p.parse().ok()),
                     identity_file: get("identityfile"),
                     file: block.file.clone(),
+                    jumps: self.jump_aliases(alias).unwrap_or_default(),
                 })
             })
             .collect()
+    }
+
+    /// The jump hosts `alias` is reached through, first to last, as the
+    /// aliases of other hosts this file names — what a library host's
+    /// `jumpHosts` can say. Each hop's own `ProxyJump` is visited first, a
+    /// comma separates hops, and `none` is no jump (Decisions/0019).
+    ///
+    /// `None` when ssh would go some way a library host cannot name: a hop
+    /// with its own user or port, a hop no `Host` line names, a cycle, the
+    /// same hop twice. Such a host keeps `proxyjump` as a limitation.
+    pub fn jump_aliases(&self, alias: &str) -> Option<Vec<String>> {
+        let named = self.literal_aliases();
+        let chain = self.expand(alias, &mut Vec::new(), &named)?;
+        let unique: HashSet<&String> = chain.iter().collect();
+        (unique.len() == chain.len() && chain.len() <= MAX_JUMPS).then_some(chain)
+    }
+
+    fn literal_aliases(&self) -> HashSet<String> {
+        self.blocks
+            .iter()
+            .filter(|block| !block.implied)
+            .filter_map(|block| match &block.kind {
+                Kind::Host(patterns) => patterns.first().filter(|first| is_literal(first)).cloned(),
+                Kind::Match => None,
+            })
+            .collect()
+    }
+
+    fn expand(
+        &self,
+        alias: &str,
+        visiting: &mut Vec<String>,
+        named: &HashSet<String>,
+    ) -> Option<Vec<String>> {
+        if visiting.iter().any(|seen| seen == alias) || visiting.len() > MAX_JUMPS {
+            return None;
+        }
+        // The whole value: a comma-separated list is one setting.
+        let Some(directive) = self.applicable(alias).find(|d| d.keyword == "proxyjump") else {
+            return Some(Vec::new());
+        };
+        let value = directive.value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        if value.eq_ignore_ascii_case("none") {
+            return Some(Vec::new());
+        }
+        visiting.push(alias.to_owned());
+        let mut chain = Vec::new();
+        for piece in value.split(',') {
+            let hop = piece.trim();
+            let plain = !hop.is_empty() && !hop.contains(['@', ':', '[', ']', '"', ' ', '\t']);
+            let inner =
+                (plain && named.contains(hop)).then(|| self.expand(hop, visiting, named)).flatten();
+            let Some(inner) = inner else {
+                visiting.pop();
+                return None;
+            };
+            chain.extend(inner);
+            chain.push(hop.to_owned());
+        }
+        visiting.pop();
+        Some(chain)
     }
 
     fn applicable(&self, alias: &str) -> impl Iterator<Item = &Directive> {
@@ -187,7 +258,13 @@ impl SshConfig {
     /// which machine answers, what runs there. Sorted.
     pub fn import_limitations(&self, alias: &str) -> Vec<String> {
         let mut issues = BTreeSet::new();
+        // A jump chain made of this file's own hosts is one a library host
+        // can follow (`jumpHosts`); any other is not.
+        let follows_jumps = self.jump_aliases(alias).is_some();
         for directive in self.applicable(alias) {
+            if directive.keyword == "proxyjump" && follows_jumps {
+                continue;
+            }
             if DIVERGENT.contains(&directive.keyword.as_str()) {
                 issues.insert(directive.keyword.clone());
             }
@@ -490,6 +567,43 @@ mod tests {
         assert_eq!(config.import_limitations("lab"), ["match"]);
         let tuning = self::config("Host lab\n  HostName x\nMatch all\n  ServerAliveInterval 5\n");
         assert!(tuning.import_limitations("lab").is_empty());
+    }
+
+    /// The same cases as `SSHConfigTests.jumpChains` on the Mac: the two
+    /// readers must agree, since both write the same library.
+    #[test]
+    fn a_jump_chain_of_this_files_hosts_is_followed_and_any_other_is_not() {
+        let config = config(concat!(
+            "Host box\n  HostName 10.0.0.9\n  ProxyJump inner\n",
+            "Host inner\n  HostName 10.0.0.2\n  ProxyJump outer\n",
+            "Host outer\n  HostName bastion.example.org\n",
+            "Host pair\n  ProxyJump outer,inner\n",
+            "Host direct\n  ProxyJump none\n",
+            "Host named\n  ProxyJump admin@outer\n",
+            "Host ported\n  ProxyJump outer:2222\n",
+            "Host stranger\n  ProxyJump elsewhere.example.org\n",
+            "Host loop\n  ProxyJump loop\n",
+            "Host twice\n  ProxyJump outer,outer\n",
+            "Host *\n  User ada\n",
+        ));
+        let jumps = |alias: &str| config.jump_aliases(alias);
+        assert_eq!(jumps("box"), Some(vec!["outer".to_owned(), "inner".to_owned()]));
+        assert_eq!(jumps("outer"), Some(Vec::new()));
+        assert_eq!(jumps("direct"), Some(Vec::new()));
+        // `inner` brings its own hop: visited first, then not twice.
+        assert_eq!(jumps("pair"), None);
+        for unfollowable in ["named", "ported", "stranger", "loop", "twice"] {
+            assert_eq!(jumps(unfollowable), None, "{unfollowable}");
+        }
+
+        let entries = config.entries();
+        let entry = |alias: &str| entries.iter().find(|e| e.alias == alias).unwrap().clone();
+        assert_eq!(entry("box").jumps, ["outer", "inner"]);
+        assert!(entry("named").jumps.is_empty());
+        assert!(config.import_limitations("box").is_empty());
+        assert!(config.import_limitations("direct").is_empty());
+        assert_eq!(config.import_limitations("named"), ["proxyjump"]);
+        assert_eq!(config.import_limitations("stranger"), ["proxyjump"]);
     }
 
     #[test]

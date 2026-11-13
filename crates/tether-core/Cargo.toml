@@ -10,6 +10,7 @@ description = "Session orchestration and the public API a consumer imports."
 tether-terminal = { path = "../tether-terminal" }
 tether-ssh = { path = "../tether-ssh" }
 tether-local = { path = "../tether-local" }
+tether-tunnel = { path = "../tether-tunnel" }
 tokio = { workspace = true, features = ["io-util"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -26,3 +27,6 @@ async-trait = { workspace = true }
 # Tests only: russh types still stop at tether-ssh's public surface (§8).
 russh = { workspace = true }
 bytes = "1"
+# A fake WebSocket edge in front of the fake host (tests/routes.rs).
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

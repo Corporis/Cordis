@@ -62,13 +62,15 @@ CORPUS=crates/tether-terminal/tests/corpus
 seeds_for() {
   case "$1" in
     terminal_stream|terminal_damage|terminal_links) echo "$CORPUS" ;;
-    tmux_control) echo "fuzz/seeds/tmux_control" ;;
+    tmux_control|web_plugin_zip|github_release) echo "fuzz/seeds/$1" ;;
     *) echo "" ;;
   esac
 }
 
 failed=0
-for target in terminal_stream terminal_damage terminal_session terminal_links tmux_control; do
+# A web plugin's release download: its zip, and GitHub's answers about it.
+for target in terminal_stream terminal_damage terminal_session terminal_links tmux_control \
+  web_plugin_zip github_release; do
   # Inputs that failed once are replayed before anything new is tried. A
   # fuzzer rediscovering a bug it already found is a fuzzer wasting its
   # budget, and the fix for a crash belongs in a test, not in a corpus.

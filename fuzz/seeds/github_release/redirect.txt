@@ -1,0 +1,1 @@
+302 https://codeload.github.com/owner/repo/legacy.zip/refs/tags/v1.2.0

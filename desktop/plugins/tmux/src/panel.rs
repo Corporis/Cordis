@@ -1,0 +1,267 @@
+//! The inspector panel, the tab's mark, and the command catalog.
+
+use tether_plugin::ui::{Empty, Item, TextStyle, Tone};
+use tether_plugin::{Chord, Command, Mark, Offer, Panel};
+
+use crate::SYMBOL;
+use crate::sessions::{self, Session};
+use crate::state::{Core, State};
+
+impl Core {
+    pub(crate) fn mark(&self) -> Option<Mark> {
+        let state = self.lock();
+        let id = state.shell_session.clone()?;
+        let title = if state.shell_name.is_empty() { id } else { state.shell_name.clone() };
+        Some(Mark { symbol: SYMBOL.into(), title })
+    }
+
+    pub(crate) fn offers(&self) -> Vec<Offer> {
+        let listed = self.listed();
+        let attached = self.shell_session().is_some();
+        let mut offers = Vec::new();
+        if attached {
+            offers.extend(
+                catalog()
+                    .into_iter()
+                    .filter(|command| !command.id.starts_with("session"))
+                    .map(|command| Offer { id: command.id, title: command.title }),
+            );
+        }
+        for (index, session) in listed.iter().take(4).enumerate() {
+            offers.push(Offer { id: format!("session{}", index + 1), title: session.name.clone() });
+        }
+        offers
+    }
+
+    pub(crate) fn panel(&self) -> Panel {
+        let listed = self.listed();
+        let state = self.lock();
+        let drilled = state
+            .opened
+            .as_ref()
+            .and_then(|id| listed.iter().find(|session| &session.id == id))
+            .cloned();
+        let toolbar = toolbar(&state, drilled.as_ref());
+        let rows = match drilled {
+            Some(session) => {
+                // The second level, in place of the first: the session's
+                // name over its windows.
+                let mut rows = vec![vec![Item::Header(session.name.clone())]];
+                rows.extend(session.windows.iter().map(|window| window_row(&session.id, window)));
+                rows
+            }
+            None => {
+                let mut rows = Vec::new();
+                if state.lease.is_some() || !listed.is_empty() {
+                    rows.push(header(&self.host_label, "new-shell", "New shell"));
+                    rows.push(shell_row(state.shell_session.is_none()));
+                    rows.push(vec![Item::Divider]);
+                }
+                rows.push(header("tmux sessions", "new", "New session"));
+                rows.extend(
+                    listed
+                        .iter()
+                        .map(|session| session_row(session, state.shell_session.as_deref())),
+                );
+                rows
+            }
+        };
+        Panel {
+            toolbar,
+            rows,
+            empty: Some(Empty { title: "tmux sessions".into(), symbol: SYMBOL.into() }),
+        }
+    }
+}
+
+/// A section's name, and its add mark at the trailing edge: the plus
+/// alone, its name the tooltip (`header(_:add:)`).
+fn header(title: &str, add: &str, help: &str) -> Vec<Item> {
+    let title = if title.trim().is_empty() { "Shell" } else { title };
+    vec![Item::Header(title.into()), Item::Spacer, Item::button(add, "plus", help)]
+}
+
+fn toolbar(state: &State, drilled: Option<&Session>) -> Vec<Item> {
+    let mut toolbar = Vec::new();
+    let problem =
+        if state.missing { Some("tmux is not installed") } else { state.error.as_deref() };
+    if let Some(problem) = problem {
+        toolbar.push(Item::Symbol {
+            name: "exclamationmark.triangle".into(),
+            tone: Tone::Warning,
+            help: Some(problem.into()),
+        });
+    }
+    if let Some(session) = drilled {
+        toolbar.push(Item::button("back", "chevron.left", "Back"));
+        // A window opens in the session this shell shows, as tmux's own
+        // `new-window` does; another session's level has nothing to add to.
+        if state.shell_session.as_deref() == Some(session.id.as_str()) {
+            toolbar.push(Item::button("new-window", "plus", "New window"));
+        }
+    }
+    toolbar.push(if state.busy {
+        Item::Busy
+    } else {
+        Item::button("refresh", "arrow.clockwise", "Refresh")
+    });
+    toolbar
+}
+
+/// The tab's own shell.
+fn shell_row(current: bool) -> Vec<Item> {
+    let mut row = vec![press("Shell", "shell")];
+    if current {
+        row.push(current_mark());
+    }
+    row
+}
+
+fn session_row(session: &Session, shell: Option<&str>) -> Vec<Item> {
+    let id = if session.windows.len() > 1 {
+        format!("level:{}", session.id)
+    } else {
+        format!("session:{}", session.id)
+    };
+    let mut row = vec![press(&session.name, &id)];
+    if session.windows.len() == 1 {
+        row.push(Item::text(&session.windows[0].name, TextStyle::Subtle));
+    } else if session.windows.len() > 1 {
+        row.push(Item::text(session.windows.len().to_string(), TextStyle::Subtle));
+    }
+    if shell == Some(session.id.as_str()) {
+        row.push(current_mark());
+    }
+    row.push(Item::Spacer);
+    // A chevron promises another level: only a session of several windows
+    // has one. One window is the session, and the row attaches it.
+    if session.windows.len() > 1 {
+        row.push(Item::Symbol { name: "chevron.right".into(), tone: Tone::Secondary, help: None });
+    }
+    row.push(Item::button(format!("end-session:{}", session.id), "xmark", "End"));
+    row
+}
+
+fn window_row(session: &str, window: &sessions::Window) -> Vec<Item> {
+    vec![
+        press(&window.name, &format!("window:{session}:{}", window.id)),
+        Item::Spacer,
+        Item::button(format!("end-window:{}", window.id), "xmark", "End"),
+    ]
+}
+
+fn press(text: &str, id: &str) -> Item {
+    Item::Text { text: text.into(), style: TextStyle::Body, press: Some(id.into()), help: None }
+}
+
+fn current_mark() -> Item {
+    Item::Symbol { name: "checkmark".into(), tone: Tone::Secondary, help: Some("Current".into()) }
+}
+
+pub(crate) fn catalog() -> Vec<Command> {
+    let mut commands = vec![
+        Command { id: "detach".into(), title: "Detach Session".into(), chord: None },
+        chord("newWindow", "New Window", "n", true, false, true),
+        chord("previousWindow", "Previous Window", "[", false, true, true),
+        chord("nextWindow", "Next Window", "]", false, true, true),
+        chord("splitHorizontal", "Split Left and Right", "\\", false, false, true),
+        chord("splitVertical", "Split Top and Bottom", "\\", true, false, true),
+        chord("zoom", "Zoom Pane", "enter", true, false, true),
+        chord("focusLeft", "Focus Pane Left", "h", false, true, true),
+        chord("focusDown", "Focus Pane Down", "j", false, true, true),
+        chord("focusUp", "Focus Pane Up", "k", false, true, true),
+        chord("focusRight", "Focus Pane Right", "l", false, true, true),
+    ];
+    for number in 1..=4 {
+        commands.push(chord(
+            &format!("session{number}"),
+            &format!("Session {number}"),
+            &number.to_string(),
+            false,
+            true,
+            false,
+        ));
+    }
+    commands
+}
+
+fn chord(id: &str, title: &str, key: &str, shift: bool, alt: bool, command: bool) -> Command {
+    Command {
+        id: id.into(),
+        title: title.into(),
+        chord: Some(Chord { key: key.into(), shift, alt, command }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use tether_plugin::Attachment;
+    use tether_plugin::testing::{Blank, FakeHost, FakeLease};
+
+    use super::*;
+    use crate::fixtures::{info, opened};
+
+    #[test]
+    fn the_inspector_is_quiet_until_it_is_shown_and_asks_nothing() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let (_, mut tab) = opened("lab", &host, Some(Arc::clone(&lease)), Blank::shared());
+        assert_eq!(tab.inspector(), Panel::default());
+        assert!(lease.commands().is_empty());
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 1);
+        tab.shown(true);
+        assert!(lease.commands().is_empty());
+        assert!(tab.inspector().rows.iter().any(|row| {
+            row.iter().any(|item| matches!(item, Item::Text { text, .. } if text == "Shell"))
+        }));
+    }
+
+    fn windowed(id: &str, name: &str) -> Session {
+        let window =
+            |id| sessions::Window { id, index: id, name: "zsh".into(), active: false, panes: 1 };
+        Session { windows: vec![window(1), window(2)], ..info(id, name) }
+    }
+
+    fn toolbar_ids(panel: &Panel) -> Vec<String> {
+        panel
+            .toolbar
+            .iter()
+            .filter_map(|item| match item {
+                Item::Button { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_attached_sessions_windows_offer_a_new_window() {
+        let host = Arc::new(FakeHost::default());
+        let (_, tab) = opened("lab", &host, None, Blank::shared());
+        tab.core.set_sessions(vec![windowed("$1", "dev"), windowed("$2", "ops")]);
+        let opened_on = |session: Option<&str>| {
+            tab.core.lock().opened = session.map(str::to_owned);
+            toolbar_ids(&tab.core.panel())
+        };
+        assert!(!opened_on(Some("$1")).contains(&"new-window".to_owned()));
+        tab.core.set_shell("$1");
+        assert_eq!(opened_on(Some("$1")), ["back", "new-window", "refresh"]);
+        assert!(!opened_on(Some("$2")).contains(&"new-window".to_owned()));
+        assert!(!opened_on(None).contains(&"new-window".to_owned()));
+    }
+
+    #[test]
+    fn an_attached_shell_offers_its_commands_and_the_sessions_real_names() {
+        let host = Arc::new(FakeHost::default());
+        let (_, tab) = opened("lab", &host, None, Blank::shared());
+        tab.core.set_sessions(vec![info("$1", "dev"), info("$2", "ops")]);
+        let titles: Vec<_> = tab.commands().into_iter().map(|offer| offer.title).collect();
+        assert_eq!(titles, ["dev", "ops"]);
+        tab.core.set_shell("$1");
+        assert!(tab.commands().iter().any(|offer| offer.id == "detach"));
+        assert!(tab.commands().iter().any(|offer| offer.title == "dev"));
+        assert_eq!(tab.mark().unwrap().title, "$1");
+    }
+}

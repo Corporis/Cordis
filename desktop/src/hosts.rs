@@ -30,8 +30,22 @@ pub struct Host {
     pub password_id: String,
     /// The one-time-code seed on this device, and the prompt it answers.
     pub otp: Option<Otp>,
-    /// Hops this host is reached through. Not dialled yet, as on a Mac.
+    pub confirmation: Confirmation,
+    pub requires_otp: bool,
+    pub cross_device_otp: bool,
+    /// The prompt a one-time code answers (`otpPrompt`), wherever the code
+    /// comes from: this device's seed or the MFA Device's.
+    pub otp_prompt: Option<String>,
+    /// The library ids of the hosts this one is reached through, first to
+    /// last (`jumpHosts`). Each logs in as itself (Decisions/0019).
     pub jumps: Vec<String>,
+    /// The hostname of an edge that carries this host's SSH port as a
+    /// WebSocket (`tunnel.hostname`): tried after the address and the jump
+    /// hosts, when they do not reach it (Decisions/0024).
+    pub tunnel: Option<String>,
+    /// The Cloudflare account the tunnel was made in (`tunnel.accountID`):
+    /// the one this device's service token is sent to (Decisions/0026).
+    pub tunnel_account: Option<String>,
     /// `connectionProblem`: a conflict the Mac app has to resolve first.
     pub problem: Option<String>,
 }
@@ -41,6 +55,13 @@ pub struct Host {
 pub struct Otp {
     pub secret: String,
     pub prompt: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirmation {
+    Automatic,
+    Authentication,
+    Connection,
 }
 
 impl Host {
@@ -56,13 +77,27 @@ impl Host {
             default_keys: true,
             password_id: LOCAL_ID.into(),
             otp: None,
+            confirmation: Confirmation::Automatic,
+            requires_otp: false,
+            cross_device_otp: false,
+            otp_prompt: None,
             jumps: Vec::new(),
+            tunnel: None,
+            tunnel_account: None,
             problem: None,
         }
     }
 
     pub fn is_local(&self) -> bool {
         self.id == LOCAL_ID
+    }
+
+    pub fn allows_master(&self) -> bool {
+        self.confirmation == Confirmation::Automatic && !self.requires_otp && !self.cross_device_otp
+    }
+
+    pub fn allows_reuse(&self) -> bool {
+        self.confirmation != Confirmation::Connection
     }
 
     /// The trimmed label, or the hostname.
@@ -81,20 +116,35 @@ impl Host {
         if self.port == 22 { at } else { format!("{at}:{}", self.port) }
     }
 
-    /// What this host needs that cannot be dialled yet (`connectionProblem`).
+    /// What this host needs resolved before it can be dialled
+    /// (`connectionProblem`).
     pub fn route_problem(&self) -> Option<String> {
-        self.problem.clone().or_else(|| {
-            (!self.jumps.is_empty()).then(|| {
-                "This route requires an SSH transport that is not available on this device."
-                    .to_owned()
+        self.problem.clone()
+    }
+
+    /// The jump hosts, first to last, as `all` lists them. A hop that is no
+    /// longer in the library, or one that is itself, is an error: dialling
+    /// past it would reach the destination some other way than the one the
+    /// person chose.
+    pub fn chain(&self, all: &[Host]) -> Result<Vec<Host>, String> {
+        self.jumps
+            .iter()
+            .map(|id| {
+                if *id == self.id {
+                    return Err("A host cannot be its own jump host.".to_owned());
+                }
+                all.iter()
+                    .find(|host| host.id == *id && !host.is_local())
+                    .cloned()
+                    .ok_or_else(|| "A jump host is no longer in the library.".to_owned())
             })
-        })
+            .collect()
     }
 }
 
 /// Where the Mac app keeps its library on this machine.
 pub fn library_path() -> Option<PathBuf> {
-    dirs::data_dir().map(|dir| dir.join("Tether").join("identity.sqlite"))
+    crate::storage::support_dir().map(|dir| dir.join("identity.sqlite"))
 }
 
 /// The hosts in one `IdentitySnapshot` (`HostStore.rebuildHosts`). Swift
@@ -171,7 +221,19 @@ pub fn hosts(snapshot: &Value) -> Vec<Host> {
                     .as_ref()
                     .is_some_and(|binding| binding["defaultKeys"].as_bool() == Some(true)),
                 otp,
+                confirmation: match authentication["confirmation"].as_str() {
+                    None | Some("automatic") => Confirmation::Automatic,
+                    Some("confirmAuthentication") => Confirmation::Authentication,
+                    Some(_) => Confirmation::Connection,
+                },
+                requires_otp: !authentication["otp"].is_null(),
+                cross_device_otp: !authentication["remoteApprovalDevice"].is_null(),
+                otp_prompt: (!authentication["otp"].is_null())
+                    .then(|| text_of(&authentication["otpPrompt"]))
+                    .flatten(),
                 jumps,
+                tunnel: text_of(&profile["tunnel"]["hostname"]),
+                tunnel_account: text_of(&profile["tunnel"]["accountID"]),
                 problem: conflicted.then(|| "Resolve configuration conflict".to_owned()),
             })
         })
@@ -221,6 +283,7 @@ mod tests {
                 "A", {"deleted": false, "conflicts": {}, "profile": {"id": "A", "label": "web10", "hostname": "w10.example", "port": 22, "username": "ada", "jumpHosts": [],
                       "authentication": {"primary": {"id": "KA"}, "otp": {"id": "OA"}, "otpPrompt": "Verification code: "}}},
                 "B", {"deleted": false, "profile": {"id": "B", "label": "", "hostname": "Web2.example", "port": 2222, "username": "ada", "jumpHosts": ["bastion"],
+                      "tunnel": {"hostname": "web2.tunnel.example", "tunnelID": "t"},
                       "authentication": {"primary": {"id": "KB"}}}},
                 "C", {"deleted": true, "profile": {"id": "C", "label": "gone", "hostname": "x", "port": 22, "username": "u", "jumpHosts": []}},
                 "D", {"deleted": false, "conflicts": {"label": 1}, "profile": {"id": "D", "label": "web2", "hostname": "d", "port": 22, "username": "u", "jumpHosts": [],
@@ -246,9 +309,25 @@ mod tests {
         assert!(d.default_keys);
         assert_eq!(b.address(), "ada@Web2.example:2222");
         assert_eq!(a.address(), "ada@w10.example");
-        assert!(b.route_problem().is_some());
+        assert_eq!(b.jumps, ["bastion"]);
+        assert_eq!(b.tunnel.as_deref(), Some("web2.tunnel.example"));
+        assert_eq!(a.tunnel, None);
+        assert!(b.route_problem().is_none(), "a jump host is a route, not a problem");
         assert_eq!(d.route_problem().as_deref(), Some("Resolve configuration conflict"));
         assert!(a.route_problem().is_none());
+        assert_eq!(a.otp_prompt.as_deref(), Some("Verification code: "));
+        assert_eq!(b.otp_prompt, None);
+    }
+
+    /// A code another device answers has its prompt here, with no seed bound.
+    #[test]
+    fn a_code_from_another_device_keeps_its_prompt() {
+        let snapshot = json!({"records": ["R", {"profile": {"id": "R", "label": "r", "hostname": "r", "port": 22,
+            "username": "u", "authentication": {"otp": {"id": "OR"}, "otpPrompt": "Code: ",
+            "remoteApprovalDevice": "P1"}}}]});
+        let host = &hosts(&snapshot)[0];
+        assert!(host.cross_device_otp && host.otp.is_none());
+        assert_eq!(host.otp_prompt.as_deref(), Some("Code: "));
     }
 
     #[test]
@@ -269,6 +348,27 @@ mod tests {
         drop(db);
         assert_eq!(crate::library::Library::open(&path).unwrap().hosts().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chain_is_the_library_hosts_its_jumps_name_in_order() {
+        let host = |id: &str, jumps: &[&str]| Host {
+            id: id.into(),
+            hostname: format!("{id}.example"),
+            jumps: jumps.iter().map(|jump| (*jump).to_owned()).collect(),
+            ..Host::local()
+        };
+        let all = [host("outer", &[]), host("inner", &[]), host("box", &["outer", "inner"])];
+        let chain = all[2].chain(&all).unwrap();
+        assert_eq!(chain.iter().map(|hop| hop.id.as_str()).collect::<Vec<_>>(), ["outer", "inner"]);
+        assert!(all[0].chain(&all).unwrap().is_empty());
+
+        let missing = host("box", &["gone"]);
+        assert!(missing.chain(&all).is_err());
+        let itself = host("box", &["box"]);
+        assert!(itself.chain(&all).is_err());
+        let local = host("box", &[LOCAL_ID]);
+        assert!(local.chain(&[Host::local()]).is_err(), "this machine is not a jump host");
     }
 
     #[test]

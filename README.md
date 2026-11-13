@@ -53,15 +53,20 @@ The Rust toolchain is pinned in `rust-toolchain.toml` and Xcode in `.xcode-versi
 cargo build
 cargo test
 cargo tree -p tether-terminal   # must show no russh
+./scripts/tether.sh --build-app # macOS GPUI app at build/Tether.app
 ```
+
+To replace a signed macOS installation, build with its Apple development team
+using `--team`. The app keeps the same bundle identity, icon and Apple service
+profiles. The iOS app uses `--build-app-ios`.
 
 ## Where to start
 
 `.claude/notes/remote-platform-spec.md` is the defining specification, mirrored
 byte-for-byte in `molab-apple`, a consumer.
 
-The native macOS app now includes a modular frontend and an optional tmux workspace.
-See [frontend extensions and tmux](docs/plugins.md) for building, extending and using it.
+The macOS workspace uses GPUI with built-in Files, Ports and tmux plugins and
+installable web extensions. See [frontend extensions and tmux](docs/plugins.md).
 
 ### Quick Terminal (macOS)
 

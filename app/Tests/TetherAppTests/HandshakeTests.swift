@@ -65,6 +65,45 @@ private func arrhenius(savedPassword: String, person: Person) async -> (Authenti
 @MainActor
 @Suite("Handshake questions")
 struct HandshakeTests {
+  /// Each machine on the route is checked as itself: a jump host's key is
+  /// asked about as that host, and a key from a machine on no route is
+  /// refused rather than trusted as the destination's.
+  @Test func aJumpHostsKeyIsCheckedAsThatHost() async {
+    let person = Person()
+    let path = temporaryFile("known")
+    defer { removeDirectory(of: path) }
+    let bastion = Host(label: "bastion", hostname: "bastion.example.org", port: 2222, username: "ada")
+    var host = Host(label: "box", hostname: key.host, port: 22, username: "ada")
+    host.jumps = [bastion]
+    let login = AuthenticationCoordinator(
+      host: host, password: "for the destination only", known: KnownHosts(location: path),
+      credentials: DeviceCredentialStore(secrets: MemorySecrets()),
+      ask: { await person.answer($0, shown: $1) })
+
+    let hop = HostIdentity(host: "bastion.example.org", port: 2222, algorithm: "ssh-ed25519", fingerprint: "SHA256:hop")
+    #expect(await login.verify(hop))
+    #expect(await login.verify(key))
+    let stranger = HostIdentity(host: "elsewhere.example.org", port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:x")
+    #expect(await !login.verify(stranger))
+    let trusted = person.asked.compactMap { if case .trust(let identity) = $0 { identity.host } else { nil } }
+    #expect(trusted == ["bastion.example.org", key.host])
+  }
+
+  /// A host whose jump host has left the library is not dialled at all.
+  @Test func aMissingJumpHostIsAProblemNotASkip() {
+    let identity = AccountIdentity(name: "box")
+    var profile = HostProfile(
+      id: UUID(), label: "box", hostname: key.host, port: 22, username: "ada",
+      authentication: AuthenticationProfile(
+        identity: identity, primary: CredentialDescriptor(identityID: identity.id, purpose: .ssh)))
+    profile.jumpHosts = [UUID()]
+    let host = Host(id: profile.id, label: "box", hostname: key.host, port: 22, username: "ada", profile: profile)
+    let resolved = HostStore.resolvingJumps([host])
+    #expect(resolved.first?.jumps == nil)
+    #expect(resolved.first?.connectionProblem == "A jump host is no longer in the library.")
+    #expect(resolved.first?.allowsMasterReuse == false)
+  }
+
   @Test("a saved password answers Password, and the code is asked")
   func passwordThenCode() async {
     let person = Person([["424242"]])

@@ -4,6 +4,7 @@
 //! left then right, or top then bottom — and the first child's share. The
 //! tree is a value: every change returns a new one.
 
+use serde::{Deserialize, Serialize};
 use tether_ui::{Chrome, Rect};
 
 /// Stable for the life of a terminal, across splits and rearrangement.
@@ -11,7 +12,8 @@ use tether_ui::{Chrome, Rect};
 pub struct PaneId(pub u64);
 
 /// The side a new pane goes on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Direction {
     Left,
     Right,

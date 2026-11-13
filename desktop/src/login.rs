@@ -64,6 +64,17 @@ pub fn password(display: &str, address: &str) -> Dialog {
     )
 }
 
+/// A tunnel whose Access wants a sign-in before it carries the login: the
+/// browser does it (Decisions/0026).
+pub fn sign_in(display: &str) -> Dialog {
+    Dialog::new(
+        format!("Sign In to Reach {display}"),
+        None,
+        Vec::new(),
+        vec![Action::cancel("Not Now"), Action::confirm("Sign In")],
+    )
+}
+
 /// What went wrong while connecting, and the way back in. A tab that never
 /// showed a screen closes on the way out; one that did is set aside.
 pub fn could_not_connect(display: &str, reason: &str, keeps_screen: bool) -> Dialog {
@@ -100,6 +111,8 @@ pub fn describe(error: &tether_ffi::TetherError, keys: &[String]) -> String {
         E::Cancelled => "Cancelled.".into(),
         E::TimedOut { millis } => format!("Timed out after {millis}ms."),
         E::Unreachable { cause, .. } => format!("Could not reach the host. {cause}"),
+        E::SignInRequired { host, .. } => format!("{host} needs you to sign in first."),
+        E::RouteUnusable { cause } => format!("The route cannot be used. {cause}"),
         E::HostRejected { .. } => "The host key was not trusted.".into(),
         E::AuthenticationFailed { remaining, skipped } => {
             let refused = if remaining.is_empty() {

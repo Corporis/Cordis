@@ -57,6 +57,22 @@ impl Workspaces {
         self.containing(self.selected?)
     }
 
+    pub fn reopening(
+        &mut self,
+        index: usize,
+        name: String,
+        terminals: Vec<PaneId>,
+        focused: PaneId,
+        layout: Option<Split>,
+    ) {
+        self.next += 1;
+        self.pages.insert(
+            index.min(self.pages.len()),
+            Workspace { id: WorkspaceId(self.next), name, terminals, focused, layout },
+        );
+        self.selected = Some(focused);
+    }
+
     /// `TabSet.adopt`: into `page`, or a new tab; then selected.
     pub fn adopting(&self, id: PaneId, page: Option<WorkspaceId>) -> Self {
         let mut next = self.clone();
@@ -140,15 +156,44 @@ impl Workspaces {
         next
     }
 
+    /// `closing`, in a strip that shows only the terminals `shown` names:
+    /// a selection that left with the tab moves to the last tab still in
+    /// that strip, not to one that is not on screen.
+    pub fn closing_among(&self, id: PaneId, shown: impl Fn(PaneId) -> bool) -> Self {
+        let next = self.closing(id);
+        if next.selected == self.selected || next.selected.is_some_and(&shown) {
+            return next;
+        }
+        let visible = next.pages.iter().rev().find_map(|page| {
+            Some(page.focused)
+                .filter(|focused| shown(*focused))
+                .or_else(|| page.terminals.iter().copied().find(|terminal| shown(*terminal)))
+        });
+        match visible {
+            Some(terminal) => next.selecting(terminal),
+            None => next,
+        }
+    }
+
     /// `closeWorkspace`: every terminal in the tab. Returns the ones that went.
     pub fn closing_page(&self, page: WorkspaceId) -> (Self, Vec<PaneId>) {
+        self.closing_page_among(page, |_| true)
+    }
+
+    /// `closing_page`, in a strip that shows only the terminals `shown` names.
+    pub fn closing_page_among(
+        &self,
+        page: WorkspaceId,
+        shown: impl Fn(PaneId) -> bool,
+    ) -> (Self, Vec<PaneId>) {
         let terminals = self
             .pages
             .iter()
             .find(|p| p.id == page)
             .map(|p| p.terminals.clone())
             .unwrap_or_default();
-        let next = terminals.iter().fold(self.clone(), |state, id| state.closing(*id));
+        let next =
+            terminals.iter().fold(self.clone(), |state, id| state.closing_among(*id, &shown));
         (next, terminals)
     }
 
@@ -203,6 +248,103 @@ impl Workspaces {
         }
     }
 
+    /// `TabSet.rename` for a tab: an empty name keeps the one it had.
+    pub fn renaming_page(&self, page: WorkspaceId, name: &str) -> Self {
+        let mut next = self.clone();
+        let name = name.trim();
+        if let Some(page) = next.pages.iter_mut().find(|p| p.id == page)
+            && !name.is_empty()
+        {
+            page.name = name.to_owned();
+        }
+        next
+    }
+
+    /// `TabSet.reorder`: `dragged` moves beside `target` in the strip.
+    /// Within its tab only the chip order changes. From another tab it
+    /// leaves that tab's split and becomes a tab of its own at the new
+    /// place; a tab it was alone in moves whole. Selected after.
+    pub fn reordering(&self, dragged: PaneId, target: PaneId, before: bool) -> Self {
+        let Some(source) = self.pages.iter().position(|p| p.terminals.contains(&dragged)) else {
+            return self.clone();
+        };
+        if dragged == target || self.containing(target).is_none() {
+            return self.clone();
+        }
+        let mut next = self.clone();
+        if next.pages[source].terminals.contains(&target) {
+            let page = &mut next.pages[source];
+            page.terminals.retain(|id| *id != dragged);
+            let at = page.terminals.iter().position(|id| *id == target).unwrap_or(0);
+            page.terminals.insert(if before { at } else { at + 1 }, dragged);
+            page.focused = dragged;
+            return next.selecting(dragged);
+        }
+        let carried = next.carry(source, dragged);
+        let at = next.pages.iter().position(|p| p.terminals.contains(&target)).unwrap_or(0);
+        let at = if before { at } else { at + 1 };
+        next.pages.insert(at.min(next.pages.len()), carried);
+        next.selecting(dragged)
+    }
+
+    /// `dragged` out of the tab at `source`, as a tab of its own: the whole
+    /// tab when it was alone there.
+    fn carry(&mut self, source: usize, dragged: PaneId) -> Workspace {
+        if self.pages[source].terminals.len() == 1 {
+            return self.pages.remove(source);
+        }
+        self.leave(source, dragged);
+        self.next += 1;
+        let name = format!("Tab {}", self.pages.len() + 1);
+        Workspace {
+            id: WorkspaceId(self.next),
+            name,
+            terminals: vec![dragged],
+            focused: dragged,
+            layout: None,
+        }
+    }
+
+    /// `dragged` leaves the tab at `source`; its split folds and the focus
+    /// moves to the first pane left. The tab stays even if it empties.
+    fn leave(&mut self, source: usize, dragged: PaneId) {
+        let page = &mut self.pages[source];
+        page.terminals.retain(|id| *id != dragged);
+        let remaining = page.layout.as_ref().and_then(|layout| layout.removing(dragged));
+        page.layout = remaining.clone().filter(|layout| layout.ids().len() > 1);
+        if page.focused == dragged
+            && let Some(first) = page.terminals.first().copied()
+        {
+            page.focused =
+                remaining.and_then(|layout| layout.ids().first().copied()).unwrap_or(first);
+        }
+    }
+
+    /// `TabSet.place`: `dragged` joins `target`'s tab on the `edge` side of
+    /// it. The session stays; only the layout changes. Selected after.
+    pub fn placing(&self, dragged: PaneId, target: PaneId, edge: Direction) -> Self {
+        let Some(source) = self.pages.iter().position(|p| p.terminals.contains(&dragged)) else {
+            return self.clone();
+        };
+        if dragged == target || self.containing(target).is_none() {
+            return self.clone();
+        }
+        let mut next = self.clone();
+        next.leave(source, dragged);
+        if next.pages[source].terminals.is_empty() {
+            next.pages.remove(source);
+        }
+        let Some(page) = next.pages.iter_mut().find(|p| p.terminals.contains(&target)) else {
+            return self.clone();
+        };
+        page.terminals.push(dragged);
+        let current = page.layout.clone().unwrap_or(Split::Pane(target));
+        let rooted = if current.contains(target) { current } else { Split::Pane(target) };
+        page.layout = Some(rooted.splitting(target, dragged, edge));
+        page.focused = dragged;
+        next.selecting(dragged)
+    }
+
     pub fn with_fraction(&self, page: WorkspaceId, path: &[bool], fraction: f32) -> Self {
         let mut next = self.clone();
         if let Some(page) = next.pages.iter_mut().find(|p| p.id == page) {
@@ -212,9 +354,33 @@ impl Workspaces {
     }
 }
 
+/// Which side of a pane a tab dropped at `x`, `y` from its top left takes
+/// (`TabDrag.split`): a tall pane splits up or down, any other left or right.
+pub fn drop_side(x: f32, y: f32, width: f32, height: f32) -> Option<Direction> {
+    if !(width > 0.0 && height > 0.0) {
+        return None;
+    }
+    Some(if height > width {
+        if y < height / 2.0 { Direction::Up } else { Direction::Down }
+    } else if x < width / 2.0 {
+        Direction::Left
+    } else {
+        Direction::Right
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_takes_the_half_of_the_pane_it_lands_in() {
+        assert_eq!(drop_side(10.0, 50.0, 400.0, 300.0), Some(Direction::Left));
+        assert_eq!(drop_side(390.0, 50.0, 400.0, 300.0), Some(Direction::Right));
+        assert_eq!(drop_side(10.0, 10.0, 300.0, 400.0), Some(Direction::Up));
+        assert_eq!(drop_side(10.0, 390.0, 300.0, 400.0), Some(Direction::Down));
+        assert_eq!(drop_side(0.0, 0.0, 0.0, 400.0), None);
+    }
 
     const A: PaneId = PaneId(1);
     const B: PaneId = PaneId(2);
@@ -286,6 +452,23 @@ mod tests {
         assert!(state.pages().is_empty());
     }
 
+    // Two tabs on one host, then a tab on another: closing the first
+    // host's selected tab must not select the other host's.
+    #[test]
+    fn closing_a_tab_selects_within_the_strip_on_screen() {
+        let state = Workspaces::default().adopting(A, None).adopting(B, None).adopting(C, None);
+        let local = |id: PaneId| id != C;
+        let closed = state.selecting(B).closing_among(B, local);
+        assert_eq!(closed.selected(), Some(A));
+        let page = state.containing(B).unwrap().id;
+        let (closed, gone) = state.selecting(B).closing_page_among(page, local);
+        assert_eq!((closed.selected(), gone), (Some(A), vec![B]));
+        // Nothing of that strip left: the selection is whatever `closing` chose.
+        assert_eq!(closed.closing_among(A, local).selected(), Some(C));
+        // A terminal closed behind the selection leaves it alone.
+        assert_eq!(state.closing_among(A, |id| id == A).selected(), Some(C));
+    }
+
     #[test]
     fn closing_a_tab_closes_its_terminals() {
         let state = Workspaces::default()
@@ -312,6 +495,56 @@ mod tests {
         assert_eq!(state.cycling_tab(true).selected(), Some(C));
         assert_eq!(state.cycling_tab(true).cycling_tab(true).selected(), Some(A));
         assert_eq!(state.cycling_tab(false).selected(), Some(C));
+    }
+
+    #[test]
+    fn a_tab_is_renamed_and_an_empty_name_keeps_the_old_one() {
+        let state = Workspaces::default().adopting(A, None);
+        let page = state.current().unwrap().id;
+        let state = state.renaming_page(page, "  logs ");
+        assert_eq!(state.pages()[0].name, "logs");
+        assert_eq!(state.renaming_page(page, "   ").pages()[0].name, "logs");
+    }
+
+    // `TabSet.reorder`, within a tab and across tabs.
+    #[test]
+    fn a_reorder_moves_the_chip_and_keeps_tabs_apart() {
+        let state = Workspaces::default().adopting(A, None);
+        let page = state.current().unwrap().id;
+        let state = state.adopting(B, Some(page)).adopting(C, None);
+        let within = state.reordering(B, A, true);
+        assert_eq!(within.strip(), [B, A, C]);
+        assert_eq!(within.selected(), Some(B));
+        assert_eq!(within.pages().len(), 2);
+
+        // A tab alone moves whole, before the target's tab.
+        let whole = state.reordering(C, A, true);
+        assert_eq!(whole.strip(), [C, A, B]);
+        assert_eq!(whole.pages()[0].terminals, [C]);
+
+        // Out of a split: a tab of its own after the target's tab.
+        let split = Workspaces::default().adopting(A, None).splitting(A, B, Direction::Right);
+        let split = split.adopting(C, None);
+        let out = split.reordering(B, C, false);
+        assert_eq!(out.strip(), [A, C, B]);
+        assert_eq!(out.pages().len(), 3);
+        assert_eq!(out.pages()[0].layout, None);
+        assert_eq!(out.pages()[0].focused, A);
+        assert_eq!(state.reordering(A, A, true), state);
+    }
+
+    // `TabSet.place`: a tab dropped on a terminal becomes one split with it.
+    #[test]
+    fn a_tab_placed_on_a_terminal_splits_beside_it() {
+        let state = Workspaces::default().adopting(A, None).adopting(B, None);
+        let placed = state.placing(B, A, Direction::Left);
+        assert_eq!(placed.pages().len(), 1);
+        assert_eq!(layout(&placed), Some(pair(Direction::Left, Split::Pane(B), Split::Pane(A))));
+        assert_eq!(placed.selected(), Some(B));
+        let below = state.placing(B, A, Direction::Down);
+        assert_eq!(layout(&below), Some(pair(Direction::Down, Split::Pane(A), Split::Pane(B))));
+        assert_eq!(state.placing(A, A, Direction::Left), state);
+        assert_eq!(state.placing(A, HIDDEN, Direction::Left), state);
     }
 
     #[test]

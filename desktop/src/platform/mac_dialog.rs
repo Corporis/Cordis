@@ -16,7 +16,8 @@ use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSButton, NSColor, NSEvent, NSEventMask,
     NSEventModifierFlags, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
-    NSModalResponse, NSScrollView, NSSecureTextField, NSTextField, NSTextView, NSView,
+    NSModalResponse, NSScrollView, NSSecureTextField, NSTextContent, NSTextContentTypeOneTimeCode,
+    NSTextContentTypePassword, NSTextField, NSTextView, NSView,
 };
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,
@@ -92,6 +93,15 @@ pub fn ask(window: &gpui::Window, dialog: &Dialog) -> oneshot::Receiver<Option<R
     receiver
 }
 
+/// Takes down the sheet on `window`, if one is up: a question nobody is
+/// waiting on any more. Its `ask` answers `None`.
+pub fn dismiss(window: &gpui::Window) {
+    let Some(parent) = content_view(window).ok().and_then(|view| view.window()) else { return };
+    if let Some(sheet) = parent.attachedSheet() {
+        parent.endSheet(&sheet);
+    }
+}
+
 /// One box per field, stacked in the alert's accessory view; the first has
 /// the keyboard (`DialogSurfaceMac.box`).
 fn fields(
@@ -138,6 +148,7 @@ fn fields(
             };
             text.setPlaceholderString(Some(&NSString::from_str(&field.placeholder)));
             text.setStringValue(&NSString::from_str(&field.initial));
+            style(&text, field.kind);
             stack.addSubview(&text);
             text
         })
@@ -152,6 +163,26 @@ fn fields(
         alert.window().setInitialFirstResponder(Some(first));
     }
     boxes
+}
+
+/// A field as `DialogSurfaceMac.box` makes one: the system's size, one
+/// line that scrolls, and its content named. A code is a one-time code, so
+/// AutoFill offers the code a message brought rather than every saved login.
+fn style(text: &NSTextField, kind: FieldKind) {
+    text.setFont(Some(&NSFont::systemFontOfSize(NSFont::systemFontSize())));
+    if let Some(cell) = text.cell() {
+        cell.setUsesSingleLineMode(true);
+        cell.setScrollable(true);
+    }
+    // SAFETY: AppKit's constant strings, alive for the process.
+    let content = match kind {
+        FieldKind::Text => None,
+        FieldKind::Password => Some(unsafe { NSTextContentTypePassword }),
+        FieldKind::Code => Some(unsafe { NSTextContentTypeOneTimeCode }),
+    };
+    if let Some(content) = content {
+        text.setContentType(Some(content));
+    }
 }
 
 fn detail_height(text: &str) -> f64 {

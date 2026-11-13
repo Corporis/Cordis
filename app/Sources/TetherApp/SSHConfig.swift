@@ -18,6 +18,10 @@ struct SSHConfig: Equatable {
     /// The file whose `Host` line names it: `~/.ssh/config` itself, which
     /// Tether may edit, or one it includes, which Tether only reads.
     var file: String? = nil
+    /// The hosts this one is reached through, first to last, by the alias
+    /// this file gives each (`jumpAliases`). Empty when it has none, or when
+    /// its `ProxyJump` is one no library host can name.
+    var jumps: [String] = []
   }
 
   /// A file an `Include` names, read.
@@ -99,8 +103,57 @@ struct SSHConfig: Equatable {
         // account being moved and a config being shared between machines.
         // The first one is the key ssh tries first.
         identityFile: settings["identityfile"],
-        file: block.file)
+        file: block.file,
+        jumps: jumpAliases(alias: alias) ?? [])
     }
+  }
+
+  /// The jump hosts `alias` is reached through, first to last, as the
+  /// aliases of other hosts this file names — what a library host's
+  /// `jumpHosts` can say. Each hop's own `ProxyJump` is visited first, a
+  /// comma separates hops, and `none` is no jump (Decisions/0019).
+  ///
+  /// `nil` when ssh would go some way a library host cannot name: a hop
+  /// with its own user or port, a hop no `Host` line names, a cycle, the
+  /// same hop twice. Such a host keeps `proxyjump` as a limitation. The
+  /// desktop host reads the file the same way (`ssh_config.rs`).
+  func jumpAliases(alias: String) -> [String]? {
+    var visiting: [String] = []
+    guard let chain = expand(alias, visiting: &visiting, named: literalAliases),
+      Set(chain).count == chain.count, chain.count <= Self.maxJumps
+    else { return nil }
+    return chain
+  }
+
+  /// More hops than this is a mistake, not a route.
+  private static let maxJumps = 16
+
+  private var literalAliases: Set<String> {
+    Set(blocks.compactMap { block in
+      guard !block.implied, case .host(let patterns) = block.kind,
+        let first = patterns.first, isLiteral(first)
+      else { return nil }
+      return first
+    })
+  }
+
+  private func expand(_ alias: String, visiting: inout [String], named: Set<String>) -> [String]? {
+    guard !visiting.contains(alias), visiting.count <= Self.maxJumps else { return nil }
+    // The whole value: a comma-separated list is one setting.
+    guard let directive = applicable(to: alias).first(where: { $0.keyword == "proxyjump" }) else { return [] }
+    let value = directive.value.trimmingCharacters(in: .whitespaces)
+    guard !value.isEmpty else { return nil }
+    if value.lowercased() == "none" { return [] }
+    visiting.append(alias)
+    defer { visiting.removeLast() }
+    var chain: [String] = []
+    for piece in value.split(separator: ",", omittingEmptySubsequences: false) {
+      let hop = piece.trimmingCharacters(in: .whitespaces)
+      let plain = !hop.isEmpty && !hop.contains(where: { "@:[]\" \t".contains($0) })
+      guard plain, named.contains(hop), let inner = expand(hop, visiting: &visiting, named: named) else { return nil }
+      chain += inner + [hop]
+    }
+    return chain
   }
 
   /// Every setting that reaches `alias`, in the order ssh reads them.
@@ -132,7 +185,11 @@ extension SSHConfig {
   /// ordinary case, not a reason to refuse.
   func importLimitations(alias: String) -> [String] {
     var issues: Set<String> = []
+    // A jump chain made of this file's own hosts is one a library host can
+    // follow (`jumpHosts`); any other is not.
+    let followsJumps = jumpAliases(alias: alias) != nil
     for directive in applicable(to: alias) where Self.divergent.contains(directive.keyword) {
+      if directive.keyword == "proxyjump", followsJumps { continue }
       issues.insert(directive.keyword)
     }
     // A `Match` block is not evaluated here. One that could change the

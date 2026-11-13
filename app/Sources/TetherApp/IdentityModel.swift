@@ -32,6 +32,17 @@ struct AuthenticationProfile: Codable, Hashable, Identifiable, Sendable {
   var remoteApprovalDevice: UUID?
 }
 
+/// Another way to a host besides its address: an edge that carries its SSH
+/// port as a WebSocket (Decisions/0024). Tried after the address and the jump
+/// hosts, when neither reaches it. The identifiers are the provider's own
+/// spelling, kept as text; only `hostname` is needed to connect.
+struct TunnelRoute: Codable, Hashable, Sendable {
+  var hostname: String
+  var tunnelID: String?
+  var accountID: String?
+  var accessAppID: String?
+}
+
 struct HostProfile: Codable, Hashable, Identifiable, Sendable {
   var id: UUID
   var label: String
@@ -40,6 +51,9 @@ struct HostProfile: Codable, Hashable, Identifiable, Sendable {
   var username: String
   var tags: [String] = []
   var jumpHosts: [UUID] = []
+  /// Absent for most hosts, and then absent from the encoding too, so a
+  /// host without one keeps the digest it always had.
+  var tunnel: TunnelRoute?
   var authentication: AuthenticationProfile
   /// When a person last changed it, wherever they did: in Tether, or in a
   /// Mac's SSH configuration — then it is the file's modification time. What
@@ -57,6 +71,7 @@ struct HostProfile: Codable, Hashable, Identifiable, Sendable {
       !username.contains(where: { $0.isWhitespace || $0.isNewline }),
       !label.contains(where: \.isNewline),
       !jumpHosts.contains(id), Set(jumpHosts).count == jumpHosts.count,
+      tunnel.map({ !$0.hostname.isEmpty && !$0.hostname.contains(where: { $0.isWhitespace || $0.isNewline || $0 == "/" }) }) ?? true,
       authentication.primary.identityID == authentication.identity.id,
       authentication.primary.purpose == .ssh || authentication.primary.purpose == .password,
       authentication.otp == nil || authentication.otp?.purpose == .totp

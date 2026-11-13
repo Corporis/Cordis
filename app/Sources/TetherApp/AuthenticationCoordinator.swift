@@ -34,6 +34,15 @@ final class AuthenticationCoordinator {
   private var savedPasswordAnswered = false
   private var keysOffered = false
   private var history = ChallengeHistory()
+  /// One per jump host, each logging in as that host with its own key and
+  /// its own questions — nothing given for this host is offered to a hop
+  /// (Decisions/0019).
+  private var hops: [AuthenticationCoordinator] = []
+  /// Set on a hop's coordinator: its questions name the hop, so a person
+  /// knows which machine is asking.
+  private var namesItself = false
+  /// What each key is called, by its place among the credentials offered.
+  private var keyNames: [Int: String] = [:]
   /// The question on screen, withdrawn when this attempt is.
   private var asking: Task<[String]?, Never>?
   /// Counts from when the question is shown, not asked: another dialog may
@@ -46,21 +55,54 @@ final class AuthenticationCoordinator {
     ask: @escaping Ask) {
     self.host = host; self.password = password; self.known = known
     self.credentials = credentials; self.answerTimeout = answerTimeout; self.ask = ask
+    hops = (host.jumps ?? []).map { jump in
+      let hop = AuthenticationCoordinator(host: jump, password: "", known: known, credentials: credentials,
+        answerTimeout: answerTimeout, ask: ask)
+      hop.namesItself = true
+      return hop
+    }
   }
 
   func cancel() {
     cancelled = true; password = ""; typedPassword = nil; verified = false; authorized = false
     asking?.cancel()
+    for hop in hops { hop.cancel() }
   }
 
   func connect(columns: UInt16, rows: UInt16, history: SessionHistory? = nil) async throws -> TerminalSession {
     defer { password = "" }
-    if let issue = host.connectionProblem ?? host.routeProblem { throw IdentityError.storage(issue) }
-    if let profile = host.profile { try profile.validate() }
+    for machine in [host] + (host.jumps ?? []) {
+      if let issue = machine.connectionProblem ?? machine.routeProblem { throw IdentityError.storage(issue) }
+      if let profile = machine.profile { try profile.validate() }
+    }
+    let through = try hops.map { hop in
+      Jump(host: hop.host.hostname, port: hop.host.port, user: hop.host.username, credentials: try hop.offering())
+    }
+    let offered = try offering()
+    let session: TerminalSession
+    do {
+      session = try await TerminalSession.connect(to: Destination(host: host.hostname, port: host.port,
+        user: host.username, columns: columns, rows: rows, history: history), trusting: Verification(owner: self),
+        offering: offered, through: through)
+    } catch {
+      throw refusal ?? hops.lazy.compactMap(\.refusal).first ?? namingSkippedKeys(error, keyNames)
+    }
+    passwordProven = savedPasswordAnswered || !keysOffered
+    if host.profile?.authentication.otp != nil && !otpRequested {
+      session.close()
+      throw IdentityError.storage("The server did not request the MFA factor required by this profile.")
+    }
+    guard !cancelled, !Task.isCancelled else { session.close(); throw CancellationError() }
+    return session
+  }
+
+  /// What this host is offered, in order: its key, the password given, then
+  /// whatever it asks.
+  private func offering() throws -> [Credential] {
     var offered: [Credential] = []
     // What each key is called, by its place in `offered`: the SDK names a
     // key it could not use by position, and a person knows it by its file.
-    var keyNames: [Int: String] = [:]
+    keyNames = [:]
     func offer(_ pem: String, named name: String) {
       keyNames[offered.count] = name
       offered.append(.privateKey(pem: pem, unlock: Unlock(owner: self, name: name)))
@@ -82,23 +124,17 @@ final class AuthenticationCoordinator {
     // server that wants a password gets the one the person gave.
     if !password.isEmpty { offered.append(.password(password)) }
     offered.append(.interactive(Interactive(owner: self)))
-    let session: TerminalSession
-    do {
-      session = try await TerminalSession.connect(to: Destination(host: host.hostname, port: host.port,
-        user: host.username, columns: columns, rows: rows, history: history), trusting: Verification(owner: self), offering: offered)
-    } catch {
-      throw refusal ?? namingSkippedKeys(error, keyNames)
-    }
-    passwordProven = savedPasswordAnswered || !keysOffered
-    if host.profile?.authentication.otp != nil && !otpRequested {
-      session.close()
-      throw IdentityError.storage("The server did not request the MFA factor required by this profile.")
-    }
-    guard !cancelled, !Task.isCancelled else { session.close(); throw CancellationError() }
-    return session
+    return offered
   }
 
   func verify(_ identity: HostIdentity) async -> Bool {
+    // A jump host's key is its own coordinator's to check, against its own
+    // pins and its own confirmation policy.
+    if identity.host != host.hostname || identity.port != host.port,
+      let hop = hops.first(where: { $0.host.hostname == identity.host && $0.host.port == identity.port })
+    {
+      return await hop.verify(identity)
+    }
     guard !cancelled, identity.host == host.hostname, identity.port == host.port else { return false }
     switch known.question(for: identity) {
     case .changed(let recorded)?:
@@ -148,6 +184,10 @@ final class AuthenticationCoordinator {
     if !open.isEmpty {
       let notice = history.notice(for: open.map { titles[$0] }) ?? savedCodeProblem
       savedCodeProblem = nil
+      // A hop's question names the hop: "Password" alone would read as the
+      // destination's.
+      let words = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+      let instruction = namesItself ? [host.address, words].filter { !$0.isEmpty }.joined(separator: "\n") : instruction
       let asked = HandshakeQuestion.prompts(open.map { prompts[$0] }, instruction: instruction, notice: notice)
       guard let typed = await question(asked), typed.count == open.count, !cancelled else { return [] }
       for (index, value) in zip(open, typed) {

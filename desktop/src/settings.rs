@@ -13,11 +13,15 @@ pub enum Section {
     KeyBindings,
     Security,
     Identities,
+    /// Which proxy a tunnel goes through. Not a Mac section yet.
+    Network,
     Extensions,
+    /// Not a Mac section: there the same rows sit under Extensions ▸ Files.
+    Files,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 9] = [
         Section::General,
         Section::Appearance,
         Section::History,
@@ -25,6 +29,8 @@ impl Section {
         Section::Security,
         Section::Identities,
         Section::Extensions,
+        Section::Files,
+        Section::Network,
     ];
 
     pub fn title(self) -> &'static str {
@@ -35,7 +41,9 @@ impl Section {
             Section::KeyBindings => "Key Bindings",
             Section::Security => "Security",
             Section::Identities => "Identities",
+            Section::Network => "Network",
             Section::Extensions => "Extensions",
+            Section::Files => "Files",
         }
     }
 
@@ -47,7 +55,9 @@ impl Section {
             Section::KeyBindings => "Two shortcuts for every command",
             Section::Security => "Host keys and saved passwords",
             Section::Identities => "Hosts, keys, iCloud, and SSH configuration",
+            Section::Network => "Tunnels: their proxy and Cloudflare account",
             Section::Extensions => "Accessories on a terminal tab",
+            Section::Files => "Copies of remote files on this device",
         }
     }
 
@@ -60,7 +70,9 @@ impl Section {
             Section::KeyBindings => "keyboard.fill",
             Section::Security => "lock.shield.fill",
             Section::Identities => "person.badge.key.fill",
+            Section::Network => "network",
             Section::Extensions => "puzzlepiece.extension.fill",
+            Section::Files => "folder.fill",
         }
     }
 
@@ -69,9 +81,9 @@ impl Section {
         match self {
             Section::General => "gray",
             Section::Appearance => "indigo",
-            Section::History | Section::KeyBindings => "blue",
+            Section::History | Section::KeyBindings | Section::Files => "blue",
             Section::Security => "orange",
-            Section::Identities => "teal",
+            Section::Identities | Section::Network => "teal",
             Section::Extensions => "purple",
         }
     }
@@ -153,5 +165,21 @@ mod tests {
     fn sections_read_as_on_a_mac() {
         assert_eq!(Section::ALL.map(Section::title)[5], "Identities");
         assert_eq!(Section::Identities.symbol(), "person.badge.key.fill");
+    }
+
+    /// The Mac's seven keep their order; Files and Network, their own pages
+    /// here, are after them.
+    #[test]
+    fn files_is_a_section_after_the_macs() {
+        assert_eq!(Section::ALL.len(), 9);
+        assert_eq!(Section::ALL[7], Section::Files);
+        assert_eq!(Section::ALL[8], Section::Network);
+        assert_eq!(Section::Files.title(), "Files");
+        assert_eq!(Section::Files.symbol(), "folder.fill");
+        assert_eq!(Section::Files.tint(), "blue");
+        for section in Section::ALL {
+            assert!(!section.title().is_empty() && !section.subtitle().is_empty());
+            assert_eq!(Section::ALL.iter().filter(|other| **other == section).count(), 1);
+        }
     }
 }

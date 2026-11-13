@@ -168,6 +168,8 @@ impl Shared {
 /// its problem would push our locking into its code.
 pub struct TerminalSession {
     connection: Option<Connection>,
+    /// Which of a dial's routes reached the far side, counting from zero.
+    route: Option<usize>,
     terminal_name: Option<String>,
     local_process_id: Option<u32>,
     shared: Arc<Shared>,
@@ -239,6 +241,7 @@ impl TerminalSession {
 
         Self {
             connection: None,
+            route: None,
             terminal_name: None,
             local_process_id: None,
             shared,
@@ -275,6 +278,19 @@ impl TerminalSession {
     /// machine without being written twice.
     pub fn connection(&self) -> Option<Connection> {
         self.connection.clone()
+    }
+
+    /// Which of the routes given to [`Dial::routes`](crate::Dial::routes)
+    /// reached the far side, counting from zero. `None` for a session that
+    /// was not dialled. A consumer shows it: a person whose bastion is down
+    /// should see that the tunnel carried them, not be told nothing.
+    pub fn route(&self) -> Option<usize> {
+        self.route
+    }
+
+    pub(crate) fn with_route(mut self, route: usize) -> Self {
+        self.route = Some(route);
+        self
     }
 
     /// The terminal name for a local shell, if its PTY exposes one.

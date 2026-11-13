@@ -14,6 +14,7 @@ use tether_ffi::{Session, SessionEnding};
 use tether_ui::{HostRow, Mark, Presence};
 use tokio::sync::mpsc;
 
+use crate::access_sign_in::SignedIn;
 use crate::connect::{self, Asker, Question};
 use crate::platform::{self, TerminalLayer};
 use crate::workspace::Desktop;
@@ -51,13 +52,30 @@ impl Desktop {
     ) -> mpsc::UnboundedSender<Question> {
         let (sender, mut questions) = mpsc::unbounded_channel::<Question>();
         cx.spawn_in(window, async move |this, cx| {
-            while let Some(question) = questions.recv().await {
+            while let Some(mut question) = questions.recv().await {
+                if question.answer.is_closed() {
+                    continue;
+                }
                 let shown = this.update_in(cx, |this, window, cx| {
+                    if question.pane.is_some_and(|id| this.workspaces.containing(id).is_none()) {
+                        return None;
+                    }
                     this.set_stage(question.pane, Stage::Asking, cx);
-                    platform::ask(window, &question.dialog)
+                    platform::present_for_question();
+                    Some(platform::ask(window, &question.dialog))
                 });
                 let Ok(reply) = shown else { return };
-                let reply = reply.await.ok().flatten();
+                let Some(reply) = reply else { continue };
+                // Its time to answer starts now that it is up, not while it queued.
+                let _ = question.shown.send(());
+                // Nobody waiting for the answer: the sheet comes down, so the next can go up.
+                let reply = tokio::select! {
+                    reply = reply => reply.ok().flatten(),
+                    () = question.answer.closed() => {
+                        let _ = this.update_in(cx, |_, window, _| platform::dismiss(window));
+                        None
+                    }
+                };
                 let _ = this
                     .update(cx, |this, cx| this.set_stage(question.pane, Stage::Connecting, cx));
                 let _ = question.answer.send(reply);
@@ -77,11 +95,32 @@ impl Desktop {
     }
 
     pub(crate) fn asker(&self, pane: Option<PaneId>) -> Asker {
-        Asker { pane, questions: self.questions.clone() }
+        Asker { pane, questions: self.questions.clone(), runtime: self.runtime.handle().clone() }
     }
 
     pub(crate) fn current_host(&self) -> Host {
-        self.hosts.iter().find(|host| host.id == self.current).cloned().unwrap_or_else(Host::local)
+        self.listed_current().unwrap_or_else(Host::local)
+    }
+
+    /// The current host, while the library still lists it.
+    pub(crate) fn listed_current(&self) -> Option<Host> {
+        self.hosts.iter().find(|host| host.id == self.current).cloned()
+    }
+
+    /// After the list changed: a current host that left it — deleted here,
+    /// or on another device — gives way to this machine, at the terminal
+    /// last shown there.
+    pub(crate) fn leave_missing_host(&mut self) {
+        let Some(next) = host_after(&self.current, &self.hosts) else { return };
+        if let Some(shown) = self.shown() {
+            self.last_by_host.insert(self.current.clone(), shown);
+        }
+        self.current = next;
+        let strip = self.strip();
+        let last = self.last_by_host.get(&self.current).copied().filter(|id| strip.contains(id));
+        if let Some(terminal) = last.or(strip.first().copied()) {
+            self.workspaces = self.workspaces.selecting(terminal);
+        }
     }
 
     /// The current host's terminals, in strip order.
@@ -123,6 +162,36 @@ impl Desktop {
             _ => Presence::Idle,
         };
         (mark, presence)
+    }
+
+    /// The route the host bar names for the selected terminal: only while
+    /// it is connected, and only when it did not come by the address.
+    pub(crate) fn route_shown(&self) -> Option<String> {
+        let id = self.shown()?;
+        (self.stages.get(&id) == Some(&Stage::Connected)).then(|| self.routes.get(&id).cloned())?
+    }
+
+    /// Notes how `id`'s connection came: by `route`, for one it dialled;
+    /// the way `lease`'s terminal came, for one on a lease.
+    fn note_route(
+        &mut self,
+        id: PaneId,
+        host: &Host,
+        route: Option<u32>,
+        lease: Option<&Arc<Session>>,
+    ) {
+        let label = match lease {
+            Some(lease) => self
+                .panes
+                .iter()
+                .find(|(_, pane)| Arc::ptr_eq(&pane.session, lease))
+                .and_then(|(leader, _)| self.routes.get(leader).cloned()),
+            None => connect::route_label(host, &self.hosts, route),
+        };
+        match label {
+            Some(label) => self.routes.insert(id, label),
+            None => self.routes.remove(&id),
+        };
     }
 
     /// The picker's rows: the current host, other live hosts, then the idle
@@ -194,43 +263,77 @@ impl Desktop {
             self.notice("Could Not Connect", &problem, window);
             return;
         }
-        let lease = self
-            .host_of
-            .iter()
-            .filter(|(id, of)| **of == host.id && self.is_live(**id))
-            .find_map(|(id, _)| self.panes.get(id).map(|pane| pane.session.clone()))
-            .filter(|session| session.connection().is_some());
+        if let Some(lease) = self.lease_for(&host) {
+            let id = self.adopt(&host, page);
+            self.open_on_lease(id, host, lease, window, cx);
+            return;
+        }
         let runtime = self.runtime.clone();
         let asker = self.asker(None);
         cx.spawn_in(window, async move |this, cx| {
-            if let Some(lease) = lease
-                && let Ok(Some(session)) = runtime.spawn(connect::on_lease(lease)).await
-            {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    let id = this.adopt(&host, page);
-                    if let Ok(layer) = TerminalLayer::attach(window) {
-                        this.attach(id, session, layer, cx);
-                    }
-                });
+            let Some((password, master)) = prepare_login(&host, &runtime, &asker).await else {
                 return;
-            }
-            let probe = host.clone();
-            let master = runtime
-                .spawn(async move { connect::master_running(&probe).await })
-                .await
-                .unwrap_or(false);
-            let password = if master || connect::can_log_in(&host) {
-                None
-            } else {
-                match asker.ask(login::password(&host.display_name(), &host.address())).await {
-                    Some(reply) => reply.values.into_iter().next(),
-                    // Cancelling leaves no tab behind.
-                    None => return,
-                }
             };
             let _ = this.update_in(cx, |this, window, cx| {
+                if !this.hosts.contains(&host) {
+                    return;
+                }
                 let id = this.adopt(&host, page);
                 this.dial(id, host, password, true, master, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn lease_for(&self, host: &Host) -> Option<Arc<Session>> {
+        if !host.allows_reuse() {
+            return None;
+        }
+        self.host_of
+            .iter()
+            .filter(|(id, of)| {
+                **of == host.id && self.is_live(**id) && self.session_target_matches(**id, host)
+            })
+            .find_map(|(id, _)| {
+                self.panes
+                    .get(id)
+                    .filter(|pane| pane.session.connection().is_some())
+                    .map(|pane| pane.session.clone())
+            })
+    }
+
+    pub(crate) fn restore_remote(
+        &mut self,
+        ids: Vec<PaneId>,
+        host: Host,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(lease) = self.lease_for(&host) {
+            for id in ids {
+                self.open_on_lease(id, host.clone(), lease.clone(), window, cx);
+            }
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let asker = self.asker(self.workspaces.selected());
+        for &id in &ids {
+            self.stages.insert(id, Stage::Connecting);
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let login = prepare_login(&host, &runtime, &asker).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some((password, master)) = login {
+                    for id in ids {
+                        this.dial(id, host.clone(), password.clone(), true, master, window, cx);
+                    }
+                } else if let Some(page) =
+                    ids.first().and_then(|id| this.workspaces.containing(*id))
+                {
+                    this.close_page(page.id);
+                    this.sync(cx);
+                    this.quit_if_emptied(cx);
+                }
             });
         })
         .detach();
@@ -245,26 +348,54 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let host = self.current_host();
-        let lease = self
-            .panes
-            .get(&beside)
-            .map(|pane| pane.session.clone())
-            .filter(|_| self.is_live(beside));
+        if let Some(lease) = self.panes.get(&beside).map(|pane| pane.session.clone()).filter(|_| {
+            host.allows_reuse()
+                && self.is_live(beside)
+                && self.session_target_matches(beside, &host)
+        }) {
+            self.open_on_lease(id, host, lease, window, cx);
+        } else {
+            self.dial(id, host, None, true, false, window, cx);
+        }
+    }
+
+    fn open_on_lease(
+        &mut self,
+        id: PaneId,
+        host: Host,
+        lease: Arc<Session>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.stages.insert(id, Stage::Connecting);
+        let history = self.history_launch(id);
         let runtime = self.runtime.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let session = match lease {
-                Some(lease) => runtime.spawn(connect::on_lease(lease)).await.ok().flatten(),
-                None => None,
-            };
+            let leader = lease.clone();
+            let session = runtime.spawn(connect::on_lease(lease, history)).await.ok().flatten();
             let _ = this.update_in(cx, |this, window, cx| {
-                match (session, TerminalLayer::attach(window)) {
-                    (Some(session), Ok(layer)) => this.attach(id, session, layer, cx),
-                    _ => this.dial(id, host, None, true, false, window, cx),
+                if let Some(session) = session {
+                    match TerminalLayer::attach(window) {
+                        Ok(layer) => {
+                            this.note_route(id, &host, None, Some(&leader));
+                            this.attach(id, session, layer, cx);
+                        }
+                        Err(error) => {
+                            session.close();
+                            if this.workspaces.containing(id).is_some() {
+                                this.stages.insert(id, Stage::Down(error.clone()));
+                                this.notice("Could Not Open Terminal", &error, window);
+                                this.sync(cx);
+                            }
+                        }
+                    }
+                } else {
+                    this.dial(id, host, None, true, false, window, cx);
                 }
             });
         })
         .detach();
+        self.sync(cx);
     }
 
     /// A new terminal for `host` in the strip, selected.
@@ -290,49 +421,106 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspaces.containing(id).is_none() {
+            return;
+        }
+        if !self.hosts.contains(&host) {
+            self.stages.insert(id, Stage::Down("The host configuration changed.".into()));
+            self.sync(cx);
+            return;
+        }
+        let jumps = match host.chain(&self.hosts) {
+            Ok(jumps) => jumps,
+            Err(problem) => {
+                self.stages.insert(id, Stage::Down(problem.clone()));
+                self.notice("Could Not Connect", &problem, window);
+                self.sync(cx);
+                return;
+            }
+        };
         self.stages.insert(id, Stage::Connecting);
+        let history = self.history_launch(id);
         self.sync(cx);
         let layer = TerminalLayer::attach(window);
         let asker = self.asker(Some(id));
         let job = self.runtime.spawn(connect::dial(
             host.clone(),
+            jumps,
             password.clone(),
             saved,
             master,
             asker.clone(),
+            history,
         ));
         cx.spawn_in(window, async move |this, cx| {
             let dialled = match job.await {
                 Ok(dialled) => dialled,
-                Err(_) => return,
+                Err(error) => Err(connect::Failure::connection(error.to_string())),
             };
             let failure = match (dialled, layer) {
                 (Ok(dialled), Ok(layer)) => {
-                    let _ = this.update(cx, |this, cx| this.attach(id, dialled.session, layer, cx));
-                    if let Some(typed) = dialled.typed {
-                        let _ = this.update(cx, |this, cx| this.offer_password(host, typed, cx));
-                    }
+                    let _ = this.update(cx, |this, cx| {
+                        this.note_route(id, &host, dialled.session.route(), None);
+                        this.attach(id, dialled.session, layer, cx);
+                        if this.panes.contains_key(&id)
+                            && let Some(typed) = dialled.typed
+                        {
+                            this.offer_password(host, typed, cx);
+                        }
+                    });
                     return;
                 }
                 (Ok(dialled), Err(error)) => {
                     dialled.session.close();
-                    connect::Failure { reason: error, refused: false }
+                    connect::Failure::connection(error)
                 }
                 (Err(failure), _) => failure,
             };
+            if failure.declined {
+                let _ = this.update(cx, |this, cx| {
+                    this.close_terminal(id);
+                    this.sync(cx);
+                    this.quit_if_emptied(cx);
+                });
+                return;
+            }
             let screen = this.update(cx, |this, cx| {
+                this.workspaces.containing(id)?;
                 this.stages.insert(id, Stage::Down(failure.reason.clone()));
                 this.sync(cx);
-                this.panes.contains_key(&id)
+                Some(this.panes.contains_key(&id))
             });
-            let Ok(keeps_screen) = screen else { return };
-            let question =
-                login::could_not_connect(&host.display_name(), &failure.reason, keeps_screen);
+            let Ok(Some(keeps_screen)) = screen else { return };
+            // Access wants a sign-in: the browser, then the same login again.
+            let mut reason = failure.reason.clone();
+            if let Some(hostname) = &failure.sign_in {
+                match crate::access_sign_in::sign_in(&asker, &host.display_name(), hostname).await {
+                    SignedIn::Kept => {
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            this.dial(id, host, password, saved, master, window, cx)
+                        });
+                        return;
+                    }
+                    SignedIn::Declined => {
+                        if !keeps_screen {
+                            let _ = this.update(cx, |this, cx| {
+                                this.close_terminal(id);
+                                this.sync(cx);
+                                this.quit_if_emptied(cx);
+                            });
+                        }
+                        return;
+                    }
+                    SignedIn::Failed(why) => reason = why,
+                }
+            }
+            let question = login::could_not_connect(&host.display_name(), &reason, keeps_screen);
             let Some(_) = asker.ask(question).await else {
                 if !keeps_screen {
                     let _ = this.update(cx, |this, cx| {
                         this.close_terminal(id);
                         this.sync(cx);
+                        this.quit_if_emptied(cx);
                     });
                 }
                 return;
@@ -345,6 +533,7 @@ impl Desktop {
                         let _ = this.update(cx, |this, cx| {
                             this.close_terminal(id);
                             this.sync(cx);
+                            this.quit_if_emptied(cx);
                         });
                         return;
                     }
@@ -401,10 +590,33 @@ impl Desktop {
     /// The status bar's Reconnect ("Restart" here): the same terminal again.
     pub(crate) fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.shown() else { return };
-        if !matches!(self.stages.get(&id), Some(Stage::Down(_))) {
-            return;
+        self.reconnect_pane(id, window, cx);
+    }
+
+    pub(crate) fn reconnect_pane(
+        &mut self,
+        id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(self.stages.get(&id), Some(Stage::Down(_) | Stage::Ended)) {
+            return false;
         }
-        let host = self.current_host();
+        let Some(host) = self
+            .host_of
+            .get(&id)
+            .and_then(|host_id| self.hosts.iter().find(|host| &host.id == host_id).cloned())
+        else {
+            return false;
+        };
+        if !host.is_local() && !self.session_target_matches(id, &host) {
+            self.notice(
+                "Could Not Reconnect",
+                "The host configuration changed. Open a new terminal.",
+                window,
+            );
+            return false;
+        }
         if let Some(mut pane) = self.panes.remove(&id) {
             pane.close();
         }
@@ -413,11 +625,15 @@ impl Desktop {
         } else {
             self.dial(id, host, None, true, false, window, cx);
         }
+        true
     }
 
     /// How a session that stopped is shown: a shell that exited ended; a
     /// connection that went away is down, with its reason.
     pub(crate) fn stopped(&mut self, id: PaneId, session: &Arc<Session>, cx: &mut Context<Self>) {
+        if !self.panes.get(&id).is_some_and(|pane| Arc::ptr_eq(&pane.session, session)) {
+            return;
+        }
         let stage = match session.ending() {
             Some(SessionEnding::Lost { cause }) => {
                 Stage::Down(format!("The connection was lost. {cause}"))
@@ -425,18 +641,63 @@ impl Desktop {
             _ => Stage::Ended,
         };
         self.stages.insert(id, stage);
+        self.disconnect_plugins(id);
         self.sync(cx);
     }
 
     /// Something that has already happened, and OK (`Dialog.notice`).
-    fn notice(&self, title: &str, message: &str, window: &mut Window) {
-        let dialog = tether_desktop::dialog::Dialog::new(
-            title,
-            Some(message.to_owned()),
-            Vec::new(),
-            vec![tether_desktop::dialog::Action::cancel("OK")],
-        );
+    pub(crate) fn notice(&self, title: &str, message: &str, window: &mut Window) {
+        let dialog = tether_desktop::dialog::Dialog::notice(title, message);
         // Nothing waits on OK: the sheet stays until it is dismissed.
         drop(platform::ask(window, &dialog));
+    }
+}
+
+/// Where the window goes when `current` is not among `hosts`: the first
+/// listed, which is this machine. `None` while it is still listed.
+fn host_after(current: &str, hosts: &[Host]) -> Option<String> {
+    if hosts.iter().any(|host| host.id == current) {
+        return None;
+    }
+    hosts.first().map(|host| host.id.clone())
+}
+
+async fn prepare_login(
+    host: &Host,
+    runtime: &tokio::runtime::Runtime,
+    asker: &Asker,
+) -> Option<(Option<String>, bool)> {
+    let probe = host.clone();
+    let (master, configured) = runtime
+        .spawn(async move {
+            let master = probe.allows_master() && connect::master_running(&probe).await;
+            (master, master || connect::can_log_in(&probe))
+        })
+        .await
+        .unwrap_or_default();
+    let password = if configured {
+        None
+    } else {
+        asker
+            .ask(login::password(&host.display_name(), &host.address()))
+            .await?
+            .values
+            .into_iter()
+            .next()
+    };
+    Some((password, master))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_current_host_that_left_the_list_gives_way_to_this_machine() {
+        let remote = Host { id: "B".into(), ..Host::local() };
+        let listed = [Host::local(), remote];
+        assert_eq!(host_after("B", &listed), None);
+        assert_eq!(host_after("B", &listed[..1]), Some(Host::local().id));
+        assert_eq!(host_after("B", &[]), None);
     }
 }

@@ -22,6 +22,26 @@ pub enum Choice {
     Close,
     OpenLink,
     CopyLink,
+    /// Index into [`Menu::plugin`].
+    Plugin(u16),
+    /// Index into [`Menu::file`]: a plugin's offer for a printed path.
+    Link(u16),
+}
+
+/// What a plugin will do with the path under the pointer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileOffer {
+    pub plugin: String,
+    pub id: String,
+    pub title: String,
+}
+
+/// A command an attachment is offering, for the end of a menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandOffer {
+    pub plugin: String,
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,12 +64,24 @@ pub enum Entry {
 pub struct Menu {
     pub entries: Vec<Entry>,
     choices: Vec<Choice>,
+    plugins: Vec<(String, String)>,
+    files: Vec<(String, String)>,
 }
 
 impl Menu {
     /// What the item the platform answered with does.
     pub fn choice(&self, answered: usize) -> Option<Choice> {
         self.choices.get(answered).copied()
+    }
+
+    /// The plugin command `Choice::Plugin` names: the plugin's id, then the command's.
+    pub fn plugin(&self, index: u16) -> Option<(String, String)> {
+        self.plugins.get(usize::from(index)).cloned()
+    }
+
+    /// The path action `Choice::Link` names: the plugin's id, then the action's.
+    pub fn file(&self, index: u16) -> Option<(String, String)> {
+        self.files.get(usize::from(index)).cloned()
     }
 
     fn item(&mut self, title: &str, enabled: bool, checked: bool, choice: Choice) -> Entry {
@@ -95,6 +127,31 @@ impl Menu {
         let joined = state.containing(id).is_none_or(|page| page.layout.is_none());
         self.push("Join All Splits", !joined, Choice::JoinSplits);
     }
+
+    fn commands(&mut self, commands: &[CommandOffer]) {
+        if commands.is_empty() {
+            return;
+        }
+        self.entries.push(Entry::Separator);
+        for command in commands {
+            let index = u16::try_from(self.plugins.len()).unwrap_or(u16::MAX);
+            self.plugins.push((command.plugin.clone(), command.id.clone()));
+            self.push(&command.title, true, Choice::Plugin(index));
+        }
+    }
+
+    fn files(&mut self, offers: &[FileOffer]) {
+        if offers.is_empty() {
+            return;
+        }
+        self.entries.push(Entry::Separator);
+        for offer in offers {
+            let index = u16::try_from(self.files.len()).unwrap_or(u16::MAX);
+            self.files.push((offer.plugin.clone(), offer.id.clone()));
+            self.push(&offer.title, true, Choice::Link(index));
+        }
+        self.push("Copy", true, Choice::CopyLink);
+    }
 }
 
 /// What the menus need to know about each terminal.
@@ -108,10 +165,16 @@ pub trait Terminals {
 }
 
 /// The chip of `id`.
-pub fn tab_menu(state: &Workspaces, id: PaneId, terminals: &impl Terminals) -> Menu {
+pub fn tab_menu(
+    state: &Workspaces,
+    id: PaneId,
+    terminals: &impl Terminals,
+    commands: &[CommandOffer],
+) -> Menu {
     let mut menu = Menu::default();
     let Some(page) = state.containing(id) else {
         menu.push("Close Tab", true, Choice::Close);
+        menu.commands(commands);
         return menu;
     };
     let terminal = if page.terminals.contains(&id) { id } else { page.focused };
@@ -124,15 +187,20 @@ pub fn tab_menu(state: &Workspaces, id: PaneId, terminals: &impl Terminals) -> M
     menu.entries.push(Entry::Separator);
     menu.push("Rename Terminal", terminals.can_rename(), Choice::Rename);
     menu.push("Close Terminal", true, Choice::Close);
+    menu.commands(commands);
     menu
 }
 
-/// The terminal's own menu. `link` is whether a web link is under the pointer.
+/// The terminal's own menu.
+/// `link` is a web address under the pointer. `files` is what plugins offer
+/// for a printed path; a web address does not ask them.
 pub fn terminal_menu(
     state: &Workspaces,
     id: PaneId,
     terminals: &impl Terminals,
     link: bool,
+    files: &[FileOffer],
+    commands: &[CommandOffer],
 ) -> Menu {
     let mut menu = Menu::default();
     if state.containing(id).is_none() {
@@ -151,7 +219,10 @@ pub fn terminal_menu(
         menu.entries.push(Entry::Separator);
         menu.push("Open Link", true, Choice::OpenLink);
         menu.push("Copy", true, Choice::CopyLink);
+    } else {
+        menu.files(files);
     }
+    menu.commands(commands);
     menu
 }
 
@@ -202,7 +273,7 @@ mod tests {
 
     #[test]
     fn the_chip_menu_is_the_mac_tab_menu() {
-        let menu = tab_menu(&split(), PaneId(1), &Local);
+        let menu = tab_menu(&split(), PaneId(1), &Local, &[]);
         assert_eq!(
             titles(&menu.entries),
             [
@@ -227,7 +298,7 @@ mod tests {
 
     #[test]
     fn the_terminal_menu_is_the_mac_terminal_menu_and_a_link_adds_its_own() {
-        let menu = terminal_menu(&split(), PaneId(2), &Local, true);
+        let menu = terminal_menu(&split(), PaneId(2), &Local, true, &[], &[]);
         assert_eq!(
             titles(&menu.entries),
             [
@@ -249,7 +320,7 @@ mod tests {
             ]
         );
         assert!(
-            !titles(&terminal_menu(&split(), PaneId(2), &Local, false).entries)
+            !titles(&terminal_menu(&split(), PaneId(2), &Local, false, &[], &[]).entries)
                 .contains(&"Open Link".to_owned())
         );
     }
@@ -258,8 +329,46 @@ mod tests {
     fn join_is_off_without_a_split() {
         let state = Workspaces::default().adopting(PaneId(1), None);
         assert!(
-            titles(&tab_menu(&state, PaneId(1), &Local).entries)
+            titles(&tab_menu(&state, PaneId(1), &Local, &[]).entries)
                 .contains(&"Join All Splits (off)".to_owned())
         );
+    }
+
+    #[test]
+    fn a_plugins_commands_follow_the_menu() {
+        let commands = [CommandOffer {
+            plugin: "plugin".into(),
+            id: "detach".into(),
+            title: "Detach Session".into(),
+        }];
+        let menu = tab_menu(&split(), PaneId(1), &Local, &commands);
+        let shown = titles(&menu.entries);
+        assert_eq!(&shown[shown.len() - 2..], ["—", "Detach Session"]);
+        let Entry::Item { choice, .. } = menu.entries.last().unwrap() else { panic!() };
+        assert_eq!(menu.choice(*choice), Some(Choice::Plugin(0)));
+        assert_eq!(menu.plugin(0), Some(("plugin".into(), "detach".into())));
+        let terminal = terminal_menu(&split(), PaneId(2), &Local, false, &[], &commands);
+        assert!(titles(&terminal.entries).ends_with(&["—".into(), "Detach Session".into()]));
+    }
+
+    #[test]
+    fn a_path_offer_follows_close_and_copy_follows_it() {
+        let files =
+            [FileOffer { plugin: "browser".into(), id: "open".into(), title: "Quick Look".into() }];
+        let commands = [CommandOffer {
+            plugin: "plugin".into(),
+            id: "detach".into(),
+            title: "Detach Session".into(),
+        }];
+        let menu = terminal_menu(&split(), PaneId(2), &Local, false, &files, &commands);
+        let shown = titles(&menu.entries);
+        let close = shown.iter().position(|title| title == "Close Terminal").expect("close");
+        assert_eq!(
+            &shown[close..],
+            ["Close Terminal", "—", "Quick Look", "Copy", "—", "Detach Session"]
+        );
+        let Entry::Item { choice, .. } = &menu.entries[close + 2] else { panic!() };
+        assert_eq!(menu.choice(*choice), Some(Choice::Link(0)));
+        assert_eq!(menu.file(0), Some(("browser".into(), "open".into())));
     }
 }

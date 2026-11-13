@@ -5,17 +5,27 @@
 //!
 //! - **What a plugin contributes.** An [`Accessory`] that opens its panel in
 //!   the inspector, the panel itself ([`Attachment::inspector`]), and rows
-//!   in Settings ▸ Extensions ([`Plugin::settings`]).
+//!   in Settings ▸ Extensions ([`Plugin::settings`]). Tmux also contributes
+//!   commands, a claim on the wheel, and a mark on the tab. Files contributes
+//!   link actions and, when it paints, its own inspector.
 //! - **What it may ask.** [`Host`]: run work, wait, ask to be redrawn, open
-//!   a web address, keep a few strings. [`Lease`]: the session a tab runs
-//!   on — a command, a forwarded port.
+//!   a web address, keep a few strings, ask a question or for a name, post a
+//!   notice. [`Lease`]: the session a tab runs on — a command, a forwarded
+//!   port. [`Surface`]: the terminal itself — its name, a line to run, the
+//!   wheel given back, another shell beside it.
+//!   [`FileShelf`]: the files where that shell is running, and the
+//!   [`Transfer`] each copy reports through.
 //!
-//! The interface is data. A plugin returns a [`Panel`] or [`Row`]s and the
-//! host draws them; what was clicked comes back as an event. Nothing here is
-//! a UI toolkit's type, an async runtime's, or the SDK's, so a plugin links
-//! none of them. Extension points arrive with the plugin that needs them
-//! (spec §22): this is what Ports uses.
+//! Two inspector paths run together. The data path returns a [`Panel`] or
+//! [`Row`]s and the host draws them; what was clicked comes back as an event.
+//! The drawn path ([`Attachment::canvas`], the `draw` feature) hands the host
+//! a view the plugin painted, and the host mounts it. A gui host may also
+//! show a page the attachment names ([`Attachment::web_page`]); naming it
+//! links no toolkit. The default build of this crate still links no UI
+//! toolkit, no async runtime and no SDK, so a data plugin links none of
+//! them. Extension points arrive with the plugin that needs them (spec §22).
 
+use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -23,6 +33,14 @@ use std::time::Duration;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+pub mod text;
+mod transfer;
+
+pub use transfer::{Transfer, TransferError};
+
+/// The drawn inspector. Off unless a plugin paints and the gui host mounts it.
+#[cfg(feature = "draw")]
+pub mod draw;
 
 /// What a panel and a settings row are made of.
 pub mod ui {
@@ -53,12 +71,151 @@ pub struct Accessory {
     pub name: String,
 }
 
+/// A status meter published by an enabled plugin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Status {
+    pub label: String,
+    pub segments: Vec<(u32, f32)>,
+    /// The colored band's optional width and thickness, in logical points.
+    pub ribbon_size: Option<(f32, f32)>,
+    pub ribbon_sweep: bool,
+    pub ribbon_transition: bool,
+    pub ribbon_idle_color: Option<u32>,
+    pub ribbon_pulses: Vec<(f32, f32)>,
+    pub hidden: bool,
+}
+
+/// The mark a tab wears while an attachment is showing something of its own.
+/// The host draws `symbol` where the terminal glyph was, and `title` on the chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub symbol: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TerminalTarget {
+    pub host: String,
+    pub terminal: String,
+}
+
+impl TerminalTarget {
+    pub fn new(host: &str, terminal: &str) -> Self {
+        let terminal = terminal.trim().to_lowercase();
+        let terminal = terminal.strip_prefix("/dev/").unwrap_or(&terminal);
+        let terminal = match terminal.strip_prefix('s') {
+            Some(digits)
+                if !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit()) =>
+            {
+                format!("tty{terminal}")
+            }
+            _ => terminal.to_owned(),
+        };
+        Self { host: host.to_lowercase(), terminal }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabIndicator {
+    pub color: u32,
+    pub label: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct FocusRequest {
+    pub target: Option<TerminalTarget>,
+    pub directory: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focused {
+    Tab,
+    Url,
+    None,
+}
+
+/// A key the host already has, named the way the window names it (`enter`,
+/// `\`, `1`). `command` is Command on a Mac.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chord {
+    pub key: String,
+    pub shift: bool,
+    pub alt: bool,
+    pub command: bool,
+}
+
+/// A command the plugin offers the menus and the key bindings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    pub id: String,
+    pub title: String,
+    pub chord: Option<Chord>,
+}
+
+/// A command an attachment is offering right now. The title can be a
+/// session's own name, which the catalog does not know.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub id: String,
+    pub title: String,
+}
+
+/// One notch of the wheel, in cells of the live grid. Positive `lines`
+/// goes back, the way the Mac reports a wheel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wheel {
+    pub lines: i32,
+    pub column: u16,
+    pub row: u16,
+}
+
+/// Who keeps a wheel. `Pass` leaves it with the terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelClaim {
+    Pass,
+    /// The attachment scrolled, or the wheel stops on what is under the pointer.
+    Taken,
+    /// The program under the pointer asked to hear the wheel.
+    Report,
+}
+
 pub trait Plugin: Send + Sync + 'static {
     fn metadata(&self) -> Metadata;
 
     fn accessory(&self) -> Option<Accessory> {
         None
     }
+
+    /// Whether the toggle is a meter beside the host picker.
+    fn contributes_status_bar(&self) -> bool {
+        false
+    }
+
+    fn status(&self) -> Option<Status> {
+        None
+    }
+
+    fn tab_indicator(&self, _target: &TerminalTarget) -> Option<TabIndicator> {
+        None
+    }
+
+    fn background_page(&self, _host: Arc<dyn Host>) -> Option<WebPage> {
+        None
+    }
+
+    /// A status panel independent of terminal attachments.
+    fn status_page(&self, _host: Arc<dyn Host>) -> Option<WebPage> {
+        None
+    }
+
+    fn network_urls(&self) -> &[String] {
+        &[]
+    }
+
+    /// Releases plugin-wide state on disable, replacement, uninstall or app exit.
+    /// Terminal attachments are closed separately by the host.
+    fn deactivate(&self) {}
 
     /// One attachment per terminal, for as long as it is open and the
     /// plugin is enabled.
@@ -72,13 +229,86 @@ pub trait Plugin: Send + Sync + 'static {
 
     /// A row of [`Plugin::settings`] changed, by the id the row carried.
     fn setting(&self, _host: &dyn Host, _event: &SettingsEvent) {}
+
+    /// Commands the menus and the key bindings can offer. An attachment
+    /// says which of them are live.
+    fn commands(&self) -> Vec<Command> {
+        Vec::new()
+    }
+}
+
+/// A call from a page into the host. `payload` and the returned text are JSON.
+/// The host runs [`PageCall::call`] off the thread that draws the window:
+/// a question waits there.
+pub trait PageCall: Send + Sync {
+    fn call(&self, method: &str, payload: &str) -> String;
+
+    /// JSON values waiting for the page, oldest first. The host delivers
+    /// them and the list is empty afterwards.
+    fn take_events(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Asks the host to draw again, so a reply reaches the page.
+    fn wake(&self) {}
+
+    /// The visible page may report its preferred popover height in points.
+    fn panel_height(&self) -> Option<f32> {
+        None
+    }
+
+    fn activate(&self, _token: &str) {}
+
+    fn reply_queued(&self) {}
+
+    fn page_closed(&self) {}
+}
+
+/// The page a gui host may show for an attachment. The files and the call
+/// are named here; this crate does not open a view.
+#[derive(Clone)]
+pub struct WebPage {
+    pub root: std::path::PathBuf,
+    pub entry: std::path::PathBuf,
+    pub call: Arc<dyn PageCall>,
 }
 
 /// A plugin on one terminal. Called on the host's UI thread.
 pub trait Attachment: Send {
-    /// What the inspector shows for this terminal.
+    /// Other terminals displayed inside this surface, for status indicators.
+    fn shown_terminals(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Selects a terminal owned by the attachment, on this tab's machine.
+    fn claim_terminal(&self, _terminal: &str) -> bool {
+        false
+    }
+
+    fn handoff_state(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn accept_handoff(&mut self, _state: &[u8]) {}
+
+    /// What the inspector shows for this terminal, on the data path.
+    /// A plugin that paints leaves this empty: the host mounts [`Self::canvas`]
+    /// and does not draw the panel.
     fn inspector(&self) -> Panel {
         Panel::default()
+    }
+
+    /// The inspector this attachment paints, when it paints one.
+    /// The gui host downcasts it to the canvas type from the `draw` feature.
+    /// Empty means the data path: the host draws [`Self::inspector`].
+    fn canvas(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        None
+    }
+
+    /// The page the gui host shows in the inspector, when this attachment
+    /// has one. Empty leaves the data path or the drawn path.
+    fn web_page(&self) -> Option<WebPage> {
+        None
     }
 
     /// A click on the panel, by the id the item carried.
@@ -92,10 +322,89 @@ pub trait Attachment: Send {
 
     /// The terminal closed, or the plugin was turned off.
     fn close(&mut self) {}
+
+    /// What the tab chip shows while this attachment has the shell.
+    fn mark(&self) -> Option<Mark> {
+        None
+    }
+
+    /// Commands this attachment will run now.
+    fn commands(&self) -> Vec<Offer> {
+        Vec::new()
+    }
+
+    /// A command of [`Attachment::commands`], by the id it carried.
+    fn command(&mut self, _id: &str) {}
+
+    /// A wheel at one cell. Shift never arrives here: it is this terminal's history.
+    fn wheel(&mut self, _wheel: Wheel) -> WheelClaim {
+        WheelClaim::Pass
+    }
+
+    /// The shell is showing another program's history, so the next key waits
+    /// until [`Attachment::restore_input`] has put the prompt back.
+    fn input_waits(&self) -> bool {
+        false
+    }
+
+    /// Puts the shell back at its live prompt. The host sends the key after.
+    fn restore_input(&mut self) -> BoxFuture<()> {
+        Box::pin(async {})
+    }
+
+    /// What this attachment offers for a path the pointer is on.
+    /// A web address is not asked: the host opens that itself.
+    fn link_actions(&self, _pointed: &Pointed) -> Vec<LinkAction> {
+        Vec::new()
+    }
+
+    /// Where a program running inside this terminal printed a relative path.
+    /// Called when the user opens a link, since the answer may need a connection.
+    fn link_directory(&self, _at: &LinkLocation) -> Option<BoxFuture<Option<String>>> {
+        None
+    }
+
+    /// A chosen [`LinkAction`], by the id it carried.
+    fn open_link(
+        &mut self,
+        _id: &str,
+        _pointed: Pointed,
+        _directory: Option<BoxFuture<Option<String>>>,
+    ) {
+    }
+
+    /// Files from this machine dropped on a terminal whose shell is elsewhere,
+    /// where their paths mean nothing. `true` when this attachment took them;
+    /// the host offers them to no other.
+    fn receive_files(&mut self, _paths: &[String]) -> bool {
+        false
+    }
+}
+
+/// A path printed in the terminal. `directory` is where the shell was, when it has said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pointed {
+    pub path: String,
+    pub directory: Option<String>,
+}
+
+/// The first visible span of a link in the terminal that drew it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkLocation {
+    pub row: u16,
+    pub column: u16,
+    pub fragment: String,
+    pub alternate_screen: bool,
+}
+
+/// One thing a plugin will do with a [`Pointed`] path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkAction {
+    pub id: String,
+    pub title: String,
 }
 
 /// The terminal an attachment is for.
-#[derive(Clone)]
 pub struct Tab {
     /// The host library's id for the machine; equal for every terminal on it.
     pub host_id: String,
@@ -103,10 +412,64 @@ pub struct Tab {
     /// The session, once there is one.
     pub lease: Option<Arc<dyn Lease>>,
     pub host: Arc<dyn Host>,
+    /// The terminal on screen. Asked when it is needed: a name copied at
+    /// attach would stay empty on a remote shell.
+    pub surface: Arc<dyn Surface>,
+    /// Files where the shell is running. Empty when this host has none.
+    pub files: Option<Arc<dyn FileShelf>>,
+}
+
+/// The terminal an attachment may write to. The host owns it.
+pub trait Surface: Send + Sync {
+    /// The shell's controlling tty.
+    fn tty(&self) -> Option<String>;
+
+    /// The directory the shell last reported.
+    fn directory(&self) -> Option<String>;
+
+    /// The program in the terminal asked to hear the pointer.
+    fn mouse(&self) -> bool;
+
+    /// Reconnects this terminal through the host's normal authentication.
+    fn reconnect(&self) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+
+    /// Clears the prompt's draft, types `line` and presses Return.
+    /// `line` has no newline of its own.
+    fn run_line(&self, line: &str);
+
+    /// Types `text` at the prompt as a paste would: no Return, and the
+    /// draft stays.
+    fn paste(&self, _text: &str) {}
+
+    /// Opens another terminal on this one's host, as the host's New Tab does.
+    fn new_shell(&self) {}
+
+    /// Names this terminal's tab. Empty gives the name back to the host.
+    fn rename(&self, _name: &str) {}
+
+    /// Reports a wheel to the program. Positive goes back.
+    fn report_wheel(&self, lines: i32, column: u16, row: u16);
+
+    /// Moves this terminal's own history. Positive goes back.
+    fn scroll_history(&self, lines: i32);
+
+    /// Brings this terminal to the front.
+    fn focus(&self);
+
+    /// Opens this plugin's inspector.
+    fn show(&self);
+
+    /// Closes this plugin's inspector.
+    fn dismiss(&self);
 }
 
 /// What a plugin may ask of the host. One per plugin: its storage is its own.
 pub trait Host: Send + Sync {
+    fn network_allowed(&self, _url: &str) -> bool {
+        false
+    }
     /// Runs `task` to completion.
     fn spawn(&self, task: BoxFuture<()>);
 
@@ -118,10 +481,107 @@ pub trait Host: Send + Sync {
     /// Opens an `http` or `https` address in the browser. Anything else is refused.
     fn open_url(&self, url: &str) -> Result<(), String>;
 
+    /// Opens the external settings window declared by a validated package.
+    fn open_settings(&self, _url: &str) -> bool {
+        false
+    }
+
+    /// Brings a terminal forward or opens a supported editor address.
+    fn focus(&self, _request: FocusRequest) -> BoxFuture<Focused> {
+        Box::pin(async { Focused::None })
+    }
+
     /// A string the plugin kept, by key.
     fn get(&self, key: &str) -> Option<String>;
 
     fn set(&self, key: &str, value: &str);
+
+    /// A question with one verb. `false` is Cancel, or a window that is gone.
+    fn confirm(&self, title: &str, verb: &str) -> BoxFuture<bool>;
+
+    /// A question with several verbs, then `cancel`. The first verb is
+    /// Return's. The chosen verb's index; `None` is `cancel`, or a window
+    /// that is gone.
+    fn choose(&self, _title: &str, _verbs: &[&str], _cancel: &str) -> BoxFuture<Option<usize>> {
+        Box::pin(async { None })
+    }
+
+    /// A question with one text field, starting as `initial`, and one verb.
+    /// What was typed when the verb was chosen; `None` is Cancel, or a
+    /// window that is gone.
+    fn ask_text(&self, _title: &str, _verb: &str, _initial: &str) -> BoxFuture<Option<String>> {
+        Box::pin(async { None })
+    }
+
+    /// A menu at the pointer (words: a menu is not window chrome). The
+    /// chosen item's index in `items`; `None` when nothing was chosen.
+    fn menu(&self, _items: Vec<MenuItem>) -> BoxFuture<Option<usize>> {
+        Box::pin(async { None })
+    }
+
+    /// Asks for a folder on this machine, then keeps its path under `key`,
+    /// as [`Host::set`] would. A cancel keeps what was there.
+    fn choose_folder(&self, _key: &str) {}
+
+    /// Whether [`Host::quick_look`] can show files here.
+    fn can_quick_look(&self) -> bool {
+        false
+    }
+
+    /// Shows files on this machine in the platform's previewer, the one
+    /// Finder's space bar opens. Empty closes it. `true` when it was shown,
+    /// or, for empty, when it was open.
+    fn quick_look(&self, _paths: Vec<String>) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+
+    /// A notice. The host shows it and the caller does not wait.
+    fn notify(&self, _title: &str, _body: &str) {}
+
+    fn deliver_notification(&self, _notice: Notification) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+
+    fn notification_permission(&self, _request: bool) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+
+    fn companion_settings(&self, _url: &str) -> BoxFuture<Option<String>> {
+        Box::pin(async { None })
+    }
+
+    fn ensure_companion(&self, _url: &str) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+
+    fn dismiss_panel(&self) {}
+
+    fn copy_text(&self, _text: String) {}
+
+    fn reveal_file(&self, _path: String) -> BoxFuture<bool> {
+        Box::pin(async { false })
+    }
+}
+
+/// One row of [`Host::menu`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuItem {
+    Item { title: String, enabled: bool },
+    Separator,
+}
+
+impl MenuItem {
+    pub fn item(title: &str) -> Self {
+        Self::Item { title: title.to_owned(), enabled: true }
+    }
+}
+
+/// A native notice whose activation is scoped to the requesting plugin.
+pub struct Notification {
+    pub title: String,
+    pub body: String,
+    pub sound: bool,
+    pub activation: Option<String>,
 }
 
 /// A command's bounded output.
@@ -138,6 +598,108 @@ pub struct Forwarded {
     pub local_port: u16,
     /// The shell is on this machine: the program's own port, nothing bound.
     pub already_local: bool,
+}
+
+/// What an entry is. A link is reported as a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    File,
+    Directory,
+    Link,
+    Other,
+}
+
+/// A file, directory or link where the shell is running.
+///
+/// `name` is what the server sent: data, not a path, and not safe to use as
+/// a local file name without cleaning (spec §18).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: FileKind,
+    pub size: u64,
+}
+
+/// Files where a terminal's shell is running. The host speaks the protocol;
+/// a plugin sees these methods and nothing under them.
+pub trait FileShelf: Send + Sync {
+    /// A session is open, so a listing can be asked for.
+    fn connected(&self) -> bool;
+
+    /// The account's home directory, as an absolute path.
+    fn home(&self) -> BoxFuture<Result<String, String>>;
+
+    /// What is in `directory`. `.` and `..` are not entries.
+    fn list(&self, directory: String) -> BoxFuture<Result<Vec<FileEntry>, String>>;
+
+    /// What `path` is, looking through a link.
+    fn stat(&self, path: String) -> BoxFuture<Result<FileEntry, String>>;
+
+    /// Makes one directory. Its parent must exist.
+    fn make_directory(&self, path: String) -> BoxFuture<Result<(), String>>;
+
+    /// Gives `from` the path `to`. Refuses when something is already at `to`.
+    fn rename(&self, from: String, to: String) -> BoxFuture<Result<(), String>>;
+
+    /// Removes `path`: a directory with everything in it, a link as a link,
+    /// never what it points at.
+    fn remove(&self, path: String) -> BoxFuture<Result<(), String>>;
+
+    /// Copies `path` into the local `directory`, under its own name or the
+    /// first free `name 2`…, replacing nothing. The string is the local
+    /// path it landed at. `transfer` hears the progress and carries Stop.
+    fn save(
+        &self,
+        path: String,
+        directory: String,
+        transfer: Arc<Transfer>,
+    ) -> BoxFuture<Result<String, TransferError>>;
+
+    /// A copy of `path` that can be fetched again, in this account's own
+    /// temporary directory and under the file's name: what a preview shows.
+    fn fetch(
+        &self,
+        path: String,
+        transfer: Arc<Transfer>,
+    ) -> BoxFuture<Result<String, TransferError>>;
+
+    /// A stand-in a previewer can show for `path` while [`Self::fetch`]
+    /// copies it: a short note under the file's own name, so the previewer
+    /// already picks the kind it will show, kept where fetched copies are.
+    /// `None` where there is none.
+    fn loading_copy(&self, _path: String) -> Option<String> {
+        None
+    }
+
+    /// Copies the local file `source` to `path` on the far side. Something
+    /// already at `path` is [`TransferError::Exists`] unless `replace`.
+    fn upload(
+        &self,
+        source: String,
+        path: String,
+        replace: bool,
+        transfer: Arc<Transfer>,
+    ) -> BoxFuture<Result<(), TransferError>>;
+
+    /// Opens a safe document in the platform editor, tracking remote saves.
+    /// A copy larger than `ask_above` bytes asks before it is downloaded.
+    /// False means the browser should preview the entry instead.
+    fn edit(&self, _path: String, _ask_above: u64) -> BoxFuture<Result<bool, String>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn supports_editing(&self) -> bool {
+        false
+    }
+
+    fn editing_problem(&self) -> Option<String> {
+        None
+    }
+
+    /// The first `limit` bytes of a file, for a preview.
+    /// `too large` when the file is longer than `limit`.
+    fn read(&self, path: String, limit: u64) -> BoxFuture<Result<Vec<u8>, String>>;
 }
 
 /// The session a terminal runs on: another command where its shell is,

@@ -20,12 +20,12 @@ together. Read it before touching architecture.
 - `Cargo.toml`, `crates/` — the SDK. Crates appear only when they have work;
   an empty crate for a future phase is a layer added "because it may be useful
   later", which the spec forbids (§22).
-- `desktop/` — the Windows and Mac host GPUI owns the window for
-  (`Decisions/0022`). It replaces `app-win/` and the SwiftUI Mac shell as
-  it reaches them; until then it is a second consumer beside them.
+- `desktop/` — the GPUI workspace (`Decisions/0022`). It owns the
+  macOS `Tether.app` executable and also runs on Windows.
   `desktop/plugin-api` is its plugin contract and `desktop/plugins/` the
   built-in plugins, which use that contract and nothing else (`Decisions/0023`).
-- `app/` — the app, a consumer like any other. `app/Packages/TetherFrontend`
+- `app/` — the iOS app, shared Apple services and the SwiftUI macOS
+  reference. `app/Packages/TetherFrontend`
   is the plugin kit and shared UI; `app/Packages/TetherPluginHost` is the
   web plugin host; `app/Plugins/` holds the built-in plugins.
   Everything tmux the app shows is in `app/Plugins/Tmux`, and the app reaches
@@ -172,7 +172,6 @@ store, asked for once per machine and again when they expire:
 ./scripts/tether.sh --provision --team <TEAMID>          # needs xcodegen + Xcode signed in
 ./scripts/tether.sh --build-app --team <TEAMID>          # or export TETHER_TEAM
 ./scripts/tether.sh --build-app-ios --phone "<name>" --team <TEAMID>
-./scripts/tether.sh --build-desktop --team <TEAMID>  # the GPUI host, signed as Tether: reads its keychain
 ```
 
 Two things run on demand rather than on every change:
@@ -245,9 +244,9 @@ still updates a stanza someone edited and never undoes an untouched one.
 `~/.ssh/known_hosts` is still only read. The sync button reads the whole
 library through iCloud again.
 
-On a Mac the workspace window is the app's own `NSPanel`
-(`WorkspaceWindow`), hosting the SwiftUI root, not a SwiftUI scene. The
-quick terminal is that same window. The shortcut shows it on the display
+On a Mac GPUI owns the workspace window. The native integration under
+`desktop/src/platform/` presents that same workspace as the quick terminal.
+The shortcut shows it on the display
 under the pointer, as a non-activating overlay — key without making Tether
 the active app, on every Space, another app's full-screen one on another
 display included — and only a panel can be that. Closing it puts the window
@@ -261,14 +260,16 @@ and the ordinary frame are remembered apart: dragged in either place, that
 place comes back that size. Returning to either lays the terminal out again,
 so the grid fills the window it is in. The grid rests on the bottom edge,
 and a status line meets the status bar. Hung from the top and centred while
-summoned. Menu enabling reads the model (`TabSet.menuShortcuts`);
-a focused value does not leave an `NSHostingView`.
+summoned. Menu actions share the workspace command dispatcher.
 
-tmux is a tab plugin: an accessory on every terminal tab,
-and content that can stand in for the tab's shell. The app draws what the
-attachment reports and never learns what a session is. A pane's history is
-kept and scrolled here: a control-mode client is sent a pane's output, never
-what tmux draws for copy mode.
+tmux is a tab plugin: an accessory on every terminal tab. tmux stays the
+program on the far side rather than a pane drawn here: attaching gives the
+tab's own shell `tmux attach-session`, and the terminal shows what tmux
+draws, its status line and splits included. The app never learns what a
+session is. Scrolling an attached pane back is tmux's own copy mode, which
+the plugin enters and drives; that history is tmux's. A control-mode client
+that draws panes here is the spec's later native integration (§17), not
+this plugin.
 
 Files are SFTP over the same lease: the `sftp` subsystem
 on a remote session, `ssh -s` through a ControlMaster, and this machine's own

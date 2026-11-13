@@ -13,5 +13,11 @@ pub(crate) fn registry() -> Registry {
     if let Err(error) = registry.register(Arc::new(tether_plugin_ports::Ports::default())) {
         eprintln!("tether-desktop: {error}");
     }
+    if let Err(error) = registry.register(Arc::new(tether_plugin_tmux::Tmux::default())) {
+        eprintln!("tether-desktop: {error}");
+    }
+    if let Err(error) = registry.register(Arc::new(tether_plugin_files::Files)) {
+        eprintln!("tether-desktop: {error}");
+    }
     registry
 }

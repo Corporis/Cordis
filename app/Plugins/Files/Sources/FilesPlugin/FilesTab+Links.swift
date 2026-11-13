@@ -45,17 +45,14 @@ extension FilesTab {
       exists: { [weak self] in await self?.resolve(printed) != nil })
   }
 
-  /// The path a link names, as printed: a path, or a `file://` hyperlink's.
-  /// A web address is not a file.
+  /// The path a link names, as printed or carried by a file URI.
   static func printedPath(_ link: TerminalLink) -> String? {
     switch link.kind {
     case .path(let path, _, _):
       return path
-    case .hyperlink(let uri):
-      guard let url = URL(string: uri), url.scheme == "file", !url.path.isEmpty else { return nil }
+    case .hyperlink(let uri), .url(let uri):
+      guard let url = URL(string: uri), url.isFileURL, !url.path.isEmpty else { return nil }
       return url.path
-    case .url:
-      return nil
     }
   }
 

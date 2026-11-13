@@ -74,6 +74,49 @@ struct HostImportTests {
   /// The library is the source of truth: an edit in Tether is the host's
   /// new state, the file is not touched, and reading the file again does not
   /// undo it.
+  /// A jump host that is another stanza of the file is followed; one the
+  /// library cannot name is refused, never skipped. The same cases as the
+  /// desktop host's `a_route_through_a_host_the_library_cannot_name_is_refused_not_skipped`.
+  @Test func jumpHosts() throws {
+    // The hop is written after the host that goes through it.
+    let text = """
+      Host box
+        HostName 10.0.0.9
+        ProxyJump inner
+      Host named
+        HostName 10.0.0.8
+        ProxyJump admin@outer
+      Host inner
+        HostName 10.0.0.2
+        ProxyJump outer
+      Host outer
+        HostName bastion.example.org
+      """
+    let (store, location) = try Self.mac(text)
+    defer { removeDirectory(of: location) }
+    // The library's own identifiers for the file's hosts (`importedProfile`).
+    func id(_ alias: String) -> UUID { nameBasedUUID("host:" + alias) }
+    func profile(_ alias: String) -> HostProfile? { store.snapshot.records[id(alias)]?.profile }
+    #expect(profile("box")?.jumpHosts == [id("outer"), id("inner")])
+    #expect(profile("inner")?.jumpHosts == [id("outer")])
+    #expect(profile("box")?.unsupported == nil)
+    #expect(store.snapshot.approvals[id("box")] == profile("box")?.securityDigest,
+      "the route is part of what was approved")
+    #expect(profile("named")?.jumpHosts == [])
+    #expect(profile("named")?.unsupported == ["proxyjump"])
+
+    // The chain edited in the file is offered as a ProxyJump line.
+    let edited = text.replacingOccurrences(of: "ProxyJump inner\n", with: "ProxyJump outer\n")
+    try edited.write(to: location, atomically: true, encoding: .utf8)
+    store.reload()
+    store.offerConfigurationImport()
+    let asked = try #require(store.pendingImport)
+    #expect(asked.names == ["box"])
+    #expect(asked.diff == " Host box\n-  ProxyJump outer,inner\n+  ProxyJump outer")
+    store.importConfiguration()
+    #expect(profile("box")?.jumpHosts == [id("outer")])
+  }
+
   @Test func anEditInTetherStaysInTether() throws {
     let (store, location) = try Self.mac()
     defer { removeDirectory(of: location) }

@@ -8,10 +8,16 @@ use std::ops::Range;
 
 use gpui::{Bounds, Context, EntityInputHandler, Pixels, UTF16Selection, Window, point, px, size};
 use tether_ffi::{KeyModifiers, KeyPress, TerminalInput};
+use tether_ui::Line;
 
 use crate::workspace::Desktop;
 
 impl Desktop {
+    /// The text being composed, for the input method's UTF-16 offsets.
+    fn composing(&self) -> Line {
+        Line::selected(&self.marked)
+    }
+
     fn utf16_len(&self) -> usize {
         self.marked.encode_utf16().count()
     }
@@ -38,10 +44,12 @@ impl EntityInputHandler for Desktop {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        let units: Vec<u16> = self.marked.encode_utf16().collect();
-        let range = range.start.min(units.len())..range.end.min(units.len());
-        *adjusted = Some(range.clone());
-        String::from_utf16(&units[range]).ok()
+        // An offset inside a character moves to that character's end, as
+        // GPUI's own text input does, and GPUI is told the range answered.
+        let composing = self.composing();
+        let bytes = composing.from_utf16(range.start)..composing.from_utf16(range.end);
+        *adjusted = Some(composing.utf16(bytes.start)..composing.utf16(bytes.end));
+        Some(self.marked[bytes].to_owned())
     }
 
     fn selected_text_range(

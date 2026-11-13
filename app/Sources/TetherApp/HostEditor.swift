@@ -15,6 +15,8 @@ struct HostEditor: View {
 
   @State private var host: Host
   @State private var password: String
+  /// The library's hosts, for the jump hosts this one can be reached through.
+  let hosts: [Host]
   let onSave: (Host, String?) -> Bool
   /// Saved or cancelled: whoever pushed the page takes it away.
   var onDone: (() -> Void)?
@@ -29,14 +31,26 @@ struct HostEditor: View {
 
   private var isNew: Bool { host.hostname.isEmpty && host.label.isEmpty }
 
+  /// The hosts that can stand in front of this one: every remote host but it.
+  private var jumpChoices: [Host] {
+    hosts.filter { !$0.isLocal && $0.id != host.id }
+  }
+
+  /// A chain of jump hosts by name, first to last.
+  private func names(of chain: [UUID]) -> String {
+    chain.map { id in hosts.first { $0.id == id }.map { $0.label.isEmpty ? $0.hostname : $0.label } ?? "Missing Host" }
+      .joined(separator: " → ")
+  }
+
   private var canSave: Bool {
     !host.hostname.trimmingCharacters(in: .whitespaces).isEmpty
       && !host.username.trimmingCharacters(in: .whitespaces).isEmpty
       && (authentication == .password || host.offersConfiguredKey || pickedKey != nil)
   }
 
-  init(host: Host, password: String = "", onDone: (() -> Void)? = nil,
+  init(host: Host, password: String = "", hosts: [Host] = [], onDone: (() -> Void)? = nil,
     onSave: @escaping (Host, String?) -> Bool) {
+    self.hosts = hosts
     self.onSave = onSave
     self.onDone = onDone
     _host = State(initialValue: host)
@@ -63,6 +77,38 @@ struct HostEditor: View {
         }
 
         if host.profile != nil {
+          Section("Route") {
+            Picker("Jump Host", selection: Binding(
+              get: { host.profile?.jumpHosts ?? [] },
+              set: { host.profile?.jumpHosts = $0 })) {
+                Text("None").tag([UUID]())
+                // A chain from ~/.ssh/config, or a hop no longer listed:
+                // shown as it is, so opening the editor changes nothing.
+                if let current = host.profile?.jumpHosts, !current.isEmpty,
+                  !jumpChoices.contains(where: { [$0.id] == current }) {
+                  Text(names(of: current)).tag(current)
+                }
+                ForEach(jumpChoices) { other in
+                  Text(other.label.isEmpty ? other.hostname : other.label).tag([other.id])
+                }
+              }
+            TextField("Tunnel", text: Binding(
+              get: { host.profile?.tunnel?.hostname ?? "" },
+              set: { text in
+                let name = text.trimmingCharacters(in: .whitespaces)
+                if name.isEmpty {
+                  host.profile?.tunnel = nil
+                } else if host.profile?.tunnel?.hostname != name {
+                  // Another hostname is another tunnel: the identifiers the
+                  // old one was set up with no longer describe it.
+                  host.profile?.tunnel = TunnelRoute(hostname: name)
+                }
+              }), prompt: Text("ssh.example.org"))
+              .hostFieldKeyboard()
+              #if os(iOS)
+                .keyboardType(.URL)
+              #endif
+          }
           Section("Identity") {
             TextField("Account Identity", text: Binding(
               get: { host.profile?.authentication.identity.name ?? "" },

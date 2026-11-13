@@ -224,6 +224,76 @@ A terminal connection is not required. On Mac,
 `Tether.app --install-plugin /absolute/package/directory` is the same
 installation path for development.
 
+The GPUI desktop host also provides **Update…** on an installed extension,
+including one that is disabled. Pick the replacement package directory. Its
+manifest must name the same plugin id. The host validates a complete staged
+copy before replacing the installed files, then reloads its pages and terminal
+attachments without changing its position, enabled state, stored preferences
+or existing network grants. New network URLs require authorization through
+**Allow Network Access…**.
+
+For development, the executable exposes the same package updater without
+opening a window:
+
+```bash
+build/Tether.app/Contents/MacOS/tether-desktop --update-plugin publisher.plugin /absolute/package/directory
+```
+
+The command requires an existing installation. Restart a running app after a
+command-line update; updates from Settings reload it immediately. An invalid
+replacement leaves the installed package intact. A failed publication restores
+the old package; an interrupted publication is recovered during the next package
+discovery. Package mutation and discovery share a filesystem lock. Updates
+also recognize the UUID directory names used by the SwiftUI host. A staging
+directory left by an installer that crashed is removed, once it is an hour
+old, by the next mutation or discovery.
+
+`--uninstall-plugin publisher.plugin` removes the package and, as Uninstall in
+Settings does, the plugin's switch, stored strings and network grants. At
+launch the desktop host also drops stored strings and grants whose plugin is
+neither built in nor on disk. A package that is on disk but does not load
+keeps them.
+
+On the desktop host a plugin keeps at most 256 strings and 1 MiB of keys and
+values together. `storage.plugin.set` past either answers `refused`; replacing
+a value with one no longer is always accepted. A value that could not be
+written to disk is not kept, and also answers `refused`.
+
+The desktop host has no `document.read`. Nothing in it hands a page a document,
+so a manifest that declares the permission is refused at install, and a page
+that calls the method is told `unknown method`.
+
+A desktop page's content security policy allows nothing but the package's own
+files, and its top-level navigation, new windows and downloads are refused.
+The policy refuses every frame loaded from a URL; `about:blank` and `srcdoc`
+frames inherit it. On a Mac the web view also carries the SwiftUI host's
+content rule list, which blocks every `http`, `https`, `ws`, `wss` and `ftp`
+load; the page's first navigation waits until the list is attached, and if it
+does not compile no page loads. Before any page script runs the host also
+removes the WebRTC constructors (`RTCPeerConnection` and its relatives) and
+`WebTransport`, which neither governs, in the main frame and in `about:blank`
+and `srcdoc` frames. That removal is not airtight: the empty window of a frame
+whose URL the policy refused keeps the constructors, so a page can still reach
+WebRTC through it, and a worker loaded from the package keeps `WebTransport`.
+
+`host.copyText {text}`, `host.revealFile {path}` and `host.focus` act for the
+person at the pointer. The desktop host accepts them from a panel that is on
+screen, or within two seconds of a panel or command press it delivered to the
+page; a background page, a hidden panel and a panel nobody pressed get
+`permissionDenied`. Copied text loses control characters other than newline
+and tab. `host.revealFile` takes an absolute path with no `..` and answers null
+whether or not a file is there.
+
+`host.ask` shows the plugin's name under the title. A plugin has one question
+up at a time; another asked meanwhile is answered as Cancel.
+
+`tether.context` is set before the page's own scripts run, as on the Mac:
+`{hostID, hostLabel, shellLabel, connected}` for the tab the page was opened
+against, the same value `host.context` answers. A page opened against no tab,
+such as a background page, has no `hostID`. When `tether.reconnect()` resolves,
+`tether.context` becomes the context it resolved with; a refused reconnect
+leaves it as it was.
+
 A `statusBar` contribution starts one background page while the plugin is enabled.
 That page can call `host.status` with `{label, segments: [{color, weight}]}`.
 Colours are `0xRRGGBB` integers; weights are finite nonnegative numbers. Tether
@@ -237,7 +307,7 @@ A panel can call `host.focus` with
 names a tty, the host selects that Tether tab, or the Terminal.app tab on this
 machine with the same tty. A directory is used only when no tty was named, and
 only to select a Tether tab already in that directory. `url` opens an editor
-scheme (`vscode`, `cursor`, `windsurf`, `zed`, `jetbrains`). A `file` URL is
+scheme (`vscode`, `vscode-insiders`, `cursor`, `windsurf`, `zed`, `jetbrains`). A `file` URL is
 not opened. The result is `{focused: "tab" | "url" | "none"}`.
 
 A plugin declaring `network` can also declare `networkURLs`: an exact list of

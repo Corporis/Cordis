@@ -31,9 +31,33 @@ once in Rust.** iOS stays SwiftUI.
   wgpu device; GPUI keeps its own. Neither links the other.
 - What belongs to a platform — Keychain and Credential Manager, iCloud,
   Handoff, the credential extension, a global hotkey, the menu-bar or tray
-  icon, a web view — is a small module under `desktop/src/platform/`, behind
-  a trait the workspace calls. Mature crates are composed (`wry`,
-  `global-hotkey`, `tray-icon`) rather than rewritten.
+  icon, a web view — is a small module under `desktop/src/platform/`. The
+  workspace calls free functions there; `platform/mod.rs` picks each one's
+  body with `cfg(target_os)` (a Mac module, or a stand-in that answers
+  "none"). There is no trait: one platform is compiled at a time, so a
+  trait would add a vtable and an object to pass around and decide nothing.
+  Mature crates are composed where one does the job (`wry` for the web
+  view, `security-framework` for the keychain, `dispatch2` for the main
+  queue).
+- The quick terminal's hotkey and the menu-bar item are written directly
+  against Carbon and AppKit in `platform/mac_quick.rs`, not composed from
+  `global-hotkey` and `tray-icon`, because what they do is tied to the
+  window they summon:
+  - The window GPUI opened becomes a non-activating panel while summoned:
+    floating, joining every Space and another app's full-screen one, key
+    without activating Tether. Only a panel can be that, and only the code
+    that owns that `NSWindow` can switch its style and put it back.
+  - The hotkey is registered with `RegisterEventHotKey` as exclusive. A
+    chord another app holds is refused rather than shared, each refused
+    chord is recorded, and Settings says so (a dialog when it is set,
+    General after). The handler runs inside the window server's event, so
+    it only schedules the show or hide for the main queue's next turn.
+  - The status item is a template image whose tooltip names the shortcut.
+    A click shows the main window; a right or Control click attaches a menu
+    (Show or Return to Main Window, Quit) for that one click and takes it
+    off again, so the item is a button, not a menu. It is there while the
+    quick terminal and its menu-bar preference are on, and while Hide keeps
+    it with the Dock icon gone.
 
 The estimate is about 85–90% shared. What forks is the platform module:
 roughly 2.5–3.5k lines on a Mac (iCloud, Handoff, Credential Exchange, the

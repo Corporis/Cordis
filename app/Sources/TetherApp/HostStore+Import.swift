@@ -174,6 +174,8 @@ extension HostStore {
     setting("HostName", from: library.hostName, to: file.hostName)
     setting("User", from: library.user, to: file.user)
     setting("Port", from: library.port == 22 ? nil : String(library.port), to: file.port == 22 ? nil : String(file.port))
+    let newChain = jumpIDs(of: entry, links: links).flatMap { $0.isEmpty ? nil : entry.jumps.joined(separator: ",") }
+    setting("ProxyJump", from: chain(of: record.profile), to: newChain)
     lines.append(contentsOf: keyLines(record: record, entry: entry))
     let had = record.profile.unsupported ?? []
     for token in had.sorted() where !limits.contains(token) {
@@ -193,8 +195,28 @@ extension HostStore {
     if !face.user.isEmpty { lines.append("+  User \(face.user)") }
     if face.port != 22 { lines.append("+  Port \(face.port)") }
     if let path = entry.identityFile { lines.append("+  IdentityFile \(Self.abbreviate(path))") }
-    for token in limits { lines.append("+  \(Self.shownKeyword(token))") }
+    let chained = !entry.jumps.isEmpty
+    if chained { lines.append("+  ProxyJump \(entry.jumps.joined(separator: ","))") }
+    for token in limits where !(chained && token == "proxyjump") { lines.append("+  \(Self.shownKeyword(token))") }
     return lines.joined(separator: "\n")
+  }
+
+  /// A host's jump hosts as the `ProxyJump` value its labels make.
+  private func chain(of profile: HostProfile) -> String? {
+    let labels = profile.jumpHosts.compactMap { snapshot.records[$0]?.profile.label }
+    return labels.isEmpty ? nil : labels.joined(separator: ",")
+  }
+
+  /// The library ids of the hosts `entry` is reached through, by the links
+  /// its hops' stanzas have. `nil` while any hop is not a library host: a
+  /// route through it cannot be named yet (`config_import/profile.rs`).
+  private func jumpIDs(of entry: SSHConfig.Entry, links: [String: ImportLink]) -> [UUID]? {
+    var ids: [UUID] = []
+    for alias in entry.jumps {
+      guard let link = links[alias] else { return nil }
+      ids.append(link.id)
+    }
+    return ids
   }
 
   /// IdentityFile lines. A key kept in the keychain is not the file's to change.
@@ -271,7 +293,8 @@ extension HostStore {
   /// Whether copying `entry` over `record` would change what the library says.
   private func differs(_ entry: SSHConfig.Entry, _ record: SharedHostRecord) -> Bool {
     let face = HostFace(entry, defaultUser: defaultUserName())
-    if HostFace(record.profile) != face || record.profile.unsupported != unsupported(entry) { return true }
+    if HostFace(record.profile) != face || record.profile.unsupported != unsupported(entry)
+      || record.profile.jumpHosts != (jumpIDs(of: entry, links: links) ?? []) { return true }
     let binding = snapshot.bindings[record.profile.authentication.primary.id]
     // A key kept in the keychain is not something the file names. Leave it.
     if binding?.secretID != nil { return false }
@@ -305,7 +328,7 @@ extension HostStore {
           var profile = addedHost.0
           let password = addedHost.1
           profile.modified = when(entry)
-          profile.unsupported = unsupported(entry)
+          profile.unsupported = unsupported(entry, links: links)
           guard (try? profile.validate()) != nil else { continue }
           state.records[profile.id] = SharedHostRecord(profile: profile)
           // This Mac's own configuration vouches for what it says.
@@ -321,7 +344,7 @@ extension HostStore {
           record.profile.hostname = entry.hostName
           record.profile.username = entry.user ?? defaultUser
           record.profile.port = entry.port ?? 22
-          record.profile.unsupported = unsupported(entry)
+          record.profile.unsupported = unsupported(entry, links: links)
           record.profile.modified = when(entry)
           guard (try? record.profile.validate()) != nil else { continue }
           record.dirty = true
@@ -339,6 +362,28 @@ extension HostStore {
           links.removeValue(forKey: alias)
         }
       }
+      // Jump hosts name other stanzas' hosts by id: known only once every
+      // stanza above has its link. A route through a host that is not one
+      // is refused (`proxyjump`), never skipped. Approved again when it
+      // changes: the route is part of what was approved.
+      for step in steps {
+        let entry: SSHConfig.Entry
+        switch step {
+        case .add(let added): entry = added
+        case .take(let taken, _, _): entry = taken
+        default: continue
+        }
+        guard let id = links[entry.alias]?.id, var record = state.records[id] else { continue }
+        let hops = jumpIDs(of: entry, links: links) ?? []
+        let limits = unsupported(entry, links: links)
+        guard record.profile.jumpHosts != hops || record.profile.unsupported != limits else { continue }
+        record.profile.jumpHosts = hops
+        record.profile.unsupported = limits
+        guard (try? record.profile.validate()) != nil else { continue }
+        record.dirty = true
+        state.records[id] = record
+        state.approvals[id] = record.profile.securityDigest
+      }
       state.imports = links
       state.adoptedAliases = [:]
     }
@@ -346,7 +391,17 @@ extension HostStore {
 
   /// What of an entry's configuration Tether cannot follow.
   private func unsupported(_ entry: SSHConfig.Entry) -> [String]? {
-    let limitations = config.importLimitations(alias: entry.alias)
+    unsupported(entry, links: links)
+  }
+
+  /// The same, with `proxyjump` when the entry's jumps cannot be named by
+  /// `links`: a host that cannot follow its route must not be dialled
+  /// straight to its address as though it had none.
+  private func unsupported(_ entry: SSHConfig.Entry, links: [String: ImportLink]) -> [String]? {
+    var limitations = config.importLimitations(alias: entry.alias)
+    if jumpIDs(of: entry, links: links) == nil, !limitations.contains("proxyjump") {
+      limitations = (limitations + ["proxyjump"]).sorted()
+    }
     return limitations.isEmpty ? nil : limitations
   }
 

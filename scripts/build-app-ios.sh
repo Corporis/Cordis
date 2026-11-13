@@ -4,8 +4,7 @@
 #
 # SwiftPM builds the executable but will not produce an app bundle for iOS,
 # and neither a simulator nor a device will install anything else — so the
-# bundle is put together here, the same way ./scripts/build-app.sh does it
-# for the Mac.
+# iOS bundle is put together here.
 #
 # A device only installs what a team signed, so --phone needs --team, and
 # only a device build syncs through iCloud. A simulator runs ad-hoc: it

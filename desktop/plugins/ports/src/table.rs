@@ -324,6 +324,16 @@ impl Table {
         self.host.refresh();
     }
 
+    /// Shows `error` on the row for `port`, as a failed forward is shown.
+    pub fn report(&self, port: u16, error: String) {
+        {
+            let mut state = self.state();
+            let Some(row) = state.rows.iter_mut().find(|row| row.port == port) else { return };
+            row.error = Some(error);
+        }
+        self.host.refresh();
+    }
+
     /// Closed by hand: stays closed while it keeps listening.
     pub fn close(&self, port: u16) {
         {
