@@ -32,7 +32,7 @@ jobs:
           # rust-cache saves nothing after an exact match: the key moves when
           # what the build makes does. Not with check.py, or every edit to
           # the gate starts every job cold.
-          key: ${{ hashFiles('scripts/build-xcframework.sh') }}
+          key: ${{ hashFiles('rust-toolchain.toml') }}
       # The shaping regression measures actual CJK glyph advances.
       - name: Install fonts for terminal shaping tests
         run: |

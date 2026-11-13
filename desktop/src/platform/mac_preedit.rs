@@ -8,14 +8,14 @@
 //! candidate has not been chosen — so the grid has nothing to draw.
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_app_kit::{
     NSAttributedStringNSStringDrawing, NSColor, NSFont, NSFontAttributeName, NSFontWeightRegular,
     NSForegroundColorAttributeName, NSUnderlineStyleAttributeName,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::{NSAttributedString, NSDictionary, NSNumber, NSString};
-use objc2_quartz_core::{CALayer, CATextLayer, CATransaction};
+use objc2_foundation::{NSAttributedString, NSDictionary, NSNull, NSNumber, NSString};
+use objc2_quartz_core::{CAAction, CALayer, CATextLayer, CATransaction};
 use tether_ui::Rect;
 
 /// `NSUnderlineStyle.single`.
@@ -30,9 +30,11 @@ pub struct Preedit {
 impl Preedit {
     pub fn new(parent: &CALayer) -> Self {
         let chip = CALayer::new();
+        still(&chip);
         chip.setHidden(true);
         chip.setCornerRadius(2.0);
         let text = CATextLayer::new();
+        still(&text);
         chip.addSublayer(&text);
         parent.addSublayer(&chip);
         Self { chip, text }
@@ -91,6 +93,31 @@ impl Preedit {
         unsafe { self.text.setString(Some(&string)) };
         self.chip.setHidden(false);
     }
+}
+
+/// No implicit animation, whatever transaction a change lands in: a layer
+/// of our own fades and slides each change over a quarter second, and the
+/// composing text trails behind what was typed. The Mac view drew it at once.
+fn still(layer: &CALayer) {
+    let keys = [
+        "bounds",
+        "position",
+        "frame",
+        "hidden",
+        "contents",
+        "string",
+        "backgroundColor",
+        "onOrderIn",
+        "onOrderOut",
+        "sublayers",
+    ]
+    .map(NSString::from_str);
+    let keys: Vec<&NSString> = keys.iter().map(|key| &**key).collect();
+    let none = NSNull::null();
+    let none: &ProtocolObject<dyn CAAction> = ProtocolObject::from_ref(&*none);
+    let values: Vec<&ProtocolObject<dyn CAAction>> = keys.iter().map(|_| none).collect();
+    let actions = NSDictionary::from_slices(&keys, &values);
+    layer.setActions(Some(&actions));
 }
 
 impl Drop for Preedit {

@@ -1,4 +1,4 @@
-# Signing for the app bundles, sourced by build-app.sh and build-app-ios.sh.
+# Signing for the app bundle, sourced by build-app.sh.
 #
 # An ad-hoc signature runs, but it carries no entitlements Apple will honour,
 # and CloudKit is one: without a team-signed build the host library never

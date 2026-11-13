@@ -158,7 +158,7 @@ pub enum TetherError {
     Protocol { cause: String },
 
     // New variants go last: a variant's position is its number across the
-    // seam, and the generated Swift and C# must not renumber the old ones.
+    // seam, and a generated binding must not renumber the old ones.
     /// The far side is behind a gateway that wants a person to sign in
     /// first: it answered with a redirect or a refusal rather than a
     /// stream. `location` is where it sent the request, when it said.

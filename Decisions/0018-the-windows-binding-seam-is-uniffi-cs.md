@@ -1,6 +1,7 @@
 # 0018 — The Windows binding seam is UniFFI's C ABI and a C# projection
 
 Status: accepted
+Superseded by 0027: no C# binding is generated any more.
 Date: 2026-09-23
 Phase: 4 (Windows)
 

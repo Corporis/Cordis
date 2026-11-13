@@ -1,9 +1,7 @@
 //! Metrics the shared chrome matches.
 //!
-//! The numbers are the macOS workspace: `Chrome` in
-//! `app/Sources/TetherApp/Design.swift`, and `UIStyle` in
-//! `app/Packages/TetherFrontend/Sources/TetherUI/Chrome.swift`.
-//! iOS uses a shorter strip and is not this crate. Windows passes a zero
+//! The numbers are the macOS workspace, as the SwiftUI app measured it
+//! (`Chrome` and `UIStyle`). Windows passes a zero
 //! leading reserve; its caption is the window's, outside this layout.
 
 /// Shared chrome metrics. A change here has to land in the Mac `Chrome` and

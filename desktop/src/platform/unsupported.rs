@@ -1,6 +1,6 @@
 //! A platform this host does not attach a terminal on yet. Windows takes a
-//! child HWND (`app-win/ChildHwnd.cs` is the reference); until it lands the
-//! chrome runs and the terminal rect stays empty.
+//! child HWND; until it lands the chrome runs and the terminal rect stays
+//! empty.
 
 pub struct TerminalLayer;
 

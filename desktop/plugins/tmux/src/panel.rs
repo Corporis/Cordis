@@ -117,13 +117,10 @@ fn shell_row(current: bool) -> Vec<Item> {
     row
 }
 
+/// The row switches to the session, as on the Mac; its chevron opens the
+/// windows.
 fn session_row(session: &Session, shell: Option<&str>) -> Vec<Item> {
-    let id = if session.windows.len() > 1 {
-        format!("level:{}", session.id)
-    } else {
-        format!("session:{}", session.id)
-    };
-    let mut row = vec![press(&session.name, &id)];
+    let mut row = vec![press(&session.name, &format!("session:{}", session.id))];
     if session.windows.len() == 1 {
         row.push(Item::text(&session.windows[0].name, TextStyle::Subtle));
     } else if session.windows.len() > 1 {
@@ -134,9 +131,9 @@ fn session_row(session: &Session, shell: Option<&str>) -> Vec<Item> {
     }
     row.push(Item::Spacer);
     // A chevron promises another level: only a session of several windows
-    // has one. One window is the session, and the row attaches it.
+    // has one. One window is the session itself.
     if session.windows.len() > 1 {
-        row.push(Item::Symbol { name: "chevron.right".into(), tone: Tone::Secondary, help: None });
+        row.push(Item::button(format!("level:{}", session.id), "chevron.right", "Windows"));
     }
     row.push(Item::button(format!("end-session:{}", session.id), "xmark", "End"));
     row
@@ -263,5 +260,21 @@ mod tests {
         assert!(tab.commands().iter().any(|offer| offer.id == "detach"));
         assert!(tab.commands().iter().any(|offer| offer.title == "dev"));
         assert_eq!(tab.mark().unwrap().title, "$1");
+    }
+
+    #[test]
+    fn a_sessions_row_switches_and_its_chevron_opens_the_windows() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let (_, mut tab) = opened("lab", &host, Some(lease), Blank::shared());
+        tab.core.set_sessions(vec![windowed("$1", "dev")]);
+        let row = tab.core.panel().rows.into_iter().last().unwrap();
+        assert!(matches!(&row[0], Item::Text { press: Some(id), .. } if id == "session:$1"));
+        assert!(row.iter().any(|item| matches!(item, Item::Button { id, .. } if id == "level:$1")));
+        let spawned = host.spawned.load(Ordering::SeqCst);
+        tab.event(tether_plugin::PanelEvent::Press("session:$1".into()));
+        assert!(tab.core.busy());
+        assert_eq!(host.spawned.load(Ordering::SeqCst), spawned + 1);
+        assert_eq!(tab.core.lock().opened, None);
     }
 }

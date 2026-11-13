@@ -5,14 +5,11 @@ import hashlib
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import queue
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / ".check-deps"))
@@ -20,8 +17,6 @@ sys.path.insert(0, str(ROOT / ".check-deps"))
 
 def run(*command, capture=False, cwd=None, env=None):
     command = list(map(str, command))
-    if command[0] == "dotnet" and sys.platform == "win32" and not shutil.which("dotnet"):
-        command[0] = str(Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "dotnet/dotnet.exe")
     print("+ " + " ".join(map(str, command)), flush=True)
     if not capture:
         stream(command, cwd=cwd, env=env)
@@ -84,24 +79,16 @@ def staged_clean():
 
 
 def renderer_boundaries(root=ROOT):
-    # Native hosts may attach a layer/window, never implement a second terminal
-    # atlas, shader or grid painter. Keep this executable beside other seams.
-    swift_sources = [root / "app/Sources", root / "swift/Sources/Tether"]
-    swift_sources += list((root / "app/Packages").glob("*/Sources"))
-    swift_sources += list((root / "app/Plugins").glob("*/Sources"))
-    bases = [(base, "swift") for base in swift_sources]
-    bases += [(root / "app-win", "cs"), (root / "dotnet/Tether", "cs")]
-    for base, suffix in bases:
-        for path in base.rglob("*." + suffix):
-            if "Generated" in path.parts:
-                continue
-            source = path.read_text(encoding="utf-8")
-            forbidden = r"\b(?:GlyphAtlas|RowPictureCache|MTLRenderPipelineDescriptor|MTLRenderCommandEncoder|MTLCommandQueue|CTLineDraw|CreateShaderModule|CreateRenderPipeline|CreateGraphicsPipelineState)\b"
-            require(not re.search(forbidden, source), f"Renderer boundary violation: {path}")
-            if suffix == "swift":
-                require(not re.search(r"^\s*import Metal(?:Kit)?\s*$", source, re.M),
-                        f"Renderer boundary violation: {path}")
-                require(not re.search(r"\bCanvas\s*[{(]", source), f"Independent terminal painter: {path}")
+    # The Apple services draw no terminal: no second atlas, shader or grid
+    # painter beside the shared renderer. Keep this executable beside other seams.
+    for path in (root / "apple").rglob("*.swift"):
+        if ".build" in path.parts:
+            continue
+        source = path.read_text(encoding="utf-8")
+        forbidden = r"\b(?:GlyphAtlas|RowPictureCache|MTLRenderPipelineDescriptor|MTLRenderCommandEncoder|MTLCommandQueue|CTLineDraw)\b"
+        require(not re.search(forbidden, source), f"Renderer boundary violation: {path}")
+        require(not re.search(r"^\s*import Metal(?:Kit)?\s*$", source, re.M),
+                f"Renderer boundary violation: {path}")
 
 
 def source_checks():
@@ -120,30 +107,12 @@ def source_checks():
         (ROOT / ".claude/notes/remote-platform-spec.md").read_bytes()).hexdigest(), flush=True)
     for path in (ROOT / "scripts").glob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    for path in ROOT.glob("tests/*/*.csproj"):
-        for node in ET.parse(path).iter():
-            include = node.get("Include", "")
-            if node.tag in ("Compile", "ProjectReference") and "*" not in include:
-                require((path.parent / include.replace("\\", "/")).exists(),
-                        f"Missing project input: {path.relative_to(ROOT)}: {include}")
-    for path in ROOT.glob("app-win/**/*.pubxml"):
-        ET.parse(path)
-    ET.parse(ROOT / "app-win/app.manifest")
-    ET.parse(ROOT / "app-win/TetherApp.Windows.csproj")
-    for path in (ROOT / "app/Sources").rglob("*.swift"):
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if re.search(r"tmux|FilesPlugin|FilesTab|PortsPlugin|PortsTab", line, re.I):
-                require(bool(re.search(r"import (Tmux|Files|Ports)Plugin$|registry\.register\((Tmux|Files|Ports)Plugin\(\)\)", line)),
-                        f"Plugin boundary violation: {path}:{number}")
-    sources = [ROOT / "app/Sources", ROOT / "app/Packages/TetherFrontend/Sources",
-               ROOT / "app/Packages/TetherPluginHost/Sources"]
-    sources += list((ROOT / "app/Plugins").glob("*/Sources"))
-    for base in sources:
-        for path in base.rglob("*.swift"):
-            if "TetherUI/DialogSurface" in path.as_posix():
-                continue
-            require(not re.search(r"\.alert\(|\.confirmationDialog\(|UIAlertController|NSAlert\b",
-                                  path.read_text(encoding="utf-8")), f"Dialog boundary violation: {path}")
+    # One dialog path: the GPUI host's. The Apple services ask nothing.
+    for path in (ROOT / "apple").rglob("*.swift"):
+        if ".build" in path.parts:
+            continue
+        require(not re.search(r"UIAlertController|NSAlert\b", path.read_text(encoding="utf-8")),
+                f"Dialog boundary violation: {path}")
     ui_boundaries(ROOT)
 
 
@@ -192,7 +161,6 @@ def ui_boundaries(root=ROOT):
 
 def common():
     run(sys.executable, "scripts/test-check.py")
-    run(sys.executable, "scripts/test-render-evaluation.py")
     source_checks()
     if sys.platform.startswith("linux"):
         languages = run("fc-match", "--format=%{lang}", ":lang=zh-cn", capture=True)
@@ -275,63 +243,6 @@ def gpui_release():
     run(sys.executable, ROOT / "scripts/bump-gpui.py", "--check")
 
 
-def stage_native(release=False):
-    args = ["cargo", "build", "--locked", "-p", "tether-ffi", "--features", "render"]
-    if release:
-        args.append("--release")
-    run(*args)
-    target = Path(os.environ.get("CARGO_TARGET_DIR", str(ROOT / "target")))
-    if not target.is_absolute():
-        target = ROOT / target
-    library = target / ("release" if release else "debug") / "tether_ffi.dll"
-    destination = ROOT / "dotnet/Tether/runtimes/win-x64/native"
-    destination.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(library, destination / library.name)
-    return library
-
-
-def verify_bindings(library):
-    with tempfile.TemporaryDirectory(prefix="tether-binding-check-") as temporary:
-        run("uniffi-bindgen-cs", "--library", library, "--out-dir", temporary)
-        # Generator/formatter whitespace is irrelevant; API changes are not.
-        run("git", "diff", "--no-index", "--ignore-all-space", "--exit-code",
-            ROOT / "dotnet/Tether/Generated/tether_ffi.cs", Path(temporary) / "tether_ffi.cs")
-
-
-def dotnet_tests(release=False, *flags):
-    """The .NET suites, over the native library they load."""
-    library = stage_native(release=release)
-    for name in ("terminal-experience", "connection-errors", "windows-files", "windows-management"):
-        run("dotnet", "run", "--project", "tests/" + name)
-    for name in ("ssh-config", "plugins"):
-        run("dotnet", "test", "tests/" + name, *flags)
-    return library
-
-
-def windows():
-    run("pwsh", "-NoProfile", "-Command",
-        "$ErrorActionPreference='Stop'; foreach($file in Get-ChildItem scripts -Filter *.ps1) { "
-        "$tokens=$null; $problems=$null; "
-        "[Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$tokens,[ref]$problems) | Out-Null; "
-        "if($problems.Count) { throw ($problems | Out-String) } }")
-    # One native build, the release one the portable package ships: the
-    # bindings, the regressions and the publish all use it.
-    verify_bindings(dotnet_tests(True, "-warnaserror"))
-    run("cargo", "clippy", "--locked", "-p", "tether-ffi", "--features", "render-diagnostics",
-        "--all-targets", "--", "-D", "warnings")
-    run("dotnet", "build", "tests/render-evaluation", "-c", "Release", "-warnaserror")
-    # The app compiles here, in Release with warnings as errors, and must
-    # still publish as one executable.
-    run("pwsh", "-NoProfile", "-File", "scripts/publish-windows.ps1", "-SkipNativeBuild")
-
-
-def windows_tests():
-    """What a push waits for: the tests only Windows can run. No lint, and
-    nothing the gate on a Mac already checked; `windows` is the whole job."""
-    run("cargo", "test", "--locked", "--workspace")
-    dotnet_tests()
-
-
 def require_test_report(output: str) -> None:
     """The exit status alone is not the verdict. The app's test process has
     ended mid-run with status 0 — 398 tests started, no summary, a failure
@@ -347,8 +258,8 @@ def require_test_report(output: str) -> None:
 def swift_test(*args: str, env: dict) -> None:
     """`swift test`, judged on what it reported.
 
-    Indexing and full DWARF are for a debugger. The gate builds seven
-    packages and never reads either, and they are most of that time.
+    Indexing and full DWARF are for a debugger. The gate never reads either,
+    and they are most of the build.
     """
     command = ["swift", "test", "--disable-index-store", "-debug-info-format", "none", *args]
     print("+ " + " ".join(command), flush=True)
@@ -365,54 +276,10 @@ def require_pinned_xcode():
             "Select that Xcode, or change .xcode-version so CI moves with you.")
 
 
-def apple(build=True):
+def apple():
+    # The Apple services the GPUI host embeds on a Mac (`apple/`).
     require_pinned_xcode()
-    # A simulator takes minutes to boot and nothing waits on it until the
-    # phone's tests: it boots while everything else builds.
-    simulator = iphone_simulator()
-    boot_in_background(simulator)
-    # What CI has: this repository and nothing beside it. A sibling checkout
-    # the app's manifest can reach otherwise resolves here and nowhere else.
-    hermetic = {**os.environ, "TETHER_HERMETIC": "1"}
-    if build:
-        # The Mac and the simulator are where the checks run; a device slice
-        # is a third build that nothing here would load. Debug, because a
-        # release build with LTO was most of the job and tests no other code.
-        run("bash", "scripts/build-xcframework.sh",
-            env={**hermetic, "TETHER_XCFRAMEWORK_TARGETS": "aarch64-apple-darwin aarch64-apple-ios-sim",
-                 "TETHER_XCFRAMEWORK_PROFILE": "debug"})
-    # The C# bindings come from the library's metadata, the same on every
-    # platform: a Rust change made here shows up here, not first on Windows.
-    verify_bindings(ROOT / "target/aarch64-apple-darwin/debug/libtether_ffi.dylib")
-    for package in ("swift", "app/Packages/TetherFrontend", "app/Packages/TetherPluginHost",
-                    "app/Plugins/Tmux", "app/Plugins/Files", "app/Plugins/Ports", "app"):
-        swift_test("--package-path", package, env=hermetic)
-    run("xcodebuild", "-scheme", "TetherApp", "-destination", "generic/platform=iOS Simulator",
-        "-derivedDataPath", ROOT / "artifacts/ios-check", "CODE_SIGNING_ALLOWED=NO", "ARCHS=arm64",
-        "ONLY_ACTIVE_ARCH=YES", "COMPILER_INDEX_STORE_ENABLE=NO", "DEBUG_INFORMATION_FORMAT=dwarf",
-        "build",
-        cwd=ROOT / "app", env=hermetic)
-    # The phone's own frontend tests are `#if os(iOS)`: `swift test` on a Mac
-    # compiles them out, so they run on a simulator or nowhere.
-    run("xcodebuild", "test", "-scheme", "TetherFrontend-Package",
-        "-destination", f"platform=iOS Simulator,id={simulator}",
-        "-derivedDataPath", ROOT / "artifacts/ios-check", "CODE_SIGNING_ALLOWED=NO",
-        "COMPILER_INDEX_STORE_ENABLE=NO",
-        cwd=ROOT / "app/Packages/TetherFrontend", env=hermetic)
-
-
-def boot_in_background(simulator: str) -> None:
-    """Already booted is fine; a failure here shows up in the test that
-    needed it."""
-    subprocess.Popen(["xcrun", "simctl", "boot", simulator], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def iphone_simulator():
-    """The first available iPhone, as CI picks one."""
-    listing = run("xcrun", "simctl", "list", "devices", "available", capture=True)
-    found = re.search(r"^\s+iPhone[^\n]*\(([0-9A-F-]{36})\)", listing, re.M)
-    require(found is not None, "No iPhone simulator is available.")
-    return found.group(1)
+    swift_test("--package-path", "apple", env=dict(os.environ))
 
 
 def fuzz():
@@ -424,30 +291,21 @@ def fuzz():
 
 # A CI job is one of these, and runs nothing else (test-check.py holds the
 # workflows to it). A commit runs the job that is one workspace build.
-# `apple` (seven Swift packages and an iOS slice), `desktop` (the GPUI host)
-# and `gpui-release` run on the Mac before a push; CI runs by hand.
+# `apple` (the Apple services), `desktop` (the GPUI host) and `gpui-release`
+# run on the Mac before a push; CI runs by hand.
 JOBS = {
     "linux": lambda: common(),
     "apple": lambda: apple(),
-    "windows": lambda: (common(), windows()),
-    "windows-tests": windows_tests,
     "fuzz": lambda: fuzz(),
     "desktop": desktop,
     "gpui-release": gpui_release,
 }
-HOST_JOBS = {"darwin": ("linux",), "win32": ("windows",)}
+# Windows runs the same workspace build and the GPUI host it also ships.
+HOST_JOBS = {"darwin": ("linux",), "win32": ("linux", "desktop")}
 # The one job CI runs, on a push to master (ci.yml). The rest run where
 # they can: on the Mac before a push, on Windows, or with nightly Rust.
 CI_JOBS = {"linux"}
 LOCAL_JOBS = {"apple", "desktop", "gpui-release"}
-
-
-def drop_inherited_sdk():
-    """Apple's /usr/bin/git exports SDKROOT, the Command Line Tools' macOS SDK,
-    to the hooks it runs. One SDKROOT names one platform and the XCFramework is
-    built for several, so its iOS slices linked against macOS. Each build finds
-    its own SDK, as it does outside the hook and on CI."""
-    os.environ.pop("SDKROOT", None)
 
 
 def one_at_a_time():
@@ -469,7 +327,6 @@ def one_at_a_time():
 
 
 def main():
-    drop_inherited_sdk()
     held = one_at_a_time()  # released when the process ends
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staged", action="store_true")
@@ -492,6 +349,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, OSError, SyntaxError, ET.ParseError, subprocess.CalledProcessError) as error:
+    except (RuntimeError, OSError, SyntaxError, subprocess.CalledProcessError) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)
         sys.exit(1)

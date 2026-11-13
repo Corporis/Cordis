@@ -4,12 +4,8 @@
 Cargo.lock.orig
 .claude/settings.local.json
 .build/
-# Build output: 163MB of static libraries, produced by
-# scripts/build-xcframework.sh and published with a release, never committed.
-swift/Artifacts/
-
-# Assembled application bundles, produced by scripts/build-app.sh and
-# scripts/build-app-ios.sh. Hundreds of megabytes, reproducible from source.
+# Assembled application bundles, produced by scripts/build-app.sh. Hundreds
+# of megabytes, reproducible from source.
 /build/
 
 # Fuzzing. The corpus ./scripts/fuzz-targets.sh grows and its build are
@@ -23,31 +19,15 @@ swift/Artifacts/
 # Browser-automation logs; a tool's scratch, not the project's.
 /.playwright-mcp/
 
-# .NET build output and Visual Studio state. The native DLL staged under
-# runtimes/ is produced by scripts/build-windows.ps1 and never committed
-# (Decisions/0017).
-.vs/
+# The gate's Python dependencies (scripts/install-hooks.py).
 /.check-deps/
-/app-win/bin/
-/app-win/Tray/bin/
-/dotnet/**/bin/
-/tests/**/bin/
-/app-win/obj/
-/app-win/Tray/obj/
-/dotnet/**/obj/
-/tests/**/obj/
-/dotnet/Tether/runtimes/
 
 # Isolated font-fix application build used while the main executable is open.
 /artifacts/font-preview/
 # Python bytecode caches from the corpus helpers; never source.
 __pycache__/
 
-/artifacts/merged-swift-bindings/
-/artifacts/ios-check/
-
-# Side-by-side Windows trial builds and font-render diagnostics.
-/artifacts/windows-*/
+# Font-render diagnostics.
 /artifacts/han-*.png
 /artifacts/han-*.ppm
 

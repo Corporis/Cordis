@@ -151,6 +151,7 @@ objc2-foundation = { version = "=0.3.2", optional = true, default-features = fal
     "NSError",
     "NSFileCoordinator",
     "NSGeometry",
+    "NSNull",
     "NSUserDefaults",
     "block2",
     "NSValue",

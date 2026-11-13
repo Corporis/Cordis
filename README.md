@@ -14,7 +14,9 @@ lifecycle that binds them, the errors a consumer sees, and an API that stays
 stable while the pieces underneath are replaced.
 
 Two products live here: **the SDK**, which is the primary product, and **the
-app**, a standalone terminal client and the first consumer of that SDK.
+app**, a standalone terminal client and the first consumer of that SDK. The
+app is the GPUI desktop. It ships on macOS; on Windows its chrome runs and
+its terminal surface is still to come.
 
 ## Components
 
@@ -27,14 +29,13 @@ crates/tether-files     SFTP over any byte stream
 crates/tether-tmux      tmux workspaces over any transport
 crates/tether-render    terminal state → GPU draw
 crates/tether-ui        shared window chrome; the terminal and platform services stay out
-crates/tether-ffi       the UniFFI seam the native bindings come from
-swift/                  the Swift package: bindings + façade
-dotnet/                 the C# façade
-app/                    the app, the SDK's first consumer
-desktop/                the Windows and Mac host in GPUI (Decisions/0022)
+crates/tether-ffi       the session, file and render types the desktop uses
+desktop/                the app: the Windows and Mac host in GPUI (Decisions/0022)
+apple/                  the Apple services the desktop embeds on a Mac
 ```
 
-A consuming Swift application imports the `swift/` package.
+A Rust application depends on the crates. A Swift facade for outside
+consumers will be designed again (Decisions/0027).
 
 `tether-terminal` links no SSH symbol. That is not a convention — it is how the
 byte-stream boundary is proved by the build graph rather than asserted in a
@@ -53,19 +54,21 @@ The Rust toolchain is pinned in `rust-toolchain.toml` and Xcode in `.xcode-versi
 cargo build
 cargo test
 cargo tree -p tether-terminal   # must show no russh
+cargo run -p tether-desktop --features gui   # the GPUI app
 ./scripts/tether.sh --build-app # macOS GPUI app at build/Tether.app
+swift test --package-path apple # the Apple services
 ```
 
 To replace a signed macOS installation, build with its Apple development team
 using `--team`. The app keeps the same bundle identity, icon and Apple service
-profiles. The iOS app uses `--build-app-ios`.
+profiles.
 
 ## Where to start
 
 `.claude/notes/remote-platform-spec.md` is the defining specification, mirrored
 byte-for-byte in `molab-apple`, a consumer.
 
-The macOS workspace uses GPUI with built-in Files, Ports and tmux plugins and
+The workspace uses GPUI with built-in Files, Ports and tmux plugins and
 installable web extensions. See [frontend extensions and tmux](docs/plugins.md).
 
 ### Quick Terminal (macOS)

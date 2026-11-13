@@ -1,6 +1,7 @@
 # 0020 — Windows plugins are the same seam
 
 Status: accepted
+Superseded by 0027: the WinUI app is gone; desktop plugins are 0023.
 Date: 2026-09-26
 Amends: 0012, 0014
 

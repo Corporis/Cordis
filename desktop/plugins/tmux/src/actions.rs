@@ -80,7 +80,14 @@ impl Core {
             self.lock().opened = Some(session.to_owned());
         } else if let Some(session) = id.strip_prefix("session:") {
             if let Some(chosen) = self.listed().into_iter().find(|item| item.id == session) {
-                self.choose(chosen, None);
+                // The window it shows, as the Mac row does: the active one.
+                let window = chosen
+                    .windows
+                    .iter()
+                    .find(|window| window.active)
+                    .or(chosen.windows.first())
+                    .map(|window| window.id);
+                self.choose(chosen, window);
             }
         } else if let Some(rest) = id.strip_prefix("window:")
             && let Some((session, window)) = rest.split_once(':')

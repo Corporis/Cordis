@@ -1,60 +1,37 @@
 # Frontend extensions
 
-Built-in extensions are compiled into the app. A plugin is an independent
-Swift package depending on `TetherPluginKit`; import `TetherUI` for a terminal
-surface and for the window's chrome vocabulary (`Theme`, `UIStyle`,
-`ChromeButtonStyle`), so what a plugin draws matches what the window draws.
-Built-in plugins live in `app/Plugins/`; `app/Plugins/Tmux` is the working
-example, and the app reaches it only through the kit.
+Built-in extensions are compiled into the app. A plugin is a Rust crate under
+`desktop/plugins/` that depends on `tether-plugin` (`desktop/plugin-api`) and
+nothing else of the host's (`Decisions/0023`). `desktop/plugins/tmux` is the
+working example. `desktop/src/builtins.rs` registers the built-in ones and is
+the one file that names them; `check.py` fails on any other.
 
 Software installed after shipment is a different host. See [Web plugin host](#web-plugin-host).
 
-A plugin takes one of two shapes.
+A plugin is a `Plugin` with stable `Metadata`. It contributes only what the
+contract names:
 
-**A workspace plugin** is a tab of its own.
+1. An `Accessory`: a symbol, and the name its tooltip and menu item use.
+2. `attach(tab)`, called for a terminal tab, which returns an `Attachment`.
+   The attachment supplies the inspector — a `Panel` the host draws, or,
+   behind the `draw` feature, a canvas the plugin paints — its commands, a
+   mark on the tab, and what it does with the wheel, links and dropped files.
+   It releases everything in `close()`.
+3. Rows in Settings ▸ Extensions (`settings`), and `commands` that appear in
+   Settings → Key Bindings before connecting. The host namespaces command IDs
+   by plugin and dispatches against the selected tab's current attachment.
 
-1. Implement `TetherPlugin` with a stable `PluginMetadata.id`, lifecycle methods,
-   `launch(in:)` and optional `settings()`.
-2. Implement `PluginWorkspace`: a UUID, title/subtitle/icon, content, inspector,
-   commands and idempotent `close()`. Keep observable workspace state in your module.
-3. Use `PluginContext.openWorkspace` to give the host ownership of a new tab.
-   Use its connection for SDK operations and its reconnect closure when fresh
-   authentication is required. Do not store credentials.
+A plugin calls the host only through `Host` (run work, keep strings, ask a
+question, post a notice) and what the tab hands it: a `Lease`, a `Surface`
+and a `FileShelf`. It does not store credentials. The contract links no UI
+toolkit, async runtime or SDK by default; `cargo tree` is the test.
 
-**A tab plugin** lives inside a terminal tab the person already has.
-
-1. Implement `TabPlugin`: a `TabAccessory` (a symbol, and the name its tooltip
-   and menu item use) and `attach(to:)`, called once per tab the first time
-   the accessory opens there.
-2. Return a `TabAttachment`. It reports whether it stands in for the shell, the
-   subtitle beside the tab's name, whether it is disconnected, a note for the
-   close confirmation, and its commands. It supplies content, an inspector and
-   what opens behind the accessory, and it releases everything in `close()`.
-3. Use `TabContext` for what only the host can do: focus the tab, dismiss the
-   accessory, present a sheet, read another plugin's status mark on a terminal
-   it draws (see [Tab indicators](#tab-indicators)). Anything that spans tabs belongs to the
-   plugin, which is the one party that knows every tab it is attached to.
-
-For either shape:
-
-- Add the package product to the application's dependencies and register the
-  plugin in the application's composition root. That line is the only place
-  the app may name it; CI fails on any other.
-- Store nonsecret preferences with `PluginPreferences(pluginID:)`.
-- Expose stable `commandDescriptors` on the plugin for commands that should
-  appear in Settings → Key Bindings before connecting. Their IDs must match
-  the commands returned by attachments or workspaces. The host namespaces IDs
-  by plugin and dispatches against the selected tab's current commands.
-
-The host renders each workspace plugin as a toolbar and palette entry.
-A tab plugin kept beside the terminal is a button at the bottom right of
-the window, next to Settings; one that opens a picker is an item on the tab's menu. Both
-also have a submenu under Terminal.
-Inspectors go in the native inspector, settings in Settings → Extensions.
-Turning a plugin off closes its tabs and attachments before deactivation.
-`TetherPluginKitTests` verifies both shapes independently of tmux;
-`app/Plugins/Tmux/Tests` verifies tmux without a server. This interface is a
-Swift source API, not a binary ABI or a permission sandbox.
+A tab plugin kept beside the terminal is a button at the bottom right of the
+window, next to Settings; one that opens a picker is an item on the tab's
+menu. Both also have a submenu under Terminal. Inspectors go in the inspector
+column, settings in Settings → Extensions. Turning a plugin off closes its
+attachments before deactivation. Each built-in plugin's crate tests it
+without a server.
 
 # Key bindings (macOS)
 
@@ -94,8 +71,6 @@ closing, with the process names and a warning about interrupted work. If the
 process check fails, times out or cannot identify the remote terminal, closing
 still asks and explains that the process state is unknown. Active file transfers
 also require confirmation; a tmux attachment that only detaches does not.
-Plugins report interruptible work through `requiresCloseConfirmation` and describe
-the consequences in `closeNote`.
 
 The close-tab confirmation accepts Enter (including keypad Enter) or Cmd+W to
 close the tab. Escape cancels. Holding a confirmation key does not count as a
@@ -148,8 +123,6 @@ the usual authentication flow and opens a fresh shell. Closed processes and shel
 scrollback cannot be recovered. tmux attachments reconnect to the previous session
 if it still exists, and Files restores its browser directory. Active transfers
 are not restarted. Quitting or switching accounts clears this history.
-Tab plugins can implement `restorationState` and `restore(from:)` to save
-nonsecret metadata and apply it to a new attachment after authentication.
 Rename Terminal defaults to Cmd+R and renames the selected terminal
 in its tab. Return or keypad Enter saves the name; Escape cancels.
 Common Unix Control keys, including Ctrl+N/T, and Alt+B/F/D remain available to the terminal.
@@ -202,29 +175,30 @@ configures workspace commands; context-specific editing/list keys are defaults.
 
 # Web plugin host
 
-`app/Packages/TetherPluginHost` installs web software beside the built-in
+`desktop/src/web_plugins` installs web software beside the built-in
 plugins. A package is a manifest plus HTML, CSS, and JavaScript. Install
 registers contributions and does not run the page. Activation loads the
-page in an isolated WebKit view. The page reaches the app through the
-capability API (`document.read`, `storage.plugin`, `host.notify`, `host.ask`,
-`host.context`, `host.reconnect`). A compiled plugin calls the same methods on
-`PluginContext.services`. The host posts the notification and shows the dialog.
+page in an isolated web view composed from `wry`; today that view is shown on
+a Mac. The page reaches the
+app through the capability API (`storage.plugin`, `host.notify`, `host.ask`,
+`host.context`, `host.reconnect`). A compiled plugin calls the same host
+through `Host`. The host posts the notification and shows the dialog.
 The host rejects native binaries, dynamic libraries, and install scripts. The
 canonical note is `.claude/notes/web-plugin-host.md`.
 
 Built-in plugins do not go through this host, and this host does not name
-them. Settings → Extensions → Install accepts a package directory on Mac and
-iOS and copies it into the app's Application Support at `Tether/Plugins`.
+them. Settings → Extensions → Install accepts a package directory and copies it
+into the app's Application Support at `Tether/Plugins`.
 The same section accepts a GitHub repository address and installs that
 repository's latest release after the archive passes the same validation.
 Installed manifests are discovered at launch. Their panels use the existing
 workspace and command palette; enable/disable uses the same toggle as built-in
 extensions. Uninstall closes every page and stream before removing the package.
-A terminal connection is not required. On Mac,
-`Tether.app --install-plugin /absolute/package/directory` is the same
+A terminal connection is not required.
+`tether-desktop --install-plugin /absolute/package/directory` is the same
 installation path for development.
 
-The GPUI desktop host also provides **Update…** on an installed extension,
+The host also provides **Update…** on an installed extension,
 including one that is disabled. Pick the replacement package directory. Its
 manifest must name the same plugin id. The host validates a complete staged
 copy before replacing the installed files, then reloads its pages and terminal
@@ -244,7 +218,7 @@ command-line update; updates from Settings reload it immediately. An invalid
 replacement leaves the installed package intact. A failed publication restores
 the old package; an interrupted publication is recovered during the next package
 discovery. Package mutation and discovery share a filesystem lock. Updates
-also recognize the UUID directory names used by the SwiftUI host. A staging
+also recognize the UUID directory names an earlier host used. A staging
 directory left by an installer that crashed is removed, once it is an hour
 old, by the next mutation or discovery.
 
@@ -266,8 +240,8 @@ that calls the method is told `unknown method`.
 A desktop page's content security policy allows nothing but the package's own
 files, and its top-level navigation, new windows and downloads are refused.
 The policy refuses every frame loaded from a URL; `about:blank` and `srcdoc`
-frames inherit it. On a Mac the web view also carries the SwiftUI host's
-content rule list, which blocks every `http`, `https`, `ws`, `wss` and `ftp`
+frames inherit it. On a Mac the web view also carries a WebKit
+content rule list (`desktop/src/platform/mac_page_isolation.rs`), which blocks every `http`, `https`, `ws`, `wss` and `ftp`
 load; the page's first navigation waits until the list is attached, and if it
 does not compile no page loads. Before any page script runs the host also
 removes the WebRTC constructors (`RTCPeerConnection` and its relatives) and
@@ -287,7 +261,7 @@ whether or not a file is there.
 `host.ask` shows the plugin's name under the title. A plugin has one question
 up at a time; another asked meanwhile is answered as Cancel.
 
-`tether.context` is set before the page's own scripts run, as on the Mac:
+`tether.context` is set before the page's own scripts run:
 `{hostID, hostLabel, shellLabel, connected}` for the tab the page was opened
 against, the same value `host.context` answers. A page opened against no tab,
 such as a background page, has no `hostID`. When `tether.reconnect()` resolves,
@@ -335,88 +309,9 @@ permission. It reads `http://127.0.0.1:17890/v1/stream?surface=tether`. Run
 `nerve-hub` separately; the web host neither installs nor launches executables.
 Reinstalling a changed package requires uninstalling the previous copy first.
 
-## Windows runtime web panels (preview)
-
-Settings → Extensions has an icon-only **Install web plugin** action. Choose
-a directory containing `manifest.json` and its web assets. The installer
-shows the plugin name and declared network origins, validates the package,
-and copies it into `%LOCALAPPDATA%\Tether\Plugins\<id>`. The manifest is
-discovered at startup without running the page. Each installed web plugin
-also offers **Update…** (same id, replace package) and **Uninstall** (delete
-package, unregister, close its workspace tabs). The inspector opens a panel
-beside a terminal; **Open … Tab** / Command Palette open the same panel as a
-full workspace tab (the Windows shape of macOS `PluginWorkspace`). Disabling
-an extension unloads attachments and closes its tabs. No project reference or
-product registration line is needed.
-
-This Windows preview supports API 1, runtime `web`, a `panel` and/or `viewer`
-contribution, optional `command` contributions, and the permissions
-`network`, `service.local`, `document.read` and `storage.plugin`. A `viewer`
-contribution lists file suffixes (no leading dot); Files open/preview routes
-matching files to that plugin after a one-shot Allow consent, grants the
-bytes to the session, and posts `{api:1,type:"document",handle}`. The page
-reads them with `document.read`. `storage.plugin.get` / `set` ask once per
-activation. `host.notify` shows a dialog titled with the plugin name. The
-optional `networkOrigins` field is a list of exact origins, including ports;
-HTTP is accepted only for literal loopback IPs, otherwise HTTPS is required.
-Optional `glyph`, `summary` and contribution `title` fields supply Windows
-chrome and command metadata. Apple's runtime integration is described above.
-
-Each activation uses an isolated InPrivate WebView2 profile and a private
-virtual asset origin. The page has no native host objects, direct network,
-file navigation, downloads, popups or permission grants. Package validation
-rejects path escapes, reparse points, native binary signatures/extensions and
-installation scripts. There is no arbitrary process-launch or terminal capability. `service.local` permits `service.ensure` for declared `services` only when the host has registered that service for this plugin. Executable and arguments are host-controlled; health is checked first and a cross-process lock coordinates startup.
-
-The transport is `window.chrome.webview`. On load the host sends
-`{api:1,type:"ready",session,context:{hostLabel,theme}}`. Requests use
-`{api:1,session,id,method,payload}`; replies use
-`{api:1,type:"response",id,result}` or `error`. Session and source checks bind
-requests to that view. Supported methods:
-
-| Method | Payload | Result |
-| --- | --- | --- |
-| `network.get` | `{url}` | `{text}` |
-| `network.subscribe` | `{url}` | `{subscription}` |
-| `network.unsubscribe` | `{subscription}` | null |
-| `document.read` | `{handle}` | `{bytes}` (base64) |
-| `storage.plugin.get` | `{key}` | `{value}` or null |
-| `storage.plugin.set` | `{key,value}` | null |
-| `host.notify` | `{title}` | null |
-
-All network operations are GET-only, with no cookies, credentials, proxies
-or redirects, and only declared origins. SSE `data:` frames arrive as
-`{api:1,type:"event",subscription,text}`; disconnects return `error`. Requests
-and event frames are bounded. Reloading, disabling or closing the attachment
-cancels its streams. Theme/host changes arrive as `type:"context"`; command
-invocations arrive as `{api:1,type:"command",id}`.
-
-Command-line installation and opening use the same package checks:
-
-```powershell
-TetherApp.Windows.exe --install-plugin C:\path\package --open-plugin publisher.plugin
-# Already installed:
-TetherApp.Windows.exe --open-plugin publisher.plugin
-```
-
-The first integrated package is Nerve's `surfaces/tether-web/package` in its
-own repository. It reads the existing local hub without a native plugin or
-changes to the terminal SDK. Start Nerve or `nerve-hub serve` first; the web
-package requests the host-approved installed hub through `service.ensure` when opened or reconnecting. Its preview is display-only and connects as
-`tether-web` so other notifying surfaces retain election priority.
-
-Validation:
-
-```powershell
-dotnet test tests/plugins/PluginTests.csproj
-# Read-only integration against a running local hub:
-$env:TETHER_TEST_WEB_PACKAGE = 'C:\path\nerve\surfaces\tether-web\package'
-dotnet test tests/plugins/PluginTests.csproj --filter FullyQualifiedName~RealHubTests
-```
-
 # Using tmux
 
-Open a local shell or connect to a host. On a Mac, the tmux button at the bottom right, beside Files, opens the session list in the inspector. Choosing a session leaves that list open. On a phone the list is inside the Shell button and closes after a choice.
+Open a local shell or connect to a host. On a Mac, the tmux button at the bottom right, beside Files, opens the session list in the inspector. Choosing a session leaves that list open.
 The machine running that shell must have `tmux` on its command path. Select an existing
 session or name a new one. The session is attached in that same terminal: tmux draws
 its own windows, panes and status line. The plugin does not replace the terminal.
@@ -442,44 +337,37 @@ fixtures. This does not change the normal host store and is absent from release 
 
 ## Tab indicators
 
-A native `TetherPlugin` can expose `tabIndicators: [PluginTabIndicator]`. An installed
-web plugin declares a `tabIndicator` contribution, which gives it a background page
-while enabled, and calls `tether.call('host.tabIndicators', items)` with a complete
-replacement array:
+A built-in plugin answers `tab_indicator(target)` for each terminal target. An
+installed web plugin declares a `tabIndicator` contribution, which gives it a
+background page while enabled, and calls `tether.call('host.tabIndicators', items)`
+with a complete replacement array:
 
 ```js
 [{target: {host: 'studio.local', terminal: '/dev/ttys001'},
   color: 0x0A84FF, label: 'Building'}]
 ```
 
-`host` is the actual machine's lowercase hostname, not a saved-host label or SSH
-alias. `terminal` is the shell's controlling TTY device path. The app reuses its
-local producer's TTY or its existing remote TTY discovery, and reads the remote
-hostname over the same authenticated lease. If identity cannot be established,
-no mark is shown; task titles and working directories are never used for matching.
+`host` is the machine's lowercase name, not a saved-host label. `terminal` is
+the shell's controlling TTY device path. The app reuses its local producer's TTY
+or its existing remote TTY discovery. If identity cannot be established, no mark
+is shown; task titles and working directories are never used for matching.
 
 The host draws one circle in the tab icon's place, in horizontal and vertical
 tab bars. The terminal glyph is not drawn beside it. The label is a tooltip
 and accessibility description. The circle uses the reported colour and, when
 that colour is saturated, the same pulse as the status ribbon. A split
-workspace shows the mark for its focused terminal. Disabled plugins contribute nothing. Between
-plugins, registration order wins; each plugin must resolve its own domain priority
-before reporting. An empty array clears that session's marks. Unloading a session
-clears only its own marks; closing a panel does not erase a background page's set.
+workspace shows the mark for its focused terminal. Disabled plugins contribute
+nothing. Between plugins, registration order wins; each plugin must resolve its
+own domain priority before reporting. An empty array clears that session's
+marks. Unloading a session clears only its own marks; closing a panel does not
+erase a background page's set.
 
-A mark belongs to a terminal, not to a tab, and is found one way: the registry's
-`tabIndicator(onAnyOf:)` over ttys of one machine, the first mark in the reporting
-plugin's own order. Everything that draws a mark asks it:
-
-- A tab, for its shell and for `TabAttachment.shownTerminals` — ttys the tab is
-  showing besides its own. tmux reports the panes of the session its shell is a
-  client of, so a job in a pane marks the tab in front of it.
-- A tab plugin, for terminals it draws, through `TabContext.terminalIndicator(ttys)`,
-  drawn with TetherUI's `StatusDot` — the same dot and pulse as the tab. tmux puts
-  it before a session's name for that session's panes.
-
-Neither plugin names the other, and no surface selects between jobs: that is the
-reporting plugin's. Ask while drawing; the host draws again when marks change.
+A mark belongs to a terminal, not to a tab. The host asks for it over the
+pane's own tty and the ttys its attachment reports through `shown_terminals`
+(`desktop/src/plugin_host/routing.rs`). tmux reports the panes of the session
+its shell is a client of, so a job in a pane marks the tab in front of it.
+Neither plugin names the other, and no surface selects between jobs: that is
+the reporting plugin's.
 
 The RPC requires the contribution and accepts at most 512 unique terminal targets,
 24-bit integer colors and nonempty labels of at most 256 characters. Invalid updates

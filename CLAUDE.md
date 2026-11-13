@@ -3,9 +3,10 @@
 ## What this repo is
 
 Tether is a set of Rust components an application imports to embed a working
-SSH terminal, with platform-native bindings and views on top. Two products live
-here: **the SDK**, which is the primary product, and **the app**, a standalone
-terminal client shipped on the App Store and the first consumer of that SDK.
+SSH terminal. Two products live here: **the SDK**, which is the primary
+product, and **the app**, a standalone terminal client and the first consumer
+of that SDK. The app is the GPUI desktop, on macOS and Windows
+(`Decisions/0027`).
 
 The value is composition, boundaries and API — not engine internals. SSH,
 cryptography, VT parsing and text shaping are composed from mature upstream
@@ -13,7 +14,8 @@ crates (`russh`, `aws-lc-rs`, `alacritty_terminal`, `wgpu`, `cosmic-text`).
 
 The defining document is `.claude/notes/remote-platform-spec.md`, mirrored
 byte-for-byte in `molab-apple`, an external consumer. The two copies must change
-together. Read it before touching architecture.
+together. Read it before touching architecture. The Swift facade it describes
+is not on this branch; it will be designed again (`Decisions/0027`).
 
 ## Where things live
 
@@ -24,12 +26,16 @@ together. Read it before touching architecture.
   macOS `Tether.app` executable and also runs on Windows.
   `desktop/plugin-api` is its plugin contract and `desktop/plugins/` the
   built-in plugins, which use that contract and nothing else (`Decisions/0023`).
-- `app/` — the iOS app, shared Apple services and the SwiftUI macOS
-  reference. `app/Packages/TetherFrontend`
-  is the plugin kit and shared UI; `app/Packages/TetherPluginHost` is the
-  web plugin host; `app/Plugins/` holds the built-in plugins.
-  Everything tmux the app shows is in `app/Plugins/Tmux`, and the app reaches
-  it only through `TetherPluginKit`.
+  `desktop/src/web_plugins` is the web plugin host. Everything tmux the app
+  shows is in `desktop/plugins/tmux`.
+- `apple/` — `TetherDesktopServices`, the Apple services the desktop embeds
+  on a Mac: the host library and its iCloud sync, keychain secrets,
+  Credential Exchange, Handoff, trusted devices, key-binding sync,
+  `known_hosts` and `~/.ssh/config` import. A Swift package with no package
+  dependencies, reached through one JSON C entry point
+  (`tether_desktop_services_v1`). It draws nothing.
+  `apple/Extensions/CredentialProvider` is the extension that makes Tether a
+  Credential Exchange destination; `apple/Assets.xcassets` holds the icon.
 - `.claude/notes/` — the specification and durable project knowledge.
 
 ## Law (never violated)
@@ -58,12 +64,11 @@ together. Read it before touching architecture.
   platform API. `tether-render` draws the terminal into a child surface
   and does not link GPUI. What belongs to a platform — Keychain, iCloud,
   Handoff, the credential extension, hotkeys, tray — lives under
-  `desktop/src/platform/`. `cargo tree` and `check.py` are the test.
+  `desktop/src/platform/`, which reaches the Apple services in `apple/`
+  through their one entry point. `cargo tree` and `check.py` are the test.
 - **The app names no plugin.** A plugin reaches the app through
-  `TetherPluginKit`; the one line that knows it by name registers it.
-  `grep -ri tmux app/Sources` is the test. On the desktop host the same holds
-  through `tether-plugin`, built-in plugins included: `desktop/src/builtins.rs`
-  is the one file that names them.
+  `tether-plugin`, built-in plugins included: `desktop/src/builtins.rs` is
+  the one file that names them. `check.py` is the test.
 - **Errors are ours.** Backend error numbers are diagnostic context, never the
   public API (spec §18).
 - **Keyboard-interactive is generic.** Never encode `keyboard-interactive ==
@@ -79,10 +84,9 @@ together. Read it before touching architecture.
   does not load downloaded native code. Host access goes through the
   capability API (`.claude/notes/law.md`, web-plugin-host).
 - **One dialog path.** Every alert, confirmation and question — the app's,
-  a plugin's, a handshake's — is a TetherUI `Dialog` shown by
-  `DialogPresenter`: `.dialog(for:)` from a view, `DialogPresenter.ask` from
-  code that waits. Only `DialogSurface{Phone,Mac}.swift` touch
-  `UIAlertController` or `NSAlert`; grepping for `.alert(` is the test.
+  a plugin's, a handshake's — is a `tether_desktop::dialog::Dialog` shown
+  through `platform::ask`. Only `desktop/src/platform/mac_dialog.rs` touches
+  `NSAlert`; the Apple services ask nothing. `check.py` is the test.
   A failure a person has to act on is one of these, naming the host and the
   reason — not a page left in a tab. Their own *no* ends quietly.
 - **Every window exists once.** A thing is managed on one page, and every
@@ -90,7 +94,7 @@ together. Read it before touching architecture.
   are Settings ▸ Identities: the host picker's list and add buttons, Edit…,
   Identity…, Manage Hosts and a password manager's import all open Settings
   there, with the host, its editor or the import pushed over the list
-  (`SettingsRoute`).
+  (`desktop/src/settings.rs`).
 
 ## Working here
 
@@ -100,18 +104,15 @@ commit runs `linux` only: source checks, `cargo fmt`, Clippy, and `cargo test`.
 Before a push, run the Mac jobs here:
 `python scripts/check.py --job apple --job desktop --job gpui-release`.
 GitHub Actions runs one job, `linux`, on a push to master; nothing on dev,
-nothing nightly, no other platform. Windows jobs run on a Windows machine
-and fuzz with nightly Rust, by hand. See `docs/commit-checks.md`. Commits go
-straight to dev and master. A CI job is one `check.py --job <name>`.
+nothing nightly, no other platform. A Windows machine runs `linux` and
+`desktop`; fuzz runs with nightly Rust, by hand. See `docs/commit-checks.md`.
+Commits go straight to dev and master. A CI job is one `check.py --job <name>`.
 
 ```bash
 ./scripts/tether.sh --help                        # every flag, in one place
 ./scripts/tether.sh --check                       # cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/tether.sh --test                        # cargo test --workspace
 ./scripts/tether.sh --build-app                   # macOS Tether.app
-./scripts/tether.sh --build-app-ios               # simulator Tether.app + install
-./scripts/tether.sh --build-xcframework           # TetherFFI.xcframework + bindings
-./scripts/tether.sh --verify-consumer             # PATH-stripped consumer build
 
 cargo build
 cargo test
@@ -125,34 +126,19 @@ cargo test -p tether-ui --features test-support   # the chrome's click tests
 cargo run -p tether-desktop --features gui        # the GPUI host
 python scripts/bump-gpui.py                       # GPUI to Zed's latest stable tag
 
-swift test --package-path swift                        # the SDK's Swift facade
-swift test --package-path app/Packages/TetherFrontend  # frontend
-swift test --package-path app/Packages/TetherPluginHost # web plugin host
-swift test --package-path app/Plugins/Tmux             # the built-in plugins, no server needed
-swift test --package-path app/Plugins/Files
-swift test --package-path app/Plugins/Ports
-swift test --package-path app                          # the app's own state
-(cd app/Packages/TetherFrontend && xcodebuild test -scheme TetherFrontend-Package \
-  -destination "platform=iOS Simulator,id=<udid>")     # the phone's frontend tests
+swift test --package-path apple                   # the Apple services
 ```
 
-The gate runs the cargo and Swift commands above, on this Mac; the app
-builds, the consumer check and the shipping XCFramework run here too. The app links nothing from outside this repository;
-its plugins are the built-in ones. Nothing in any suite touches the system
-keychain. Nerve's native panel is linked only on a Mac with `../nerve` beside
-this checkout, and never under `TETHER_HERMETIC=1`, which the commit gate sets.
+The gate runs the cargo and Swift commands above, on this Mac. The app links
+nothing from outside this repository; its native plugins are the built-in
+ones. Nothing in any suite touches the system keychain.
 
-The compilers are pinned: `rust-toolchain.toml` and `.xcode-version`. CI uses
-both, and the Apple gate refuses another Xcode — a pass on a different
-compiler is not a pass. Change the file to upgrade.
+The compilers are pinned: `rust-toolchain.toml` and `.xcode-version`. Cargo
+obeys the first here and on CI, and the Apple gate refuses another Xcode — a
+pass on a different compiler is not a pass. Change the file to upgrade.
 
-A Swift test suite that touches a window or an AppKit event declares
-`.appKitEventLoop` (`TetherTestSupport`). Without it a stray window-server
-event can end the test process with status 0 mid-run; the gate blocks any
-`swift test` run that does not print its summary.
-
-iOS targets are not installed by default:
-`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
+The gate blocks any `swift test` run that does not print its summary: a
+test process has ended mid-run with status 0.
 
 When replacing an installed macOS app, preserve its signing team and application
 identifier (`codesign -dv` and `codesign -d --entitlements :-`). Build with the
@@ -171,7 +157,6 @@ store, asked for once per machine and again when they expire:
 ```bash
 ./scripts/tether.sh --provision --team <TEAMID>          # needs xcodegen + Xcode signed in
 ./scripts/tether.sh --build-app --team <TEAMID>          # or export TETHER_TEAM
-./scripts/tether.sh --build-app-ios --phone "<name>" --team <TEAMID>
 ```
 
 Two things run on demand rather than on every change:
@@ -192,14 +177,17 @@ TETHER_BLESS=1 cargo test -p tether-terminal --test corpus   # then read the dif
 
 ## Status
 
-Phase 0 is closed: the binding seam, `aws-lc-rs` for Apple targets and the
-artifact shape are decided and exercised by CI.
+Phase 0 is closed. `aws-lc-rs` is the cryptography on every target. The
+binding seam and artifact shape it decided served the Swift and C# apps,
+which are gone (`Decisions/0027`). `tether-ffi` stays, for the types the
+desktop uses; no binding is generated from it.
 
 Phase 2's acceptance is in place — recorded §12 workloads asserted against
 screen state, and `cargo-fuzz` over everything that reads remote bytes. Phase 4
-uses the shared Rust wgpu renderer on Windows and Apple, with native platform
-hosts. Apple uses the Metal backend; there is no separate terminal Canvas or
-Swift Metal painter. Pixel readback tests exercise the same shared render pass.
+draws with the shared Rust wgpu renderer into a child surface the GPUI host
+keeps: a `CAMetalLayer` on a Mac. On Windows the child HWND has not landed;
+the chrome runs and the terminal rect stays empty. There is no second
+terminal painter. Pixel readback tests exercise the same shared render pass.
 Device release qualification is recorded separately (ADR 0021).
 
 A login asks through dialogs, and reads a question that comes back as the
@@ -224,7 +212,8 @@ one device keeps, the others log in with, and letting go of one here lets go
 of it everywhere. A host with no key gets one from Create SSH Key, and that
 key syncs too. Each secret stays in its device's keychain; the host's record
 carries it — the password and seed as encrypted fields — and nothing logs
-it. A deleted host takes its secrets out of the keychain.
+it. A deleted host takes its secrets out of the keychain. On a Mac the
+library, its sync and the keychain are the Apple services in `apple/`.
 
 A password manager can export into the library (Credential Exchange). The
 export is started there; Tether is offered as a destination because it
@@ -276,8 +265,8 @@ on a remote session, `ssh -s` through a ControlMaster, and this machine's own
 `sftp-server` locally — one client, `tether-files`, over any byte stream.
 Transfers land whole or not at all, and nothing is replaced unless asked.
 The browser is a tab plugin kept in the inspector, and a
-path printed in the terminal opens with ⌘-click, a force click or a
-long-press: the terminal finds the shape, the plugin
+path printed in the terminal opens with ⌘-click or a force click: the
+terminal finds the shape, the plugin
 checks it exists.
 
 Space previews; Download keeps a copy that is nobody's business after; on a

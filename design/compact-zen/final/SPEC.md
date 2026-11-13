@@ -1,6 +1,6 @@
 # Tether · Page 6 最终设计规格
 
-本文件是唯一实施依据；已整合全部讨论，旧版本不再适用。设计已定稿，应用功能尚未实施。范围为 macOS 工作区；iOS 保持现有导航与触控尺寸。
+本文件是唯一实施依据；已整合全部讨论，旧版本不再适用。设计已定稿，应用功能尚未实施。范围为 macOS 工作区。
 
 ## 1. 窗口结构与对象关系
 
@@ -96,6 +96,6 @@ UI 使用系统语义颜色和原生字体，浅色/深色、增大对比度随�
 - 自动验证 ownership、重复连接、同 host 关闭、延迟完成、焦点恢复、菜单状态及 macOS ⌘⇧O/IME 输入路由；本地 tmux 集成覆盖 attach/select/resize/detach/reconnect。
 - 鼠标独立完成连接、树状选择、创建 window、分屏、拖动、放大、重连与退出 Zen；Vim 保持 hjkl/Esc/Ctrl-W；快捷键完成同一流程。
 - 检查单/多/空/消失 session、无 tmux、右边缘子菜单、长名称、20 tabs、认证取消、断线后输入屏蔽、错误状态。
-- 860×520 与 1100×700 检查深浅色、原生红绿灯、窗口拖动、VoiceOver、焦点、减少动态效果。运行 app 与 TetherFrontend 的 Swift 测试；connection API 如有修改再运行相关 SDK 检查。不测试写入真实 keychain。
+- 860×520 与 1100×700 检查深浅色、原生红绿灯、窗口拖动、VoiceOver、焦点、减少动态效果。运行 `desktop` 与 `tether-ui` 的测试（`check.py --job desktop`）；connection API 如有修改再运行相关 SDK 检查。不测试写入真实 keychain。
 
 先完成状态模型和连接 ownership，再实现单条顶部 tab、菜单树和命令入口，最后接入 Zen/恢复及实机验收。保留项目其他未提交改动，不做无关清理。

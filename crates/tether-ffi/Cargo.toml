@@ -6,16 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 description = "UniFFI surface over tether-core. Keeps tether-core binding-agnostic."
 
-# A staticlib is what an Apple consumer links; the rlib keeps `cargo test`
-# working on the same crate.
-[lib]
-crate-type = ["lib", "staticlib", "cdylib"]
-
 [features]
 default = []
-# Pulls `tether-render` (wgpu + glyphon) into the same DLL so a Windows
-# consumer links one binary for session *and* draw (Decisions/0017). Apple
-# artifacts enable the same feature. Headless consumers can leave it off.
+# The terminal's renderer (wgpu + glyphon), for a consumer that draws.
+# Headless consumers leave it off.
 render = ["dep:tether-render"]
 render-diagnostics = ["render", "tether-render/diagnostics"]
 
@@ -24,15 +18,11 @@ tether-tmux = { path = "../tether-tmux" }
 tether-core = { path = "../tether-core" }
 tether-files = { path = "../tether-files" }
 tether-render = { path = "../tether-render", optional = true }
-uniffi = { workspace = true, features = ["cli", "tokio"] }
+uniffi = { workspace = true, features = ["tokio"] }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
 tokio-util = { workspace = true }
-
-[[bin]]
-name = "uniffi-bindgen"
-path = "src/bin/uniffi-bindgen.rs"
 
 # What a frame costs on this side of the boundary. Phase 4 chooses a GPU stack
 # by measurement (spec §23), so the measurement is a command, not a memory.

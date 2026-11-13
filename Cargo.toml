@@ -42,11 +42,9 @@ alacritty_terminal = "0.26"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync"] }
 thiserror = "2"
 tracing = "0.1"
-# 0.31, not 0.32: `uniffi-bindgen-cs` v0.11.0+v0.31.0 is the current C#
-# generator, and 0.32's metadata is not readable by it ("Invalid string
-# data"). The C# projection is what a WinUI consumer binds (Decisions/0018),
-# so the generator version is the pin. Revisit when uniffi-bindgen-cs
-# publishes a 0.32 pairing.
+# The SDK's foreign-language surface (`tether-ffi`). No binding is generated
+# on this branch (Decisions/0027); the derives stay until that surface is
+# designed again.
 uniffi = "0.31"
 async-trait = "0.1"
 tokio-util = "0.7"

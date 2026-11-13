@@ -45,8 +45,8 @@ pub(super) const ISOLATE: &str = r#"
 })();
 "#;
 
-/// The SwiftUI host's list, byte for byte (`WebKitRuntime.swift`). It names
-/// the network schemes; `plugin:`, `about:`, `data:` and `blob:` match none.
+/// The content rule list a plugin page runs under. It names the network
+/// schemes; `plugin:`, `about:`, `data:` and `blob:` match none.
 const RULES: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#;
 const RULES_ID: &str = "TetherPluginNetworkIsolation-v1";
 
@@ -203,10 +203,6 @@ fn start(view: &wry::WebView, rules: &WKContentRuleList, url: &str) -> Result<()
 mod tests {
     use super::*;
 
-    const SWIFT: &str = include_str!(
-        "../../../app/Packages/TetherPluginHost/Sources/TetherPluginHost/WebKitRuntime.swift"
-    );
-
     /// A `url-filter` of the kind the list uses: an anchor, literals, `?`.
     fn matches(filter: &str, url: &str) -> bool {
         let filter: Vec<char> = filter.strip_prefix('^').expect("anchored").chars().collect();
@@ -234,12 +230,6 @@ mod tests {
                 rule["trigger"]["url-filter"].as_str().expect("a url filter").to_owned()
             })
             .collect()
-    }
-
-    #[test]
-    fn the_rules_are_the_swift_hosts() {
-        assert!(SWIFT.contains(&format!("encodedContentRuleList: #\"{RULES}\"#")));
-        assert!(SWIFT.contains(&format!("forIdentifier: \"{RULES_ID}\"")));
     }
 
     #[test]

@@ -12,8 +12,6 @@
 //!   and the credential extension stay in the host. The host passes
 //!   [`Workspace::leading_reserve`] for the strip it paints itself. This crate
 //!   does not open a window.
-//!
-//! iOS stays on its own SwiftUI and is not laid out here.
 
 mod chrome;
 mod form;

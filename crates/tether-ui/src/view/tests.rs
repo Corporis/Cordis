@@ -137,6 +137,11 @@ fn chrome_clicks_are_events_for_the_host(cx: &mut TestAppContext) {
     // An unselected tab's close box is hidden until hovered, and still closes.
     click(cx, "close-1");
     click(cx, "close-0");
+    // A middle click on a chip closes it too.
+    let chip = cx.debug_bounds("tab-1").expect("tab");
+    cx.simulate_mouse_down(chip.center(), gpui::MouseButton::Middle, Modifiers::default());
+    cx.simulate_mouse_up(chip.center(), gpui::MouseButton::Middle, Modifiers::default());
+    cx.run_until_parked();
     click(cx, "host");
     cx.update(|_, cx| assert!(view.read(cx).host_open));
     let painted = cx.debug_bounds("host-picker").expect("host picker");
@@ -162,6 +167,7 @@ fn chrome_clicks_are_events_for_the_host(cx: &mut TestAppContext) {
             ChromeEvent::NewTab,
             ChromeEvent::Close(1),
             ChromeEvent::Close(0),
+            ChromeEvent::Close(1),
             ChromeEvent::PickHost(0),
             ChromeEvent::AddHost,
             ChromeEvent::ManageHosts,

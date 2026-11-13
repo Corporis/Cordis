@@ -1,6 +1,7 @@
 # 0021 — One shared renderer; release qualification is measured
 
 Status: accepted architecture; hardware release qualification remains explicit
+Amended by 0027: its iOS and Swift hosts, and the reports it cites, are gone.
 Date: 2026-10-16
 
 ## Decision

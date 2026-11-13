@@ -6,11 +6,11 @@
 
 adaptive
 
-Native on each OS, following that OS's own conventions. Today the app ships
-SwiftUI on Mac, iPhone and iPad, and all three count equally. Android,
-Windows and Linux are planned, and the design must leave room for them. Each
-platform gets its own native app; none is a port of another, and none is a
-web wrapper.
+One app, the GPUI desktop, on macOS and Windows. Windows is not usable yet:
+the chrome runs, and the terminal surface is still to come. The workspace is
+written once in Rust; what belongs to a platform (the menu bar, the keychain, iCloud,
+dialogs) is that platform's own. It is not a web wrapper. Linux, phones and
+tablets are not decided, and the design must leave room for them.
 
 ## Users
 
@@ -22,9 +22,9 @@ of the other:
 - **Researchers** who SSH into clusters and lab machines to start and watch
   long jobs, often inside tmux, and move files in and out.
 
-Both groups open the app on a Mac at a desk, on an iPad, or on an iPhone while
-away from the desk. On every device the job is the same: reach a host, get a
-shell or tmux session back, and carry on.
+Both groups open the app on a Mac or a Windows PC at a desk. On every
+machine the job is the same: reach a host, get a shell or tmux session back,
+and carry on.
 
 The SDK has a second audience: **application developers** who import Tether to
 embed a working SSH terminal in their own app, without having to learn SSH,
@@ -32,14 +32,14 @@ PTYs, VT parsing, GPU rendering or tmux.
 
 ## Product Purpose
 
-The repository holds two products. **The SDK** comes first: Rust components,
-with platform-native bindings and views, that an application imports to get a
-working, styleable SSH terminal. **The app** is a standalone terminal client
-on the App Store and the SDK's first consumer. It proves the frontend contract
+The repository holds two products. **The SDK** comes first: Rust components
+that an application imports to get a working, styleable SSH terminal. **The
+app** is a standalone terminal client, the GPUI desktop, and the SDK's first
+consumer. It proves the frontend contract
 is enough to build a real product on.
 
 The app has succeeded when people use it as their daily remote terminal on
-every device they own. The SDK has succeeded when an unrelated app imports two
+every computer they own. The SDK has succeeded when an unrelated app imports two
 components and gets a working SSH terminal without a UI framework coming along
 (spec §27).
 
@@ -53,18 +53,19 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
 - **One lease carries everything.** A session leases its connection, and
   files (SFTP), port forwards and extra tmux commands all ride on that lease.
   They work the same way on `localhost`.
-- **Quiet native chrome.** The window is a terminal, not a dashboard. Chrome
-  is icon-only, rendering is Metal, and the menus are the system's own.
+- **Quiet chrome.** The window is a terminal, not a dashboard. Chrome
+  is icon-only, the terminal is drawn on the GPU, and on a Mac the menus are
+  the system's own.
 - **Open SDK underneath.** The app is built on an MIT-licensed embeddable SDK
   that any application can import. Plugins installed after shipment are
   sandboxed web software.
-- **Free and cross-platform.** Free to use. Native on Apple platforms today,
-  with other operating systems planned.
+- **Free and cross-platform.** Free to use. macOS today, Windows next; other
+  platforms are not decided.
 
 ## Operating Context
 
-- **Host library.** There is one kind of host and one source of truth, and it
-  syncs through iCloud. `localhost` is an ordinary host and opens at launch.
+- **Host library.** There is one kind of host and one source of truth, and on
+  a Mac it syncs through iCloud. `localhost` is an ordinary host and opens at launch.
   On a Mac, `~/.ssh/config` is read and offered for import but never written.
   `~/.ssh/known_hosts` is only read.
 - **Object hierarchy.** Host → terminal tab (a stable place to work) →
@@ -73,11 +74,8 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
   lights, plus a 24pt host bar. Commands live in the native menu bar, a
   command menu (⌘⇧O) and quick switch (⌘P). The inspector opens on
   demand. Zen mode hides all chrome.
-- **iPhone and iPad.** The same host library and sync. A plugin accessory
-  opens as a full-screen cover with its own navigation and Close button. A
-  native keyboard accessory supplies modifier keys.
 - **Plugins.** Built-in tab plugins (tmux, Files, Ports) reach the app only
-  through `TetherPluginKit`. Plugins installed later are web plugins (a
+  through `tether-plugin`. Plugins installed later are web plugins (a
   manifest plus HTML, CSS and JS) that reach the host only through the
   capability API.
 - **Connection lifecycle states:** Connecting, Needs authentication,
@@ -95,14 +93,14 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
 - Authentication: keys, passwords and generic keyboard-interactive (never
   assumed to mean OTP). Host verification is strict. Passwords stay on the
   device that saved them. Private keys sync with the host library.
-- Every alert, confirmation and question goes through one path: a TetherUI
-  `Dialog` shown by `DialogPresenter`.
+- Every alert, confirmation and question goes through one path: a
+  `tether_desktop::dialog::Dialog` shown through `platform::ask`.
 - The terminal answers colour queries from the consumer's palette. Cells still
   report colour names.
 - Terminal font size is independent of the chrome and is never shrunk to make
   the layout more compact.
-- **Undecided:** which non-Apple platform comes first, and when. There is no
-  pricing model beyond "free".
+- **Undecided:** which platform comes after macOS and Windows, and when.
+  There is no pricing model beyond "free".
 
 **Terminology:** host, terminal tab, original shell, session / window / pane,
 accessory, inspector, lease, Zen.
@@ -125,7 +123,7 @@ accessory, inspector, lease, Zen.
 
 ## Evidence on Hand
 
-- Logo: `assets/logo.png`. App icon: `app/Assets.xcassets/AppIcon.appiconset/`.
+- Logo: `assets/logo.png`. App icon: `apple/Assets.xcassets/AppIcon.appiconset/`.
 - Final Mac workspace design: `design/compact-zen/final/` (`SPEC.md` plus 16
   state SVGs) and the Figma file "Tether Compact-Zen", Page 6. The SVGs use
   Inter and JetBrains Mono only as rendering stand-ins; they are not the app's
@@ -137,15 +135,15 @@ accessory, inspector, lease, Zen.
   `.claude/notes/web-plugin-host.md`.
 - **Absent, so never fabricate:** testimonials, user counts, App Store
   ratings, press, performance benchmarks against other apps, and dates for
-  non-Apple platforms.
+  other platforms.
 
 ## Product Principles
 
 1. **The terminal is the product.** Chrome gets out of the way. Every pixel
    that isn't terminal output has to earn its place.
-2. **Native on every device.** Each platform gets its own conventions, and
-   Mac, iPad and iPhone are equally first-class. Nothing is ported from a
-   website or from another OS.
+2. **At home on each platform.** One workspace, with each platform's own
+   conventions where they belong: a Mac's menus, keychain and dialogs, and
+   Windows' own. Nothing is ported from a website.
 3. **The remote is the truth.** Show the real tmux, connection and file state.
    Never fake a window, a session or a "Connected" status, and never quietly
    create something in place of what disappeared.
@@ -158,12 +156,9 @@ accessory, inspector, lease, Zen.
 
 - VoiceOver labels on every icon-only control, with connection state spoken
   aloud.
-- Dynamic Type on iOS, with a 44pt minimum touch target. At accessibility text
-  sizes, names wrap and sheets open at full height.
 - Increased contrast adds explicit selection borders. Reduce Transparency
   makes floating surfaces opaque. Reduce Motion turns off transitions.
 - IME and text editing take priority over app shortcuts. Terminal keys that
   the app hasn't claimed reach the shell untouched.
-- Release checks cover 860×520 and 1100×700 Mac windows, narrow and landscape
-  iPhones with the keyboard open, and full and narrow iPad windows, in both
-  light and dark mode.
+- Release checks cover 860×520 and 1100×700 windows, in both light and dark
+  mode.

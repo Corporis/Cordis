@@ -15,83 +15,6 @@ spec = importlib.util.spec_from_file_location("gate", ROOT / "scripts/check.py")
 gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
-spec = importlib.util.spec_from_file_location("bindgen", ROOT / "scripts/ensure-bindgen.py")
-bindgen = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bindgen)
-
-
-class BindgenTests(unittest.TestCase):
-    def probe(self, version):
-        return subprocess.CompletedProcess([], 0, f"uniffi-bindgen {version}\n", "")
-
-    def test_correct_version_skips_cargo_on_both_platforms(self):
-        for platform, executable in (("darwin", "/tools/uniffi-bindgen-cs"),
-                                     ("win32", r"C:\tools\uniffi-bindgen-cs.exe")):
-            with self.subTest(platform=platform), patch.object(bindgen.sys, "platform", platform), \
-                    patch.object(bindgen.shutil, "which", return_value=executable) as which, \
-                    patch.object(bindgen.subprocess, "run", return_value=self.probe(bindgen.VERSION)) as run:
-                bindgen.ensure_bindgen()
-                which.assert_called_once_with("uniffi-bindgen-cs.exe" if platform == "win32" else "uniffi-bindgen-cs")
-                run.assert_called_once_with([executable, "--version"], check=True, capture_output=True, text=True)
-
-    def test_missing_installs_without_force_and_wrong_version_replaces_on_both_platforms(self):
-        for platform, executable in (("darwin", "/tools/uniffi-bindgen-cs"),
-                                     ("win32", r"C:\tools\uniffi-bindgen-cs.exe")):
-            for version in (None, "0.10.0+v0.30.0", "0.11.0+v0.30.0"):
-                missing = version is None
-                with self.subTest(platform=platform, version=version), \
-                        patch.object(bindgen.sys, "platform", platform), \
-                        patch.object(bindgen.shutil, "which", side_effect=[None if missing else executable, executable]), \
-                        patch.object(bindgen.subprocess, "run") as run:
-                    installed = subprocess.CompletedProcess([], 0)
-                    run.side_effect = ([installed] if missing else [self.probe(version), installed]) + [self.probe(bindgen.VERSION)]
-                    bindgen.ensure_bindgen()
-                    commands = [call.args[0] for call in run.call_args_list]
-                    install = ["cargo", "install", "--locked", "uniffi-bindgen-cs", "--git",
-                               "https://github.com/NordSecurity/uniffi-bindgen-cs", "--tag", "v0.11.0+v0.31.0"]
-                    if not missing:
-                        install.append("--force")
-                    self.assertEqual(commands, ([] if missing else [[executable, "--version"]]) +
-                                     [install, [executable, "--version"]])
-                    self.assertEqual(run.call_args_list[-2].kwargs, {"check": True})
-
-    def test_unrecognized_output_fails_without_installing(self):
-        for output in ("", "uniffi-bindgen v0.11.0+v0.31.0\n", "uniffi-bindgen-cs 0.11.0+v0.31.0\n",
-                       "other-tool 0.11.0+v0.31.0\n", "uniffi-bindgen 0.11.0+v0.31.0\nextra\n"):
-            with self.subTest(output=output), patch.object(bindgen.shutil, "which", return_value="bindgen"), \
-                    patch.object(bindgen.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")) as run:
-                with self.assertRaisesRegex(RuntimeError, "Cannot identify"):
-                    bindgen.ensure_bindgen()
-                run.assert_called_once()
-
-    def test_failed_probe_fails_without_installing(self):
-        for error in (subprocess.CalledProcessError(2, ["bindgen", "--version"], stderr="probe failed"),
-                      PermissionError("not executable"), FileNotFoundError("disappeared")):
-            with self.subTest(error=error), patch.object(bindgen.shutil, "which", return_value="bindgen"), \
-                    patch.object(bindgen.subprocess, "run", side_effect=error) as run:
-                with self.assertRaises(type(error)):
-                    bindgen.ensure_bindgen()
-                run.assert_called_once()
-
-    def test_install_failure_propagates_exit_status(self):
-        for version in (None, "0.10.0+v0.30.0"):
-            with self.subTest(version=version), patch.object(bindgen, "installed_version", return_value=version) as probe, \
-                    patch.object(bindgen.subprocess, "run", side_effect=subprocess.CalledProcessError(17, ["cargo", "install"])) as run, \
-                    patch.object(bindgen.sys, "stderr"):
-                self.assertEqual(bindgen.main(), 17)
-                run.assert_called_once()
-                probe.assert_called_once()
-
-    def test_install_must_leave_the_expected_version_on_path(self):
-        for actual in (None, "0.10.0+v0.30.0"):
-            with self.subTest(actual=actual), patch.object(bindgen, "installed_version", side_effect=[None, actual]), \
-                    patch.object(bindgen.subprocess, "run") as run:
-                with self.assertRaisesRegex(RuntimeError, "after installation"):
-                    bindgen.ensure_bindgen()
-                run.assert_called_once()
-
-
-
 class GateTests(unittest.TestCase):
     def setUp(self):
         # Hooks can export the parent's index/repository; fixtures must never use it.
@@ -118,20 +41,14 @@ class GateTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_native_terminal_cannot_reintroduce_a_renderer(self):
-        source = self.root / "app/Packages/TetherFrontend/Sources/TetherUI"
+        source = self.root / "apple/Sources/TetherDesktopServices"
         source.mkdir(parents=True)
         path = source / "TerminalView.swift"
-        for text in ("import MetalKit", "let pipeline = MTLRenderPipelineDescriptor()", "Canvas { context, size in }"):
+        for text in ("import MetalKit", "let pipeline = MTLRenderPipelineDescriptor()"):
             path.write_text(text)
             with self.assertRaises(RuntimeError):
                 gate.renderer_boundaries(self.root)
         path.write_text("import QuartzCore\nlet layer = CAMetalLayer()")
-        gate.renderer_boundaries(self.root)
-        other = source / "WgpuTerminal.swift"
-        other.write_text("Canvas { context, size in }\n")
-        with self.assertRaises(RuntimeError):
-            gate.renderer_boundaries(self.root)
-        other.write_text("import QuartzCore\nlet layer = CAMetalLayer()\n")
         gate.renderer_boundaries(self.root)
 
     def test_cjk_preflight_uses_a_supported_language_tag(self):
@@ -261,10 +178,8 @@ class GateTests(unittest.TestCase):
         def tests(*args, env):
             calls.append((("swift", "test", *args), env))
         with patch.object(gate, "ROOT", self.root), patch.object(gate, "run", side_effect=command), \
-                patch.object(gate, "swift_test", side_effect=tests), \
-                patch.object(gate, "iphone_simulator", return_value="00000000-0000-0000-0000-000000000000"), \
-                patch.object(gate, "boot_in_background"):
-            gate.apple(build=False)
+                patch.object(gate, "swift_test", side_effect=tests):
+            gate.apple()
         return calls
 
     def test_every_ci_job_is_setup_and_one_gate_job(self):
@@ -285,8 +200,6 @@ class GateTests(unittest.TestCase):
                     found = re.fullmatch(r"python3? scripts/check\.py --job ([\w-]+)", command)
                     if found:
                         checks.append(found.group(1))
-                    elif command in ("python3 scripts/ensure-bindgen.py", "python scripts/ensure-bindgen.py"):
-                        pass
                     else:
                         self.assertRegex(command, f"^{setup.pattern}", f"{path.name} {name} runs outside the gate")
                 self.assertEqual(checks, [name], f"{path.name} {name}")
@@ -295,23 +208,14 @@ class GateTests(unittest.TestCase):
         self.assertLessEqual(seen, set(gate.JOBS), "a CI job is a gate job")
         self.assertEqual(seen, gate.CI_JOBS, "CI runs exactly CI_JOBS")
 
-    def test_an_sdk_git_exported_to_the_hook_is_not_used(self):
-        os.environ["SDKROOT"] = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
-        gate.drop_inherited_sdk()
-        self.assertNotIn("SDKROOT", os.environ)
-
     def test_another_xcode_blocks_before_anything_compiles(self):
         # CI's Xcode 26.6 failed to type-check a test Xcode 27.1 compiled.
         with self.assertRaisesRegex(RuntimeError, r"\.xcode-version"):
             self.apple_commands("26.6")
 
-    def test_swift_builds_without_sibling_checkouts(self):
-        # A sibling checkout resolved here and nowhere else.
+    def test_the_apple_job_tests_the_apple_services(self):
         calls = self.apple_commands("27.1")
-        builds = [env for args, env in calls if args[0] in ("swift", "xcodebuild") and "-version" not in args]
-        self.assertTrue(builds)
-        for env in builds:
-            self.assertEqual((env or {}).get("TETHER_HERMETIC"), "1")
+        self.assertIn(("swift", "test", "--package-path", "apple"), [args for args, _ in calls])
 
     def test_a_test_run_must_finish_and_pass(self):
         finished = '◇ Test "a" started.\n✔ Test "a" passed.\n✔ Test run with 1 test in 1 suite passed.\n'

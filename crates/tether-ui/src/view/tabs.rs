@@ -106,6 +106,16 @@ fn tab_face(
                 this.send(ChromeEvent::Menu(index), cx);
             }),
         )
+        // A middle click closes the tab, as on the Mac.
+        .on_mouse_down(
+            MouseButton::Middle,
+            cx.listener(move |this, _: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if index < this.tabs.len() {
+                    this.send(ChromeEvent::Close(index), cx);
+                }
+            }),
+        )
         .flex()
         .flex_row()
         .items_center()

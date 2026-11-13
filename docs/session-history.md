@@ -21,7 +21,7 @@ before the memory limit can evict them. It delegates all terminal semantics to
 Alacritty/vte. Resizing replaces the affected cached tail transactionally, so
 reflow and growing a screen do not duplicate historical rows. Core owns recording
 and file I/O. Capture starts before the session pump, for local, SSH and reused
-connections alike; Swift frame publication and tab visibility do not control it.
+connections alike; frame publication and tab visibility do not control it.
 
 Rows are stored as style runs. Writes are batched, with screen checkpoints at
 250 ms while content changes, and a final checkpoint at close/background/quit.
@@ -47,5 +47,5 @@ without implementing a file database. `rusqlite` is the established Rust binding
 maintained by the rusqlite organization with multiple contributors, actively
 released and widely used. It is infrastructure and does not dictate Tether's
 public API. rusqlite/libsqlite3-sys are MIT; bundled SQLite is public domain.
-The bundled feature gives macOS and iOS the same reproducible database engine.
+The bundled feature gives every platform the same reproducible database engine.
 Versions are pinned by Cargo.lock. See https://github.com/rusqlite/rusqlite.

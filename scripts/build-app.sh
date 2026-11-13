@@ -39,28 +39,16 @@ flags=(--locked -p tether-desktop --features gui)
 cargo build "${flags[@]}"
 binary="${CARGO_TARGET_DIR:-target}/$CONFIG/tether-desktop"
 
-# The services library links this framework. One older than the Rust it is
-# made from is a different SDK from the binary above, so it is made again
-# when any of that is newer. Slices another build left there are kept.
-framework=swift/Artifacts/TetherFFI.xcframework
-if [[ ! -f "$framework/Info.plist" ]] || [[ -n "$(find crates Cargo.toml Cargo.lock \
-    rust-toolchain.toml scripts/build-xcframework.sh -type f -newer "$framework/Info.plist" \
-    -print -quit)" ]]; then
-  targets=aarch64-apple-darwin
-  [[ -d "$framework/ios-arm64" ]] && targets+=" aarch64-apple-ios"
-  [[ -d "$framework/ios-arm64-simulator" ]] && targets+=" aarch64-apple-ios-sim"
-  TETHER_XCFRAMEWORK_TARGETS="$targets" TETHER_XCFRAMEWORK_PROFILE="$CONFIG" \
-    bash scripts/build-xcframework.sh
-fi
-swift_args=(--package-path app --scratch-path build/desktop-services -c "$CONFIG")
+# The Apple services (`apple/`): a Swift library the binary loads.
+swift_args=(--package-path apple --scratch-path build/desktop-services -c "$CONFIG")
 if [[ "$CONFIG" == release ]]; then
-  # Export only the C ABI and discard UI and SDK code it cannot reach.
+  # Export only the C ABI and discard what it cannot reach.
   swift_args+=(-debug-info-format none -Xlinker -dead_strip
     -Xlinker -exported_symbol -Xlinker _tether_desktop_services_v1
     -Xlinker -exported_symbol -Xlinker _tether_desktop_menu_bar_icon_v1)
 fi
-TETHER_DESKTOP_SERVICES=1 swift build "${swift_args[@]}" --product TetherDesktopServices
-services="$(TETHER_DESKTOP_SERVICES=1 swift build "${swift_args[@]}" --show-bin-path)/libTetherDesktopServices.dylib"
+swift build "${swift_args[@]}" --product TetherDesktopServices
+services="$(swift build "${swift_args[@]}" --show-bin-path)/libTetherDesktopServices.dylib"
 
 # Assemble and verify before replacing an existing build.
 stage=$(mktemp -d build/.tether-app.XXXXXX)
@@ -95,7 +83,7 @@ if ! xcrun nm -gU "$embedded_services" |
 fi
 
 partial="$stage/asset-info.plist"
-xcrun actool app/Assets.xcassets \
+xcrun actool apple/Assets.xcassets \
   --compile "$APP/Contents/Resources" \
   --platform macosx \
   --minimum-deployment-target 26.0 \

@@ -3,7 +3,7 @@
 //! A name a server or a process table gives is data (spec §18). It may hold
 //! escape sequences, line breaks and direction overrides that make `fdp.exe`
 //! read as `exe.pdf`; shown as-is it can lie, and used as-is as a local name
-//! it can be a path. The Swift `Names` (`app/Plugins/Files`) is the reference.
+//! it can be a path.
 
 /// What a control character is drawn as.
 const REPLACEMENT: char = '\u{FFFD}';

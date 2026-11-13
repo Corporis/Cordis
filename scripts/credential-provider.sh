@@ -1,7 +1,7 @@
-# The credential provider extension, sourced by build-app.sh and
-# build-app-ios.sh after signing.sh.
+# The credential provider extension, sourced by build-app.sh after
+# signing.sh.
 #
-# It provides nothing (app/Extensions/CredentialProvider). A password manager
+# It provides nothing (apple/Extensions/CredentialProvider). A password manager
 # offers to export to an app only when the app carries one that says it takes
 # Credential Exchange, so this is what puts Tether in that list; the import
 # itself is the app's. It needs the AutoFill capability, which only a team's
@@ -9,7 +9,7 @@
 #
 # Built with swiftc rather than SwiftPM: an extension is a binary whose entry
 # point is Foundation's NSExtensionMain, compiled for application extensions,
-# and nothing in the app package needs it.
+# and nothing in the services package needs it.
 
 # embed_credential_provider <macos|ios> <app> <team>
 #
@@ -41,7 +41,7 @@ embed_credential_provider() {
   mkdir -p "$(dirname "$binary")" || return 1
   xcrun --sdk "$sdk" swiftc -parse-as-library -application-extension -O \
     -module-name CredentialProvider -target "$target" \
-    app/Extensions/CredentialProvider/*.swift \
+    apple/Extensions/CredentialProvider/*.swift \
     -Xlinker -e -Xlinker _NSExtensionMain -o "$binary" >&2 || { rm -rf "$appex"; return 1; }
 
   local minimum="<key>LSMinimumSystemVersion</key><string>26.0</string>"

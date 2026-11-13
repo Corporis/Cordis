@@ -1,6 +1,7 @@
 # 0017 — The Windows artifact is a DLL, an import lib and checked-in C#
 
 Status: accepted
+Superseded by 0027: the WinUI app and the C# binding are gone.
 Date: 2026-09-23
 Phase: 4 (Windows)
 

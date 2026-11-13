@@ -1,6 +1,7 @@
 # 0022 — The desktop host is GPUI
 
 Status: accepted
+Amended by 0027: iOS and the interim apps are gone; GPUI is the only app.
 Date: 2026-11-09
 Amends: 0021 (hosts), the Windows app shape of 0017
 

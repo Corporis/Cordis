@@ -2,9 +2,9 @@
 //!
 //! GPUI owns the window. `tether-ui` paints the chrome; each tab's terminal
 //! is `tether-render` drawing into a child surface laid over the terminal
-//! rect. Sessions run on a tokio runtime and are the same `tether-ffi`
-//! objects the Swift and C# hosts use, so input encoding and frame deltas
-//! are one implementation. What only a platform has is `platform/`.
+//! rect. Sessions run on a tokio runtime and are `tether-ffi` objects, so
+//! input encoding and frame deltas are the SDK's. What only a platform has
+//! is `platform/`; the Apple services are `apple/`, reached from there.
 
 mod access_sign_in;
 mod apple;

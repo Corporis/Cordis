@@ -15,21 +15,21 @@ Run `python scripts/check.py` manually to validate the working tree. This can
 take several minutes because it runs builds and tests.
 
 **One definition of every check.** `check.py` has one function per job —
-`linux`, `apple`, `desktop`, `gpui-release`, `windows`, `windows-tests`,
-`fuzz` — and a workflow job is setup steps and a single
-`python scripts/check.py --job <name>`, nothing else; `test-check.py` fails
+`linux`, `apple`, `desktop`, `gpui-release`, `fuzz` — and a workflow job is
+setup steps and a single `python scripts/check.py --job <name>`, nothing else; `test-check.py` fails
 if a workflow runs anything outside the gate, or runs other than `CI_JOBS`.
 
 **The machines here do the work; CI is one job.** A commit on a Mac runs
 `linux`: source checks, `cargo fmt`, Clippy, and `cargo test`. Before a
 push, run the Mac jobs on the same machine:
 `python scripts/check.py --job apple --job desktop --job gpui-release`.
-`apple` compiles seven Swift packages, an iOS slice and the phone's tests;
-`desktop` builds the GPUI host (`--features gui`) and runs the chrome's
-click tests; `gpui-release` fails once Zed ships a stable release GPUI is
-not at, and `scripts/bump-gpui.py` moves the tag. On Windows,
-`--job windows` and `--job windows-tests`; with nightly Rust and
-cargo-fuzz, `--job fuzz`. GitHub Actions runs `linux` on a push to master
+`apple` checks the pinned Xcode and runs `swift test --package-path apple`,
+the Apple services the desktop embeds; `desktop` builds the GPUI host
+(`--features gui`) and runs the chrome's click tests; `gpui-release` fails
+once Zed ships a stable release GPUI is not at, and `scripts/bump-gpui.py`
+moves the tag. A Windows machine runs `linux` and `desktop`, the workspace
+and the GPUI host it also ships. With nightly Rust and cargo-fuzz,
+`--job fuzz`. GitHub Actions runs `linux` on a push to master
 and nothing else: no dev, no schedule, no other platform.
 
 | Previous failure | Gate that catches recurrence |
@@ -37,39 +37,20 @@ and nothing else: no dev, no schedule, no other platform.
 | Rust formatting and lint errors | `cargo fmt --check`; workspace/all-targets Clippy with warnings denied |
 | Linux-only local-shell initializer mismatch | Full workspace/all-targets build and tests on Linux CI |
 | Missing Linux CJK fonts | Fontconfig language check before glyph shaping tests; CI installs fonts |
-| Swift modifier Hashable and missing frame mouse argument | All seven Swift package test builds on macOS |
-| CRLF paste incorrectly treated as one Character | Existing Swift paste regression; Windows paste tests |
-| Asynchronous file close checked after a fixed sleep (again on a loaded `xcode-27` runner) | The close regression waits for the close, up to five seconds |
-| An edited copy's state read the instant its bytes landed, before the main actor marked it synced | The editing tests wait for the state as well as the bytes |
-| PTY foreground/background cleanup and padded ps commands | App tests |
-| Broken directory/project references | XML input validation and real Windows build |
-| Release packaging adds loose files | Real Release publish; exactly one EXE required |
 | Hook returns success after a failed check | Negative controls including a real commit in a disposable Git repository |
-| Test compiled by Xcode 27.1 here, "unable to type-check in reasonable time" on CI's Xcode 26.6 | `.xcode-version`: CI selects it on the `xcode-27` image; the Apple gate refuses any other Xcode |
+| Test compiled by Xcode 27.1 here, "unable to type-check in reasonable time" on CI's Xcode 26.6 | `.xcode-version`: the Apple gate refuses any other Xcode |
 | Lint on CI's newer `stable` Rust, absent from this machine's | `rust-toolchain.toml` names an exact version; CI runs `rustup toolchain install` from it |
-| App resolved a sibling `../nerve` checkout that CI does not have | Apple gate builds with `TETHER_HERMETIC=1`; the manifest links Nerve only outside it |
-| A Mac-only test trait in a suite shared with iOS failed only on CI's iPhone run | The Apple gate runs the frontend's tests on an iOS simulator (`xcodebuild test`) |
-| The hook's iOS link used the macOS SDK: `/usr/bin/git` exports `SDKROOT` to the hooks it runs | The gate drops an inherited `SDKROOT` before building; each target finds its own SDK |
-| Two gates in one checkout, and a CI simulator run, sat over an hour with nothing printed | `check.py` takes a lock, so a second gate refuses; a command silent for ten minutes is killed and fails; every CI job has a time limit |
-| Every CI run built from cold: a cache is read only on its own branch or the default one | The Rust cache key follows `build-xcframework.sh`, so it is saved again when the build changes |
-| App and Files test processes exited 0 mid-run — no summary, a failure already printed — and the gate passed them | The gate judges each `swift test` by its report: any `✘`, or a run that never prints its summary, blocks. UI suites declare `.appKitEventLoop` |
+| Two gates in one checkout, and a CI run, sat over an hour with nothing printed | `check.py` takes a lock, so a second gate refuses; a command silent for ten minutes is killed and fails; every CI job has a time limit |
+| Every CI run built from cold: a cache is read only on its own branch or the default one | The Rust cache key follows `rust-toolchain.toml`, so it is saved again when the toolchain changes |
+| App and Files test processes exited 0 mid-run — no summary, a failure already printed — and the gate passed them | The gate judges each `swift test` by its report: any `✘`, or a run that never prints its summary, blocks |
 
-Windows commits run common source/boundary checks, Rust format, Clippy, full
-build/tests, a native release build, WinUI build, four application regression
-executables, both .NET test suites, and single-file publishing. They require
-Rust, .NET 10, PowerShell 7 and the pinned `uniffi-bindgen-cs` generator used by
-CI. Generated bindings are compared in a temporary directory without rewriting
-the index or source. PowerShell syntax is parsed before building. Warnings fail
-the WinUI build and release publish.
+A Windows commit runs `linux` and `desktop`: source and boundary checks, Rust
+format, Clippy, the workspace build and tests, and the GPUI host. It needs
+Rust and Python.
 
-The `apple` job builds a debug Apple XCFramework (the Mac and simulator
-slices: no check loads a device one) and runs every Swift suite, the app's
-iOS simulator build and the frontend's tests on an iOS simulator, which boots
-while the rest builds. It needs the Xcode named in `.xcode-version` and the
-Rust Apple targets. What ships is built in release by `build-xcframework.sh`.
-The Files browser UI suites share one serialized parent because windows,
-clipboard contents and the plugin dialog gateway are process-wide state.
-The installer regression invokes
+The `apple` job refuses an Xcode other than the one `.xcode-version` names,
+then runs the Apple services' tests (`swift test --package-path apple`). No
+test there reaches the system keychain. The installer regression invokes
 the real installer in a disposable repository and verifies that a failing
 checker prevents an actual commit.
 
@@ -83,38 +64,21 @@ A Linux commit runs the same `linux` job, which needs CJK fonts for the
 shaping tests. The fuzz job replays stored regressions, then runs every
 target for `TETHER_FUZZ_SECONDS`. It needs nightly Rust and cargo-fuzz.
 
-A local pass counts only on CI's compilers and inputs. Both compilers are
-pinned in the repository: `rust-toolchain.toml` (cargo obeys it here and on
-CI) and `.xcode-version` (CI selects it; the Apple gate checks the selected
-Xcode against it). To move to a new compiler, change the file; CI moves with
-it. The gate compares the version only: the `xcode-27` image's 27.2 is a
-release candidate (build 27B48) where this Mac has the release (27B52), until
-the image catches up. The Apple gate builds every Swift package with `TETHER_HERMETIC=1`, which
-leaves out anything checked out beside this repository — Nerve's native
-panel, today — so it compiles what CI compiles. Builds outside the gate still
-link Nerve when `../nerve` exists (`TETHER_NERVE`).
+A local pass counts only on the pinned compilers. Both are pinned in the
+repository: `rust-toolchain.toml` (cargo obeys it here and on CI) and
+`.xcode-version` (the Apple gate checks the selected Xcode against it). To
+move to a new compiler, change the file. The gate compares the version only,
+not the build.
 
-A `swift test` process idles in the run loop of Swift's async `main` and exits
-0 when that run loop returns. Once a test pulls an AppKit event — a close
-button's `performClick:`, a control's mouse tracking — HIToolbox wakes the
-main thread for every later window-server event by stopping the main run
-loop. With nothing but `main` there to receive it, the run ended early with
-status 0, depending on whether a mouse moved. A suite that touches windows or
-events declares `.appKitEventLoop` (`TetherTestSupport`), which runs
-`NSApp.run()` for the process before its tests start;
-`EventLoopTests` queues those stops on purpose. The gate no longer takes a
-status of 0 on trust: a `✘` or a missing summary blocks.
+A `swift test` process has exited 0 when a test pulled an AppKit event and
+the run loop of Swift's async `main` returned early. The gate no longer takes
+a status of 0 on trust: a `✘` or a missing summary blocks.
 
-The CI workflows use these same entry points on Windows, Linux and macOS.
-The common checks include renderer-evidence parser regressions. Windows checks
-also lint the opt-in render-diagnostics feature and build the HWND evaluation
-harness; these compile checks do not run GPU benchmarks. Hardware performance
-is informational and never a CI gate. See
-[renderer evaluation](renderer-evaluation.md) for those separate measurements.
-Windows cannot compile Apple SDK code, and macOS cannot build WinUI. A local
-pass therefore is not a cross-platform pass. Retain all four CI jobs as required
-merge checks; hooks are clone-local and Git permits bypassing them. No finite
-test suite can guarantee that every future bug or timing failure is caught.
+Hardware performance is informational and never a CI gate. Windows cannot
+compile Apple SDK code, so a pass on a Mac is not a Windows pass, and a pass
+on Windows is not an `apple` pass. Hooks are clone-local and Git permits
+bypassing them. No finite test suite can guarantee that every future bug or
+timing failure is caught.
 
 The previous failures were audited against Actions runs `37377445785`,
 `37377743691`, `37378205043`, `37379991882`, `37485933247`, `37487016190`,
