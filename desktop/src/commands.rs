@@ -263,7 +263,7 @@ impl Bindings {
             .into_iter()
             .flat_map(|item| self.slots(item).into_iter().flatten())
             .filter(|chord| command == QuickTerminal || self.active.get(chord) == Some(&command))
-            .map(|chord| chord.label())
+            .map(|chord| chord.symbols())
             .collect::<Vec<_>>()
             .join("  ·  ")
     }
@@ -276,7 +276,7 @@ impl Bindings {
                 other.command != item.command
                     && self.slots(other).iter().flatten().any(|binding| binding == chord)
             }) {
-                return Err(format!("{} is assigned to {}.", chord.label(), other.title));
+                return Err(format!("{} is already used for {}.", chord.symbols(), other.title));
             }
         }
         Ok(self.replace(id, slots, item.defaults.map(KeyBinding::parse)))

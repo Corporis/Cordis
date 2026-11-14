@@ -1,16 +1,15 @@
-//! Settings ▸ Identities: the host list, a host's page, and its editor,
-//! and the page any route is on.
+//! Settings ▸ Identities: the host list, and the page any route is on.
 
 use tether_desktop::hosts::Host;
-use tether_desktop::library::{HostEdit, KeyChoice, Library};
+use tether_desktop::library::Library;
 use tether_desktop::settings::{Page as Route_, Route, Section};
 use tether_desktop::ssh_config::abbreviate;
-use tether_ui::{Footer, Group, Icon, Page, Row, RowAction, Tone};
+use tether_ui::{Group, Icon, Page, Row, Tone};
 
 use super::general::{appearance_page, general_page};
-use super::host::host_page;
+use super::host::{authorize_page, host_page, new_host_page};
 use super::security::security_page;
-use crate::settings_window::draft::{CONFIRMATIONS, Draft, confirmation_choice};
+use crate::settings_window::draft::Draft;
 use crate::settings_window::identity::HostForm;
 use crate::settings_window::storage::files_page;
 
@@ -19,7 +18,7 @@ pub(crate) fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Rou
     let section = route.section;
     match route.top() {
         None if section == Section::Identities => identities_page(library),
-        None if section == Section::General => general_page("Ctrl+`", ""),
+        None if section == Section::General => general_page("⌃`", ""),
         None if section == Section::Appearance => appearance_page(),
         None if section == Section::Security => security_page(&Ok(Vec::new()), &[]),
         None if section == Section::Files => files_page(None),
@@ -28,16 +27,17 @@ pub(crate) fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Rou
             let known = super::Known { hosts: &[], here: &[] };
             super::network_page(&network, &super::in_use(&network), &Default::default(), &known)
         }
-        None => Page {
-            key: format!("{section:?}"),
-            title: section.title().into(),
-            subtitle: section.subtitle().into(),
-            ..Page::default()
-        },
-        Some(Route_::Host(id)) => host_page(library, id, &HostForm::default(), None),
-        Some(Route_::Edit(_) | Route_::NewHost) => {
+        None => {
+            Page { key: format!("{section:?}"), title: section.title().into(), ..Page::default() }
+        }
+        Some(Route_::Host(id)) => host_page(library, draft, id, &HostForm::default(), None),
+        Some(Route_::Authorize(id)) => authorize_page(library, id, &HostForm::default()),
+        Some(Route_::NewHost) => {
             let hosts = library.map(Library::hosts).unwrap_or_default();
-            editor_page(draft, &hosts)
+            new_host_page(draft, &hosts)
+        }
+        Some(Route_::Cloudflare) => {
+            super::cloudflare_page(&Default::default(), &super::Known { hosts: &[], here: &[] })
         }
     }
 }
@@ -53,11 +53,9 @@ fn identities_page(library: Option<&Library>) -> Page {
                 id: host.id.clone(),
                 title: host.label.clone(),
                 icon: None,
-                mark: Some(match problem {
-                    None => (Icon::Check, Tone::Success),
-                    Some(_) => (Icon::Warning, Tone::Warning),
-                }),
-                help: Some(problem.unwrap_or_else(|| "Ready".into())),
+                // Only what needs looking at is marked.
+                mark: problem.is_some().then_some((Icon::Warning, Tone::Warning)),
+                help: problem,
             }
         })
         .collect();
@@ -74,12 +72,12 @@ fn identities_page(library: Option<&Library>) -> Page {
     Page {
         key: "identities".into(),
         title: Section::Identities.title().into(),
-        subtitle: Section::Identities.subtitle().into(),
+        subtitle: String::new(),
         back: false,
         groups: [
-            Some(Group { header: None, rows: list }),
-            Some(config_group(library, &hosts)),
+            Some(Group { header: Some("Hosts".into()), rows: list }),
             keys_group(library),
+            Some(config_group(library, &hosts)),
         ]
         .into_iter()
         .flatten()
@@ -92,20 +90,26 @@ fn identities_page(library: Option<&Library>) -> Page {
 /// names that cannot be dialled from here.
 fn config_group(library: Option<&Library>, hosts: &[Host]) -> Group {
     let location = tether_desktop::config_import::location();
-    let mut config = vec![Row::Actions {
-        label: "Configuration".into(),
-        value: location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default(),
-        actions: vec![RowAction {
+    let path = location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default();
+    let mut rows = vec![if library.is_some() {
+        Row::Command {
+            label: path,
+            value: String::new(),
             id: "import".into(),
-            icon: Icon::Import,
-            help: "Import SSH Configuration".into(),
-            enabled: library.is_some(),
-        }],
+            title: "Import".into(),
+            destructive: false,
+        }
+    } else {
+        Row::Value { label: path, value: String::new() }
     }];
-    config.extend(hosts.iter().filter_map(|host| {
+    rows.extend(hosts.iter().filter_map(|host| {
         Some(Row::Value { label: host.label.clone(), value: host.route_problem()? })
     }));
-    Group { header: Some("SSH Configuration".into()), rows: config }
+    rows.push(Row::Note {
+        text: "Import copies the hosts it names. Tether never changes this file.".into(),
+        tone: Tone::Secondary,
+    });
+    Group { header: Some("SSH Config".into()), rows }
 }
 
 /// `SyncSettings`' SSH Keys: the hosts this device has no key for, and one
@@ -121,175 +125,19 @@ fn keys_group(library: Option<&Library>) -> Option<Group> {
         .collect();
     rows.push(Row::Button {
         id: "keys-create-all".into(),
-        title: "Create SSH Keys".into(),
+        title: "Create Keys for All".into(),
         destructive: false,
     });
-    Some(Group { header: Some("SSH Keys".into()), rows })
-}
-
-/// `HostEditor`: address first, then the way there, then who you are,
-/// then the secret.
-fn editor_page(draft: Option<&Draft>, hosts: &[Host]) -> Page {
-    let Some(draft) = draft else {
-        return Page::default();
-    };
-    let edit = &draft.edit;
-    let mut groups = vec![Group {
-        header: None,
-        rows: vec![
-            field("address", "Address", &edit.hostname, "hostname or IP"),
-            field("label", "Label", &edit.label, ""),
-            field("port", "Port", &draft.port, ""),
-        ],
-    }];
-    groups.push(Group { header: Some("Route".into()), rows: route_rows(edit, hosts) });
-    if !draft.new {
-        groups.push(Group { header: Some("Identity".into()), rows: identity_rows(edit) });
-    }
-    groups.push(Group { header: None, rows: secret_rows(draft) });
-    let (title, subtitle, key) = editor_heading(draft);
-    Page {
-        key,
-        title,
-        subtitle,
-        back: true,
-        groups,
-        buttons: vec![
-            Footer { id: "cancel".into(), title: "Cancel".into(), default: false, enabled: true },
-            Footer {
-                id: "save".into(),
-                title: if draft.new { "Add" } else { "Save" }.into(),
-                default: true,
-                enabled: draft.can_save(),
-            },
-        ],
-    }
-}
-
-/// A text field of the editor's.
-fn field(id: &str, label: &str, value: &str, placeholder: &str) -> Row {
-    Row::Field {
-        id: id.into(),
-        label: label.into(),
-        value: value.into(),
-        placeholder: placeholder.into(),
-        secure: false,
-    }
-}
-
-/// How the host is reached besides its address: the jump hosts in front of
-/// it, and a tunnel tried when neither reaches it (Decisions/0024).
-fn route_rows(edit: &HostEdit, hosts: &[Host]) -> Vec<Row> {
-    let jumps = edit.jumps.as_deref().unwrap_or_default();
-    let shown = if jumps.is_empty() {
-        "None".to_owned()
-    } else {
-        jumps
-            .iter()
-            .map(|id| {
-                hosts.iter().find(|host| &host.id == id).map_or_else(
-                    || "Missing Host".to_owned(),
-                    tether_desktop::hosts::Host::display_name,
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" → ")
-    };
-    vec![
-        Row::Picker { id: "jump".into(), label: "Jump Host".into(), value: shown },
-        field("tunnel", "Tunnel", edit.tunnel.as_deref().unwrap_or(""), "ssh.example.org"),
-    ]
-}
-
-/// The hosts that can stand in front of `edit`: every remote host but it.
-pub(crate) fn jump_choices<'a>(edit: &HostEdit, hosts: &'a [Host]) -> Vec<&'a Host> {
-    hosts.iter().filter(|host| !host.is_local() && Some(&host.id) != edit.id.as_ref()).collect()
-}
-
-/// A saved host's account identity, how it confirms, and its OTP challenge
-/// when it has one.
-fn identity_rows(edit: &HostEdit) -> Vec<Row> {
-    let mut identity = vec![
-        field("identity", "Account Identity", edit.identity.as_deref().unwrap_or(""), ""),
-        Row::Picker {
-            id: "confirmation".into(),
-            label: "Confirmation".into(),
-            value: CONFIRMATIONS[confirmation_choice(edit.confirmation.as_deref())].1.into(),
-        },
-    ];
-    let otp = edit.original.as_ref().is_some_and(|(p, _)| p["authentication"]["otp"].is_object());
-    if otp {
-        identity.push(field("otp", "OTP Challenge", edit.otp_prompt.as_deref().unwrap_or(""), ""));
-    }
-    identity
-}
-
-/// Who logs in, and with a password or a key.
-fn secret_rows(draft: &Draft) -> Vec<Row> {
-    let edit = &draft.edit;
-    let mut secret = vec![
-        field("username", "Username", &edit.username, ""),
-        Row::Choice {
-            id: "auth".into(),
-            options: vec![(Icon::Lock, "Password".into()), (Icon::KeyOutline, "Key".into())],
-            selected: usize::from(draft.key),
-        },
-    ];
-    if let Some(problem) = &draft.problem {
-        secret.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
-    }
-    if draft.key {
-        let shown = match (&draft.picked, &edit.key) {
-            (Some(_), _) | (_, KeyChoice::Keychain(_)) => "Stored on this device".to_owned(),
-            (_, KeyChoice::File(path)) => abbreviate(path),
-            _ => "Choose…".to_owned(),
-        };
-        secret.push(Row::Press { id: "key".into(), label: "Key".into(), value: shown });
-        let has = draft.picked.is_some()
-            || matches!(edit.key, KeyChoice::Keychain(_) | KeyChoice::File(_));
-        if has {
-            secret.push(Row::Button {
-                id: "clear-key".into(),
-                title: "Clear Key".into(),
-                destructive: true,
-            });
-        }
-    } else {
-        secret.push(Row::Field {
-            id: "password".into(),
-            label: "Password".into(),
-            value: draft.password.clone(),
-            placeholder: String::new(),
-            secure: true,
-        });
-    }
-    secret
-}
-
-/// The editor's title, subtitle, and key.
-fn editor_heading(draft: &Draft) -> (String, String, String) {
-    if draft.new {
-        return (
-            "New Host".to_owned(),
-            "Address, account, and secret".to_owned(),
-            format!("new-{}", draft.serial),
-        );
-    }
-    let edit = &draft.edit;
-    let address = Host {
-        hostname: edit.hostname.clone(),
-        username: edit.username.clone(),
-        port: edit.port,
-        ..Host::local()
-    }
-    .address();
-    let key = format!("edit-{}-{}", edit.id.clone().unwrap_or_default(), draft.serial);
-    ("Edit Host".to_owned(), address, key)
+    Some(Group { header: Some("Hosts Without a Key".into()), rows })
 }
 
 #[cfg(test)]
 mod tests {
+    use tether_desktop::library::HostEdit;
+
+    use super::super::host::jump_choices;
     use super::*;
+    use crate::settings_window::draft::{CONFIRMATIONS, confirmation_choice};
 
     fn value_of(page: &Page, wanted: &str) -> Option<String> {
         page.groups.iter().flat_map(|group| &group.rows).find_map(|row| match row {
@@ -303,11 +151,8 @@ mod tests {
     #[test]
     fn a_draft_that_replaces_another_is_another_page() {
         let (first, second) = (Draft::blank(), Draft::blank());
-        assert_ne!(editor_page(Some(&first), &[]).key, editor_page(Some(&second), &[]).key);
-        assert_eq!(editor_page(Some(&first), &[]).key, editor_page(Some(&first), &[]).key);
-        let edit = HostEdit { id: Some("A".into()), ..Draft::blank().edit };
-        let (first, second) = (Draft::of(edit.clone(), String::new()), Draft::of(edit, "x".into()));
-        assert_ne!(editor_page(Some(&first), &[]).key, editor_page(Some(&second), &[]).key);
+        assert_ne!(new_host_page(Some(&first), &[]).key, new_host_page(Some(&second), &[]).key);
+        assert_eq!(new_host_page(Some(&first), &[]).key, new_host_page(Some(&first), &[]).key);
     }
 
     #[test]
@@ -321,7 +166,9 @@ mod tests {
         let hosts = [Host::local(), host("B", "bastion"), host("C", "inner"), host("A", "box")];
         let mut edit = HostEdit { id: Some("A".into()), ..Draft::blank().edit };
         let shown = |edit: &HostEdit| {
-            value_of(&editor_page(Some(&Draft::of(edit.clone(), String::new())), &hosts), "jump")
+            let mut draft = Draft::blank();
+            draft.edit = edit.clone();
+            value_of(&new_host_page(Some(&draft), &hosts), "jump")
         };
         assert_eq!(shown(&edit).as_deref(), Some("None"));
         edit.jumps = Some(vec!["B".into(), "C".into()]);
@@ -335,12 +182,9 @@ mod tests {
 
     #[test]
     fn the_confirmation_shown_is_the_one_the_host_gets() {
-        let mut draft = Draft::of(Draft::blank().edit, String::new());
-        let shown = |draft: &Draft| value_of(&editor_page(Some(draft), &[]), "confirmation");
-        assert_eq!(shown(&draft).as_deref(), Some("Automatic"));
-        draft.edit.confirmation = Some("confirmAuthentication".into());
-        assert_eq!(shown(&draft).as_deref(), Some("Before Authentication"));
-        draft.edit.confirmation = Some("somethingNewer".into());
-        assert_eq!(shown(&draft).as_deref(), Some("Every Connection"));
+        let shown = |raw: Option<&str>| CONFIRMATIONS[confirmation_choice(raw)].1;
+        assert_eq!(shown(None), "Automatic");
+        assert_eq!(shown(Some("confirmAuthentication")), "Before Authentication");
+        assert_eq!(shown(Some("somethingNewer")), "Every Connection");
     }
 }

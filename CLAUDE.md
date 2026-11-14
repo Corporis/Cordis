@@ -93,7 +93,8 @@ is not on this branch; it will be designed again (`Decisions/0027`).
   way to it opens that page rather than a sheet or window of its own. Hosts
   are Settings ▸ Identities: the host picker's list and add buttons, Edit…,
   Identity…, Manage Hosts and a password manager's import all open Settings
-  there, with the host, its editor or the import pushed over the list
+  there, with the host (edited in place, saved as it changes) or the import
+  pushed over the list
   (`desktop/src/settings.rs`).
 
 ## Working here
@@ -254,9 +255,15 @@ summoned. Menu actions share the workspace command dispatcher.
 tmux is a tab plugin: an accessory on every terminal tab. tmux stays the
 program on the far side rather than a pane drawn here: attaching gives the
 tab's own shell `tmux attach-session`, and the terminal shows what tmux
-draws, its status line and splits included. The app never learns what a
-session is. Scrolling an attached pane back is tmux's own copy mode, which
-the plugin enters and drives; that history is tmux's. A control-mode client
+draws, its status line and splits included. A tab that is already a client
+— whatever runs inside tmux — is switched with `switch-client`; nothing is
+typed. A remote shell's tty is looked up on its connection, as the Mac
+`ShellTTY` did (`desktop/src/shell_tty.rs`). The attach line is typed only
+at a prompt: never while a program is in front of the shell
+(`Surface::shell_waits`, or the far side's `ps` on its tty), and on a tty
+not yet known only when tmux has no client it could be. The app never
+learns what a session is. Scrolling an attached pane back is tmux's own
+copy mode, which the plugin enters and drives; that history is tmux's. A control-mode client
 that draws panes here is the spec's later native integration (§17), not
 this plugin.
 

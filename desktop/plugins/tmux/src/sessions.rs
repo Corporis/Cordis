@@ -9,6 +9,8 @@ use crate::commands::{self, quote};
 
 pub(crate) const LIST_SESSIONS: &str =
     "tmux list-sessions -F '#{session_id}|#{session_attached}|#{session_name}'";
+/// Every pane's device, one a line.
+pub(crate) const PANE_TTYS: &str = "tmux list-panes -a -F '#{pane_tty}'";
 pub(crate) const LIST_WINDOWS: &str = "tmux list-windows -a -F '#{session_id}|#{window_id}|#{window_index}|#{window_active}|#{window_panes}|#{window_name}'";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

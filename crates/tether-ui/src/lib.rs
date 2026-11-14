@@ -38,7 +38,7 @@ mod settings;
 mod view;
 
 pub use chrome::Chrome;
-pub use form::{Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, Tone};
+pub use form::{Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, Slot, Tone};
 pub use frame::{
     Canvas, Frame, Hit, Kind, Placement, Rect, Region, Role, Side, Tab, Workspace, layout,
 };

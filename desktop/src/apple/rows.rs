@@ -72,11 +72,18 @@ fn secret_toggles(item: &Value, index: usize) -> Vec<Row> {
 /// `SyncSettings`' iCloud: where the library stands, when it last synced,
 /// what it holds, and whether key bindings are waiting to go up.
 pub(super) fn cloud_rows(state: &Value, hosts: usize) -> Vec<Row> {
-    let mut rows =
-        vec![Row::Value { label: "Status".into(), value: string(&state["sync"]).into() }];
-    if state["syncing"] != true {
-        rows.push(button("sync", "Sync Now"));
-    }
+    let status = string(&state["sync"]).to_owned();
+    let mut rows = vec![if state["syncing"] == true {
+        Row::Value { label: "Status".into(), value: status }
+    } else {
+        Row::Command {
+            label: "Status".into(),
+            value: status,
+            id: "apple/sync".into(),
+            title: "Sync Now".into(),
+            destructive: false,
+        }
+    }];
     if let Some(last) = state["lastSynced"].as_f64() {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -234,7 +241,9 @@ mod tests {
     fn ids(rows: &[Row]) -> Vec<String> {
         rows.iter()
             .filter_map(|row| match row {
-                Row::Button { id, .. } | Row::Field { id, .. } => Some(id.clone()),
+                Row::Button { id, .. } | Row::Field { id, .. } | Row::Command { id, .. } => {
+                    Some(id.clone())
+                }
                 Row::Value { label, .. } => Some(label.clone()),
                 _ => None,
             })
@@ -245,7 +254,8 @@ mod tests {
     fn icloud_says_when_it_synced_what_it_holds_and_what_waits() {
         let rows =
             cloud_rows(&json!({"sync":"Up to date","lastSynced":0.0,"keyBindingsPending":2}), 3);
-        assert_eq!(ids(&rows), ["Status", "apple/sync", "Last Synced", "Hosts", "Key Bindings"]);
+        assert_eq!(ids(&rows), ["apple/sync", "Last Synced", "Hosts", "Key Bindings"]);
+        assert!(matches!(&rows[0], Row::Command { label, .. } if label == "Status"));
         let value = |label: &str| {
             rows.iter().find_map(|row| match row {
                 Row::Value { label: shown, value } if shown == label => Some(value.clone()),

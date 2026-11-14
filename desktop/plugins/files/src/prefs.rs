@@ -43,18 +43,16 @@ pub(crate) fn rows(host: &dyn Host) -> Vec<Row> {
     let mut rows = vec![
         Row::Field {
             id: ASK_ABOVE.into(),
-            label: "Ask Above (MB)".into(),
+            label: "Confirm Downloads Over (MB)".into(),
             value: megabytes(host).to_string(),
             placeholder: DEFAULT_MEGABYTES.to_string(),
             secure: false,
         },
-        Row::Value {
-            label: "Downloads".into(),
-            value: folder.as_deref().map_or_else(|| "Ask".to_owned(), shorten),
-        },
-        Row::Button {
+        Row::Command {
+            label: "Save Downloads To".into(),
+            value: folder.as_deref().map_or_else(|| "Ask Each Time".to_owned(), shorten),
             id: CHOOSE.into(),
-            title: if folder.is_some() { "Change Folder" } else { "Choose Folder" }.into(),
+            title: "Choose…".into(),
             destructive: false,
         },
     ];
@@ -104,12 +102,12 @@ mod tests {
     fn downloads_ask_until_a_folder_is_chosen_and_again_when_told() {
         let host = FakeHost::default();
         assert_eq!(download_folder(&host), None);
-        assert_eq!(rows(&host).len(), 3);
+        assert_eq!(rows(&host).len(), 2);
         let folder = std::env::temp_dir().display().to_string();
         *host.folder.lock().unwrap() = Some(folder.clone());
         setting(&host, &SettingsEvent::Button(CHOOSE.into()));
         assert_eq!(download_folder(&host), Some(folder));
-        assert_eq!(rows(&host).len(), 4);
+        assert_eq!(rows(&host).len(), 3);
         setting(&host, &SettingsEvent::Button(ASK_EACH_TIME.into()));
         assert_eq!(download_folder(&host), None);
         // A folder that is gone is asked about again.

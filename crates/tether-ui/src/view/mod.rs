@@ -194,6 +194,9 @@ pub struct AccessoryButton {
     pub ribbon_idle_color: Option<u32>,
     pub ribbon_pulses: Vec<(f32, f32)>,
     pub hidden: bool,
+    /// Beside the host cluster rather than beside Settings. The bar draws
+    /// each group in the order the buttons are given.
+    pub leading: bool,
 }
 
 /// A chip being renamed in place.

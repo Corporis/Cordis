@@ -41,6 +41,8 @@ pub struct Store {
     disabled: BTreeSet<String>,
     kept: BTreeMap<String, BTreeMap<String, String>>,
     network: BTreeMap<String, BTreeSet<String>>,
+    /// Where the buttons sit on the status bar (`status_bar`).
+    layout: crate::status_bar::Layout,
 }
 
 pub(crate) type PluginPreferences = (BTreeSet<String>, BTreeMap<String, BTreeMap<String, String>>);
@@ -78,6 +80,7 @@ impl Store {
             store.kept.insert(id.clone(), pairs);
         }
         store.network = serde_json::from_value(value["network"].clone()).unwrap_or_default();
+        store.layout = serde_json::from_value(value["status_bar"].clone()).unwrap_or_default();
         store
     }
 
@@ -211,10 +214,29 @@ impl Store {
         Ok(())
     }
 
+    pub fn status_layout(&self) -> &crate::status_bar::Layout {
+        &self.layout
+    }
+
+    /// Keeps where the status bar's buttons sit. One that could not be
+    /// written is not kept.
+    pub fn set_status_layout(&mut self, layout: crate::status_bar::Layout) -> std::io::Result<()> {
+        let old = std::mem::replace(&mut self.layout, layout);
+        let written = self.write();
+        if written.is_err() {
+            self.layout = old;
+        }
+        written
+    }
+
     fn write(&self) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
-        let value =
-            json!({ "disabled": self.disabled, "storage": self.kept, "network": self.network });
+        let value = json!({
+            "disabled": self.disabled,
+            "storage": self.kept,
+            "network": self.network,
+            "status_bar": self.layout,
+        });
         crate::storage::write_atomically(path, value.to_string().as_bytes())
     }
 }
@@ -560,6 +582,25 @@ mod tests {
         assert_eq!(again.get("dev.gone", "token"), None);
         again.set_enabled("dev.gone", true).unwrap();
         assert!(!again.network_allowed("dev.gone", "https://example.com/events"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_status_bar_layout_is_kept_with_the_switches() {
+        let dir = std::env::temp_dir().join(format!("tether-plugins-bar-{}", std::process::id()));
+        let path = dir.join("plugins.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = Store::open(&path);
+        assert_eq!(store.status_layout(), &crate::status_bar::Layout::default());
+        let layout = crate::status_bar::Layout {
+            leading: vec!["dev.meter".into(), "dev.tmux".into()],
+            trailing: vec!["dev.files".into()],
+        };
+        store.set_status_layout(layout.clone()).unwrap();
+        store.set_enabled("dev.ports", false).unwrap();
+        let again = Store::open(&path);
+        assert_eq!(again.status_layout(), &layout);
+        assert!(!again.is_enabled("dev.ports"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

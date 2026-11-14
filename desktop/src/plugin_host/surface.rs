@@ -20,8 +20,15 @@ use crate::workspace::Desktop;
 
 /// One key, or a whole line, waiting to be typed into a terminal.
 pub(super) enum Job {
-    Send { pane: PaneId, input: TerminalInput },
-    Line { pane: PaneId, line: String },
+    Send {
+        pane: PaneId,
+        input: TerminalInput,
+    },
+    /// Not typed while a program is in front of the shell.
+    Line {
+        pane: PaneId,
+        line: String,
+    },
 }
 
 pub(super) struct InputState {
@@ -81,6 +88,8 @@ pub(super) struct SessionSurface {
     pub(super) session: watch::Receiver<Option<Arc<Session>>>,
     pub(super) requests: UnboundedSender<Request>,
     pub(super) input: Arc<InputSeq>,
+    /// Remote shells' ttys, shared by every plugin's surface.
+    pub(super) ttys: Arc<super::shell_tty::ShellTtys>,
     /// The activation this surface was handed to. Retired, it asks for nothing.
     pub(super) tasks: Arc<Mutex<PluginTasks>>,
 }
@@ -92,8 +101,27 @@ impl SessionSurface {
 }
 
 impl Surface for SessionSurface {
+    /// A local shell names its pty. A remote one is looked up on its
+    /// connection; until that answers, there is no name.
     fn tty(&self) -> Option<String> {
-        self.session.borrow().as_ref()?.terminal_name()
+        let session = self.session.borrow().clone()?;
+        if let Some(name) = session.terminal_name() {
+            return Some(name);
+        }
+        if session.local_process_id().is_some() {
+            return None;
+        }
+        let connection = session.connection()?;
+        match self.ttys.ask(self.pane, connection.lease_id()) {
+            super::shell_tty::Ask::Known(tty) => Some(tty),
+            super::shell_tty::Ask::Look => {
+                if !self.request(Request::FindShellTty(self.pane)) {
+                    self.ttys.forget(self.pane);
+                }
+                None
+            }
+            super::shell_tty::Ask::Wait => None,
+        }
     }
 
     fn directory(&self) -> Option<String> {
@@ -128,6 +156,10 @@ impl Surface for SessionSurface {
 
     fn new_shell(&self) {
         self.request(Request::NewShell(self.pane));
+    }
+
+    fn shell_waits(&self) -> Option<bool> {
+        crate::platform::shell_waits(self.session.borrow().as_ref()?.local_process_id())
     }
 
     fn rename(&self, name: &str) {
@@ -264,10 +296,19 @@ pub(super) fn answer_deliver(
     cx: &mut AsyncWindowContext,
     pane: PaneId,
     inputs: Vec<TerminalInput>,
+    guarded: bool,
     done: oneshot::Sender<()>,
 ) -> bool {
     let updated = this.update_in(cx, |this, _, _| {
         if let Some(target) = this.panes.get(&pane) {
+            // Asked again as it is typed: a program started since the
+            // plugin asked would take the line as its own input.
+            if guarded
+                && crate::platform::shell_waits(target.session.local_process_id()) == Some(false)
+            {
+                eprintln!("tether-desktop: a plugin's line was not typed: a program is in front");
+                return;
+            }
             for input in inputs {
                 if let Err(error) = target.session.send(input) {
                     eprintln!("tether-desktop: input: {error}");

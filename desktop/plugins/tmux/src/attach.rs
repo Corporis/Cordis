@@ -10,6 +10,11 @@ use crate::sessions::{self, Session};
 use crate::state::Core;
 use crate::{clients, commands};
 
+/// Said when this terminal's tty is not known and tmux has clients.
+const NO_NAME: &str = "This terminal has no name yet.";
+/// Said when a program, not the shell, would read the attach.
+const PROGRAM_IN_FRONT: &str = "A program is running in this terminal.";
+
 /// The clients tmux lists now; none when there is no server or no answer.
 async fn client_listing(lease: &dyn Lease) -> String {
     sessions::capture(lease, clients::LIST).await.unwrap_or_default()
@@ -194,23 +199,28 @@ impl Core {
             return Ok(());
         }
         let lease = self.lease().ok_or("Not connected.")?;
-        if let Some(tty) = self.tty() {
-            return self.open_on(&lease, &tty, &session, window).await;
-        }
-        // A remote shell never names its tty, so waiting for one only delays
-        // the click. A shell this tab does not know as a client is free:
-        // attach in it, then learn its tty from the client that appears.
-        if self.shell_session().is_none() {
-            let before = client_listing(lease.as_ref()).await;
-            self.attach_by_typing(&session, window)?;
-            self.learn_tty(lease.as_ref(), &before, &session.id).await;
-            return Ok(());
-        }
-        // A client whose tty is not named yet: a local shell still starting.
+        // A remote tty is looked up after connect. Attaching before that
+        // answer would type into a client that is already there — or into
+        // whatever program runs inside it.
         if let Some(tty) = self.wait_tty().await {
             return self.open_on(&lease, &tty, &session, window).await;
         }
-        Err("This terminal has no name yet.".into())
+        if self.is_closed() {
+            return Ok(());
+        }
+        // No name. A server with no client cannot be the one on screen, so
+        // attaching here does not cover another client. A client that
+        // cannot be named stays put: switching one of several would move a
+        // different terminal.
+        let listed = lease.execute(clients::LIST.to_owned()).await?;
+        let before = clients::listing(listed.status, &listed.stdout, &listed.stderr);
+        if !clients::idle(before.as_deref()) && !clients::no_server(&listed.stdout, &listed.stderr)
+        {
+            return Err(NO_NAME.into());
+        }
+        self.attach_by_typing(&session, window)?;
+        self.learn_tty(lease.as_ref(), &before.unwrap_or_default(), &session.id).await;
+        Ok(())
     }
 
     /// Polls `list-clients` until the client this terminal just started on
@@ -285,14 +295,27 @@ impl Core {
             }
             return Ok(());
         }
+        // Not a client: the attach is typed at the prompt, if the prompt is
+        // what would read it. The host knows for a local shell; a remote
+        // one is asked on its own tty.
+        if self.surface.shell_waits().is_none()
+            && crate::foreground::remote_shell_waits(lease.as_ref(), tty).await == Some(false)
+        {
+            return Err(PROGRAM_IN_FRONT.into());
+        }
         self.attach_by_typing(chosen, window)
     }
 
+    /// Types the attach at the shell's prompt. A program in front of the
+    /// shell would take the line as its own input, so then nothing is typed.
     pub(crate) fn attach_by_typing(
         &self,
         session: &Session,
         window: Option<u32>,
     ) -> Result<(), String> {
+        if self.surface.shell_waits() == Some(false) {
+            return Err(PROGRAM_IN_FRONT.into());
+        }
         self.hold();
         let line =
             commands::attach_line(&session.name, &session.id, window).ok_or(commands::REJECTED)?;
@@ -405,8 +428,10 @@ mod tests {
         assert!(remote.core.shell_session().is_none());
     }
 
+    /// A terminal with no name beside another client may be that client —
+    /// with Claude Code or an editor running in it. Nothing is typed.
     #[test]
-    fn an_unnamed_shell_beside_another_client_attaches_at_once() {
+    fn an_unnamed_shell_beside_another_client_is_not_typed_into() {
         let host = Arc::new(FakeHost::default());
         let lease = FakeLease::new();
         lease.respond(clients::LIST, "/dev/pts/2|$2\n");
@@ -414,11 +439,63 @@ mod tests {
         let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
         let result =
             tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
+        assert_eq!(result, Err(NO_NAME.into()));
+        assert!(surface.lines.lock().unwrap().is_empty());
+    }
+
+    /// No client anywhere, or no server: the unnamed shell is the only
+    /// terminal there is, and the attach is typed at its prompt.
+    #[test]
+    fn an_unnamed_shell_on_an_idle_server_attaches_at_once() {
+        for listing in ["", "no server running on /tmp/tmux-1000/default"] {
+            let host = Arc::new(FakeHost::default());
+            let lease = FakeLease::new();
+            lease.respond(clients::LIST, listing);
+            let surface = Blank::shared();
+            let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
+            let result =
+                tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
+            assert_eq!(result, Ok(()), "{listing:?}");
+            assert_eq!(
+                *surface.lines.lock().unwrap(),
+                ["tmux attach-session -t 'dev' \\; select-window -t @3"]
+            );
+        }
+    }
+
+    /// A named shell that is not a client, with a program in front of it:
+    /// the program would read the attach, so nothing is typed.
+    #[test]
+    fn a_program_in_front_of_the_shell_is_never_typed_into() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        lease.respond(clients::LIST, "/dev/ttys009|$2\n");
+        let surface = Blank::shared();
+        *surface.tty.lock().unwrap() = Some("/dev/ttys004".into());
+        *surface.waits.lock().unwrap() = Some(false);
+        let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
+        let result =
+            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+        assert_eq!(result, Err(PROGRAM_IN_FRONT.into()));
+        assert!(surface.lines.lock().unwrap().is_empty());
+    }
+
+    /// Claude Code inside tmux: the tab's own terminal is a client, so the
+    /// session is switched, and nothing is typed into what runs there.
+    #[test]
+    fn a_client_running_a_program_is_switched_not_typed_into() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        lease.respond(clients::LIST, "/dev/pts/5|$2\n");
+        let surface = Blank::shared();
+        *surface.tty.lock().unwrap() = Some("/dev/pts/5".into());
+        *surface.waits.lock().unwrap() = Some(false);
+        let (_, tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
+        let result =
+            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
         assert_eq!(result, Ok(()));
-        assert_eq!(
-            *surface.lines.lock().unwrap(),
-            ["tmux attach-session -t 'dev' \\; select-window -t @3"]
-        );
+        assert!(surface.lines.lock().unwrap().is_empty());
+        assert!(lease.commands().iter().any(|command| command.contains("switch-client")));
     }
 
     #[test]

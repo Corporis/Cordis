@@ -44,14 +44,36 @@ pub enum CloseAction {
     Hide,
     /// Full screen is its own Space. Leave it before the window goes.
     LeaveFullScreenThenHide,
+    /// The summoned overlay closes, and only it: the window goes back as it
+    /// was before the shortcut, whatever When the Window Closes says.
+    Dismiss,
 }
 
-pub fn close_action(full_screen: bool, close: CloseWindow) -> CloseAction {
+pub fn close_action(summoned: bool, full_screen: bool, close: CloseWindow) -> CloseAction {
+    if summoned {
+        return CloseAction::Dismiss;
+    }
     match close {
         CloseWindow::Quit => CloseAction::Quit,
         CloseWindow::Hide if full_screen => CloseAction::LeaveFullScreenThenHide,
         CloseWindow::Hide => CloseAction::Hide,
     }
+}
+
+/// The windows in front of `ours`, nearest first, from a front-to-back
+/// list of every window on screen. Empty when `ours` is not on it.
+pub fn in_front_of(front_to_back: &[isize], ours: isize) -> Vec<isize> {
+    let Some(at) = front_to_back.iter().position(|number| *number == ours) else {
+        return Vec::new();
+    };
+    front_to_back[..at].iter().rev().copied().collect()
+}
+
+/// The window to go back under once the summon closes: the nearest of
+/// those that were in front of it that is still on screen. `None` leaves it
+/// in front, where it was when nothing was in front of it.
+pub fn restack_below(in_front: &[isize], on_screen: &[isize]) -> Option<isize> {
+    in_front.iter().copied().find(|number| on_screen.contains(number))
 }
 
 /// Hide removes the Dock icon only once nothing else is on screen.
@@ -650,12 +672,43 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_summon_only_dismisses_it() {
+        // Summoned, the close button puts the overlay away and nothing else:
+        // the window goes back as it was, the app neither hides nor quits.
+        for close in [CloseWindow::Hide, CloseWindow::Quit] {
+            for full_screen in [false, true] {
+                assert_eq!(close_action(true, full_screen, close), CloseAction::Dismiss);
+            }
+        }
+        assert_eq!(close_action(false, false, CloseWindow::Hide), CloseAction::Hide);
+    }
+
+    #[test]
+    fn the_window_goes_back_under_the_nearest_window_still_in_front_of_it() {
+        // Front to back: 7 and 3 were in front of ours (5), 9 behind.
+        let before = [7, 3, 5, 9];
+        let in_front = in_front_of(&before, 5);
+        assert_eq!(in_front, vec![3, 7]);
+        assert_eq!(restack_below(&in_front, &[1, 7, 3, 9]), Some(3));
+        // 3 closed meanwhile: under the next one out.
+        assert_eq!(restack_below(&in_front, &[7, 9]), Some(7));
+        // Nothing that was in front is left, or nothing was: it stays in front.
+        assert_eq!(restack_below(&in_front, &[9]), None);
+        assert_eq!(restack_below(&in_front_of(&[5, 9], 5), &[9]), None);
+        // Not on screen at all: nothing to go back under.
+        assert!(in_front_of(&[7, 9], 5).is_empty());
+    }
+
+    #[test]
     fn only_quit_quits_and_a_dragged_size_needs_both_edges() {
         assert_eq!(CloseWindow::parse("quit"), CloseWindow::Quit);
         assert_eq!(CloseWindow::parse("menuBar"), CloseWindow::Hide);
         assert_eq!(CloseWindow::parse("elsewhere"), CloseWindow::Hide);
-        assert_eq!(close_action(true, CloseWindow::Hide), CloseAction::LeaveFullScreenThenHide);
-        assert_eq!(close_action(false, CloseWindow::Quit), CloseAction::Quit);
+        assert_eq!(
+            close_action(false, true, CloseWindow::Hide),
+            CloseAction::LeaveFullScreenThenHide
+        );
+        assert_eq!(close_action(false, false, CloseWindow::Quit), CloseAction::Quit);
         assert!(hides_dock(CloseWindow::Hide, false, false));
         assert!(!hides_dock(CloseWindow::Hide, false, true));
         assert!(!hides_dock(CloseWindow::Quit, false, false));

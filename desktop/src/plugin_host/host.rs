@@ -471,6 +471,7 @@ mod lifecycle_tests {
             session: watch::channel(None).1,
             requests: host.requests.clone(),
             input: InputSeq::new(),
+            ttys: Arc::default(),
             tasks: host.tasks.clone(),
         };
         let old_surface = surface(&old);

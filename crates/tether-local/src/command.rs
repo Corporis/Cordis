@@ -13,6 +13,8 @@ pub struct Command {
     arguments: Vec<String>,
     directory: Option<PathBuf>,
     term: String,
+    /// Set on the program over what this process has.
+    environment: Vec<(String, String)>,
 }
 
 impl Command {
@@ -81,6 +83,7 @@ impl Command {
             // which sequences the program emits, so it has to describe what
             // the consumer can actually draw.
             term: "xterm-256color".to_owned(),
+            environment: Vec::new(),
         }
     }
 
@@ -101,12 +104,22 @@ impl Command {
         self
     }
 
+    /// One variable set for the program, over what this process has.
+    pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.environment.push((key.into(), value.into()));
+        self
+    }
+
     pub fn program_name(&self) -> &str {
         &self.program
     }
 
     pub(crate) fn parts(&self) -> (&str, &[String], Option<&PathBuf>, &str) {
         (&self.program, &self.arguments, self.directory.as_ref(), &self.term)
+    }
+
+    pub(crate) fn environment(&self) -> &[(String, String)] {
+        &self.environment
     }
 }
 

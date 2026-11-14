@@ -50,9 +50,9 @@ pub(crate) fn pages(out: PathBuf) {
         let mut typed = Draft::of(edit, "secret".into());
         typed.key = false;
         let host = identities.pushed(Route_::Host(id.clone()));
-        pages.push(("host", host.clone(), None));
-        pages.push(("edit-password", host.pushed(Route_::Edit(id.clone())), Some(typed)));
-        pages.push(("edit-key", host.pushed(Route_::Edit(id)), Some(keyed)));
+        pages.push(("host-password", host.clone(), Some(typed)));
+        pages.push(("host-key", host.clone(), Some(keyed)));
+        pages.push(("authorize", host.pushed(Route_::Authorize(id)), None));
     }
     let text = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(

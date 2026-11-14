@@ -57,7 +57,7 @@ pub use mac::exclude_from_backup;
 #[cfg(target_os = "macos")]
 pub use mac::{
     TerminalLayer, answer_terminate, foreground_command, install_quit_guard, opaque_required,
-    place_window, repair_window,
+    place_window, repair_window, shell_waits,
 };
 #[cfg(target_os = "macos")]
 pub(crate) use mac::{
@@ -166,7 +166,7 @@ mod unsupported;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
     TerminalLayer, answer_terminate, ask, choose_directory, choose_file, dismiss,
-    foreground_command, install_quit_guard, menu, place_window, repair_window,
+    foreground_command, install_quit_guard, menu, place_window, repair_window, shell_waits,
 };
 
 /// This device's secret store: the Mac app's keychain items.

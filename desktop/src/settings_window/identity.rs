@@ -25,15 +25,15 @@ pub(crate) struct HostForm {
     pub(super) serial: u64,
 }
 
-const NOT_A_SEED: &str = "This is not a TOTP secret or otpauth URI.";
-const NOT_CONNECTED: &str = "Connect to this host before installing a key.";
-const NOT_CONNECTED_REVOKE: &str = "Connect to this host to finish revocation.";
+const NOT_A_SEED: &str = "That isn’t a two-factor secret or an otpauth:// link.";
+const NOT_CONNECTED: &str = "Open a terminal on this host first, then install.";
+const NOT_CONNECTED_REVOKE: &str = "Open a terminal on this host to finish removing the key.";
 
 impl Desktop {
     /// The host whose page is shown, if one is.
     pub(super) fn shown_host(&self) -> Option<String> {
         match self.settings.as_ref()?.route.top()? {
-            Route_::Host(id) => Some(id.clone()),
+            Route_::Host(id) | Route_::Authorize(id) => Some(id.clone()),
             _ => None,
         }
     }
@@ -65,6 +65,8 @@ impl Desktop {
             return Some(true);
         }
         let host = self.shown_host()?;
+        // What the page holds is saved before the library changes under it.
+        self.flush_draft(cx);
         match id {
             "create-key" => self.change_library(cx, |library| {
                 library.generate_key(&host, &DeviceKeychain).map(drop)
@@ -135,7 +137,7 @@ impl Desktop {
         }
     }
 
-    /// Save MFA Credential: the seed is checked, kept, and the field emptied.
+    /// Save Secret: the seed is checked, kept, and the field emptied.
     fn save_seed(&mut self, host: &str, cx: &mut Context<Self>) {
         let Some(form) = self.host_form() else { return };
         let seed = std::mem::take(&mut form.seed);

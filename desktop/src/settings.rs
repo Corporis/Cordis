@@ -47,20 +47,6 @@ impl Section {
         }
     }
 
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            Section::General => "What opens when Tether launches",
-            Section::Appearance => "Window, terminal, and drawing",
-            Section::History => "Terminal content saved on this device",
-            Section::KeyBindings => "Two shortcuts for every command",
-            Section::Security => "Host keys and saved passwords",
-            Section::Identities => "Hosts, keys, iCloud, and SSH configuration",
-            Section::Network => "Tunnels: their proxy and Cloudflare account",
-            Section::Extensions => "Accessories on a terminal tab",
-            Section::Files => "Copies of remote files on this device",
-        }
-    }
-
     /// The SF Symbol on its badge.
     pub fn symbol(self) -> &'static str {
         match self {
@@ -89,14 +75,19 @@ impl Section {
     }
 }
 
-/// What is pushed over the host list.
+/// What is pushed over a section's own page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Page {
-    /// A host's identity and authentication.
+    /// A host: where it is, how it signs in and the way there, edited in
+    /// place and saved as it changes.
     Host(String),
-    /// Its address, account and secret.
-    Edit(String),
+    /// A host's keys for other devices: requested of an administrator, or
+    /// installed over a connection already logged in.
+    Authorize(String),
     NewHost,
+    /// Settings ▸ Network's Cloudflare account: who may sign in, the
+    /// machines Tether made, and the devices let in.
+    Cloudflare,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +122,7 @@ impl Route {
         Self { section: self.section, pages }
     }
 
-    /// Another section; only Identities keeps pages.
+    /// Another section, at its own page.
     pub fn choosing(&self, section: Section) -> Self {
         Self { section, pages: Vec::new() }
     }
@@ -152,10 +143,11 @@ mod tests {
 
     #[test]
     fn every_way_in_opens_identities_with_its_page_over_the_list() {
-        let route = Route::showing(Some(Page::Edit("A".into())));
+        let route = Route::showing(Some(Page::Host("A".into())));
         assert_eq!(route.section, Section::Identities);
-        assert_eq!(route.top(), Some(&Page::Edit("A".into())));
-        let deeper = Route::showing(Some(Page::Host("A".into()))).pushed(Page::Edit("A".into()));
+        assert_eq!(route.top(), Some(&Page::Host("A".into())));
+        let deeper =
+            Route::showing(Some(Page::Host("A".into()))).pushed(Page::Authorize("A".into()));
         assert_eq!(deeper.popped().top(), Some(&Page::Host("A".into())));
         assert_eq!(deeper.closed().pages, []);
         assert_eq!(deeper.choosing(Section::General), Route::default());
@@ -178,7 +170,7 @@ mod tests {
         assert_eq!(Section::Files.symbol(), "folder.fill");
         assert_eq!(Section::Files.tint(), "blue");
         for section in Section::ALL {
-            assert!(!section.title().is_empty() && !section.subtitle().is_empty());
+            assert!(!section.title().is_empty());
             assert_eq!(Section::ALL.iter().filter(|other| **other == section).count(), 1);
         }
     }

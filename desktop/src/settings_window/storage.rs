@@ -4,7 +4,7 @@
 use gpui::Context;
 use tether_desktop::settings::Section;
 use tether_desktop::ssh_config::abbreviate;
-use tether_ui::{Group, Icon, Page, Row, RowAction};
+use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -163,51 +163,73 @@ fn size_label(bytes: u64) -> String {
 /// of an edit, and goes by itself once written back and its editor has quit.
 /// Those a change of profile left behind with an edit unsent are counted,
 /// and opened in Finder: nothing here sends or removes them.
+/// The longest a path is shown before its middle gives way: its start and
+/// its last folders are what say where it is.
+const PATH_SHOWN: usize = 44;
+
+fn middle(path: &str) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= PATH_SHOWN {
+        return path.to_owned();
+    }
+    let head = PATH_SHOWN / 3;
+    let tail = PATH_SHOWN - head - 1;
+    let start: String = chars[..head].iter().collect();
+    let end: String = chars[chars.len() - tail..].iter().collect();
+    format!("{start}…{end}")
+}
+
 pub(super) fn files_page(storage: Option<Storage>) -> Page {
     let section = Section::Files;
-    let shown = |path: &std::path::Path| abbreviate(&path.to_string_lossy());
-    let location = |path: Option<std::path::PathBuf>| Row::Value {
-        label: "Location".into(),
-        value: path.as_deref().map(shown).unwrap_or_default(),
+    let shown = |path: &std::path::Path| middle(&abbreviate(&path.to_string_lossy()));
+    // Finder is the Mac's: elsewhere the place is only named.
+    let open = |id: &str| -> Vec<RowAction> {
+        if !cfg!(target_os = "macos") {
+            return Vec::new();
+        }
+        vec![RowAction {
+            id: id.into(),
+            icon: Icon::OpenOutside,
+            help: "Show in Finder".into(),
+            enabled: true,
+        }]
     };
-    let size = |bytes: Option<u64>| bytes.map(size_label).unwrap_or_default();
+    let size = |bytes: Option<u64>| bytes.map(size_label).unwrap_or_else(|| "Measuring…".into());
     let previews = storage.as_ref().map(|storage| storage.previews);
-    let mut actions = vec![RowAction {
-        id: FILES_CLEAR.into(),
-        icon: Icon::Trash,
-        help: "Clear Previews".into(),
-        enabled: previews != Some(0),
-    }];
-    if cfg!(target_os = "macos") {
-        actions.insert(
-            0,
-            RowAction {
-                id: FILES_OPEN.into(),
-                icon: Icon::OpenOutside,
-                help: "Open in Finder".into(),
-                enabled: true,
-            },
-        );
-    }
     let mut groups = vec![Group {
         header: Some("Previews".into()),
         rows: vec![
-            location(crate::files_shelf::preview_location().ok()),
-            Row::Actions { label: "Size".into(), value: size(previews), actions },
+            Row::Actions {
+                label: "Location".into(),
+                value: crate::files_shelf::preview_location()
+                    .ok()
+                    .as_deref()
+                    .map(shown)
+                    .unwrap_or_default(),
+                actions: open(FILES_OPEN),
+            },
+            Row::Actions {
+                label: "Size".into(),
+                value: size(previews),
+                actions: vec![RowAction {
+                    id: FILES_CLEAR.into(),
+                    icon: Icon::Trash,
+                    help: "Clear Previews".into(),
+                    enabled: previews != Some(0),
+                }],
+            },
+            Row::Note {
+                text: "Copies made to preview a file. Clearing them is safe.".into(),
+                tone: Tone::Secondary,
+            },
         ],
     }];
     if let Some(editing) = editing_location() {
-        let open = |id: &str| RowAction {
-            id: id.into(),
-            icon: Icon::OpenOutside,
-            help: "Open in Finder".into(),
-            enabled: true,
-        };
         let mut rows = vec![
             Row::Actions {
                 label: "Location".into(),
                 value: shown(&editing),
-                actions: vec![open(EDITS_OPEN)],
+                actions: open(EDITS_OPEN),
             },
             Row::Value {
                 label: "Size".into(),
@@ -216,17 +238,21 @@ pub(super) fn files_page(storage: Option<Storage>) -> Page {
         ];
         if let Some((count, _)) = storage.as_ref().and_then(|storage| storage.stranded.as_ref()) {
             rows.push(Row::Actions {
-                label: "Unsent Edits".into(),
+                label: "Edits Not Sent".into(),
                 value: count.to_string(),
-                actions: vec![open(STRANDED_OPEN)],
+                actions: open(STRANDED_OPEN),
             });
         }
-        groups.push(Group { header: Some("Edit Copies".into()), rows });
+        rows.push(Row::Note {
+            text: "A copy goes once its edit is saved back and its app quits.".into(),
+            tone: Tone::Secondary,
+        });
+        groups.push(Group { header: Some("Edited Files".into()), rows });
     }
     Page {
         key: "files".into(),
         title: section.title().into(),
-        subtitle: section.subtitle().into(),
+        subtitle: String::new(),
         groups,
         ..Page::default()
     }
@@ -269,10 +295,11 @@ mod tests {
         assert_eq!(unmeasured.key, "files");
         assert_eq!(unmeasured.title, "Files");
         assert_eq!(unmeasured.groups[0].header.as_deref(), Some("Previews"));
-        let Row::Value { value, .. } = &unmeasured.groups[0].rows[0] else { panic!("location") };
+        let Row::Actions { value, .. } = &unmeasured.groups[0].rows[0] else { panic!("location") };
         assert!(value.ends_with("Tether/Previews/GPUI"), "{value}");
+        assert!(value.chars().count() <= PATH_SHOWN, "{value}");
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[1] else { panic!("size") };
-        assert_eq!(value, "");
+        assert_eq!(value, "Measuring…");
         let clear = |page: &Page| {
             files_actions(page).into_iter().find(|action| action.0 == FILES_CLEAR).unwrap()
         };
@@ -288,8 +315,8 @@ mod tests {
         // Nothing on the page acts on an edit copy: it is only shown where it is.
         for page in [&unmeasured, &empty, &full] {
             for group in page.groups.iter().skip(1) {
-                assert_eq!(group.header.as_deref(), Some("Edit Copies"));
-                assert_eq!(group.rows.len(), 2);
+                assert_eq!(group.header.as_deref(), Some("Edited Files"));
+                assert_eq!(group.rows.len(), 3);
                 for row in &group.rows {
                     if let Row::Actions { actions, .. } = row {
                         assert!(actions.iter().all(|action| action.icon == Icon::OpenOutside));
@@ -321,15 +348,15 @@ mod tests {
         let open = &actions[..];
         assert_eq!(open.len(), 1);
         assert_eq!((open[0].id.as_str(), open[0].icon), (EDITS_OPEN, Icon::OpenOutside));
-        assert_eq!(open[0].help, "Open in Finder");
-        assert_eq!(none.len(), 2);
+        assert_eq!(open[0].help, "Show in Finder");
+        assert_eq!(none.len(), 3);
 
         let left = edits(&page(Some((3, stranded))));
-        assert_eq!(left.len(), 3);
+        assert_eq!(left.len(), 4);
         let Row::Actions { label, value, actions } = &left[2] else { panic!("stranded") };
-        assert_eq!((label.as_str(), value.as_str()), ("Unsent Edits", "3"));
+        assert_eq!((label.as_str(), value.as_str()), ("Edits Not Sent", "3"));
         assert_eq!(actions.len(), 1);
         assert_eq!((actions[0].id.as_str(), actions[0].icon), (STRANDED_OPEN, Icon::OpenOutside));
-        assert_eq!(actions[0].help, "Open in Finder");
+        assert_eq!(actions[0].help, "Show in Finder");
     }
 }

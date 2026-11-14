@@ -315,6 +315,52 @@ impl KeyBinding {
                     && (named || character)))
     }
 
+    /// The chord as the platform writes it in a menu: `⇧⌘T` on a Mac,
+    /// `Ctrl+Shift+T` elsewhere. [`Self::label`] is the stored form.
+    pub fn symbols(&self) -> String {
+        let key = match self.key.as_str() {
+            "left" => "←".to_owned(),
+            "right" => "→".to_owned(),
+            "up" => "↑".to_owned(),
+            "down" => "↓".to_owned(),
+            "enter" => "↩".to_owned(),
+            "tab" => "⇥".to_owned(),
+            "space" => "Space".to_owned(),
+            "escape" => "⎋".to_owned(),
+            "backspace" => "⌫".to_owned(),
+            "delete" => "⌦".to_owned(),
+            "home" => "↖".to_owned(),
+            "end" => "↘".to_owned(),
+            "pageup" => "⇞".to_owned(),
+            "pagedown" => "⇟".to_owned(),
+            "plus" => "+".to_owned(),
+            other => other.to_uppercase(),
+        };
+        if cfg!(target_os = "macos") {
+            let marks =
+                [(Self::CONTROL, "⌃"), (Self::ALT, "⌥"), (Self::SHIFT, "⇧"), (Self::COMMAND, "⌘")];
+            let mut text: String = marks
+                .iter()
+                .filter_map(|&(bit, mark)| (self.modifiers & bit != 0).then_some(mark))
+                .collect();
+            text.push_str(&key);
+            text
+        } else {
+            let names = [
+                (Self::CONTROL, "Ctrl"),
+                (Self::ALT, "Alt"),
+                (Self::SHIFT, "Shift"),
+                (Self::COMMAND, "Win"),
+            ];
+            let mut parts: Vec<&str> = names
+                .iter()
+                .filter_map(|&(bit, name)| (self.modifiers & bit != 0).then_some(name))
+                .collect();
+            parts.push(&key);
+            parts.join("+")
+        }
+    }
+
     pub fn label(&self) -> String {
         let parts = [
             (Self::CONTROL, "Ctrl"),
@@ -328,5 +374,25 @@ impl KeyBinding {
             .collect();
         labels.push(&self.key);
         labels.join("+")
+    }
+}
+
+#[cfg(test)]
+mod symbols {
+    use super::KeyBinding;
+
+    #[test]
+    fn a_chord_is_written_as_the_platform_writes_it() {
+        let chord = |text: &str| KeyBinding::parse(text).expect("a chord").symbols();
+        if cfg!(target_os = "macos") {
+            assert_eq!(chord("Cmd+Shift+t"), "⇧⌘T");
+            assert_eq!(chord("Ctrl+`"), "⌃`");
+            assert_eq!(chord("Cmd+left"), "⌘←");
+            assert_eq!(chord("Alt+Cmd+enter"), "⌥⌘↩");
+        } else {
+            assert_eq!(chord("Cmd+Shift+t"), "Shift+Win+T");
+            assert_eq!(chord("Ctrl+`"), "Ctrl+`");
+        }
+        assert_eq!(chord("f5"), "F5");
     }
 }

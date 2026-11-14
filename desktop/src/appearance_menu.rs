@@ -113,6 +113,18 @@ pub fn face_label(id: &str, faces: &[Face]) -> String {
     faces.iter().find(|face| face.id == id).map_or_else(|| id.to_owned(), |face| face.name.clone())
 }
 
+/// The number a stepper's row shows for `id`, as saved — between two of
+/// its menu's entries when it was set elsewhere.
+pub fn current_number(id: &str, prefs: &Preferences) -> Option<u32> {
+    let terminal = prefs.terminal;
+    match id {
+        OPACITY => Some(terminal.opacity.into()),
+        FONT_SIZE => Some(terminal.font_points.into()),
+        PADDING => Some(terminal.padding.into()),
+        _ => None,
+    }
+}
+
 pub fn percent_label(percent: u8) -> String {
     format!("{percent}%")
 }

@@ -23,7 +23,7 @@ impl Desktop {
     pub(super) fn load_cloudflare_if_shown(&mut self, cx: &mut Context<Self>) {
         let Some(settings) = &self.settings else { return };
         let idle = settings.cloudflare.inventory.is_none() && !settings.cloudflare.loading;
-        if settings.route.section == Section::Network && settings.route.top().is_none() && idle {
+        if settings.route.section == Section::Network && idle {
             self.load_cloudflare(cx);
         }
     }

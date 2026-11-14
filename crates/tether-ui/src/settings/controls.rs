@@ -1,0 +1,423 @@
+//! The controls a form row holds: push and pop-up buttons, a text field's
+//! frame, a segmented control, a switch, a shortcut's well, and the icon
+//! buttons of a list. One height, one corner, one focus ring.
+
+use gpui::{
+    AnyElement, Context, Entity, FocusHandle, KeyDownEvent, Role, Stateful, Toggled, div,
+    prelude::*, px,
+};
+
+use super::{
+    CONTROL, CONTROL_RADIUS, FIELD_WIDTH, RING, RING_ALPHA, SWITCH_HEIGHT, SWITCH_INSET,
+    SWITCH_OFF_ALPHA, SWITCH_WIDTH, SettingsInk, SettingsView, WELL_WIDTH,
+};
+use crate::Chrome;
+use crate::field::TextField;
+use crate::form::{Footer, RowAction, SettingsEvent, Slot};
+use crate::icons::Icon;
+use crate::paint::{paint, tip};
+
+/// `element` as a stop for Tab: it holds `focus`, draws the ring while the
+/// keyboard put it there, and sends `event` on Space or Return.
+pub(super) fn focusable(
+    element: Stateful<gpui::Div>,
+    focus: &FocusHandle,
+    event: SettingsEvent,
+    ink: SettingsInk,
+    cx: &mut Context<SettingsView>,
+) -> Stateful<gpui::Div> {
+    let ring = paint(ink.chrome.accent, RING_ALPHA);
+    element
+        .track_focus(focus)
+        .border(px(RING))
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |style| style.border_color(ring))
+        .on_key_down(cx.listener(move |_, key: &KeyDownEvent, _, cx| {
+            let modified = key.keystroke.modifiers.modified();
+            if matches!(key.keystroke.key.as_str(), "space" | "enter") && !modified {
+                cx.emit(event.clone());
+                cx.stop_propagation();
+            }
+        }))
+}
+
+/// A push button: a word on the control fill, red when it destroys.
+pub(super) fn push_button(
+    view: &mut SettingsView,
+    id: &str,
+    title: &str,
+    destructive: bool,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let key = format!("button-{id}");
+    let focus = view.focus_handle(&key, cx);
+    let event = SettingsEvent::Button(id.to_owned());
+    let click = event.clone();
+    focusable(
+        chip(ink, &key)
+            .debug_selector(|| key.clone())
+            .role(Role::Button)
+            .aria_label(title.to_owned())
+            .when(destructive, |button| button.text_color(paint(ink.chrome.danger, 1.0)))
+            .child(title.to_owned())
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+        &focus,
+        event,
+        ink,
+        cx,
+    )
+    .into_any_element()
+}
+
+/// Cancel and Save under a page: the default one in the accent.
+pub(super) fn footer_button(
+    view: &mut SettingsView,
+    button: &Footer,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let key = format!("footer-{}", button.id);
+    let enabled = button.enabled;
+    let event = SettingsEvent::Button(button.id.clone());
+    let click = event.clone();
+    let focus = view.focus_handle(&key, cx);
+    let chip = chip(ink, &key)
+        .role(Role::Button)
+        .aria_label(button.title.clone())
+        .min_w(px(72.0))
+        .justify_center()
+        .map(|chip| {
+            if button.default && enabled {
+                chip.bg(paint(ink.chrome.accent, 1.0)).text_color(paint(0xFFFFFF, 1.0))
+            } else {
+                chip
+            }
+        })
+        .when(!enabled, |chip| chip.opacity(0.45))
+        .child(button.title.clone());
+    if !enabled {
+        return chip.into_any_element();
+    }
+    focusable(
+        chip.on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+        &focus,
+        event,
+        ink,
+        cx,
+    )
+    .into_any_element()
+}
+
+/// A pop-up button: what is chosen, and the mark that says a menu opens.
+pub(super) fn pop_up(
+    view: &mut SettingsView,
+    key: &str,
+    value: &str,
+    event: SettingsEvent,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let focus = view.focus_handle(key, cx);
+    let click = event.clone();
+    focusable(
+        chip(ink, key)
+            .debug_selector(|| key.to_owned())
+            .role(Role::Button)
+            .aria_value(value.to_owned())
+            .gap(px(Chrome::SPACE_INLINE))
+            .max_w(px(FIELD_WIDTH))
+            .pr(px(Chrome::SPACE_INLINE))
+            .child(div().min_w(px(0.0)).truncate().child(value.to_owned()))
+            .child(view.symbol(Icon::ChevronUpDown, ink.chrome.text, ink.chrome.text_alpha * 0.8))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+        &focus,
+        event,
+        ink,
+        cx,
+    )
+    .into_any_element()
+}
+
+/// A stepper: the value, and a step down and a step up beside it, each a
+/// stop for Tab that Space or Return presses.
+pub(super) fn stepper(
+    view: &mut SettingsView,
+    id: &str,
+    label: &str,
+    value: &str,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let steps: Vec<AnyElement> = [(false, Icon::Minus, "Decrease"), (true, Icon::Plus, "Increase")]
+        .into_iter()
+        .map(|(up, which, name)| {
+            let key = format!("step-{id}-{}", if up { "up" } else { "down" });
+            let focus = view.focus_handle(&key, cx);
+            let event = SettingsEvent::Step(id.to_owned(), up);
+            let click = event.clone();
+            focusable(
+                div()
+                    .id(gpui::ElementId::Name(key.clone().into()))
+                    .debug_selector(|| key.clone())
+                    .role(Role::Button)
+                    .aria_label(format!("{name} {label}"))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(CONTROL + RING))
+                    .rounded(px(CONTROL_RADIUS))
+                    .child(view.symbol(which, ink.chrome.text, ink.chrome.text_alpha))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+                &focus,
+                event,
+                ink,
+                cx,
+            )
+            .into_any_element()
+        })
+        .collect();
+    div()
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(Chrome::SPACE_GROUP))
+        .child(div().min_w(px(44.0)).flex().justify_end().child(value.to_owned()))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .rounded(px(CONTROL_RADIUS))
+                .bg(paint(ink.control, ink.control_alpha))
+                .children(steps),
+        )
+        .into_any_element()
+}
+
+/// A text field's frame: the window's fill inside a hairline, and the
+/// accent's ring while the caret is in it.
+pub(super) fn field_frame(
+    view: &SettingsView,
+    id: &str,
+    field: Entity<TextField>,
+    full: bool,
+) -> AnyElement {
+    let ink = view.ink;
+    let focused = view.focused_field.as_deref() == Some(id);
+    let border = if focused {
+        paint(ink.chrome.accent, RING_ALPHA)
+    } else {
+        paint(ink.chrome.separator, ink.chrome.separator_alpha * 1.6)
+    };
+    div()
+        .flex_none()
+        .when(full, |frame| frame.flex_1())
+        .when(!full, |frame| frame.flex_shrink(1.0).w(px(FIELD_WIDTH)))
+        .min_w(px(80.0))
+        .h(px(CONTROL + RING))
+        .flex()
+        .items_center()
+        .px(px(Chrome::SPACE_INLINE))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(paint(ink.window, 1.0))
+        .border(px(if focused { RING } else { Chrome::HAIRLINE }))
+        .border_color(border)
+        .child(field)
+        .into_any_element()
+}
+
+/// A segmented control: each choice named, the chosen one raised.
+pub(super) fn segmented(
+    view: &mut SettingsView,
+    id: &str,
+    options: &[(Icon, String)],
+    selected: usize,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let raised = paint(ink.chrome.text, 0.16);
+    let segments: Vec<AnyElement> = options
+        .iter()
+        .enumerate()
+        .map(|(index, (which, title))| {
+            let key = format!("choice-{id}-{index}");
+            let focus = view.focus_handle(&key, cx);
+            let event = SettingsEvent::Chose(id.to_owned(), index);
+            let click = event.clone();
+            let chosen = index == selected;
+            focusable(
+                div()
+                    .id(gpui::ElementId::Name(key.clone().into()))
+                    .debug_selector(|| key.clone())
+                    .role(Role::RadioButton)
+                    .aria_label(title.clone())
+                    .aria_toggled(if chosen { Toggled::True } else { Toggled::False })
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(Chrome::SPACE_SMALL))
+                    .min_w(px(88.0))
+                    .h(px(CONTROL - 2.0))
+                    .px(px(Chrome::SPACE_GROUP))
+                    .rounded(px(CONTROL_RADIUS - 1.0))
+                    .when(chosen, |segment| segment.bg(raised))
+                    .child(view.symbol(*which, ink.chrome.text, ink.chrome.text_alpha))
+                    .child(title.clone())
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+                &focus,
+                event,
+                ink,
+                cx,
+            )
+            .into_any_element()
+        })
+        .collect();
+    div()
+        .id(gpui::ElementId::Name(format!("choice-{id}").into()))
+        .role(Role::RadioGroup)
+        .flex_none()
+        .flex()
+        .flex_row()
+        .p(px(1.0))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(paint(ink.control, ink.control_alpha))
+        .children(segments)
+        .into_any_element()
+}
+
+/// A Mac switch: an accent capsule with its knob at the end it is set to.
+pub(super) fn switch(ink: SettingsInk, on: bool) -> gpui::Div {
+    let track =
+        if on { paint(ink.chrome.accent, 1.0) } else { paint(ink.chrome.text, SWITCH_OFF_ALPHA) };
+    let knob = SWITCH_HEIGHT - 2.0 * SWITCH_INSET;
+    div()
+        .flex_none()
+        .w(px(SWITCH_WIDTH))
+        .h(px(SWITCH_HEIGHT))
+        .rounded(px(SWITCH_HEIGHT / 2.0))
+        .bg(track)
+        .flex()
+        .items_center()
+        .px(px(SWITCH_INSET))
+        .when(on, |track| track.justify_end())
+        .child(
+            div()
+                .size(px(knob))
+                .rounded(px(knob / 2.0))
+                .bg(paint(0xFFFFFF, 1.0))
+                .border(px(0.5))
+                .border_color(paint(0x000000, 0.12)),
+        )
+}
+
+/// One of a command's shortcuts: the chord as the Mac writes it, or an
+/// empty well; the accent while it listens, the warning tint when the
+/// chord is another command's too.
+pub(super) fn well(
+    view: &mut SettingsView,
+    slot: &Slot,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let key = format!("well-{}", slot.id);
+    let focus = view.focus_handle(&key, cx);
+    let event = SettingsEvent::Action(slot.id.clone());
+    let click = event.clone();
+    let (shown, color) = if slot.listening {
+        ("Type Shortcut".to_owned(), view.secondary())
+    } else if slot.conflict {
+        (slot.chord.clone(), paint(ink.chrome.warning, 1.0))
+    } else {
+        (slot.chord.clone(), paint(ink.chrome.text, ink.chrome.text_alpha))
+    };
+    let edge = if slot.listening {
+        paint(ink.chrome.accent, 1.0)
+    } else {
+        paint(ink.chrome.separator, ink.chrome.separator_alpha * 1.6)
+    };
+    let label = if slot.chord.is_empty() { "No shortcut" } else { slot.chord.as_str() };
+    let well = focusable(
+        div()
+            .id(gpui::ElementId::Name(key.clone().into()))
+            .debug_selector(|| key.clone())
+            .role(Role::Button)
+            .aria_label(label.to_owned())
+            .flex_none()
+            .w(px(WELL_WIDTH))
+            .h(px(CONTROL + RING))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(CONTROL_RADIUS))
+            .bg(paint(ink.window, 1.0))
+            .text_color(color)
+            .child(div().truncate().child(shown))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+        &focus,
+        event,
+        ink,
+        cx,
+    )
+    // The well's own edge, under the focus ring's colour.
+    .border_color(edge);
+    let well = if slot.conflict {
+        well.tooltip(tip("Another command has this shortcut", ink.chrome))
+    } else {
+        well
+    };
+    well.into_any_element()
+}
+
+/// One of a list row's icon-only actions, named on hover and to VoiceOver.
+pub(super) fn icon_button(
+    view: &mut SettingsView,
+    action: &RowAction,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let ink = view.ink;
+    let alpha = if action.enabled { ink.chrome.text_alpha } else { ink.chrome.subtle_alpha * 0.5 };
+    let key = format!("action-{}", action.id);
+    let button = div()
+        .id(gpui::ElementId::Name(key.clone().into()))
+        .debug_selector(|| key.clone())
+        .role(Role::Button)
+        .aria_label(action.help.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(CONTROL + RING))
+        .rounded(px(CONTROL_RADIUS))
+        .child(view.symbol(action.icon, ink.chrome.text, alpha))
+        .tooltip(tip(action.help.clone(), ink.chrome));
+    if !action.enabled {
+        return button.into_any_element();
+    }
+    let focus = view.focus_handle(&key, cx);
+    let event = SettingsEvent::Action(action.id.clone());
+    let click = event.clone();
+    focusable(
+        button.on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
+        &focus,
+        event,
+        ink,
+        cx,
+    )
+    .into_any_element()
+}
+
+/// The fill and shape every button-like control shares.
+fn chip(ink: SettingsInk, key: &str) -> Stateful<gpui::Div> {
+    div()
+        .id(gpui::ElementId::Name(key.to_owned().into()))
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(CONTROL + RING))
+        .px(px(Chrome::SPACE_INSET - RING))
+        .rounded(px(CONTROL_RADIUS))
+        .bg(paint(ink.control, ink.control_alpha))
+}

@@ -147,16 +147,20 @@ pub fn describe(error: &tether_ffi::TetherError, keys: &[String]) -> String {
             let cause = cause.trim();
             if cause.is_empty() { "Protocol failure.".into() } else { cause.to_owned() }
         }
+        // `ssh`'s own words: it said what failed better than a paraphrase.
+        E::OpenSshLogin { cause } => cause.trim().to_owned(),
     }
 }
 
 /// A refused login asks for the password again rather than resend one.
 pub fn refused(error: &tether_ffi::TetherError) -> bool {
     use tether_ffi::TetherError as E;
-    matches!(
-        error,
-        E::AuthenticationFailed { .. } | E::MoreFactorsNeeded { .. } | E::NothingToOffer
-    )
+    match error {
+        E::AuthenticationFailed { .. } | E::MoreFactorsNeeded { .. } | E::NothingToOffer => true,
+        // `Permission denied (publickey,password).` is how `ssh` ends a refusal.
+        E::OpenSshLogin { cause } => cause.contains("Permission denied"),
+        _ => false,
+    }
 }
 
 /// The server's prompt without a trailing colon (`promptDialogTitle`).

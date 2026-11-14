@@ -1,15 +1,16 @@
-//! One form row per [`Row`] variant, and the controls they hold.
+//! One card row per [`Row`] kind: a name at the leading edge, and what it
+//! is or what changes it at the trailing edge.
 
 use gpui::{AnyElement, Context, IntoElement, Role, Toggled, div, prelude::*, px};
 
-use super::{
-    BUTTON_HEIGHT, BUTTON_RADIUS, BUTTON_ROW_PAD, CONTROL, SECTION, SWITCH_HEIGHT, SWITCH_INSET,
-    SWITCH_KNOB, SWITCH_KNOB_RGB, SWITCH_OFF_ALPHA, SWITCH_WIDTH, SettingsInk, SettingsView, line,
+use super::controls::{
+    field_frame, focusable, icon_button, pop_up, push_button, segmented, stepper, switch, well,
 };
+use super::{CONTROL, RING, SettingsView, line};
 use crate::Chrome;
-use crate::form::{Footer, Row, RowAction, SettingsEvent, Tone};
+use crate::form::{Row, RowAction, SettingsEvent, Slot, Tone};
 use crate::icons::{Icon, Style, named_symbol as named};
-use crate::paint::{MONO_FONT, paint, tip};
+use crate::paint::{MONO_FONT, tip};
 
 pub(super) fn row(
     view: &mut SettingsView,
@@ -20,33 +21,83 @@ pub(super) fn row(
         Row::Link { id, title, icon, mark, help } => {
             link(view, id, title, *icon, *mark, help.as_deref(), cx)
         }
-        Row::Value { label, value } => value_row(view, label, value),
-        Row::Press { id, label, value } => press(view, id, label, value, cx),
+        Row::Value { label, value } => labelled(view, label)
+            .child(
+                div().min_w(px(0.0)).text_color(view.secondary()).truncate().child(value.clone()),
+            )
+            .into_any_element(),
+        Row::Press { id, label, value } => {
+            let control = pop_up(view, &format!("press-{id}"), value, link_event(id), cx);
+            labelled(view, label).child(control).into_any_element()
+        }
         Row::Actions { label, value, actions } => actions_row(view, label, value, actions, cx),
-        Row::Detail { title, detail, actions } => detail_row(view, title, detail, actions, cx),
-        Row::Button { id, title, destructive } => button(view, id, title, *destructive, cx),
-        Row::Field { id, label, value, placeholder, secure } => {
-            let field = view.field(id, value, placeholder, *secure, cx);
-            line()
-                .child(div().flex_none().child(label.clone()))
-                .child(div().flex_1().min_w(px(0.0)).child(field))
+        Row::Command { label, value, id, title, destructive } => {
+            let button = push_button(view, id, title, *destructive, cx);
+            labelled(view, label)
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .text_color(view.secondary())
+                        .truncate()
+                        .child(value.clone()),
+                )
+                .child(button)
                 .into_any_element()
         }
-        Row::Choice { id, options, selected } => choice(view, id, options, *selected, cx),
-        Row::Picker { id, label, value } => picker(view, id, label, value, cx),
+        Row::Detail { title, detail, actions } => detail_row(view, title, detail, actions, cx),
+        Row::Button { id, title, destructive } => {
+            // A button among other rows: at the row's trailing edge.
+            let button = push_button(view, id, title, *destructive, cx);
+            line().justify_end().child(button).into_any_element()
+        }
+        Row::Field { id, label, value, placeholder, secure } => {
+            let field = view.field(id, value, placeholder, *secure, cx);
+            let frame = field_frame(view, id, field, false);
+            labelled(view, label).child(frame).into_any_element()
+        }
+        Row::Search { id, value, placeholder } => {
+            let field = view.field(id, value, placeholder, false, cx);
+            line()
+                .py(px(Chrome::SPACE_INLINE))
+                .child(field_frame(view, id, field, true))
+                .into_any_element()
+        }
+        Row::Choice { id, label, options, selected } => {
+            let control = segmented(view, id, options, *selected, cx);
+            labelled(view, label).child(control).into_any_element()
+        }
+        Row::Picker { id, label, value } => {
+            let control =
+                pop_up(view, &format!("picker-{id}"), value, SettingsEvent::Picker(id.clone()), cx);
+            labelled(view, label).child(control).into_any_element()
+        }
+        Row::Stepper { id, label, value } => {
+            let control = stepper(view, id, label, value, cx);
+            labelled(view, label).child(control).into_any_element()
+        }
         Row::Toggle { id, label, symbol, on, help } => {
             toggle(view, id, label, symbol.as_deref(), *on, help.as_deref(), cx)
         }
-        Row::Note { text, tone } => note(view, text, *tone),
+        Row::Shortcut { title, slots, reset } => shortcut(view, title, slots, reset.as_deref(), cx),
+        // Notes are drawn under the card; one that reaches here stands alone.
+        Row::Note { text, tone } => {
+            line().text_color(view.tone(*tone)).child(text.clone()).into_any_element()
+        }
     }
 }
 
-fn secondary(view: &SettingsView) -> gpui::Rgba {
-    paint(view.ink.chrome.subtle, view.ink.chrome.subtle_alpha)
+fn link_event(id: &str) -> SettingsEvent {
+    SettingsEvent::Link(id.to_owned())
+}
+
+/// A row with its name at the leading edge, taking the room the control
+/// after it leaves.
+fn labelled(_: &SettingsView, label: &str) -> gpui::Div {
+    line().child(div().flex_1().min_w(px(0.0)).truncate().child(label.to_owned()))
 }
 
 fn link(
-    view: &SettingsView,
+    view: &mut SettingsView,
     id: &str,
     title: &str,
     icon: Option<Icon>,
@@ -55,91 +106,55 @@ fn link(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let ink = view.ink;
-    let key = id.to_owned();
+    let key = format!("link-{id}");
+    let focus = view.focus_handle(&key, cx);
+    let event = link_event(id);
+    let click = event.clone();
     let mut link = line()
-        .id(gpui::ElementId::Name(format!("link-{id}").into()))
-        .role(Role::Button)
+        .id(gpui::ElementId::Name(key.clone().into()))
+        .debug_selector(|| key.clone())
+        .role(Role::Link)
         .aria_label(title.to_owned())
         .children(icon.map(|which| view.symbol(which, ink.chrome.text, ink.chrome.text_alpha)))
-        .child(div().flex_1().truncate().child(title.to_owned()))
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(title.to_owned()))
         .children(mark.map(|(which, tone)| {
             let (rgb, alpha) = ink.chrome.tone(tone);
             view.symbol(which, rgb, alpha)
         }))
-        .child(view.symbol(Icon::ChevronRight, ink.chrome.subtle, ink.chrome.subtle_alpha * 0.7))
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Link(key.clone()))));
+        .child(view.symbol(Icon::ChevronRight, ink.chrome.subtle, ink.chrome.subtle_alpha * 0.8))
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone())));
     if let Some(help) = help {
         link = link.tooltip(tip(help.to_owned(), ink.chrome));
     }
-    link.into_any_element()
-}
-
-fn value_row(view: &SettingsView, label: &str, value: &str) -> AnyElement {
-    line()
-        .child(div().flex_1().child(label.to_owned()))
-        .child(div().text_color(secondary(view)).truncate().child(value.to_owned()))
-        .into_any_element()
-}
-
-fn press(
-    view: &SettingsView,
-    id: &str,
-    label: &str,
-    value: &str,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let key = id.to_owned();
-    line()
-        .id(gpui::ElementId::Name(format!("press-{id}").into()))
-        .role(Role::Button)
-        .aria_label(label.to_owned())
-        .aria_value(value.to_owned())
-        .child(div().flex_none().child(label.to_owned()))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .justify_end()
-                .min_w(px(0.0))
-                .text_color(secondary(view))
-                .truncate()
-                .child(value.to_owned()),
-        )
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Link(key.clone()))))
-        .into_any_element()
+    focusable(link, &focus, event, ink, cx).into_any_element()
 }
 
 fn actions_row(
-    view: &SettingsView,
+    view: &mut SettingsView,
     label: &str,
     value: &str,
     actions: &[RowAction],
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    line()
-        .child(div().flex_none().child(label.to_owned()))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .justify_end()
-                .text_color(secondary(view))
-                .truncate()
-                .child(value.to_owned()),
-        )
-        .children(actions.iter().map(|action| action_button(view, action, cx)))
+    let buttons: Vec<AnyElement> =
+        actions.iter().map(|action| icon_button(view, action, cx)).collect();
+    labelled(view, label)
+        .child(div().min_w(px(0.0)).text_color(view.secondary()).truncate().child(value.to_owned()))
+        .child(div().flex_none().flex().flex_row().children(buttons))
         .into_any_element()
 }
 
 /// A name over a monospaced caption, the actions beside both (`SecuritySettings`'
 /// host keys).
 fn detail_row(
-    view: &SettingsView,
+    view: &mut SettingsView,
     title: &str,
     detail: &str,
     actions: &[RowAction],
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let buttons: Vec<AnyElement> =
+        actions.iter().map(|action| icon_button(view, action, cx)).collect();
     line()
         .py(px(Chrome::SPACE_INLINE))
         .child(
@@ -154,137 +169,16 @@ fn detail_row(
                     div()
                         .font_family(MONO_FONT)
                         .text_size(px(Chrome::DETAIL))
-                        .text_color(secondary(view))
+                        .text_color(view.secondary())
                         .child(detail.to_owned()),
                 ),
         )
-        .children(actions.iter().map(|action| action_button(view, action, cx)))
-        .into_any_element()
-}
-
-/// One of a row's icon-only actions, named on hover.
-fn action_button(
-    view: &SettingsView,
-    action: &RowAction,
-    cx: &mut Context<SettingsView>,
-) -> gpui::Stateful<gpui::Div> {
-    let ink = view.ink;
-    let key = action.id.clone();
-    let alpha = if action.enabled { ink.chrome.text_alpha } else { ink.chrome.subtle_alpha * 0.5 };
-    div()
-        .id(gpui::ElementId::Name(format!("action-{}", action.id).into()))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(CONTROL))
-        .child(view.symbol(action.icon, ink.chrome.text, alpha))
-        .tooltip(tip(action.help.clone(), ink.chrome))
-        .when(action.enabled, |button| {
-            button.on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Action(key.clone()))),
-            )
-        })
-}
-
-fn button(
-    view: &SettingsView,
-    id: &str,
-    title: &str,
-    destructive: bool,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let ink = view.ink;
-    let key = id.to_owned();
-    line()
-        .py(px(BUTTON_ROW_PAD))
-        .child(
-            div()
-                .id(gpui::ElementId::Name(format!("button-{id}").into()))
-                .role(Role::Button)
-                .aria_label(title.to_owned())
-                .flex_none()
-                .h(px(BUTTON_HEIGHT))
-                .px(px(Chrome::SPACE_INSET))
-                .flex()
-                .items_center()
-                .rounded(px(BUTTON_RADIUS))
-                .bg(paint(ink.control, ink.control_alpha))
-                .when(destructive, |button| button.text_color(paint(ink.chrome.danger, 1.0)))
-                .child(title.to_owned())
-                .on_click(
-                    cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Button(key.clone()))),
-                ),
-        )
-        .into_any_element()
-}
-
-fn choice(
-    view: &SettingsView,
-    id: &str,
-    options: &[(Icon, String)],
-    selected: usize,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let ink = view.ink;
-    line()
-        .gap(px(SECTION))
-        .children(options.iter().enumerate().map(|(index, (which, title))| {
-            let chosen = index == selected;
-            let key = id.to_owned();
-            let (color, alpha) = if chosen {
-                (ink.chrome.text, ink.chrome.text_alpha)
-            } else {
-                (ink.chrome.subtle, ink.chrome.subtle_alpha)
-            };
-            let rule = if chosen {
-                paint(ink.chrome.text, ink.chrome.text_alpha)
-            } else {
-                paint(ink.chrome.separator, 0.35)
-            };
-            div()
-                .id(gpui::ElementId::Name(format!("choice-{id}-{index}").into()))
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(Chrome::SPACE_SMALL))
-                .py(px(Chrome::SPACE_GROUP))
-                .child(view.symbol(*which, color, alpha))
-                .child(div().w_full().h(px(Chrome::HAIRLINE)).bg(rule))
-                .tooltip(tip(title.clone(), ink.chrome))
-                .on_click(
-                    cx.listener(move |_, _, _, cx| {
-                        cx.emit(SettingsEvent::Chose(key.clone(), index))
-                    }),
-                )
-        }))
-        .into_any_element()
-}
-
-fn picker(
-    view: &SettingsView,
-    id: &str,
-    label: &str,
-    value: &str,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let ink = view.ink;
-    let key = id.to_owned();
-    line()
-        .id(gpui::ElementId::Name(format!("picker-{id}").into()))
-        .role(Role::Button)
-        .aria_label(label.to_owned())
-        .aria_value(value.to_owned())
-        .child(div().flex_1().child(label.to_owned()))
-        .child(div().child(value.to_owned()))
-        .child(view.symbol(Icon::ChevronDown, ink.chrome.subtle, ink.chrome.subtle_alpha))
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Picker(key.clone()))))
+        .child(div().flex_none().flex().flex_row().children(buttons))
         .into_any_element()
 }
 
 fn toggle(
-    view: &SettingsView,
+    view: &mut SettingsView,
     id: &str,
     label: &str,
     symbol: Option<&str>,
@@ -293,88 +187,66 @@ fn toggle(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let ink = view.ink;
-    let key = id.to_owned();
-    let flipped = !on;
+    let key = format!("toggle-{id}");
+    let focus = view.focus_handle(&key, cx);
+    let event = SettingsEvent::Toggled(id.to_owned(), !on);
+    let click = event.clone();
+    // The whole row flips the switch; the switch is where the keyboard is.
+    let control = focusable(
+        div()
+            .id(gpui::ElementId::Name(format!("{key}-switch").into()))
+            .flex_none()
+            .rounded(px(CONTROL))
+            .child(switch(ink, on)),
+        &focus,
+        event,
+        ink,
+        cx,
+    );
     let mut row =
         line()
-            .id(gpui::ElementId::Name(format!("toggle-{id}").into()))
+            .id(gpui::ElementId::Name(key.clone().into()))
+            .debug_selector(|| key.clone())
             .role(Role::Switch)
             .aria_label(label.to_owned())
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .children(symbol.map(|name| {
                 named(view.symbols.as_deref(), name, Style::Symbol, ink.chrome.text, 1.0)
             }))
-            .child(div().flex_1().truncate().child(label.to_owned()))
-            .child(switch(ink, on))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(SettingsEvent::Toggled(key.clone(), flipped))
-            }));
+            .child(div().flex_1().min_w(px(0.0)).truncate().child(label.to_owned()))
+            .child(control)
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone())));
     if let Some(help) = help {
         row = row.tooltip(tip(help.to_owned(), ink.chrome));
     }
     row.into_any_element()
 }
 
-fn note(view: &SettingsView, text: &str, tone: Tone) -> AnyElement {
-    line()
-        .py(px(Chrome::SPACE_GROUP))
-        .text_color(view.tone(tone))
-        .child(text.to_owned())
-        .into_any_element()
-}
-
-/// A Mac switch: an accent capsule with its knob at the end it is set to.
-fn switch(ink: SettingsInk, on: bool) -> impl IntoElement {
-    let track =
-        if on { paint(ink.chrome.accent, 1.0) } else { paint(ink.chrome.text, SWITCH_OFF_ALPHA) };
-    div()
-        .flex_none()
-        .w(px(SWITCH_WIDTH))
-        .h(px(SWITCH_HEIGHT))
-        .rounded(px(SWITCH_HEIGHT / 2.0))
-        .bg(track)
-        .flex()
-        .items_center()
-        .px(px(SWITCH_INSET))
-        .when(on, |track| track.justify_end())
-        .child(
-            div()
-                .w(px(SWITCH_KNOB))
-                .h(px(SWITCH_HEIGHT - 2.0 * SWITCH_INSET))
-                .rounded(px(SWITCH_HEIGHT / 2.0))
-                .bg(paint(SWITCH_KNOB_RGB, 1.0)),
-        )
-}
-
-pub(super) fn footer_button(
-    view: &SettingsView,
-    button: &Footer,
+/// A command and its two shortcut wells, and its reset when it has one —
+/// a place kept for it when not, so the wells line up down the list.
+fn shortcut(
+    view: &mut SettingsView,
+    title: &str,
+    slots: &[Slot; 2],
+    reset: Option<&str>,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let ink = view.ink;
-    let key = button.id.clone();
-    let enabled = button.enabled;
-    div()
-        .id(gpui::ElementId::Name(format!("footer-{}", button.id).into()))
-        .flex_none()
-        .h(px(BUTTON_HEIGHT))
-        .px(px(Chrome::SPACE_INSET))
-        .flex()
-        .items_center()
-        .rounded(px(BUTTON_RADIUS))
-        .map(|chip| {
-            if button.default && enabled {
-                chip.bg(paint(ink.chrome.accent, 1.0)).text_color(paint(0xFFFFFF, 1.0))
-            } else {
-                chip.bg(paint(ink.control, ink.control_alpha))
-            }
-        })
-        .when(!enabled, |chip| chip.opacity(0.5))
-        .child(button.title.clone())
-        .when(enabled, |chip| {
-            chip.on_click(
-                cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Button(key.clone()))),
-            )
-        })
+    let wells: Vec<AnyElement> = slots.iter().map(|slot| well(view, slot, cx)).collect();
+    let reset = match reset {
+        Some(id) => {
+            let action = RowAction {
+                id: id.to_owned(),
+                icon: Icon::Reconnect,
+                help: format!("Reset {title} to Default"),
+                enabled: true,
+            };
+            icon_button(view, &action, cx)
+        }
+        None => div().flex_none().size(px(CONTROL + RING)).into_any_element(),
+    };
+    line()
+        .child(div().flex_1().min_w(px(0.0)).truncate().child(title.to_owned()))
+        .children(wells)
+        .child(reset)
         .into_any_element()
 }

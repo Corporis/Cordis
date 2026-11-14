@@ -95,25 +95,22 @@ pub(crate) fn listing(status: Option<i32>, stdout: &[u8], stderr: &[u8]) -> Opti
     None
 }
 
-/// One device, however `ps` or tmux spelled it.
-pub(crate) fn same_tty(left: &str, right: &str) -> bool {
-    canonical(left) == canonical(right)
+/// The server answered and no client is attached. Unknown is not idle:
+/// attaching then is how a second client used to cover the one on screen.
+pub(crate) fn idle(listing: Option<&str>) -> bool {
+    listing.is_some_and(|listing| listing.lines().all(|line| line.trim().is_empty()))
 }
 
-pub(crate) fn canonical(raw: &str) -> String {
-    let mut value = raw.trim().to_ascii_lowercase();
-    if let Some(rest) = value.strip_prefix("/dev/") {
-        value = rest.to_owned();
-    }
-    // `s012` is `ttys012`: the producer drops the `tty` prefix.
-    if let Some(rest) = value.strip_prefix('s')
-        && !rest.is_empty()
-        && rest.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return format!("tty{value}");
-    }
-    value
+/// No tmux server means no client. A missing binary does not: that
+/// failure is the command's own complaint.
+pub(crate) fn no_server(stdout: &[u8], stderr: &[u8]) -> bool {
+    let text = format!("{}\n{}", String::from_utf8_lossy(stdout), String::from_utf8_lossy(stderr));
+    text.to_ascii_lowercase().contains("no server running")
 }
+
+/// One device, however `ps` or tmux spelled it: the contract's rule, so
+/// the host and this plugin agree on what is one terminal.
+pub(crate) use tether_plugin::terminal_name::{canonical, same as same_tty};
 
 #[cfg(test)]
 mod tests {

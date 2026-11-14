@@ -19,9 +19,24 @@ pub fn picked(shell_group: u32, foreground: u32, leader: Option<&str>) -> Option
     (!bare.is_empty() && !SHELLS.contains(&bare)).then(|| bare.to_owned())
 }
 
+/// Whether the shell itself is in front: its group owns the terminal, so
+/// what is typed reaches its prompt and nothing else. Stricter than
+/// [`picked`], which lets a program named like a shell pass as the prompt.
+pub fn shell_in_front(shell_group: u32, foreground: u32) -> bool {
+    foreground != 0 && foreground == shell_group
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_shell_s_own_group_is_the_prompt() {
+        assert!(shell_in_front(100, 100));
+        // A program in front, even one named like a shell, is not the prompt.
+        assert!(!shell_in_front(100, 200));
+        assert!(!shell_in_front(100, 0));
+    }
 
     #[test]
     fn the_prompt_names_nothing() {

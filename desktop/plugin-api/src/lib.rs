@@ -31,6 +31,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod terminal_name;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod text;
@@ -235,6 +236,14 @@ pub trait Plugin: Send + Sync + 'static {
     fn commands(&self) -> Vec<Command> {
         Vec::new()
     }
+
+    /// Terminals this plugin is showing on `lease`'s machine — panes it
+    /// draws into — which the host must not take for a tab's own shell
+    /// when it looks for that shell's tty. `None` when the plugin did not
+    /// answer; an empty list is an answer.
+    fn reserved_terminals(&self, _lease: Arc<dyn Lease>) -> BoxFuture<Option<Vec<String>>> {
+        Box::pin(async { None })
+    }
 }
 
 /// A call from a page into the host. `payload` and the returned text are JSON.
@@ -436,8 +445,18 @@ pub trait Surface: Send + Sync {
     }
 
     /// Clears the prompt's draft, types `line` and presses Return.
-    /// `line` has no newline of its own.
+    /// `line` has no newline of its own. A line for a terminal whose shell
+    /// has a program in front of it is not typed: it would be that
+    /// program's input. Ask [`Surface::shell_waits`] first.
     fn run_line(&self, line: &str);
+
+    /// Whether the shell waits at its prompt with nothing in front of it:
+    /// `Some(false)` while a program runs there, `None` when the host
+    /// cannot tell — a shell on another machine. Only `Some(true)` makes a
+    /// typed line the shell's.
+    fn shell_waits(&self) -> Option<bool> {
+        None
+    }
 
     /// Types `text` at the prompt as a paste would: no Return, and the
     /// draft stays.

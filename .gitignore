@@ -18,6 +18,8 @@ Cargo.lock.orig
 
 # Browser-automation logs; a tool's scratch, not the project's.
 /.playwright-mcp/
+# The impeccable design tool's local config and critiques.
+/.impeccable/
 
 # The gate's Python dependencies (scripts/install-hooks.py).
 /.check-deps/

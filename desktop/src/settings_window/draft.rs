@@ -1,5 +1,6 @@
-//! A host being edited, from the route that opens its editor to Save,
-//! and the host-level confirmations around it.
+//! A host being edited: a new one until Add, or a saved one whose page
+//! saves each change a moment after it is made — and the host-level
+//! confirmations around it.
 
 use gpui::Context;
 use tether_desktop::dialog::{Dialog, Role};
@@ -18,6 +19,8 @@ pub(super) const CONFIRMATIONS: [(&str, &str); 3] = [
 ];
 const EVERY_CONNECTION: usize = 2;
 const DEFAULT_PORT: u16 = 22;
+/// How long a saved host's page waits after the last change before saving it.
+const SAVE_AFTER: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// A host being edited: what `HostEditor` holds until Save.
 pub(crate) struct Draft {
@@ -35,6 +38,13 @@ pub(crate) struct Draft {
     /// Which draft this is. Part of the page's key, so a draft that takes
     /// another's place under the same route starts its fields again.
     pub(super) serial: u64,
+    /// Changed here and not saved yet.
+    pub(super) dirty: bool,
+    /// Bumped when the saved host changed under the page — a tunnel set up,
+    /// a key made, iCloud — so its fields start again from what is saved.
+    pub(super) revision: u64,
+    /// Which pending save is the latest: an earlier one finds it moved on.
+    generation: u64,
 }
 
 /// The next [`Draft::serial`].
@@ -65,10 +75,26 @@ pub(super) fn confirmation_choice(raw: Option<&str>) -> usize {
     }
 }
 
-/// `key` names a key to log in with: one in the keychain, or a file.
+/// `key` names a key to log in with: one in the keychain, a file, or the
+/// keys `ssh` itself would try.
 fn has_key(key: &KeyChoice) -> bool {
-    matches!(key, KeyChoice::Keychain(_))
+    matches!(key, KeyChoice::Keychain(_) | KeyChoice::Default)
         || matches!(key, KeyChoice::File(path) if !path.trim().is_empty())
+}
+
+/// What a host's page shows of `edit`: when this differs, its fields start again.
+fn shown(edit: &HostEdit) -> impl PartialEq + use<> {
+    (
+        edit.label.clone(),
+        edit.hostname.clone(),
+        edit.username.clone(),
+        edit.port,
+        edit.tunnel.clone(),
+        edit.identity.clone(),
+        edit.otp_prompt.clone(),
+        edit.jumps.clone(),
+        format!("{:?}", edit.key),
+    )
 }
 
 impl Draft {
@@ -97,6 +123,9 @@ impl Draft {
             new: true,
             secret_touched: false,
             serial: next_draft(),
+            dirty: false,
+            revision: 0,
+            generation: 0,
         }
     }
 
@@ -113,6 +142,9 @@ impl Draft {
             new: false,
             secret_touched: false,
             serial: next_draft(),
+            dirty: false,
+            revision: 0,
+            generation: 0,
         }
     }
 
@@ -137,11 +169,38 @@ impl Draft {
     }
 
     pub(super) fn can_save(&self) -> bool {
+        self.missing().is_none() && self.key_missing().is_none()
+    }
+
+    /// What keeps the connection from being saved, said as what to do.
+    pub(super) fn missing(&self) -> Option<&'static str> {
         let blank = |text: &str| text.trim_matches([' ', '\t']).is_empty();
-        !blank(&self.edit.hostname)
-            && !blank(&self.edit.username)
-            && port_of(&self.port).is_some()
-            && (!self.key || has_key(&self.edit.key) || self.picked.is_some())
+        if blank(&self.edit.hostname) {
+            Some("Enter the host’s address.")
+        } else if blank(&self.edit.username) {
+            Some("Enter the user to sign in as.")
+        } else if port_of(&self.port).is_none() {
+            Some("The port is a number from 1 to 65535.")
+        } else {
+            None
+        }
+    }
+
+    /// Signing in with a key, and none chosen.
+    pub(super) fn key_missing(&self) -> Option<&'static str> {
+        (self.key && !has_key(&self.edit.key) && self.picked.is_none())
+            .then_some("Choose a key file, or create a key.")
+    }
+
+    /// `fresh` as saved, under a page that has nothing unsaved: what it
+    /// shows follows, and the fields start again only when that changed.
+    fn follow(&mut self, fresh: HostEdit) {
+        if shown(&fresh) != shown(&self.edit) {
+            self.revision += 1;
+            self.port = fresh.port.to_string();
+            self.key = has_key(&fresh.key);
+        }
+        self.edit = fresh;
     }
 }
 
@@ -151,7 +210,7 @@ impl Desktop {
     pub(super) fn draft_for(&self, route: &Route) -> Option<Draft> {
         match route.top()? {
             Route_::NewHost => Some(Draft::blank()),
-            Route_::Edit(id) => {
+            Route_::Host(id) => {
                 let library = self.library.as_ref()?;
                 let saved = library
                     .hosts()
@@ -167,7 +226,49 @@ impl Desktop {
                 };
                 Some(Draft { problem, ..Draft::of(library.edit_of(id)?, saved) })
             }
-            Route_::Host(_) => None,
+            Route_::Authorize(_) | Route_::Cloudflare => None,
+        }
+    }
+
+    /// A change on a saved host's page: saved a moment after the last one,
+    /// so typing is not a save per key.
+    pub(super) fn draft_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(draft) = self.draft_mut() else { return };
+        if draft.new {
+            return;
+        }
+        draft.dirty = true;
+        draft.generation += 1;
+        let generation = draft.generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.draft_mut().is_some_and(|draft| draft.generation == generation) {
+                    this.flush_draft(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Saves what a saved host's page holds unsaved, when it can be.
+    pub(super) fn flush_draft(&mut self, cx: &mut Context<Self>) {
+        if self.draft_mut().is_some_and(|draft| !draft.new && draft.dirty && draft.can_save()) {
+            self.commit_draft(false, cx);
+        }
+    }
+
+    /// The host's page follows the library when it holds nothing unsaved.
+    pub(super) fn follow_library(&mut self) {
+        let Some(Route_::Host(id)) = self.settings.as_ref().and_then(|s| s.route.top()).cloned()
+        else {
+            return;
+        };
+        let Some(fresh) = self.library.as_ref().and_then(|library| library.edit_of(&id)) else {
+            return;
+        };
+        if let Some(draft) = self.draft_mut().filter(|draft| !draft.dirty) {
+            draft.follow(fresh);
         }
     }
 
@@ -183,10 +284,17 @@ impl Desktop {
         }
     }
 
-    pub(super) fn settings_pop(&mut self) {
+    /// Back: what the page holds is saved first, and a host's page that
+    /// comes back to the top starts from the host as saved.
+    pub(super) fn settings_pop(&mut self, cx: &mut Context<Self>) {
+        self.flush_draft(cx);
+        let Some(route) = self.settings.as_ref().map(|settings| settings.route.popped()) else {
+            return;
+        };
+        let draft = self.draft_for(&route);
         if let Some(settings) = &mut self.settings {
-            settings.route = settings.route.popped();
-            settings.draft = None;
+            settings.route = route;
+            settings.draft = draft;
             settings.adopting = None;
             settings.host_form = super::identity::HostForm::default();
         }
@@ -231,6 +339,7 @@ impl Desktop {
                         Err(error) => draft.problem = Some(error),
                     }
                 }
+                this.draft_changed(cx);
                 this.show_settings(cx);
             });
         })
@@ -250,6 +359,7 @@ impl Desktop {
             if let Some(draft) = this.draft_mut() {
                 draft.edit.confirmation = Some(CONFIRMATIONS[chosen].0.into());
             }
+            this.draft_changed(cx);
             this.show_settings(cx);
         });
     }
@@ -276,12 +386,19 @@ impl Desktop {
                     None => Vec::new(),
                 });
             }
+            this.draft_changed(cx);
             this.show_settings(cx);
         });
     }
 
-    /// `HostEditor.commit`.
+    /// `HostEditor.commit`: Add on a new host's page, which then closes.
     pub(super) fn save_draft(&mut self, cx: &mut Context<Self>) {
+        self.commit_draft(true, cx);
+    }
+
+    /// Saves the draft. `close` goes back to the list once saved; otherwise
+    /// the page stays, holding the host as saved.
+    fn commit_draft(&mut self, close: bool, cx: &mut Context<Self>) {
         let Some(draft) = self.draft_mut() else { return };
         if !draft.can_save() {
             return;
@@ -321,7 +438,18 @@ impl Desktop {
                 self.adopted(&id, &edit, cx);
                 self.reconcile_config();
                 self.refresh_hosts(cx);
-                self.settings_pop();
+                if close {
+                    self.settings_pop(cx);
+                } else {
+                    let fresh = self.library.as_ref().and_then(|library| library.edit_of(&id));
+                    if let (Some(draft), Some(fresh)) = (self.draft_mut(), fresh) {
+                        draft.picked = None;
+                        draft.secret_touched = false;
+                        draft.dirty = false;
+                        draft.problem = None;
+                        draft.follow(fresh);
+                    }
+                }
             }
             Err(error) => {
                 // Not saved, so nothing points at it. The keychain's reason
@@ -330,6 +458,7 @@ impl Desktop {
                     .and_then(|id| secrets::forget(secrets::CREDENTIALS, &id).err())
                     .map(|forget| format!(" The key was kept in the keychain: {forget}"));
                 if let Some(draft) = self.draft_mut() {
+                    // Kept as typed, and unsaved: the next change, or leaving, tries again.
                     draft.problem = Some(error + leftover.as_deref().unwrap_or(""));
                 }
             }
@@ -348,7 +477,7 @@ impl Desktop {
             .map_or_else(|| "Host".to_owned(), |h| h.label);
         let dialog = Dialog::confirm(
             format!("Delete {name}?"),
-            None,
+            Some("Its key, password and two-factor secret are removed from every device.".into()),
             "Delete",
             Role::Destructive,
             Vec::new(),
@@ -369,7 +498,10 @@ impl Desktop {
                     library.problem = Some(error);
                 }
                 this.refresh_hosts(cx);
-                this.settings_pop();
+                if let Some(draft) = this.draft_mut() {
+                    draft.dirty = false;
+                }
+                this.settings_pop(cx);
                 this.show_settings(cx);
             });
         })
@@ -389,7 +521,7 @@ impl Desktop {
             return;
         };
         let dialog = Dialog::confirm(
-            format!("Forget the key for {}?", pin.endpoint),
+            format!("Forget the Host Key for {}?", pin.endpoint),
             Some(pin.fingerprint.clone()),
             "Forget Key",
             Role::Destructive,

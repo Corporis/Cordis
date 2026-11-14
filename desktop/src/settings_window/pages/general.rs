@@ -1,49 +1,62 @@
 //! The pages that show this app's own settings: General, Appearance and
 //! History.
 
-use tether_desktop::quick::Preferences;
+use tether_desktop::quick::{CloseWindow, Preferences};
 use tether_desktop::settings::Section;
 use tether_ui::{Group, Page, Row, Tone};
 
+/// `10,000 lines`, or Unlimited.
 pub(in crate::settings_window) fn history_limit_label(lines: Option<u64>) -> String {
-    lines.map_or_else(|| "Unlimited".into(), |lines| format!("{lines} lines"))
+    lines.map_or_else(|| "Unlimited".into(), |lines| format!("{} lines", grouped(lines)))
+}
+
+/// A count with its thousands set apart, as Finder writes one.
+fn grouped(count: u64) -> String {
+    let digits = count.to_string();
+    let mut text = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 pub(in crate::settings_window) fn history_page(
     lines: Option<u64>,
     problem: Option<String>,
 ) -> Page {
-    let mut rows = vec![Row::Picker {
-        id: "history-lines".into(),
-        label: "Lines per Session".into(),
-        value: history_limit_label(lines),
-    }];
-    rows.push(Row::Note {
-        text: "Applies when a terminal opens. Reopen Closed Tab restores a saved session.".into(),
-        tone: Tone::Secondary,
-    });
+    let mut rows = vec![
+        Row::Picker {
+            id: "history-lines".into(),
+            label: "Lines Saved per Tab".into(),
+            value: history_limit_label(lines),
+        },
+        Row::Note {
+            text: "Kept on this device for Reopen Closed Tab. Applies to new tabs.".into(),
+            tone: Tone::Secondary,
+        },
+    ];
     if let Some(problem) = problem {
-        rows.push(Row::Note { text: problem, tone: Tone::Warning });
+        rows.push(Row::Note { text: problem, tone: Tone::Danger });
     }
     Page {
         key: "history".into(),
         title: Section::History.title().into(),
-        subtitle: Section::History.subtitle().into(),
         groups: vec![Group { header: None, rows }],
         ..Page::default()
     }
 }
 
 pub(super) fn appearance_page() -> Page {
-    let section = Section::Appearance;
     let prefs = Preferences::load();
     Page {
         key: "Appearance".into(),
-        title: section.title().into(),
-        subtitle: section.subtitle().into(),
+        title: Section::Appearance.title().into(),
         groups: vec![
             Group { header: Some("Window".into()), rows: appearance_window_rows(&prefs) },
-            Group { header: Some("Terminal".into()), rows: appearance_terminal_rows(&prefs) },
+            Group { header: Some("Terminal Text".into()), rows: appearance_terminal_rows(&prefs) },
         ],
         ..Page::default()
     }
@@ -63,19 +76,25 @@ fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
         appearance_picker(SCHEME, "Appearance", terminal.scheme.label().into()),
         appearance_picker(THEME, "Theme", terminal.theme.label().into()),
     ];
+    let mut note = None;
     if terminal.theme == Theme::Frosted {
         if crate::platform::opaque_required() {
-            rows.push(Row::Note {
-                text: "System accessibility settings require an opaque background.".into(),
+            note = Some(Row::Note {
+                text: "Reduce Transparency is on, so the background stays opaque.".into(),
                 tone: Tone::Secondary,
             });
         } else {
             let opacity = percent_label(terminal.opacity);
-            rows.push(appearance_picker(OPACITY, "Background Opacity", opacity));
+            rows.push(Row::Stepper {
+                id: OPACITY.into(),
+                label: "Background Opacity".into(),
+                value: opacity,
+            });
         }
     }
     let layout = if terminal.vertical_tabs { "Vertical" } else { "Horizontal" };
-    rows.push(appearance_picker(TAB_LAYOUT, "Tab Layout", layout.into()));
+    rows.push(appearance_picker(TAB_LAYOUT, "Tabs", layout.into()));
+    rows.extend(note);
     rows
 }
 
@@ -86,11 +105,19 @@ fn appearance_terminal_rows(prefs: &Preferences) -> Vec<Row> {
     };
     let faces = crate::pane::font_faces();
     vec![
-        appearance_picker(FONT_SIZE, "Font Size", points(prefs.terminal.font_points)),
-        appearance_picker(PADDING, "Padding", points(prefs.terminal.padding)),
-        appearance_picker(FACE, "Terminal Font", face_label(&prefs.fonts.primary, &faces)),
-        appearance_picker(WIDE_FACE, "Wide Character Font", face_label(&prefs.fonts.wide, &faces)),
-        Row::Button { id: IMPORT_FONT.into(), title: "Import Font".into(), destructive: false },
+        appearance_picker(FACE, "Font", face_label(&prefs.fonts.primary, &faces)),
+        Row::Stepper {
+            id: FONT_SIZE.into(),
+            label: "Size".into(),
+            value: points(prefs.terminal.font_points),
+        },
+        appearance_picker(WIDE_FACE, "CJK & Emoji Font", face_label(&prefs.fonts.wide, &faces)),
+        Row::Stepper {
+            id: PADDING.into(),
+            label: "Padding".into(),
+            value: points(prefs.terminal.padding),
+        },
+        Row::Button { id: IMPORT_FONT.into(), title: "Import Font…".into(), destructive: false },
     ]
 }
 
@@ -98,95 +125,66 @@ fn appearance_terminal_rows(prefs: &Preferences) -> Vec<Row> {
 /// ones another app owns — and is empty when there are none.
 pub(in crate::settings_window) fn general_page(shortcut: &str, unregistered: &str) -> Page {
     let prefs = tether_desktop::quick::Preferences::load();
-    let mut page = general_rows(shortcut, &prefs);
-    if !unregistered.is_empty() {
-        let at = page.groups[QUICK_GROUP]
-            .rows
-            .iter()
-            .position(|row| matches!(row, Row::Value { .. }))
-            .map_or(0, |row| row + 1);
-        page.groups[QUICK_GROUP].rows.insert(
-            at,
-            Row::Note { text: format!("Not registered: {unregistered}"), tone: Tone::Warning },
-        );
-    }
-    page
+    general_rows(shortcut, unregistered, &prefs)
 }
 
-/// Where `general_rows` puts the quick terminal.
-const QUICK_GROUP: usize = 1;
-
-fn general_rows(shortcut: &str, prefs: &Preferences) -> Page {
+fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page {
+    let toggle = |id: &str, label: &str, on: bool| Row::Toggle {
+        id: id.into(),
+        label: label.into(),
+        symbol: None,
+        on,
+        help: None,
+    };
     Page {
         key: "General".into(),
         title: Section::General.title().into(),
-        subtitle: Section::General.subtitle().into(),
         groups: vec![
             Group {
-                header: Some("On Launch".into()),
-                rows: vec![Row::Toggle {
-                    id: "open-local".into(),
-                    label: "Open Local Terminal".into(),
-                    symbol: None,
-                    on: prefs.open_local,
-                    help: None,
-                }],
-            },
-            quick_group(shortcut, prefs),
-            Group {
                 header: Some("Window".into()),
-                rows: vec![Row::Toggle {
-                    id: "always-on-top".into(),
-                    label: "Keep Window on Top".into(),
-                    symbol: None,
-                    on: prefs.always_on_top,
-                    help: None,
-                }],
+                rows: vec![
+                    toggle("open-local", "Open a Local Terminal at Launch", prefs.open_local),
+                    toggle("always-on-top", "Keep Window on Top", prefs.always_on_top),
+                    Row::Picker {
+                        id: "close-window".into(),
+                        label: "Closing the Window".into(),
+                        value: close_label(prefs.close).into(),
+                    },
+                    Row::Picker {
+                        id: "last-tab".into(),
+                        label: "Closing the Last Tab".into(),
+                        value: last_tab_label(prefs.quit_after_last_tab).into(),
+                    },
+                ],
             },
-            Group {
-                header: Some("When the Window Closes".into()),
-                rows: vec![Row::Picker {
-                    id: "close-window".into(),
-                    label: "Close Button".into(),
-                    value: prefs.close.label().into(),
-                }],
-            },
-            Group {
-                header: Some("When the Last Tab Closes".into()),
-                rows: vec![Row::Picker {
-                    id: "last-tab".into(),
-                    label: "After the Last Tab".into(),
-                    value: last_tab_label(prefs.quit_after_last_tab).into(),
-                }],
-            },
+            quick_group(shortcut, unregistered, prefs),
         ],
         ..Page::default()
     }
 }
 
-fn quick_group(shortcut: &str, prefs: &Preferences) -> Group {
-    Group {
-        header: Some("Quick Terminal".into()),
-        rows: vec![
-            Row::Toggle {
-                id: "quick-enabled".into(),
-                label: "Enable Quick Terminal".into(),
-                symbol: None,
-                on: prefs.enabled,
-                help: None,
-            },
-            Row::Value {
-                label: "Global Shortcut".into(),
-                value: if shortcut.is_empty() { "Unassigned".into() } else { shortcut.into() },
-            },
-            Row::Button {
+/// The quick terminal: on or off, and while on, how it is summoned and
+/// how it behaves.
+fn quick_group(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Group {
+    let mut rows = vec![Row::Toggle {
+        id: "quick-enabled".into(),
+        label: "Quick Terminal".into(),
+        symbol: None,
+        on: prefs.enabled,
+        help: None,
+    }];
+    if prefs.enabled {
+        rows.extend([
+            Row::Command {
+                label: "Shortcut".into(),
+                value: if shortcut.is_empty() { "None".into() } else { shortcut.into() },
                 id: "quick-change".into(),
-                title: "Change Shortcut…".into(),
+                title: "Change…".into(),
                 destructive: false,
             },
             Row::Toggle {
                 id: "quick-autohide".into(),
-                label: "Hide When Switching Apps".into(),
+                label: "Hide When Another App Is Active".into(),
                 symbol: None,
                 on: prefs.auto_hide,
                 help: None,
@@ -199,43 +197,82 @@ fn quick_group(shortcut: &str, prefs: &Preferences) -> Group {
                 help: None,
             },
             Row::Button {
-                id: "quick-toggle".into(),
-                title: "Show / Hide Quick Terminal".into(),
-                destructive: false,
-            },
-            Row::Button {
                 id: "quick-reset".into(),
                 title: "Reset Size".into(),
                 destructive: false,
             },
-        ],
+        ]);
+    }
+    rows.push(Row::Note {
+        text: "Drops down over any app when you press its shortcut.".into(),
+        tone: Tone::Secondary,
+    });
+    if !unregistered.is_empty() {
+        rows.push(Row::Note {
+            text: format!("{unregistered} is taken by another app."),
+            tone: Tone::Warning,
+        });
+    }
+    Group { header: Some("Quick Terminal".into()), rows }
+}
+
+/// What the Close button does, as the picker names it.
+pub(in crate::settings_window) fn close_label(close: CloseWindow) -> &'static str {
+    match close {
+        CloseWindow::Hide => "Hide Tether",
+        CloseWindow::Quit => "Quit Tether",
     }
 }
 
 /// `LastTabPreference`, as the picker names each.
 pub(in crate::settings_window) fn last_tab_label(quit: bool) -> &'static str {
-    if quit { "Quit" } else { "No Open Terminals" }
+    if quit { "Quit Tether" } else { "Keep Window Open" }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_quick_terminal_can_be_shown_and_its_shortcut_changed_from_general() {
-        let page = general_rows("Ctrl+`", &Preferences::default());
-        let quick: Vec<_> = page.groups[QUICK_GROUP]
+    /// Where `general_rows` puts the quick terminal.
+    const QUICK_GROUP: usize = 1;
+
+    fn ids(page: &Page, group: usize) -> Vec<String> {
+        page.groups[group]
             .rows
             .iter()
             .filter_map(|row| match row {
-                Row::Button { id, .. } => Some(id.as_str()),
+                Row::Button { id, .. } | Row::Command { id, .. } | Row::Toggle { id, .. } => {
+                    Some(id.clone())
+                }
                 _ => None,
             })
-            .collect();
-        assert_eq!(quick, ["quick-change", "quick-toggle", "quick-reset"]);
-        let last = page.groups.last().unwrap();
-        assert_eq!(last.header.as_deref(), Some("When the Last Tab Closes"));
-        assert!(matches!(&last.rows[0], Row::Picker { value, .. } if value == "No Open Terminals"));
+            .collect()
+    }
+
+    #[test]
+    fn the_quick_terminal_shows_its_settings_only_while_it_is_on() {
+        let on = Preferences { enabled: true, ..Preferences::default() };
+        let page = general_rows("⌃`", "", &on);
+        assert_eq!(
+            ids(&page, QUICK_GROUP),
+            ["quick-enabled", "quick-change", "quick-autohide", "quick-menubar", "quick-reset"]
+        );
+        let off = Preferences { enabled: false, ..Preferences::default() };
+        assert_eq!(ids(&general_rows("⌃`", "", &off), QUICK_GROUP), ["quick-enabled"]);
+        let window = &page.groups[0];
+        assert!(
+            matches!(&window.rows[3], Row::Picker { value, .. } if value == "Keep Window Open")
+        );
+    }
+
+    #[test]
+    fn a_shortcut_another_app_owns_is_said_under_the_group() {
+        let on = Preferences { enabled: true, ..Preferences::default() };
+        let page = general_rows("⌃`", "⌃`", &on);
+        assert!(page.groups[QUICK_GROUP].rows.iter().any(|row| matches!(
+            row,
+            Row::Note { text, tone: Tone::Warning } if text == "⌃` is taken by another app."
+        )));
     }
 
     #[test]
@@ -245,6 +282,14 @@ mod tests {
         assert!(Preferences::parse(&quit.to_json()).quit_after_last_tab);
         assert!(!Preferences::parse(&Preferences::default().to_json()).quit_after_last_tab);
         assert!(!Preferences::parse("{}").quit_after_last_tab);
-        assert_eq!(last_tab_label(true), "Quit");
+        assert_eq!(last_tab_label(true), "Quit Tether");
+    }
+
+    #[test]
+    fn history_counts_read_with_their_thousands_apart() {
+        assert_eq!(history_limit_label(Some(10_000)), "10,000 lines");
+        assert_eq!(history_limit_label(Some(1_000)), "1,000 lines");
+        assert_eq!(history_limit_label(Some(100)), "100 lines");
+        assert_eq!(history_limit_label(None), "Unlimited");
     }
 }

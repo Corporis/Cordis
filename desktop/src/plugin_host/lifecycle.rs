@@ -68,6 +68,7 @@ impl Desktop {
             session: session.clone(),
             requests: self.plugins.requests.clone(),
             input: Arc::clone(&self.plugins.input),
+            ttys: Arc::clone(&self.plugins.shell_ttys),
             tasks: self.plugins.activation(plugin),
         });
         Some(Tab {
@@ -182,6 +183,7 @@ impl Desktop {
     pub(crate) fn detach_plugins(&mut self, pane: PaneId) {
         self.disconnect_plugins(pane);
         self.plugins.sessions.remove(&pane);
+        self.plugins.shell_ttys.forget(pane);
         self.plugins.files.remove(&pane);
         if self.plugins.shown.as_ref().is_some_and(|(shown, _)| *shown == pane) {
             self.plugins.shown = None;

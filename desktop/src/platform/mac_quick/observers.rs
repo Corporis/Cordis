@@ -311,13 +311,17 @@ pub(super) fn on_main_replace() {
 }
 
 pub(super) fn on_main_hide_for_close() {
-    try_with_mut(|quick| match quick::close_action(quick.fullscreen(), quick.prefs.close) {
-        CloseAction::Quit => {}
-        CloseAction::LeaveFullScreenThenHide => {
-            quick.hide_after_fullscreen = true;
-            quick.window.toggleFullScreen(None);
+    try_with_mut(|quick| {
+        let summoned = quick.quick || quick.after.is_some();
+        match quick::close_action(summoned, quick.fullscreen(), quick.prefs.close) {
+            CloseAction::Quit => {}
+            CloseAction::Dismiss => quick.hide(),
+            CloseAction::LeaveFullScreenThenHide => {
+                quick.hide_after_fullscreen = true;
+                quick.window.toggleFullScreen(None);
+            }
+            CloseAction::Hide => quick.put_away(),
         }
-        CloseAction::Hide => quick.put_away(),
     });
 }
 

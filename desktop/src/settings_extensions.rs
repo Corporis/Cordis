@@ -24,6 +24,79 @@ fn install_picked(
 
 /// A switch's id: which plugin it turns on or off.
 const SWITCH: &str = "plugin:";
+/// A status bar button's moves: `<move><plugin id>`.
+const MOVE_EARLIER: &str = "status-bar:earlier:";
+const MOVE_LATER: &str = "status-bar:later:";
+const MOVE_ACROSS: &str = "status-bar:across:";
+
+/// Where the plugins' buttons sit on the status bar: one group for each
+/// side, each button with its moves. `leading` and `trailing` are
+/// `(id, name)`, as the bar shows them. Nothing when no plugin has one.
+pub(crate) fn status_bar_groups(
+    leading: &[(String, String)],
+    trailing: &[(String, String)],
+) -> Vec<Group> {
+    if leading.is_empty() && trailing.is_empty() {
+        return Vec::new();
+    }
+    let group = |header: &str, buttons: &[(String, String)], across: &str, note: &str| {
+        let mut rows: Vec<Row> = buttons
+            .iter()
+            .enumerate()
+            .map(|(at, (id, name))| Row::Actions {
+                label: name.clone(),
+                value: String::new(),
+                actions: vec![
+                    tether_ui::RowAction {
+                        id: format!("{MOVE_EARLIER}{id}"),
+                        icon: tether_ui::Icon::ChevronUp,
+                        help: "Move Up".into(),
+                        enabled: at > 0,
+                    },
+                    tether_ui::RowAction {
+                        id: format!("{MOVE_LATER}{id}"),
+                        icon: tether_ui::Icon::ChevronDown,
+                        help: "Move Down".into(),
+                        enabled: at + 1 < buttons.len(),
+                    },
+                    tether_ui::RowAction {
+                        id: format!("{MOVE_ACROSS}{id}"),
+                        icon: tether_ui::Icon::ArrowLeftRight,
+                        help: across.into(),
+                        enabled: true,
+                    },
+                ],
+            })
+            .collect();
+        if rows.is_empty() {
+            rows.push(Row::Note { text: "None".into(), tone: Tone::Secondary });
+        }
+        rows.push(Row::Note { text: note.into(), tone: Tone::Secondary });
+        Group { header: Some(header.into()), rows }
+    };
+    vec![
+        group(
+            "Status Bar Left",
+            leading,
+            "Move to the Right",
+            "After the host. Top to bottom is left to right.",
+        ),
+        group(
+            "Status Bar Right",
+            trailing,
+            "Move to the Left",
+            "Before Settings. Top to bottom is left to right.",
+        ),
+    ]
+}
+
+/// The status bar move an action id asks for.
+fn status_move(id: &str) -> Option<(&str, tether_desktop::status_bar::Move)> {
+    use tether_desktop::status_bar::Move;
+    [(MOVE_EARLIER, Move::Earlier), (MOVE_LATER, Move::Later), (MOVE_ACROSS, Move::Across)]
+        .into_iter()
+        .find_map(|(prefix, step)| id.strip_prefix(prefix).map(|plugin| (plugin, step)))
+}
 /// The repository field and its button.
 const REPOSITORY: &str = "github-repository";
 const INSTALL_RELEASE: &str = "github-install";
@@ -37,25 +110,31 @@ pub(crate) struct ReleaseForm {
     pub serial: u64,
 }
 
-/// `InstalledPluginSettings`' GitHub row: a repository, and its newest release.
+/// `InstalledPluginSettings`' ways in: a GitHub repository's newest
+/// release, or a folder on this device.
 pub(crate) fn release_group(form: &ReleaseForm) -> Group {
     let mut rows = vec![Row::Field {
         id: REPOSITORY.into(),
-        label: "GitHub".into(),
+        label: "GitHub Repository".into(),
         value: form.address.clone(),
-        placeholder: "github.com/owner/repo".into(),
+        placeholder: "owner/repo".into(),
         secure: false,
     }];
-    rows.push(if form.installing {
-        Row::Note { text: "Installing…".into(), tone: Tone::Secondary }
+    rows.push(Row::Button {
+        id: tether_desktop::web_plugins::INSTALL.into(),
+        title: "Install from Folder…".into(),
+        destructive: false,
+    });
+    if form.installing {
+        rows.push(Row::Note { text: "Installing…".into(), tone: Tone::Secondary });
     } else {
-        Row::Button {
+        rows.push(Row::Button {
             id: INSTALL_RELEASE.into(),
             title: "Install Latest Release".into(),
             destructive: false,
-        }
-    });
-    Group { header: None, rows }
+        });
+    }
+    Group { header: Some("Add an Extension".into()), rows }
 }
 
 /// One plugin as the page shows it.
@@ -78,10 +157,11 @@ pub(crate) fn extension(plugin: &dyn Plugin, on: bool, host: &dyn Host) -> Exten
         let authorized = plugin.network_urls().iter().all(|url| host.network_allowed(url));
         rows.insert(
             0,
-            Row::Button {
+            Row::Command {
+                label: "Network Access".into(),
+                value: if authorized { "Allowed" } else { "Not Allowed" }.into(),
                 id: format!("{}/network-access", metadata.id),
-                title: if authorized { "Revoke Network Access" } else { "Allow Network Access…" }
-                    .into(),
+                title: if authorized { "Revoke…" } else { "Allow…" }.into(),
                 destructive: false,
             },
         );
@@ -100,7 +180,7 @@ pub(crate) fn extensions_page(extensions: &[Extension]) -> Page {
                 label: metadata.name.clone(),
                 symbol: Some(metadata.symbol.clone()),
                 on: extension.on,
-                help: Some(metadata.summary.clone()),
+                help: None,
             }];
             let update = format!("{}/update", metadata.id);
             rows.extend(
@@ -112,43 +192,37 @@ pub(crate) fn extensions_page(extensions: &[Extension]) -> Page {
                     })
                     .cloned(),
             );
+            if !metadata.summary.is_empty() {
+                rows.push(Row::Note { text: metadata.summary.clone(), tone: Tone::Secondary });
+            }
             Group { header: None, rows }
         })
         .collect();
     if groups.is_empty() {
         groups.push(Group {
-            header: Some("Extensions".into()),
-            rows: vec![Row::Note { text: "No Extensions".into(), tone: Tone::Secondary }],
+            header: None,
+            rows: vec![Row::Note {
+                text: "No extensions installed.".into(),
+                tone: Tone::Secondary,
+            }],
         });
     }
-    groups.push(Group {
-        header: None,
-        rows: vec![Row::Button {
-            id: tether_desktop::web_plugins::INSTALL.into(),
-            title: "Install".into(),
-            destructive: false,
-        }],
-    });
     Page {
         key: "extensions".into(),
         title: section.title().into(),
-        subtitle: section.subtitle().into(),
+        subtitle: String::new(),
         groups,
         ..Page::default()
     }
 }
 
-/// An installed package can be replaced. The row sits above the plugin's
-/// own, under Network Access when that is there.
+/// An installed package can be replaced: Update… stands with the
+/// package's other buttons, under its card.
 fn updatable(mut extension: Extension) -> Extension {
     let id = &extension.metadata.id;
-    let network = format!("{id}/network-access");
-    let at = usize::from(
-        matches!(extension.rows.first(), Some(Row::Button { id, .. }) if *id == network),
-    );
     let update =
         Row::Button { id: format!("{id}/update"), title: "Update…".into(), destructive: false };
-    extension.rows.insert(at, update);
+    extension.rows.push(update);
     extension
 }
 
@@ -164,8 +238,20 @@ fn scoped(row: Row, plugin: &str) -> Row {
         Row::Field { id, label, value, placeholder, secure } => {
             Row::Field { id: scope(id), label, value, placeholder, secure }
         }
-        Row::Choice { id, options, selected } => Row::Choice { id: scope(id), options, selected },
+        Row::Choice { id, label, options, selected } => {
+            Row::Choice { id: scope(id), label, options, selected }
+        }
+        Row::Command { label, value, id, title, destructive } => {
+            Row::Command { label, value, id: scope(id), title, destructive }
+        }
+        Row::Search { id, value, placeholder } => Row::Search { id: scope(id), value, placeholder },
+        Row::Shortcut { title, slots, reset } => Row::Shortcut {
+            title,
+            slots: slots.map(|slot| tether_ui::Slot { id: scope(slot.id), ..slot }),
+            reset: reset.map(scope),
+        },
         Row::Picker { id, label, value } => Row::Picker { id: scope(id), label, value },
+        Row::Stepper { id, label, value } => Row::Stepper { id: scope(id), label, value },
         Row::Toggle { id, label, symbol, on, help } => {
             Row::Toggle { id: scope(id), label, symbol, on, help }
         }
@@ -219,6 +305,15 @@ impl Desktop {
         if self.release_event(event, cx) {
             return true;
         }
+        if let SettingsEvent::Action(id) = event
+            && let Some((plugin, step)) = status_move(id)
+        {
+            if let Err(error) = self.plugins.move_status_button(plugin, step) {
+                eprintln!("tether-desktop: status bar: {error}");
+            }
+            self.sync_plugins(cx);
+            return true;
+        }
         if let SettingsEvent::Button(id) = event {
             if id == tether_desktop::web_plugins::INSTALL {
                 self.pick_installed_plugin(cx);
@@ -254,6 +349,10 @@ impl Desktop {
                 let Some((plugin, row)) = unscoped(id) else { return false };
                 (plugin, SettingsEvent::Changed(row.into(), text.clone()))
             }
+            SettingsEvent::Step(id, up) => {
+                let Some((plugin, row)) = unscoped(id) else { return false };
+                (plugin, SettingsEvent::Step(row.into(), *up))
+            }
             SettingsEvent::Button(id) | SettingsEvent::Link(id) | SettingsEvent::Picker(id) => {
                 let Some((plugin, row)) = unscoped(id) else { return false };
                 let unscoped = match event {
@@ -287,9 +386,9 @@ impl Desktop {
         let name = plugin.metadata().name;
         let dialog = Dialog::confirm(
             if revoke {
-                format!("Revoke network access for {name}?")
+                format!("Revoke Network Access for {name}?")
             } else {
-                format!("Allow {name} to use these endpoints?")
+                format!("Allow {name} to Reach These Addresses?")
             },
             None,
             if revoke { "Revoke" } else { "Allow" },
@@ -461,6 +560,40 @@ impl Desktop {
 mod tests {
     use super::*;
 
+    fn named(list: &[&str]) -> Vec<(String, String)> {
+        list.iter().map(|id| ((*id).to_owned(), id.to_uppercase())).collect()
+    }
+
+    fn actions(group: &Group, row: usize) -> Vec<(String, bool)> {
+        match &group.rows[row] {
+            Row::Actions { actions, .. } => {
+                actions.iter().map(|action| (action.id.clone(), action.enabled)).collect()
+            }
+            other => panic!("not a button row: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_side_lists_its_buttons_with_the_moves_they_can_make() {
+        let groups = status_bar_groups(&named(&["meter"]), &named(&["tmux", "files"]));
+        assert_eq!(groups.len(), 2);
+        assert_eq!(
+            actions(&groups[1], 0),
+            [
+                ("status-bar:earlier:tmux".to_owned(), false),
+                ("status-bar:later:tmux".to_owned(), true),
+                ("status-bar:across:tmux".to_owned(), true),
+            ]
+        );
+        assert!(!actions(&groups[1], 1)[1].1, "the last cannot move down");
+        assert!(status_bar_groups(&[], &[]).is_empty());
+        assert_eq!(
+            status_move("status-bar:across:dev.example.b"),
+            Some(("dev.example.b", tether_desktop::status_bar::Move::Across))
+        );
+        assert_eq!(status_move("status-bar:sideways:x"), None);
+    }
+
     #[test]
     fn a_plugins_row_ids_are_scoped_by_its_own() {
         let row = Row::Toggle {
@@ -487,16 +620,17 @@ mod tests {
             on,
             rows: vec![Row::Value { label: "a".into(), value: "b".into() }],
         };
-        assert_eq!(extensions_page(&[extension(true)]).groups[0].rows.len(), 2);
-        assert_eq!(extensions_page(&[extension(false)]).groups[0].rows.len(), 1);
+        // The switch, its rows while on, and what it does under them.
+        assert_eq!(extensions_page(&[extension(true)]).groups[0].rows.len(), 3);
+        assert_eq!(extensions_page(&[extension(false)]).groups[0].rows.len(), 2);
         assert!(matches!(
             &extensions_page(&[]).groups[0].rows[0],
-            Row::Note { text, .. } if text == "No Extensions"
+            Row::Note { text, .. } if text == "No extensions installed."
         ));
     }
 
     #[test]
-    fn a_package_gets_update_above_its_rows_and_under_network_access() {
+    fn a_package_gets_update_with_its_other_buttons() {
         let extension = |rows| Extension {
             metadata: Metadata {
                 id: "dev.example".into(),
@@ -524,11 +658,11 @@ mod tests {
         };
         assert_eq!(
             ids(updatable(extension(vec![button("network-access"), button("uninstall")]))),
-            ["dev.example/network-access", "dev.example/update", "dev.example/uninstall"]
+            ["dev.example/network-access", "dev.example/uninstall", "dev.example/update"]
         );
         assert_eq!(
             ids(updatable(extension(vec![button("uninstall")]))),
-            ["dev.example/update", "dev.example/uninstall"]
+            ["dev.example/uninstall", "dev.example/update"]
         );
         assert_eq!(ids(updatable(extension(Vec::new()))), ["dev.example/update"]);
     }

@@ -63,6 +63,8 @@ pub(super) enum Request {
     },
     /// Another terminal on `pane`'s host.
     NewShell(PaneId),
+    /// Looks up `pane`'s remote shell tty for the surfaces that asked.
+    FindShellTty(PaneId),
     /// `pane`'s own name; empty gives it back.
     Rename {
         pane: PaneId,
@@ -112,6 +114,7 @@ pub(super) enum Request {
     Deliver {
         pane: PaneId,
         inputs: Vec<TerminalInput>,
+        guarded: bool,
         done: oneshot::Sender<()>,
     },
     Show {
@@ -121,9 +124,9 @@ pub(super) enum Request {
 
 /// Runs one queued job. `false` when the window is gone.
 pub(super) async fn drive(requests: &UnboundedSender<Request>, job: Job) -> bool {
-    let (pane, inputs) = match job {
-        Job::Send { pane, input } => (pane, vec![input]),
-        Job::Line { pane, line } => (pane, typed_line(&line)),
+    let (pane, inputs, guarded) = match job {
+        Job::Send { pane, input } => (pane, vec![input], false),
+        Job::Line { pane, line } => (pane, typed_line(&line), true),
     };
     let Some(waiting) = roundtrip(requests, |reply| Request::Waits { pane, reply }).await else {
         return false;
@@ -136,7 +139,7 @@ pub(super) async fn drive(requests: &UnboundedSender<Request>, job: Job) -> bool
         restore.await;
     }
     let (done, answer) = oneshot::channel();
-    if requests.send(Request::Deliver { pane, inputs, done }).is_err() {
+    if requests.send(Request::Deliver { pane, inputs, guarded, done }).is_err() {
         return false;
     }
     answer.await.is_ok()
@@ -183,6 +186,7 @@ pub(super) async fn answer(
         }
         Request::Menu { items, reply } => menu(cx, items, reply),
         Request::NewShell(pane) => routing::answer_new_shell(this, cx, pane),
+        Request::FindShellTty(pane) => super::shell_tty::answer_find(this, cx, pane),
         Request::Rename { pane, name } => routing::answer_rename(this, cx, pane, &name),
         Request::ChooseFolder { plugin, key } => choose_folder(this, cx, plugin, key),
         Request::QuickLook { paths, reply } => {
@@ -203,8 +207,8 @@ pub(super) async fn answer(
         Request::RevealFile { path, reply } => reveal_file(path, reply),
         Request::Waits { pane, reply } => surface::answer_waits(this, cx, pane, reply),
         Request::Prepare { pane, reply } => surface::answer_prepare(this, cx, pane, reply),
-        Request::Deliver { pane, inputs, done } => {
-            surface::answer_deliver(this, cx, pane, inputs, done)
+        Request::Deliver { pane, inputs, guarded, done } => {
+            surface::answer_deliver(this, cx, pane, inputs, guarded, done)
         }
     }
 }

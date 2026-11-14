@@ -7,8 +7,9 @@ use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSFloatingWindowLevel, NSNormalWindowLevel,
-    NSRunningApplication, NSScreen, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWorkspace,
+    NSRunningApplication, NSScreen, NSWindow, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowNumberListOptions, NSWindowOrderingMode, NSWindowStyleMask,
+    NSWorkspace,
 };
 use objc2_foundation::{NSObjectProtocol, NSRect, NSString};
 use tether_desktop::quick;
@@ -219,8 +220,19 @@ impl Quick {
         }
         if saved.full_screen {
             self.window.toggleFullScreen(None);
+        } else {
+            self.restack(&saved.in_front);
         }
         self.return_focus(true);
+    }
+
+    /// Back under the windows that were in front of it before the shortcut,
+    /// rather than left on top of them: the summon raised it.
+    fn restack(&self, in_front: &[isize]) {
+        let Some(marker) = MainThreadMarker::new() else { return };
+        if let Some(number) = quick::restack_below(in_front, &on_screen(marker)) {
+            self.window.orderWindow_relativeTo(NSWindowOrderingMode::Below, number);
+        }
     }
 
     /// The close button put a summoned window away. Back at its own frame,
@@ -290,7 +302,19 @@ impl Quick {
             content_min: window.contentMinSize(),
             animation: window.animationBehavior(),
             autosave: window.frameAutosaveName().to_string(),
+            in_front: self.in_front(),
         });
+    }
+
+    /// Every app's windows in front of this one, nearest first. None when it
+    /// is not up on this Space: there is no place among them to go back to.
+    fn in_front(&self) -> Vec<isize> {
+        let window = &self.window;
+        let Some(marker) = MainThreadMarker::new() else { return Vec::new() };
+        if !window.isVisible() || !window.isOnActiveSpace() || self.fullscreen() {
+            return Vec::new();
+        }
+        quick::in_front_of(&on_screen(marker), window.windowNumber())
     }
 
     fn apply_style(&self) {
@@ -426,6 +450,13 @@ impl Quick {
         self.holds_menu_bar = false;
         self.refresh_status();
     }
+}
+
+/// Every app's windows on the active Space, front to back.
+fn on_screen(marker: MainThreadMarker) -> Vec<isize> {
+    NSWindow::windowNumbersWithOptions(NSWindowNumberListOptions::AllApplications, marker)
+        .map(|numbers| numbers.iter().map(|number| number.integerValue()).collect())
+        .unwrap_or_default()
 }
 
 /// ⌘H hid the app, and a hidden app's window does not come forward. The

@@ -27,6 +27,8 @@ use tokio::sync::{mpsc, oneshot};
 use crate::platform::{self, CodeProblem, DeviceCode, secrets};
 use crate::workspace::HistoryLaunch;
 
+pub(crate) mod openssh;
+
 /// What the far side is told it is talking to; the Mac app's.
 pub const TERM: &str = "xterm-256color";
 pub const SCROLLBACK: u32 = 10_000;
@@ -171,12 +173,15 @@ pub async fn master_running(host: &Host) -> bool {
 /// without one, a saved password is offered unless `saved` is false — a
 /// retry after a refusal asks instead. `jumps` are the library hosts the
 /// host is reached through, first to last ([`Host::chain`]).
+///
+/// A live ControlMaster is looked for on every dial, not once per window:
+/// a reconnect, a split or a retry finds the master a terminal started
+/// since, and a master that ended since is not handed the login.
 pub async fn dial(
     host: Host,
     jumps: Vec<Host>,
     typed: Option<String>,
     saved: bool,
-    master: bool,
     asker: Asker,
     history: Option<HistoryLaunch>,
 ) -> Result<Dialled, Failure> {
@@ -191,15 +196,11 @@ pub async fn dial(
         reason: refusal.unwrap_or_else(|| login::describe(&error, keys)),
         declined: false,
     };
-    if master && host.allows_master() {
-        return tether_ffi::connect_over_ssh_client_cancellable(
-            ssh_target(&host),
-            shell(history, false),
-            CancellationToken::new(),
-        )
-        .await
-        .map(|session| Dialled { session, typed: None })
-        .map_err(|error| fail(error, &[], None));
+    if host.allows_master()
+        && let Some(dialled) =
+            openssh::dial(&host, &jumps, typed.clone(), saved, &asker, history.clone()).await
+    {
+        return dialled;
     }
     let Keys { names, mut offered, unread } = keys(&host, &asker);
     let password = typed.clone().or_else(|| saved.then(|| saved_password(&host)).flatten());

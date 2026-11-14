@@ -4,13 +4,23 @@
 
 use gpui::Context;
 
-use super::pages::security_page;
+use super::pages::{saved_password_name, security_page};
 use crate::platform::{DeviceKeychain, secrets};
 use crate::workspace::Desktop;
 
 impl Desktop {
     pub(super) fn security_settings_page(&self) -> tether_ui::Page {
         security_page(&secrets::saved(secrets::PASSWORDS), &self.hosts)
+    }
+
+    /// How the Security page names the saved password `item`.
+    pub(super) fn password_name(&self, item: &str) -> String {
+        let label = secrets::saved(secrets::PASSWORDS)
+            .ok()
+            .and_then(|saved| saved.into_iter().find(|(id, _)| id == item))
+            .map(|(_, label)| label)
+            .unwrap_or_default();
+        saved_password_name(item, &label, &self.hosts)
     }
 
     /// Delete: the keychain item goes, and the host that kept it no longer does.

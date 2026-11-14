@@ -1,183 +1,175 @@
-//! A host's page under Settings ▸ Identities (`HostIdentitySettings`):
-//! where it is, how it logs in, what this device keeps for it, the keys a
-//! server was asked to let in, and its one-time-code seed.
+//! A host under Settings ▸ Identities: one page that is the host, edited
+//! in place and saved as it changes — where it is, how it signs in, the way
+//! there, its two-factor secret — and New Host, the same form with Add.
+//! A host's keys for other devices are a page pushed over its own.
 
 use tether_desktop::hosts::Host;
-use tether_desktop::library::Library;
 use tether_desktop::library::authorization::Authorization;
-use tether_ui::{Group, Page, Row, Tone};
+use tether_desktop::library::{HostEdit, KeyChoice, Library};
+use tether_desktop::ssh_config::abbreviate;
+use tether_ui::{Footer, Group, Icon, Page, Row, RowAction, Tone};
 
+use crate::settings_window::Draft;
+use crate::settings_window::draft::{CONFIRMATIONS, confirmation_choice};
 use crate::settings_window::identity::HostForm;
 
-/// `HostIdentitySettings`.
+/// A saved host's page. `tunnel` is what its tunnel is doing while one is
+/// set up or removed.
 pub(in crate::settings_window) fn host_page(
     library: Option<&Library>,
+    draft: Option<&Draft>,
     id: &str,
     form: &HostForm,
     tunnel: Option<&str>,
 ) -> Page {
-    let key = format!("host-{id}-{}", form.serial);
     let host = library.and_then(|l| l.hosts().into_iter().find(|h| h.id == id));
-    let (Some(library), Some(host)) = (library, host) else {
+    let (Some(library), Some(host), Some(draft)) = (library, host, draft) else {
+        let key = format!("host-{id}");
         return Page { key, title: "Host".into(), back: true, ..Page::default() };
     };
-    let mut groups = vec![
-        connection_group(&host, &library.hosts(), tunnel, protected(library, id)),
-        authentication_group(library, &host),
-        device_group(library, &host),
-        authorization_group(&library.authorizations(id), form),
-        otp_group(),
-    ];
-    let mut last =
-        vec![Row::Button {
-            id: "delete".into(), title: "Delete Host…".into(), destructive: true
-        }];
-    if let Some(problem) = library.problem.clone() {
-        last.insert(0, Row::Note { text: problem, tone: Tone::Danger });
+    let key = format!("host-{id}-{}-{}-{}", draft.serial, draft.revision, form.serial);
+    let mut groups: Vec<Group> = conflict_group(library, &host).into_iter().collect();
+    let mut connection = connection_rows(draft);
+    if let Some(issue) = host.problem.clone() {
+        connection.push(Row::Note { text: issue, tone: Tone::Warning });
     }
+    groups.push(Group { header: Some("Connection".into()), rows: connection });
+    groups.push(Group { header: Some("Sign In".into()), rows: sign_in_rows(draft, library) });
+    if !host.is_local() {
+        let hosts = library.hosts();
+        let mut route = route_rows(&draft.edit, &hosts);
+        route.extend(tunnel_rows(&host, tunnel, protected(library, id)));
+        groups.push(Group { header: Some("Route".into()), rows: route });
+    }
+    groups.push(Group { header: Some("Two-Factor".into()), rows: two_factor_rows(library, &host) });
+    groups.push(Group {
+        header: None,
+        rows: vec![Row::Link {
+            id: "authorize".into(),
+            title: "Authorize Another Device".into(),
+            icon: None,
+            mark: None,
+            help: None,
+        }],
+    });
+    let mut last = Vec::new();
+    if let Some(problem) = library.problem.clone() {
+        last.push(Row::Note { text: problem, tone: Tone::Danger });
+    }
+    last.push(Row::Button {
+        id: "delete".into(), title: "Delete Host…".into(), destructive: true
+    });
     groups.push(Group { header: None, rows: last });
     Page {
         key,
         title: host.label.clone(),
-        subtitle: "Identity and authentication".into(),
+        subtitle: host.address(),
         back: true,
         groups,
         buttons: Vec::new(),
     }
 }
 
-fn value(label: &str, value: impl Into<String>) -> Row {
-    Row::Value { label: label.into(), value: value.into() }
+/// New Host: the same form, and Add once it can be saved.
+pub(in crate::settings_window) fn new_host_page(draft: Option<&Draft>, hosts: &[Host]) -> Page {
+    let Some(draft) = draft else {
+        return Page::default();
+    };
+    let mut sign_in = vec![choice(draft)];
+    sign_in.extend(secret_rows(draft));
+    Page {
+        key: format!("new-{}", draft.serial),
+        title: "New Host".into(),
+        subtitle: String::new(),
+        back: true,
+        groups: vec![
+            Group { header: Some("Connection".into()), rows: connection_rows(draft) },
+            Group { header: Some("Sign In".into()), rows: sign_in },
+            Group { header: Some("Route".into()), rows: route_rows(&draft.edit, hosts) },
+        ],
+        buttons: vec![
+            Footer { id: "cancel".into(), title: "Cancel".into(), default: false, enabled: true },
+            Footer {
+                id: "save".into(),
+                title: "Add Host".into(),
+                default: true,
+                enabled: draft.can_save(),
+            },
+        ],
+    }
 }
 
-fn button(id: &str, title: &str) -> Row {
-    Row::Button { id: id.into(), title: title.into(), destructive: false }
-}
-
-/// Whether the host's tunnel has Cloudflare Access in front of it.
-fn protected(library: &Library, id: &str) -> bool {
-    library
-        .record(id)
-        .is_some_and(|record| record["profile"]["tunnel"]["accessAppID"].as_str().is_some())
-}
-
-/// Where it is, the way there, and the tunnel's Set Up or Remove — or, while
-/// one runs, what it is doing. A tunnel with no Access in front of it says
-/// so, and offers it.
-fn connection_group(host: &Host, hosts: &[Host], working: Option<&str>, protected: bool) -> Group {
-    let mut rows = vec![
-        value("Host", host.hostname.clone()),
-        value("User", host.username.clone()),
-        value("Port", host.port.to_string()),
+/// A host's keys for other devices: one to ask for or put on, and those
+/// asked for.
+pub(in crate::settings_window) fn authorize_page(
+    library: Option<&Library>,
+    id: &str,
+    form: &HostForm,
+) -> Page {
+    let host = library.and_then(|l| l.hosts().into_iter().find(|h| h.id == id));
+    let authorizations = library.map(|l| l.authorizations(id)).unwrap_or_default();
+    let mut request = vec![
+        field("auth-device", "Device Name", &form.device, "Office iMac", false),
+        field("auth-key", "Public Key", &form.public_key, "ssh-ed25519 AAAA…", false),
     ];
-    // The way there, only when it is not the address alone.
-    if !host.jumps.is_empty() {
-        let names: Vec<String> = host
-            .jumps
-            .iter()
-            .map(|id| {
-                hosts
-                    .iter()
-                    .find(|hop| &hop.id == id)
-                    .map_or_else(|| "Missing Host".to_owned(), Host::display_name)
-            })
-            .collect();
-        rows.push(value("Jump Host", names.join(" → ")));
+    if form.applying {
+        request.push(Row::Note { text: "Applying…".into(), tone: Tone::Secondary });
+    } else {
+        request.push(button("auth-prepare", "Request from Administrator"));
+        request.push(button("auth-install", "Install on Host"));
     }
-    if let Some(tunnel) = &host.tunnel {
-        rows.push(value("Tunnel", tunnel.clone()));
-    }
-    // This machine needs no way to itself.
-    match (working, &host.tunnel) {
-        _ if host.is_local() => {}
-        (Some(text), _) => rows.push(Row::Note { text: text.to_owned(), tone: Tone::Secondary }),
-        (None, None) => rows.push(button("tunnel-setup", "Set Up Tunnel…")),
-        (None, Some(_)) => {
-            if !protected {
-                rows.push(Row::Note {
-                    text: "Anyone can reach this host's SSH port through its tunnel.".into(),
-                    tone: Tone::Warning,
-                });
-                rows.push(button("tunnel-protect", "Protect with Access"));
-            }
-            rows.push(Row::Button {
-                id: "tunnel-remove".into(),
-                title: "Remove Tunnel…".into(),
-                destructive: true,
-            });
-        }
-    }
-    if let Some(issue) = host.problem.clone() {
-        rows.push(Row::Note { text: issue, tone: Tone::Warning });
-    }
-    rows.push(Row::Link {
-        id: "edit".into(),
-        title: "Edit Host".into(),
-        icon: None,
-        mark: None,
-        help: None,
+    request.push(Row::Note {
+        text: "Install needs a terminal signed in to this host. A request is kept until an \
+               administrator installs it."
+            .into(),
+        tone: Tone::Secondary,
     });
-    Group { header: Some("Connection".into()), rows }
+    if let Some(problem) = library.and_then(|l| l.problem.clone()) {
+        request.push(Row::Note { text: problem, tone: Tone::Danger });
+    }
+    let mut groups = vec![Group { header: Some("New Device".into()), rows: request }];
+    if !authorizations.is_empty() {
+        let rows = authorizations.iter().map(|a| authorization_row(a, form.applying)).collect();
+        groups.push(Group { header: Some("Authorized Devices".into()), rows });
+    }
+    Page {
+        key: format!("authorize-{id}-{}", form.serial),
+        title: "Authorize Another Device".into(),
+        subtitle: host.map(|host| host.label).unwrap_or_default(),
+        back: true,
+        groups,
+        buttons: Vec::new(),
+    }
 }
 
-/// How it logs in, the device that answers for its codes, and a conflict
-/// two devices left, with the two ways to settle it.
-fn authentication_group(library: &Library, host: &Host) -> Group {
-    let record = library.record(&host.id).cloned().unwrap_or_default();
-    let authentication = &record["profile"]["authentication"];
-    let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
-    let keyed = host.key_secret.is_some() || host.key_path.is_some() || host.default_keys;
-    let mut rows = vec![
-        value("Identity", text(&authentication["identity"]["name"])),
-        value("Method", if keyed { "Key" } else { "Password" }),
-        value("Confirmation", text(&authentication["confirmation"])),
-    ];
-    if authentication["otp"].is_object() {
-        rows.push(value("MFA", "TOTP"));
-        rows.push(value("Challenge", text(&authentication["otpPrompt"])));
-        rows.push(Row::Picker {
-            id: "mfa-device".into(),
-            label: "MFA Device".into(),
-            value: approval_device_name(library, &host.id),
+fn authorization_row(authorization: &Authorization, applying: bool) -> Row {
+    let state = match authorization.state.as_str() {
+        "awaitingAdministrator" => "Waiting for an Administrator",
+        "installed" => "Installed",
+        "revocationPending" => "Removal Pending",
+        "revoked" => "Removed",
+        "failed" => "Failed",
+        other => other,
+    };
+    let detail = match &authorization.detail {
+        Some(detail) => format!("{state} · {detail}"),
+        None => state.to_owned(),
+    };
+    let mut actions = vec![RowAction {
+        id: format!("auth-copy:{}", authorization.id),
+        icon: Icon::Copy,
+        help: "Copy Public Key".into(),
+        enabled: true,
+    }];
+    if authorization.removable() && !applying {
+        actions.push(RowAction {
+            id: format!("auth-revoke:{}", authorization.id),
+            icon: Icon::Trash,
+            help: "Remove from Host".into(),
+            enabled: true,
         });
     }
-    let conflicts = library.conflicts(&host.id);
-    for conflict in &conflicts {
-        let shown = |side: &Option<String>| side.clone().unwrap_or_else(|| "Deleted".into());
-        rows.push(value(&format!("{} · This Device", conflict.field), shown(&conflict.local)));
-        rows.push(value(&format!("{} · iCloud", conflict.field), shown(&conflict.remote)));
-    }
-    if !conflicts.is_empty() {
-        rows.push(button("resolve-local", "Keep This Device’s Changes"));
-        rows.push(button("resolve-remote", "Use iCloud Changes"));
-    }
-    Group { header: Some("Authentication".into()), rows }
-}
-
-/// The picker's value: this device, or the paired device named.
-fn approval_device_name(library: &Library, host: &str) -> String {
-    let Some(device) = library.approval_device(host) else { return "This Device".into() };
-    library
-        .trusted_devices()
-        .into_iter()
-        .find(|(id, _)| *id == device)
-        .map_or_else(|| "Unknown Device".into(), |(_, name)| name)
-}
-
-/// What this device logs in with, or Create SSH Key when nothing.
-fn device_group(library: &Library, host: &Host) -> Group {
-    let rows = if let Some(public) = library.public_key(&host.id) {
-        vec![value("Public Key", public), button("copy-public-key", "Copy Public Key")]
-    } else if let Some(path) = &host.key_path {
-        vec![value("SSH Key", path.clone())]
-    } else if host.default_keys {
-        vec![value("SSH Key", "Default SSH keys")]
-    } else if library.has_key_binding(&host.id) {
-        vec![value("SSH Key", "Synced")]
-    } else {
-        vec![button("create-key", "Create SSH Key")]
-    };
-    Group { header: Some("This Device".into()), rows }
+    Row::Detail { title: authorization.device.clone(), detail, actions }
 }
 
 fn field(id: &str, label: &str, value: &str, placeholder: &str, secure: bool) -> Row {
@@ -190,42 +182,243 @@ fn field(id: &str, label: &str, value: &str, placeholder: &str, secure: bool) ->
     }
 }
 
-/// `AuthorizationSettings`: a key to ask for, and those asked for.
-fn authorization_group(authorizations: &[Authorization], form: &HostForm) -> Group {
+fn button(id: &str, title: &str) -> Row {
+    Row::Button { id: id.into(), title: title.into(), destructive: false }
+}
+
+/// Where the host is: its name, address, user and port, and what keeps
+/// them from being saved.
+fn connection_rows(draft: &Draft) -> Vec<Row> {
+    let edit = &draft.edit;
     let mut rows = vec![
-        field("auth-device", "Device Name", &form.device, "", false),
-        field("auth-key", "SSH Public Key", &form.public_key, "ssh-ed25519 AAAA…", false),
+        field("label", "Name", &edit.label, &edit.hostname, false),
+        field("address", "Address", &edit.hostname, "server.example.org", false),
+        field("username", "User", &edit.username, "", false),
+        field("port", "Port", &draft.port, "22", false),
     ];
-    if form.applying {
-        rows.push(Row::Note { text: "Applying…".into(), tone: Tone::Secondary });
-    } else {
-        rows.push(button("auth-prepare", "Prepare Administrator Request"));
-        rows.push(button("auth-install", "Install Public Key on This Host"));
+    // A new host says what is missing only once something is typed.
+    let started = !draft.new || !edit.hostname.is_empty() || !edit.username.is_empty();
+    if let Some(missing) = draft.missing().filter(|_| started) {
+        rows.push(Row::Note { text: missing.into(), tone: Tone::Warning });
     }
-    for authorization in authorizations {
-        rows.push(value(&authorization.device, authorization.state.clone()));
-        rows.push(button(&format!("auth-copy:{}", authorization.id), "Copy Public Key"));
-        if let Some(detail) = &authorization.detail {
-            rows.push(Row::Note { text: detail.clone(), tone: Tone::Secondary });
+    rows
+}
+
+fn choice(draft: &Draft) -> Row {
+    Row::Choice {
+        id: "auth".into(),
+        label: "Method".into(),
+        options: vec![(Icon::Lock, "Password".into()), (Icon::KeyOutline, "SSH Key".into())],
+        selected: usize::from(draft.key),
+    }
+}
+
+/// The secret: a password, or a key — chosen, made, or the ones `ssh`
+/// tries itself.
+fn secret_rows(draft: &Draft) -> Vec<Row> {
+    let edit = &draft.edit;
+    let mut rows = Vec::new();
+    if draft.key {
+        let shown = match (&draft.picked, &edit.key) {
+            (Some(_), _) => "Chosen".to_owned(),
+            (_, KeyChoice::Keychain(_)) => "Saved in Tether".to_owned(),
+            (_, KeyChoice::File(path)) => abbreviate(path),
+            (_, KeyChoice::Default) => "Default SSH Keys".to_owned(),
+            _ => "None".to_owned(),
+        };
+        rows.push(Row::Press { id: "key".into(), label: "Key".into(), value: shown });
+    } else {
+        rows.push(field("password", "Password", &draft.password, "", true));
+    }
+    rows
+}
+
+/// How it signs in: the method and the secret, the key's public half,
+/// and the account and confirmation the library keeps for it.
+fn sign_in_rows(draft: &Draft, library: &Library) -> Vec<Row> {
+    let edit = &draft.edit;
+    let id = edit.id.clone().unwrap_or_default();
+    let mut rows = vec![choice(draft)];
+    rows.extend(secret_rows(draft));
+    if draft.key
+        && let Some(public) = library.public_key(&id)
+    {
+        rows.push(Row::Command {
+            label: "Public Key".into(),
+            value: public,
+            id: "copy-public-key".into(),
+            title: "Copy".into(),
+            destructive: false,
+        });
+    }
+    rows.push(field(
+        "identity",
+        "Account Identity",
+        edit.identity.as_deref().unwrap_or(""),
+        "",
+        false,
+    ));
+    rows.push(Row::Picker {
+        id: "confirmation".into(),
+        label: "Confirmation".into(),
+        value: CONFIRMATIONS[confirmation_choice(edit.confirmation.as_deref())].1.into(),
+    });
+    if draft.key {
+        let made = library.public_key(&id).is_some() || library.has_key_binding(&id);
+        let chosen = draft.picked.is_some()
+            || matches!(edit.key, KeyChoice::Keychain(_) | KeyChoice::File(_));
+        if !made && !chosen {
+            rows.push(button("create-key", "Create Key"));
         }
-        if authorization.removable() && !form.applying {
+        if chosen {
             rows.push(Row::Button {
-                id: format!("auth-revoke:{}", authorization.id),
-                title: "Remove This Authorization".into(),
+                id: "clear-key".into(),
+                title: "Remove Key".into(),
                 destructive: true,
             });
         }
     }
-    Group { header: Some("Remote Authorization".into()), rows }
+    rows.extend(
+        draft.key_missing().map(|text| Row::Note { text: text.into(), tone: Tone::Warning }),
+    );
+    if let Some(problem) = &draft.problem {
+        rows.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
+    }
+    rows
 }
 
-/// A seed typed here is never shown again: the field starts empty.
-fn otp_group() -> Group {
-    let seed = field("otp-seed", "TOTP Secret", "", "TOTP secret or otpauth URI", true);
-    Group {
-        header: Some("MFA on This Device".into()),
-        rows: vec![seed, button("otp-save", "Save MFA Credential")],
+/// How the host is reached besides its address: the jump host in front of
+/// it, and a tunnel tried when neither reaches it (Decisions/0024).
+fn route_rows(edit: &HostEdit, hosts: &[Host]) -> Vec<Row> {
+    let jumps = edit.jumps.as_deref().unwrap_or_default();
+    let shown = if jumps.is_empty() {
+        "None".to_owned()
+    } else {
+        jumps
+            .iter()
+            .map(|id| {
+                hosts
+                    .iter()
+                    .find(|host| &host.id == id)
+                    .map_or_else(|| "Missing Host".to_owned(), Host::display_name)
+            })
+            .collect::<Vec<_>>()
+            .join(" → ")
+    };
+    vec![
+        Row::Picker { id: "jump".into(), label: "Jump Host".into(), value: shown },
+        field(
+            "tunnel",
+            "Cloudflare Tunnel",
+            edit.tunnel.as_deref().unwrap_or(""),
+            "ssh.example.org",
+            false,
+        ),
+    ]
+}
+
+/// The hosts that can stand in front of `edit`: every remote host but it.
+pub(crate) fn jump_choices<'a>(edit: &HostEdit, hosts: &'a [Host]) -> Vec<&'a Host> {
+    hosts.iter().filter(|host| !host.is_local() && Some(&host.id) != edit.id.as_ref()).collect()
+}
+
+/// Whether the host's tunnel has Cloudflare Access in front of it.
+fn protected(library: &Library, id: &str) -> bool {
+    library
+        .record(id)
+        .is_some_and(|record| record["profile"]["tunnel"]["accessAppID"].as_str().is_some())
+}
+
+/// The tunnel's Set Up or Remove — or, while one runs, what it is doing.
+/// A tunnel with no Access in front of it says so, and offers it.
+fn tunnel_rows(host: &Host, working: Option<&str>, protected: bool) -> Vec<Row> {
+    match (working, &host.tunnel) {
+        (Some(text), _) => vec![Row::Note { text: text.to_owned(), tone: Tone::Secondary }],
+        (None, None) => vec![button("tunnel-setup", "Set Up Tunnel…")],
+        (None, Some(_)) => {
+            let mut rows = Vec::new();
+            if !protected {
+                rows.push(Row::Note {
+                    text: "Anyone can reach this host’s SSH port through its tunnel.".into(),
+                    tone: Tone::Warning,
+                });
+                rows.push(button("tunnel-protect", "Protect with Access"));
+            }
+            rows.push(Row::Button {
+                id: "tunnel-remove".into(),
+                title: "Remove Tunnel…".into(),
+                destructive: true,
+            });
+            rows
+        }
     }
+}
+
+/// Its one-time codes: the prompt they answer and the device that answers,
+/// and a secret to keep — never shown again once kept.
+fn two_factor_rows(library: &Library, host: &Host) -> Vec<Row> {
+    let record = library.record(&host.id).cloned().unwrap_or_default();
+    let authentication = &record["profile"]["authentication"];
+    let mut rows = Vec::new();
+    let has = authentication["otp"].is_object();
+    if has {
+        rows.push(field(
+            "otp",
+            "Code Prompt",
+            authentication["otpPrompt"].as_str().unwrap_or_default(),
+            "Verification code:",
+            false,
+        ));
+        rows.push(Row::Picker {
+            id: "mfa-device".into(),
+            label: "Codes From".into(),
+            value: approval_device_name(library, &host.id),
+        });
+    }
+    rows.push(field("otp-seed", "Secret Key", "", "Base32 secret or otpauth:// link", true));
+    rows.push(button("otp-save", if has { "Replace Secret" } else { "Save Secret" }));
+    rows.push(Row::Note {
+        text: "Tether fills in the code when the server asks for it.".into(),
+        tone: Tone::Secondary,
+    });
+    rows
+}
+
+/// The picker's value: this device, or the paired device named.
+fn approval_device_name(library: &Library, host: &str) -> String {
+    let Some(device) = library.approval_device(host) else { return "This Device".into() };
+    library
+        .trusted_devices()
+        .into_iter()
+        .find(|(id, _)| *id == device)
+        .map_or_else(|| "Unknown Device".into(), |(_, name)| name)
+}
+
+/// A conflict two devices left, its two sides, and the two ways to settle it.
+fn conflict_group(library: &Library, host: &Host) -> Option<Group> {
+    let conflicts = library.conflicts(&host.id);
+    if conflicts.is_empty() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for conflict in &conflicts {
+        let shown = |side: &Option<String>| side.clone().unwrap_or_else(|| "Deleted".into());
+        rows.push(Row::Value {
+            label: format!("{} · This Device", conflict.field),
+            value: shown(&conflict.local),
+        });
+        rows.push(Row::Value {
+            label: format!("{} · iCloud", conflict.field),
+            value: shown(&conflict.remote),
+        });
+    }
+    rows.push(Row::Note {
+        text: "This host was changed on another device as well. Choose which to keep.".into(),
+        tone: Tone::Warning,
+    });
+    rows.push(button("resolve-local", "Keep This Device’s"));
+    rows.push(button("resolve-remote", "Use iCloud’s"));
+    Some(Group { header: Some("Changed in Two Places".into()), rows })
 }
 
 #[cfg(test)]
@@ -278,37 +471,50 @@ mod tests {
         (library, id, dir)
     }
 
+    fn draft(library: &Library, id: &str) -> Draft {
+        Draft::of(library.edit_of(id).unwrap(), String::new())
+    }
+
     fn ids(page: &Page) -> Vec<String> {
         page.groups
             .iter()
             .flat_map(|group| &group.rows)
             .filter_map(|row| match row {
-                Row::Button { id, .. } | Row::Field { id, .. } | Row::Picker { id, .. } => {
-                    Some(id.clone())
-                }
+                Row::Button { id, .. }
+                | Row::Field { id, .. }
+                | Row::Picker { id, .. }
+                | Row::Command { id, .. }
+                | Row::Link { id, .. } => Some(id.clone()),
                 _ => None,
             })
             .collect()
     }
 
     #[test]
-    fn a_host_without_a_key_offers_one_and_a_seed_field_that_starts_empty() {
-        let (library, id, dir) = library("keyless");
-        let page = host_page(Some(&library), &id, &HostForm::default(), None);
+    fn a_host_is_one_page_that_edits_it_and_its_secret_starts_empty() {
+        let (library, id, dir) = library("one-page");
+        let draft = draft(&library, &id);
+        let page = host_page(Some(&library), Some(&draft), &id, &HostForm::default(), None);
         assert_eq!(
             ids(&page),
             [
+                "label",
+                "address",
+                "username",
+                "port",
+                "password",
+                "identity",
+                "confirmation",
+                "jump",
+                "tunnel",
                 "tunnel-setup",
-                "create-key",
-                "auth-device",
-                "auth-key",
-                "auth-prepare",
-                "auth-install",
                 "otp-seed",
                 "otp-save",
+                "authorize",
                 "delete",
             ]
         );
+        assert_eq!(page.subtitle, "ada@w.example");
         let seed = page.groups.iter().flat_map(|g| &g.rows).find_map(|row| match row {
             Row::Field { id, value, secure, .. } if id == "otp-seed" => {
                 Some((value.clone(), *secure))
@@ -320,9 +526,25 @@ mod tests {
     }
 
     #[test]
-    fn a_key_made_here_shows_its_public_half_and_a_conflict_its_two_sides() {
+    fn signing_in_with_a_key_offers_one_and_a_made_key_shows_its_public_half() {
         let (mut library, id, dir) = library("keyed");
+        let mut keyless = draft(&library, &id);
+        keyless.choose_key(true);
+        let page = host_page(Some(&library), Some(&keyless), &id, &HostForm::default(), None);
+        assert!(ids(&page).contains(&"create-key".to_owned()));
         library.generate_key(&id, &NoKeychain).unwrap();
+        let keyed = draft(&library, &id);
+        assert!(keyed.key, "a key made here signs in");
+        let page = host_page(Some(&library), Some(&keyed), &id, &HostForm::default(), None);
+        let shown = ids(&page);
+        assert!(shown.contains(&"copy-public-key".to_owned()));
+        assert!(!shown.contains(&"create-key".to_owned()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_conflict_shows_its_two_sides_first() {
+        let (mut library, id, dir) = library("conflict");
         library
             .update(&NoKeychain, false, |state| {
                 let mut record =
@@ -332,17 +554,17 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let page =
-            host_page(Some(&library), &id, &HostForm { serial: 4, ..HostForm::default() }, None);
-        assert_eq!(page.key, format!("host-{id}-4"));
-        let shown = ids(&page);
-        assert!(shown.starts_with(&[
-            "tunnel-setup".into(),
-            "resolve-local".into(),
-            "resolve-remote".into(),
-            "copy-public-key".into()
-        ]));
-        let values: Vec<String> = page.groups[1]
+        let draft = draft(&library, &id);
+        let page = host_page(
+            Some(&library),
+            Some(&draft),
+            &id,
+            &HostForm { serial: 4, ..HostForm::default() },
+            None,
+        );
+        assert_eq!(page.key, format!("host-{id}-{}-0-4", draft.serial));
+        assert!(ids(&page).starts_with(&["resolve-local".into(), "resolve-remote".into()]));
+        let values: Vec<String> = page.groups[0]
             .rows
             .iter()
             .filter_map(|row| match row {
@@ -360,13 +582,35 @@ mod tests {
         let (mut library, id, dir) = library("tunnel");
         let tunnel = json!({"hostname": "box.example.org", "accountID": "A", "tunnelID": "T"});
         library.set_tunnel(&id, Some(tunnel.clone()), &NoKeychain).unwrap();
-        let open = host_page(Some(&library), &id, &HostForm::default(), None);
-        assert!(ids(&open).starts_with(&["tunnel-protect".into(), "tunnel-remove".into()]));
+        let route = |library: &Library| {
+            let draft = draft(library, &id);
+            let page = host_page(Some(library), Some(&draft), &id, &HostForm::default(), None);
+            let ids = ids(&page);
+            let at = ids.iter().position(|id| id == "tunnel").unwrap();
+            ids[at + 1..].to_vec()
+        };
+        assert!(route(&library).starts_with(&["tunnel-protect".into(), "tunnel-remove".into()]));
         let mut guarded = tunnel;
         guarded["accessAppID"] = "APP".into();
         library.set_tunnel(&id, Some(guarded), &NoKeychain).unwrap();
-        let shut = host_page(Some(&library), &id, &HostForm::default(), None);
-        assert_eq!(ids(&shut)[0], "tunnel-remove");
+        assert_eq!(route(&library)[0], "tunnel-remove");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_host_adds_only_once_it_can_be_saved() {
+        let mut draft = Draft::blank();
+        let page = new_host_page(Some(&draft), &[]);
+        assert!(!page.buttons[1].enabled);
+        // Nothing typed: nothing said yet.
+        assert!(!page.groups[0].rows.iter().any(|row| matches!(row, Row::Note { .. })));
+        draft.edit.hostname = "h.example".into();
+        let page = new_host_page(Some(&draft), &[]);
+        assert!(page.groups[0].rows.iter().any(|row| matches!(
+            row,
+            Row::Note { text, .. } if text == "Enter the user to sign in as."
+        )));
+        draft.edit.username = "ada".into();
+        assert!(new_host_page(Some(&draft), &[]).buttons[1].enabled);
     }
 }

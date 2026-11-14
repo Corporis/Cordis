@@ -35,6 +35,11 @@ pub fn answer_terminate(_quit: bool) -> bool {
     false
 }
 
+/// No process table read here yet: whether the prompt waits is not known.
+pub fn shell_waits(_shell: Option<u32>) -> Option<bool> {
+    None
+}
+
 /// No process table read here yet; a chip falls back to the directory.
 pub fn foreground_command(_shell: Option<u32>) -> Option<String> {
     None

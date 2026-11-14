@@ -33,7 +33,9 @@ pub(crate) use self::pages::page;
 pub(crate) fn network_sample() -> Page {
     pages::network_sample()
 }
-use self::pages::{DELETE_PASSWORD, FORGET_PIN, KeysForm, general_page, history_page, host_page};
+use self::pages::{
+    DELETE_PASSWORD, FORGET_PIN, KeysForm, authorize_page, general_page, history_page, host_page,
+};
 use self::storage::{EDITS_OPEN, FILES_CLEAR, FILES_OPEN, STRANDED_OPEN, Storage, files_page};
 use crate::platform;
 use crate::workspace::Desktop;
@@ -94,18 +96,30 @@ fn ink(appearance: WindowAppearance) -> SettingsInk {
     let dark = matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark);
     SettingsInk {
         chrome: Ink {
-            separator: if dark { 0x2F2F2F } else { 0xE1E1E3 },
+            separator: if dark { 0x3A3A3A } else { 0xDCDCDE },
             separator_alpha: 1.0,
             ..chrome
         },
         window: chrome.surface,
-        group: if dark { 0x252525 } else { 0xFFFFFF },
+        group: if dark { 0x282828 } else { 0xFFFFFF },
         selection: chrome.text,
         selection_alpha: 0.10,
         control: if dark { 0x353535 } else { 0xE7E7E9 },
         control_alpha: 1.0,
+        sidebar_alpha: if platform::opaque_required() {
+            1.0
+        } else if dark {
+            SIDEBAR_TINT_DARK
+        } else {
+            SIDEBAR_TINT_LIGHT
+        },
     }
 }
+
+/// The sidebar material's tint, as `NSVisualEffectView.Material.sidebar`
+/// draws it: dark enough that a bright desktop shows only as a hint.
+const SIDEBAR_TINT_DARK: f32 = 0.78;
+const SIDEBAR_TINT_LIGHT: f32 = 0.7;
 
 /// The badge colours, as `NSColor`'s system colours draw in dark.
 fn tint(section: Section) -> u32 {
@@ -225,6 +239,7 @@ impl Desktop {
     /// Hands the view the page the route is on.
     pub(crate) fn show_settings(&mut self, cx: &mut Context<Self>) {
         self.load_cloudflare_if_shown(cx);
+        self.follow_library();
         let Some(settings) = &self.settings else { return };
         let route = settings.route.clone();
         let index = Section::ALL.iter().position(|s| *s == route.section).unwrap_or(0);
@@ -245,6 +260,19 @@ impl Desktop {
         }
         if let (Section::Extensions, Some(settings)) = (route.section, &self.settings) {
             let mut page = crate::settings_extensions::extensions_page(&self.extensions());
+            let named = |ids: Vec<String>| -> Vec<(String, String)> {
+                let buttons = self.plugins.status_buttons();
+                ids.into_iter()
+                    .filter_map(|id| {
+                        let name = buttons.iter().find(|(button, ..)| *button == id)?.1.clone();
+                        Some((id, name))
+                    })
+                    .collect()
+            };
+            let (leading, trailing) = self.plugins.status_arrangement();
+            let bar =
+                crate::settings_extensions::status_bar_groups(&named(leading), &named(trailing));
+            page.groups.splice(0..0, bar);
             page.groups.push(crate::settings_extensions::release_group(&settings.release));
             page.key = format!("{}-{}", page.key, settings.release.serial);
             return page;
@@ -266,10 +294,14 @@ impl Desktop {
         if let (Some(Route_::Host(id)), Some(settings)) = (route.top(), &self.settings) {
             return host_page(
                 self.library.as_ref(),
+                settings.draft.as_ref(),
                 id,
                 &settings.host_form,
                 settings.tunnels.get(id).map(String::as_str),
             );
+        }
+        if let (Some(Route_::Authorize(id)), Some(settings)) = (route.top(), &self.settings) {
+            return authorize_page(self.library.as_ref(), id, &settings.host_form);
         }
         if let (Section::Network, Some(settings)) = (route.section, &self.settings) {
             let network = tether_desktop::network::Network::load();
@@ -277,12 +309,22 @@ impl Desktop {
                 pages::Cloudflare { saved: self.cloudflare_saved(), ..settings.cloudflare.clone() };
             let here = self.devices_here();
             let known = pages::Known { hosts: &self.hosts, here: &here };
-            return pages::network_page(&network, &pages::in_use(&network), &cloudflare, &known);
+            if route.top() == Some(&Route_::Cloudflare) {
+                return pages::cloudflare_page(&cloudflare, &known);
+            }
+            let mut page =
+                pages::network_page(&network, &pages::in_use(&network), &cloudflare, &known);
+            let program = tether_ffi::openssh_program();
+            let openssh = tether_desktop::openssh::available(&program).then_some(program.as_str());
+            page.groups.insert(0, pages::ssh_group(&network, openssh));
+            return page;
         }
         let draft = self.settings.as_ref().and_then(|s| s.draft.as_ref());
         let mut page = page(self.library.as_ref(), draft, route);
         if route.section == Section::Identities && route.top().is_none() {
-            page.groups.splice(0..0, self.apple_groups());
+            // The hosts first; then what the Apple services keep with them.
+            let at = page.groups.len().min(1);
+            page.groups.splice(at..at, self.apple_groups());
             page.key = format!("{}-{}", page.key, self.apple.serial);
         }
         page
@@ -307,16 +349,17 @@ impl Desktop {
                 true
             }
             SettingsEvent::Back | SettingsEvent::Cancel => {
-                self.settings_pop();
+                self.settings_pop(cx);
                 true
             }
             SettingsEvent::Link(id) => self.settings_link(&route, id, cx),
             SettingsEvent::Action(id) => self.settings_action(&id, cx),
-            SettingsEvent::Changed(field, text) => self.settings_changed(&field, text),
+            SettingsEvent::Changed(field, text) => self.settings_changed(&field, text, cx),
             SettingsEvent::Chose(_, index) => {
                 if let Some(draft) = self.draft_mut() {
                     draft.choose_key(index == 1);
                 }
+                self.draft_changed(cx);
                 true
             }
             SettingsEvent::Picker(id) => {
@@ -324,10 +367,18 @@ impl Desktop {
                 false
             }
             SettingsEvent::Toggled(id, on) => self.settings_toggle(&id, on, cx),
+            SettingsEvent::Step(id, up) => {
+                if route.section == Section::Appearance {
+                    self.step_terminal_appearance(&id, up, cx);
+                }
+                false
+            }
             SettingsEvent::Button(id) => self.settings_button(&route, &id, cx),
             SettingsEvent::Submit => {
-                if self.draft_mut().is_some_and(|d| d.can_save()) {
-                    self.save_draft(cx);
+                match self.draft_mut().map(|draft| (draft.new, draft.can_save())) {
+                    Some((true, true)) => self.save_draft(cx),
+                    Some((false, _)) => self.flush_draft(cx),
+                    _ => {}
                 }
                 true
             }
@@ -338,7 +389,7 @@ impl Desktop {
     }
 
     /// A field's text: a host page's, or the editor's.
-    fn settings_changed(&mut self, field: &str, text: String) -> bool {
+    fn settings_changed(&mut self, field: &str, text: String, cx: &mut Context<Self>) -> bool {
         if field == "cf-token" {
             if let Some(settings) = &mut self.settings {
                 settings.cloudflare.draft = text;
@@ -350,17 +401,21 @@ impl Desktop {
             return true;
         }
         if field == "proxy-address" {
-            self.save_network(tether_desktop::network::Proxy::Manual(text));
+            self.save_network(|network| {
+                network.proxy = tether_desktop::network::Proxy::Manual(text)
+            });
             return true;
         }
         if !self.edit_host_form(field, text.clone()) {
             self.edit_draft(field, text);
+            self.draft_changed(cx);
         }
         true
     }
 
     /// Another section in the sidebar: its list, with no draft.
     fn choose_section(&mut self, route: &Route, index: usize, cx: &mut Context<Self>) {
+        self.flush_draft(cx);
         let Some(settings) = &mut self.settings else { return };
         settings.route = route.choosing(Section::ALL[index.min(Section::ALL.len() - 1)]);
         settings.draft = None;
@@ -371,15 +426,21 @@ impl Desktop {
 
     /// A link on the page. `true` when the page is to be drawn again.
     fn settings_link(&mut self, route: &Route, id: String, cx: &mut Context<Self>) -> bool {
-        match (route.top(), id.as_str()) {
-            (None, "add") => self.settings_push(Route_::NewHost, Some(Draft::blank())),
-            (None, _) => self.settings_push(Route_::Host(id), None),
-            (Some(Route_::Host(host)), "edit") => {
-                let page = Route_::Edit(host.clone());
+        match (route.section, route.top(), id.as_str()) {
+            (Section::Network, None, "cloudflare") => self.settings_push(Route_::Cloudflare, None),
+            (Section::Identities, None, "add") => {
+                self.settings_push(Route_::NewHost, Some(Draft::blank()));
+            }
+            (Section::Identities, None, _) => {
+                let page = Route_::Host(id);
                 let draft = self.draft_for(&route.pushed(page.clone()));
                 self.settings_push(page, draft);
             }
-            (Some(Route_::Edit(_) | Route_::NewHost), "key") => self.pick_key(cx),
+            (_, Some(Route_::Host(host)), "authorize") => {
+                self.flush_draft(cx);
+                self.settings_push(Route_::Authorize(host.clone()), None);
+            }
+            (_, Some(Route_::Host(_) | Route_::NewHost), "key") => self.pick_key(cx),
             _ => return false,
         }
         true
@@ -388,17 +449,20 @@ impl Desktop {
     /// One of a row's action buttons. `true` when the page is to be drawn again.
     fn settings_action(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         match id {
-            "import" => {
-                self.import_config_from_settings(cx);
-                return true;
-            }
             FILES_OPEN => self.open_previews(cx),
             FILES_CLEAR => self.measure_storage(true, cx),
             EDITS_OPEN | STRANDED_OPEN => self.open_edit_copies(id, cx),
             _ => {
                 if let Some(item) = id.strip_prefix(DELETE_PASSWORD) {
-                    self.delete_password(item, cx);
-                    return true;
+                    let item = item.to_owned();
+                    let name = self.password_name(&item);
+                    self.confirm_in_settings(
+                        format!("Delete the Saved Password for {name}?"),
+                        "Delete",
+                        cx,
+                        move |this, cx| this.delete_password(&item, cx),
+                    );
+                    return false;
                 }
                 if let Some(endpoint) = id.strip_prefix(FORGET_PIN) {
                     self.confirm_forget_pin(endpoint, cx);
@@ -416,6 +480,9 @@ impl Desktop {
                     self.revoke_device(target, cx);
                     return true;
                 }
+                if let Some(redraw) = self.identity_button(id, cx) {
+                    return redraw;
+                }
             }
         }
         false
@@ -427,6 +494,7 @@ impl Desktop {
             "confirmation" => self.pick_confirmation(cx),
             "jump" => self.pick_jump(cx),
             "proxy" => self.pick_proxy(cx),
+            "ssh-client" => self.pick_ssh_client(cx),
             "close-window" => self.pick_close_window(cx),
             "last-tab" => self.pick_last_tab(cx),
             "mfa-device" => self.pick_approval_device(cx),
@@ -452,8 +520,9 @@ impl Desktop {
     /// A button on the page. `true` when the page is to be drawn again.
     fn settings_button(&mut self, route: &Route, id: &str, cx: &mut Context<Self>) -> bool {
         match id {
-            "cancel" => self.settings_pop(),
+            "cancel" => self.settings_pop(cx),
             "save" => self.save_draft(cx),
+            "import" => self.import_config_from_settings(cx),
             "quick-reset" => platform::reset_quick_size(),
             "quick-toggle" => platform::toggle_quick_terminal(),
             "quick-change" => {
@@ -469,6 +538,7 @@ impl Desktop {
                     draft.picked = None;
                     draft.edit.key = KeyChoice::None;
                 }
+                self.draft_changed(cx);
             }
             "delete" => {
                 self.confirm_delete(cx);
@@ -477,8 +547,17 @@ impl Desktop {
             "cf-save" => self.save_cloudflare_token(cx),
             "cf-emails-save" => self.save_emails(cx),
             "cf-refresh" => self.load_cloudflare(cx),
-            "cf-forget" => self.forget_cloudflare_token(),
+            "cf-forget" => {
+                self.confirm_in_settings(
+                    "Remove the Cloudflare API Token?".into(),
+                    "Remove",
+                    cx,
+                    |this, _| this.forget_cloudflare_token(),
+                );
+                return false;
+            }
             "tunnel-setup" | "tunnel-remove" | "tunnel-protect" => {
+                self.flush_draft(cx);
                 if let Some(host) = self.shown_host() {
                     match id {
                         "tunnel-setup" => self.set_up_tunnel(&host, cx),

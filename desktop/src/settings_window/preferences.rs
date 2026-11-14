@@ -3,12 +3,12 @@
 //! questions Settings shows on its own window.
 
 use gpui::Context;
-use tether_desktop::dialog::Dialog;
+use tether_desktop::dialog::{Dialog, Role};
 use tether_desktop::quick::Preferences;
 use tether_desktop::settings::Section;
 use tether_desktop::tab_menu::Entry;
 
-use super::pages::{history_limit_label, last_tab_label};
+use super::pages::{close_label, history_limit_label, last_tab_label};
 use crate::platform;
 use crate::workspace::Desktop;
 
@@ -58,6 +58,30 @@ impl Desktop {
             let Some((_, chosen, _)) = choices.get(index) else { return };
             this.change_appearance(|prefs| appearance_menu::apply(chosen.clone(), prefs), cx);
         });
+    }
+
+    /// A stepper on Appearance: the next of its menu's choices toward `up`
+    /// from the value set — the nearest, when that value is between two.
+    pub(super) fn step_terminal_appearance(&mut self, id: &str, up: bool, cx: &mut Context<Self>) {
+        use tether_desktop::appearance_menu;
+        let prefs = Preferences::load();
+        let Some(choices) = appearance_menu::entries(id, &prefs, &[]) else { return };
+        let numbers: Vec<Option<u32>> =
+            choices.iter().map(|(name, ..)| leading_number(name)).collect();
+        let current = choices
+            .iter()
+            .position(|(_, _, checked)| *checked)
+            .and_then(|at| numbers[at])
+            .or_else(|| appearance_menu::current_number(id, &prefs));
+        let Some(current) = current else { return };
+        let next = if up {
+            numbers.iter().position(|n| n.is_some_and(|n| n > current))
+        } else {
+            numbers.iter().rposition(|n| n.is_some_and(|n| n < current))
+        };
+        let Some((_, chosen, _)) = next.and_then(|at| choices.get(at)) else { return };
+        let chosen = chosen.clone();
+        self.change_appearance(|prefs| appearance_menu::apply(chosen, prefs), cx);
     }
 
     /// Saves an Appearance change and shows it: the window, every terminal,
@@ -121,7 +145,7 @@ impl Desktop {
         let current = tether_desktop::quick::Preferences::load().close;
         let choices = [CloseWindow::Hide, CloseWindow::Quit];
         let entries =
-            choices.iter().map(|close| (close.label().into(), *close == current)).collect();
+            choices.iter().map(|close| (close_label(*close).into(), *close == current)).collect();
         self.pick_from_menu(entries, cx, move |this, chosen, cx| {
             this.update_window_prefs(|prefs| prefs.close = choices[chosen], cx);
             this.show_settings(cx);
@@ -141,10 +165,7 @@ impl Desktop {
             let global = self.bindings.global();
             for binding in slots.iter().flatten() {
                 if global.iter().flatten().any(|existing| existing == binding) {
-                    return Err(format!(
-                        "{} is assigned to Toggle Quick Terminal.",
-                        binding.label()
-                    ));
+                    return Err(format!("{} already opens the Quick Terminal.", binding.symbols()));
                 }
                 if let Some(other) = plugins.iter().filter(|other| other.id != id).find(|other| {
                     self.bindings
@@ -153,7 +174,11 @@ impl Desktop {
                         .flatten()
                         .any(|existing| existing == binding)
                 }) {
-                    return Err(format!("{} is assigned to {}.", binding.label(), other.title));
+                    return Err(format!(
+                        "{} is already used for {}.",
+                        binding.symbols(),
+                        other.title
+                    ));
                 }
             }
             return Ok(self.bindings.replace(id, slots, shortcut.defaults.clone()));
@@ -163,9 +188,7 @@ impl Desktop {
             let global = crate::commands::Bindings::new(overrides.clone()).global();
             for binding in global.iter().flatten() {
                 if !platform::quick_key_supported(binding) {
-                    return Err(
-                        "That shortcut cannot be registered as a macOS global shortcut.".into()
-                    );
+                    return Err("macOS doesn’t allow that shortcut to work from other apps.".into());
                 }
                 if let Some(plugin) = plugins.iter().find(|shortcut| {
                     self.bindings
@@ -174,7 +197,11 @@ impl Desktop {
                         .flatten()
                         .any(|existing| existing == binding)
                 }) {
-                    return Err(format!("{} is assigned to {}.", binding.label(), plugin.title));
+                    return Err(format!(
+                        "{} is already used for {}.",
+                        binding.symbols(),
+                        plugin.title
+                    ));
                 }
             }
         }
@@ -223,9 +250,9 @@ impl Desktop {
             .global()
             .into_iter()
             .zip(self.quick_unregistered)
-            .filter_map(|(chord, failed)| chord.filter(|_| failed).map(|chord| chord.label()))
+            .filter_map(|(chord, failed)| chord.filter(|_| failed).map(|chord| chord.symbols()))
             .collect();
-        labels.join("  ·  ")
+        labels.join(", ")
     }
 
     pub(crate) fn refresh_apple_settings(&mut self, cx: &mut Context<Self>) {
@@ -245,11 +272,52 @@ impl Desktop {
         self.settings.as_ref()?.window.update(cx, |_, window, _| platform::ask(window, dialog)).ok()
     }
 
+    /// Asks `title` with one destructive `verb`, on the Settings window, and
+    /// runs `then` only when the person agrees; their *no* ends quietly.
+    pub(super) fn confirm_in_settings(
+        &self,
+        title: String,
+        verb: &str,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) {
+        let dialog = Dialog::confirm(title, None, verb, Role::Destructive, Vec::new());
+        let Some(reply) = self.ask_settings(&dialog, cx) else { return };
+        cx.spawn(async move |this, cx| {
+            if !reply.await.ok().flatten().is_some_and(|reply| dialog.affirms(&reply)) {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                then(this, cx);
+                this.show_settings(cx);
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn settings_notice(&self, title: &str, message: &str, cx: &mut Context<Self>) {
         if let Some(settings) = &self.settings {
             let _ = settings.window.update(cx, |_, window, _| {
                 self.notice(title, message, window);
             });
         }
+    }
+}
+
+/// The number a menu entry starts with: `13 pt`, `50%`.
+fn leading_number(name: &str) -> Option<u32> {
+    let digits: String = name.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+#[cfg(test)]
+mod steps {
+    use super::leading_number;
+
+    #[test]
+    fn a_step_reads_the_number_its_entry_starts_with() {
+        assert_eq!(leading_number("13 pt"), Some(13));
+        assert_eq!(leading_number("50%"), Some(50));
+        assert_eq!(leading_number("System Default"), None);
     }
 }

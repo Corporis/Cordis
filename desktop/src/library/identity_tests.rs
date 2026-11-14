@@ -79,6 +79,8 @@ fn a_one_time_code_seed_is_kept_and_the_host_asks_for_codes() {
     let otp = host.otp.clone().unwrap();
     assert_eq!(keychain.kept.borrow().get(&otp.secret), Some(&seed.stored_text()));
     assert!(host.requires_otp);
+    // The code was answered by whoever started a live master; it is reused.
+    assert!(host.allows_master());
     let profile = &library.record(&id).unwrap()["profile"];
     assert_eq!(
         profile["authentication"]["otp"]["id"],

@@ -271,7 +271,7 @@ impl Desktop {
         let runtime = self.runtime.clone();
         let asker = self.asker(None);
         cx.spawn_in(window, async move |this, cx| {
-            let Some((password, master)) = prepare_login(&host, &runtime, &asker).await else {
+            let Some(password) = prepare_login(&host, &runtime, &asker).await else {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {
@@ -279,7 +279,7 @@ impl Desktop {
                     return;
                 }
                 let id = this.adopt(&host, page);
-                this.dial(id, host, password, true, master, window, cx);
+                this.dial(id, host, password, true, window, cx);
             });
         })
         .detach();
@@ -323,9 +323,9 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let login = prepare_login(&host, &runtime, &asker).await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Some((password, master)) = login {
+                if let Some(password) = login {
                     for id in ids {
-                        this.dial(id, host.clone(), password.clone(), true, master, window, cx);
+                        this.dial(id, host.clone(), password.clone(), true, window, cx);
                     }
                 } else if let Some(page) =
                     ids.first().and_then(|id| this.workspaces.containing(*id))
@@ -355,7 +355,7 @@ impl Desktop {
         }) {
             self.open_on_lease(id, host, lease, window, cx);
         } else {
-            self.dial(id, host, None, true, false, window, cx);
+            self.dial(id, host, None, true, window, cx);
         }
     }
 
@@ -390,7 +390,7 @@ impl Desktop {
                         }
                     }
                 } else {
-                    this.dial(id, host, None, true, false, window, cx);
+                    this.dial(id, host, None, true, window, cx);
                 }
             });
         })
@@ -417,7 +417,6 @@ impl Desktop {
         host: Host,
         password: Option<String>,
         saved: bool,
-        master: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -448,7 +447,6 @@ impl Desktop {
             jumps,
             password.clone(),
             saved,
-            master,
             asker.clone(),
             history,
         ));
@@ -497,7 +495,7 @@ impl Desktop {
                 match crate::access_sign_in::sign_in(&asker, &host.display_name(), hostname).await {
                     SignedIn::Kept => {
                         let _ = this.update_in(cx, |this, window, cx| {
-                            this.dial(id, host, password, saved, master, window, cx)
+                            this.dial(id, host, password, saved, window, cx)
                         });
                         return;
                     }
@@ -542,7 +540,7 @@ impl Desktop {
                 password
             };
             let _ = this.update_in(cx, |this, window, cx| {
-                this.dial(id, host, password, !refused, master, window, cx)
+                this.dial(id, host, password, !refused, window, cx)
             });
         })
         .detach();
@@ -623,7 +621,7 @@ impl Desktop {
         if host.is_local() {
             self.start_shell(id, window, cx);
         } else {
-            self.dial(id, host, None, true, false, window, cx);
+            self.dial(id, host, None, true, window, cx);
         }
         true
     }
@@ -662,16 +660,21 @@ fn host_after(current: &str, hosts: &[Host]) -> Option<String> {
     hosts.first().map(|host| host.id.clone())
 }
 
+/// The password to log in with, asked for only when nothing else can:
+/// no live master, no key, no saved password, and no OpenSSH login to ask
+/// for itself. `None` when the person
+/// declined; `Some(None)` when nothing needs asking.
 async fn prepare_login(
     host: &Host,
     runtime: &tokio::runtime::Runtime,
     asker: &Asker,
-) -> Option<(Option<String>, bool)> {
+) -> Option<Option<String>> {
     let probe = host.clone();
-    let (master, configured) = runtime
+    let configured = runtime
         .spawn(async move {
-            let master = probe.allows_master() && connect::master_running(&probe).await;
-            (master, master || connect::can_log_in(&probe))
+            connect::can_log_in(&probe)
+                || connect::openssh::logs_in(&probe)
+                || (probe.allows_master() && connect::master_running(&probe).await)
         })
         .await
         .unwrap_or_default();
@@ -685,7 +688,7 @@ async fn prepare_login(
             .into_iter()
             .next()
     };
-    Some((password, master))
+    Some(password)
 }
 
 #[cfg(test)]

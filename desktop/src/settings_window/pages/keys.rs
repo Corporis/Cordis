@@ -5,7 +5,7 @@
 
 use tether_desktop::keys::KeyBinding;
 use tether_desktop::settings::Section;
-use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
+use tether_ui::{Group, Page, Row, Slot, Tone};
 
 /// The page's own state: what is searched for, how it is laid out, which
 /// slot is listening, and what the last change could not do.
@@ -35,27 +35,21 @@ pub(in crate::settings_window) const RESET: &str = "key-reset:";
 pub(in crate::settings_window) const SEARCH: &str = "key-search";
 pub(in crate::settings_window) const GROUPED: &str = "key-grouped";
 
-const NOT_SET: &str = "Not set";
-const LISTENING: &str = "Press keys…";
-
 pub(in crate::settings_window) fn key_bindings_page(entries: &[KeyEntry], form: &KeysForm) -> Page {
     let shared = shared_chords(entries);
     let shown: Vec<&KeyEntry> =
         entries.iter().filter(|entry| matches(entry, &form.query)).collect();
     let mut groups = vec![Group { header: None, rows: header_rows(form, !shared.is_empty()) }];
     if shown.is_empty() {
-        groups.push(Group {
-            header: None,
-            rows: vec![Row::Note { text: "No matching commands".into(), tone: Tone::Secondary }],
+        groups[0].rows.push(Row::Note {
+            text: format!("No commands match “{}”.", form.query.trim()),
+            tone: Tone::Secondary,
         });
     }
     let row = |entry: &&KeyEntry| command_row(entry, form, &shared);
     if form.ungrouped {
         if !shown.is_empty() {
-            groups.push(Group {
-                header: Some("Commands".into()),
-                rows: shown.iter().map(row).collect(),
-            });
+            groups.push(Group { header: None, rows: shown.iter().map(row).collect() });
         }
     } else {
         let mut names: Vec<&str> = Vec::new();
@@ -72,7 +66,6 @@ pub(in crate::settings_window) fn key_bindings_page(entries: &[KeyEntry], form: 
     Page {
         key: "key-bindings".into(),
         title: Section::KeyBindings.title().into(),
-        subtitle: Section::KeyBindings.subtitle().into(),
         groups,
         ..Page::default()
     }
@@ -80,27 +73,31 @@ pub(in crate::settings_window) fn key_bindings_page(entries: &[KeyEntry], form: 
 
 fn header_rows(form: &KeysForm, conflicts: bool) -> Vec<Row> {
     let mut rows = vec![
-        Row::Field {
+        Row::Search {
             id: SEARCH.into(),
-            label: "Search".into(),
             value: form.query.clone(),
             placeholder: "Search commands or shortcuts".into(),
-            secure: false,
         },
         Row::Toggle {
             id: GROUPED.into(),
-            label: "Group by Feature".into(),
+            label: "Group by Menu".into(),
             symbol: None,
             on: !form.ungrouped,
             help: None,
         },
     ];
+    if form.recording.is_some() {
+        rows.push(Row::Note {
+            text: "Type a shortcut. Delete removes it; Escape keeps it.".into(),
+            tone: Tone::Secondary,
+        });
+    }
     if let Some(problem) = &form.problem {
         rows.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
     }
     if conflicts {
         rows.push(Row::Note {
-            text: "Shortcuts marked ⚠ conflict and are inactive.".into(),
+            text: "A shortcut in orange belongs to two commands and works for only one.".into(),
             tone: Tone::Warning,
         });
     }
@@ -120,46 +117,32 @@ fn shared_chords(entries: &[KeyEntry]) -> Vec<KeyBinding> {
     shared
 }
 
-/// By title or by any chord's label, ignoring case.
+/// By title or by any chord, as stored or as written, ignoring case.
 fn matches(entry: &KeyEntry, query: &str) -> bool {
     let query = query.trim().to_lowercase();
     query.is_empty()
         || entry.title.to_lowercase().contains(&query)
-        || entry.slots.iter().flatten().any(|chord| chord.label().to_lowercase().contains(&query))
+        || entry.slots.iter().flatten().any(|chord| {
+            chord.label().to_lowercase().contains(&query)
+                || chord.symbols().to_lowercase().contains(&query)
+        })
 }
 
-/// The command, both slots, and what can be done to them.
+/// The command, its two wells, and its reset once changed.
 fn command_row(entry: &KeyEntry, form: &KeysForm, shared: &[KeyBinding]) -> Row {
-    let slot = |index: usize| -> String {
-        if form.recording.as_ref() == Some(&(entry.id.clone(), index)) {
-            return LISTENING.into();
-        }
-        match &entry.slots[index] {
-            Some(chord) if shared.contains(chord) => format!("⚠ {}", chord.label()),
-            Some(chord) => chord.label(),
-            None => NOT_SET.into(),
+    let slot = |index: usize| -> Slot {
+        let chord = entry.slots[index].as_ref();
+        Slot {
+            id: format!("{RECORD}{index}:{}", entry.id),
+            chord: chord.map(KeyBinding::symbols).unwrap_or_default(),
+            listening: form.recording.as_ref() == Some(&(entry.id.clone(), index)),
+            conflict: chord.is_some_and(|chord| shared.contains(chord)),
         }
     };
-    let action = |id: String, icon: Icon, help: String| RowAction { id, icon, help, enabled: true };
-    let mut actions = vec![
-        action(
-            format!("{RECORD}0:{}", entry.id),
-            Icon::KeyBindings,
-            "Record Primary Shortcut".into(),
-        ),
-        action(format!("{RECORD}1:{}", entry.id), Icon::Plus, "Record Secondary Shortcut".into()),
-    ];
-    if entry.slots.iter().any(Option::is_some) {
-        actions.push(action(format!("{CLEAR}{}", entry.id), Icon::Close, "Clear Shortcuts".into()));
-    }
-    if entry.modified {
-        let help = format!("Reset {}", entry.title);
-        actions.push(action(format!("{RESET}{}", entry.id), Icon::Reconnect, help));
-    }
-    Row::Actions {
-        label: entry.title.clone(),
-        value: format!("{}  ·  {}", slot(0), slot(1)),
-        actions,
+    Row::Shortcut {
+        title: entry.title.clone(),
+        slots: [slot(0), slot(1)],
+        reset: entry.modified.then(|| format!("{RESET}{}", entry.id)),
     }
 }
 
@@ -177,16 +160,14 @@ mod tests {
         }
     }
 
-    fn rows(page: &Page) -> Vec<(String, String, Vec<String>)> {
+    fn rows(page: &Page) -> Vec<(String, [Slot; 2], Option<String>)> {
         page.groups
             .iter()
             .flat_map(|group| &group.rows)
             .filter_map(|row| match row {
-                Row::Actions { label, value, actions } => Some((
-                    label.clone(),
-                    value.clone(),
-                    actions.iter().map(|action| action.id.clone()).collect(),
-                )),
+                Row::Shortcut { title, slots, reset } => {
+                    Some((title.clone(), slots.clone(), reset.clone()))
+                }
                 _ => None,
             })
             .collect()
@@ -209,7 +190,7 @@ mod tests {
         let flat =
             key_bindings_page(&entries(), &KeysForm { ungrouped: true, ..KeysForm::default() });
         let headers: Vec<_> = flat.groups.iter().filter_map(|g| g.header.clone()).collect();
-        assert_eq!(headers, ["Commands"]);
+        assert!(headers.is_empty());
         assert_eq!(rows(&flat).len(), 4);
     }
 
@@ -217,11 +198,15 @@ mod tests {
     fn a_shared_chord_is_marked_and_a_changed_command_resets_alone() {
         let page = key_bindings_page(&entries(), &KeysForm::default());
         let shown = rows(&page);
-        assert_eq!(shown[0].1, "⚠ Cmd+t  ·  Not set");
-        assert_eq!(shown[1].1, "Shift+Cmd+z  ·  Not set");
-        assert!(shown[1].2.contains(&"key-reset:zen".to_owned()));
-        assert!(!shown[0].2.iter().any(|id| id.starts_with(RESET)));
-        assert_eq!(shown[3].2, ["key-record:0:minimize", "key-record:1:minimize"]);
+        let new_tab = KeyBinding::parse("Cmd+t").unwrap().symbols();
+        assert_eq!(shown[0].1[0].chord, new_tab);
+        assert!(shown[0].1[0].conflict);
+        assert!(shown[0].1[1].chord.is_empty());
+        assert!(!shown[1].1[0].conflict);
+        assert_eq!(shown[1].2.as_deref(), Some("key-reset:zen"));
+        assert_eq!(shown[0].2, None);
+        assert_eq!(shown[3].1[0].id, "key-record:0:minimize");
+        assert_eq!(shown[3].1[1].id, "key-record:1:minimize");
         assert!(
             page.groups[0]
                 .rows
@@ -235,13 +220,13 @@ mod tests {
         let form = KeysForm {
             query: "SHIFT+cmd".into(),
             recording: Some(("zen".into(), 1)),
-            problem: Some("Cmd+t is assigned to New Tab.".into()),
+            problem: Some("⌘T is assigned to New Tab.".into()),
             ..KeysForm::default()
         };
         let page = key_bindings_page(&entries(), &form);
         let shown = rows(&page);
         assert_eq!(shown.len(), 1);
-        assert!(shown[0].1.ends_with("Press keys…"));
+        assert!(shown[0].1[1].listening);
         assert!(
             page.groups[0]
                 .rows

@@ -4,9 +4,12 @@
 //! chooses it, Escape closes. While a query is typed the hosts are one
 //! list, without the hairline between live and idle.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    ClickEvent, Context, Entity, IntoElement, KeyDownEvent, Stateful, Subscription, Window, div,
-    prelude::*, px, rgb,
+    ClickEvent, Context, Entity, IntoElement, KeyDownEvent, MouseDownEvent, Stateful, Subscription,
+    Window, div, prelude::*, px, rgb,
 };
 
 use super::{ChromeEvent, ChromeView, HostRow, Ink};
@@ -28,6 +31,9 @@ pub struct Picker {
     query: String,
     /// An index into the hosts the view was given.
     highlight: Option<usize>,
+    /// Where the host cluster painted. A press on it is the cluster's own
+    /// toggle; any other press outside the picker closes it.
+    pub(super) cluster: Rc<Cell<Option<Rect>>>,
 }
 
 /// The hosts `query` matches, by index, in the order given. A host matches
@@ -77,6 +83,7 @@ impl ChromeView {
             search: Some((field, events)),
             query: String::new(),
             highlight: reconcile(None, &matching(&self.hosts, "")),
+            cluster: self.picker.cluster.clone(),
         };
         self.host_open = true;
         cx.notify();
@@ -167,6 +174,14 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
         .border_color(paint(ink.separator, ink.separator_alpha))
         .bg(view.popover_fill())
         .capture_key_down(cx.listener(ChromeView::move_highlight))
+        // A press anywhere else — the terminal, the tabs, the empty bar —
+        // closes it, as a popover does. The cluster toggles it itself.
+        .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
+            if !this.picker.cluster.get().is_some_and(|cluster| cluster.contains(x, y)) {
+                this.close_host_picker(cx);
+            }
+        }))
         .child(picker_body(search, rows, footer))
 }
 

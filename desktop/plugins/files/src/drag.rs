@@ -11,7 +11,7 @@ use tether_plugin::{FileKind, Transfer};
 
 use crate::model::{Inner, lock};
 
-/// The most a drag fetches unasked, whatever Ask Above says.
+/// The most a drag fetches unasked, whatever Confirm Downloads Over says.
 const DRAG_FETCH: u64 = 16 * 1000 * 1000;
 
 /// The row being dragged, and its copy here once that has landed.

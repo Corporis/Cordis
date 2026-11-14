@@ -21,16 +21,34 @@ pub(in crate::settings_window) fn security_page(
     hosts: &[Host],
 ) -> Page {
     let section = Section::Security;
+    let mut keys = pin_rows();
+    keys.push(Row::Note {
+        text: "A host whose key changes is refused until its key here is forgotten.".into(),
+        tone: Tone::Secondary,
+    });
     Page {
         key: "Security".into(),
         title: section.title().into(),
-        subtitle: section.subtitle().into(),
+        subtitle: String::new(),
         groups: vec![
-            Group { header: Some("Trusted Host Keys".into()), rows: pin_rows() },
+            Group { header: Some("Trusted Host Keys".into()), rows: keys },
             Group { header: Some("Saved Passwords".into()), rows: password_rows(saved, hosts) },
         ],
         ..Page::default()
     }
+}
+
+/// A saved password by the host it is for — or, for one whose host is
+/// gone, the label the keychain carries.
+pub(in crate::settings_window) fn saved_password_name(
+    item: &str,
+    label: &str,
+    hosts: &[Host],
+) -> String {
+    hosts
+        .iter()
+        .find(|host| host.password_id.eq_ignore_ascii_case(item))
+        .map_or_else(|| label.to_owned(), Host::address)
 }
 
 fn pin_rows() -> Vec<Row> {
@@ -42,7 +60,7 @@ fn pin_rows() -> Vec<Row> {
         Err(error) => return vec![Row::Note { text: error.to_string(), tone: Tone::Warning }],
     };
     if pins.is_empty() {
-        return vec![Row::Note { text: "None".into(), tone: Tone::Secondary }];
+        return vec![Row::Note { text: "No host keys saved yet.".into(), tone: Tone::Secondary }];
     }
     // The fingerprint in full, monospaced: it is what an administrator
     // publishes, and checking one against the other needs every character.
@@ -52,7 +70,7 @@ fn pin_rows() -> Vec<Row> {
             actions: vec![RowAction {
                 id: format!("{FORGET_PIN}{}", pin.endpoint),
                 icon: Icon::Trash,
-                help: "Forget".into(),
+                help: "Forget Host Key…".into(),
                 enabled: true,
             }],
             title: pin.endpoint,
@@ -69,25 +87,19 @@ fn password_rows(saved: &Result<Vec<Saved>, String>, hosts: &[Host]) -> Vec<Row>
         Err(error) => return vec![Row::Note { text: error.clone(), tone: Tone::Danger }],
     };
     if saved.is_empty() {
-        return vec![Row::Note { text: "None".into(), tone: Tone::Secondary }];
+        return vec![Row::Note { text: "No passwords saved.".into(), tone: Tone::Secondary }];
     }
     saved
         .iter()
-        .map(|(item, label)| {
-            let name = hosts
-                .iter()
-                .find(|host| host.password_id.eq_ignore_ascii_case(item))
-                .map_or_else(|| label.clone(), Host::address);
-            Row::Actions {
-                label: name,
-                value: String::new(),
-                actions: vec![RowAction {
-                    id: format!("{DELETE_PASSWORD}{item}"),
-                    icon: Icon::Trash,
-                    help: "Delete".into(),
-                    enabled: true,
-                }],
-            }
+        .map(|(item, label)| Row::Actions {
+            label: saved_password_name(item, label, hosts),
+            value: String::new(),
+            actions: vec![RowAction {
+                id: format!("{DELETE_PASSWORD}{item}"),
+                icon: Icon::Trash,
+                help: "Delete Password…".into(),
+                enabled: true,
+            }],
         })
         .collect()
 }
@@ -123,7 +135,7 @@ mod tests {
             ]
         );
         assert!(
-            matches!(&password_rows(&Ok(Vec::new()), &[])[0], Row::Note { text, .. } if text == "None")
+            matches!(&password_rows(&Ok(Vec::new()), &[])[0], Row::Note { text, .. } if text == "No passwords saved.")
         );
         let refused = password_rows(&Err("locked".into()), &[]);
         assert!(matches!(&refused[0], Row::Note { text, tone: Tone::Danger } if text == "locked"));

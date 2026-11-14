@@ -55,6 +55,7 @@ fn sample() -> ChromeView {
             ribbon_idle_color: None,
             ribbon_pulses: Vec::new(),
             hidden: false,
+            leading: false,
         }],
         picker: Picker::default(),
         dragging: Dragging::default(),
@@ -183,11 +184,34 @@ fn chrome_clicks_are_events_for_the_host(cx: &mut TestAppContext) {
     });
 }
 
+/// The host says which side a button sits on: a plain toggle moved to the
+/// leading group is drawn beside the host, not beside Settings.
+#[gpui::test]
+fn a_leading_toggle_sits_beside_the_host(cx: &mut TestAppContext) {
+    let place = |leading: bool, cx: &mut TestAppContext| {
+        let (_, cx) = cx.add_window_view(move |_, _| {
+            let mut chrome = sample();
+            chrome.accessories[0].leading = leading;
+            chrome
+        });
+        cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+        cx.run_until_parked();
+        let host = cx.debug_bounds("host").expect("host");
+        let button = cx.debug_bounds("accessory").expect("toggle");
+        (host, button)
+    };
+    let (host, beside) = place(true, cx);
+    assert_eq!(beside.origin.x, host.origin.x + host.size.width + px(Chrome::SPACE_GROUP));
+    let (_, trailing) = place(false, cx);
+    assert!(trailing.origin.x > beside.origin.x + px(Chrome::WINDOW_WIDTH / 2.0));
+}
+
 #[gpui::test]
 fn status_meter_reports_its_painted_anchor_beside_the_host(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, _| {
         let mut chrome = sample();
         chrome.accessories[0].status_meter = true;
+        chrome.accessories[0].leading = true;
         chrome.accessories[0].ribbon_size = Some((31.0, 7.0));
         chrome
     });
@@ -444,6 +468,39 @@ fn a_double_click_on_the_titlebar_is_the_hosts(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(*seen.borrow(), [ChromeEvent::TitlebarDoubleClick]);
+}
+
+/// A press outside the open picker closes it, as a popover does; the
+/// cluster's own press still toggles it, and is not a close then a reopen.
+#[gpui::test]
+fn a_press_outside_the_host_picker_closes_it(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| {
+        let mut chrome = sample();
+        chrome.hosts.push(HostRow {
+            name: "lab".into(),
+            caption: "me@lab".into(),
+            live: false,
+            current: false,
+            shortcut: None,
+            divider_above: false,
+        });
+        chrome
+    });
+    cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    cx.run_until_parked();
+    let seen = record(&view, cx);
+    click(cx, "host");
+    cx.update(|_, cx| assert!(view.read(cx).host_open));
+    // The middle of the window: the terminal, nowhere near the picker.
+    let middle = gpui::point(px(Chrome::WINDOW_WIDTH * 0.75), px(Chrome::WINDOW_HEIGHT / 2.0));
+    cx.simulate_click(middle, Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(!view.read(cx).host_open, "closed by the press outside"));
+    assert_eq!(*seen.borrow(), [ChromeEvent::HostPickerClosed]);
+    click(cx, "host");
+    click(cx, "host");
+    cx.update(|_, cx| assert!(!view.read(cx).host_open, "the cluster closes what it opened"));
+    assert_eq!(*seen.borrow(), [ChromeEvent::HostPickerClosed, ChromeEvent::HostPickerClosed]);
 }
 
 /// `HostPicker`: a query narrows the list, the arrows move the highlight,

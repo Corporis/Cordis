@@ -158,7 +158,7 @@ fn opening_in_the_editor_says_when_to_ask_before_downloading() {
     );
     block_on(tab.inner.perform_now("edit", &pointed));
     assert!(shelf.calls().contains(&"edit /home/a/plot.png 200000000".to_owned()));
-    assert_eq!(files.settings(&*host).len(), 3);
+    assert_eq!(files.settings(&*host).len(), 2);
 }
 
 #[test]

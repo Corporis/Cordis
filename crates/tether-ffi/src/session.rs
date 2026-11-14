@@ -443,6 +443,111 @@ pub async fn connect_over_ssh_client_cancellable(
     }
 }
 
+/// The system's OpenSSH client, aimed at one target: a config alias, or
+/// a host with the options that reach it (`-p 2222`, `-o ControlPath=…`).
+/// Every invocation carries `args`, so one master serves them all.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenSsh {
+    pub target: String,
+    pub args: Vec<String>,
+}
+
+impl OpenSsh {
+    fn client(&self) -> SshClient {
+        SshClient::new(self.target.clone()).args(self.args.iter().cloned())
+    }
+}
+
+/// What `ssh -G` resolves an [`OpenSsh`] to.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OpenSshConfig {
+    pub hostname: String,
+    pub user: String,
+    pub port: u16,
+    pub control_path: Option<String>,
+    pub control_persist: bool,
+}
+
+/// One environment variable for a program this starts.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EnvVar {
+    pub key: String,
+    pub value: String,
+}
+
+/// The `ssh` program this runs, by path when the platform has one.
+#[uniffi::export]
+pub fn openssh_program() -> String {
+    SshClient::new("").program_path().to_owned()
+}
+
+/// What the configuration makes of the target; `None` when `ssh` could
+/// not say, or is not here.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn openssh_resolve(ssh: OpenSsh) -> Option<OpenSshConfig> {
+    let config = ssh.client().resolve().await?;
+    Some(OpenSshConfig {
+        hostname: config.hostname,
+        user: config.user,
+        port: config.port,
+        control_path: config.control_path,
+        control_persist: config.control_persist,
+    })
+}
+
+/// Whether a master for this target will take another session.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn openssh_master_running(ssh: OpenSsh) -> bool {
+    ssh.client().master_running().await
+}
+
+/// Logs in with the system's `ssh` and leaves a master for every session
+/// after. Its questions go to the `SSH_ASKPASS` program `environment`
+/// names; `idle_seconds` is how long a master the configuration does not
+/// keep stays after its last session.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn openssh_start_master(
+    ssh: OpenSsh,
+    environment: Vec<EnvVar>,
+    idle_seconds: u64,
+    cancellation: Arc<crate::CancellationToken>,
+) -> Result<(), TetherError> {
+    let environment: Vec<(String, String)> =
+        environment.into_iter().map(|var| (var.key, var.value)).collect();
+    let client = ssh.client();
+    tokio::select! {
+        biased;
+        _ = cancellation.inner.cancelled() => Err(TetherError::Cancelled),
+        result = client.start_master(&environment, std::time::Duration::from_secs(idle_seconds)) => {
+            result.map_err(|error| TetherError::OpenSshLogin { cause: error.cause })
+        }
+    }
+}
+
+/// A shell through the master [`openssh_start_master`] left, or one a
+/// terminal did.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn connect_over_openssh_cancellable(
+    ssh: OpenSsh,
+    shell: LocalShell,
+    cancellation: Arc<crate::CancellationToken>,
+) -> Result<Arc<Session>, TetherError> {
+    let size = ScreenSize::new(shell.columns, shell.rows);
+    let attach = ssh.client().connect_recorded(
+        shell.term,
+        size,
+        Options { scrollback_lines: shell.scrollback_lines as usize },
+        shell.history.map(|h| h.inner.clone()),
+    );
+    tokio::select! {
+        biased;
+        _ = cancellation.inner.cancelled() => Err(TetherError::Cancelled),
+        result = attach => result
+            .map(|inner| Arc::new(Session { inner }))
+            .map_err(|error| TetherError::ShellRefused { cause: error.cause }),
+    }
+}
+
 /// Where to put the viewport over the scrollback.
 ///
 /// Named by intent, not by line arithmetic: how much a page is depends on the

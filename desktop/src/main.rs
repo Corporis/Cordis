@@ -8,6 +8,7 @@
 
 mod access_sign_in;
 mod apple;
+mod askpass_server;
 mod builtins;
 mod canvas;
 mod close;
@@ -34,6 +35,11 @@ mod snapshot;
 mod workspace;
 
 fn main() {
+    // First, before anything is opened: `ssh` asking a question through
+    // this executable is a relay, not the app (`askpass`).
+    if let Some(status) = tether_desktop::askpass::from_environment() {
+        std::process::exit(status);
+    }
     match tether_desktop::web_plugins::from_command_line() {
         Ok(true) => return,
         Ok(false) => {}

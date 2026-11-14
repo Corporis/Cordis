@@ -39,11 +39,27 @@ pub struct SshClient {
     /// Set when the default ControlPath missed a live master — usually
     /// because `%C` was hashed with a different local hostname than today.
     control_path: Option<String>,
+    /// Options before the target (`-p 2222`, `-o ControlPath=…`), for a
+    /// host the configuration does not name. Every invocation carries
+    /// them, so the check, the master and each session agree on a socket.
+    args: Vec<String>,
+}
+
+/// What `ssh -G` resolves a target to: where it goes, and how it shares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSshConfig {
+    pub hostname: String,
+    pub user: String,
+    pub port: u16,
+    /// `None` when the configuration multiplexes nothing.
+    pub control_path: Option<String>,
+    /// Whether a master outlives its first session (`ControlPersist`).
+    pub control_persist: bool,
 }
 
 impl SshClient {
     pub fn new(target: impl Into<String>) -> Self {
-        Self { program: default_ssh(), target: target.into(), control_path: None }
+        Self { program: default_ssh(), target: target.into(), control_path: None, args: Vec::new() }
     }
 
     /// Which binary to exec. Tests inject a fake; production leaves the default.
@@ -54,6 +70,90 @@ impl SshClient {
 
     pub fn target(&self) -> &str {
         &self.target
+    }
+
+    /// Options placed before the target on every invocation.
+    pub fn args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    /// The program that answers, for a person told which one did.
+    pub fn program_path(&self) -> &str {
+        &self.program
+    }
+
+    /// What `ssh -G` makes of the target, or `None` when it cannot say.
+    pub async fn resolve(&self) -> Option<OpenSshConfig> {
+        let config = self.ssh_g().await?;
+        Some(OpenSshConfig {
+            hostname: config.host,
+            user: config.user,
+            port: config.port,
+            control_path: config.control_path,
+            control_persist: config.control_persist,
+        })
+    }
+
+    /// Logs in with `ssh` and leaves a ControlMaster behind it, for every
+    /// session after — Tether's or a terminal's — to share.
+    ///
+    /// `ssh -M -N -f`: authenticated, the master forks into the background
+    /// and this returns. Every question the login has goes to `SSH_ASKPASS`
+    /// through `environment`; there is no terminal to ask on. A
+    /// configuration that keeps no master after its last session gets
+    /// `idle`, so a master started here does not outlive its use by long.
+    pub async fn start_master(
+        &self,
+        environment: &[(String, String)],
+        idle: Duration,
+    ) -> Result<(), ConnectionError> {
+        let config = self.ssh_g().await.ok_or_else(|| {
+            ConnectionError::new(format!(
+                "ssh could not read the configuration for {}",
+                self.target
+            ))
+        })?;
+        if config.control_path.is_none() && self.control_path.is_none() {
+            return Err(ConnectionError::new(format!(
+                "the configuration for {} sets no ControlPath",
+                self.target
+            )));
+        }
+        let log = master_log();
+        let mut command = Command::new(&self.program)
+            .arg("-M")
+            .arg("-N")
+            .arg("-f")
+            .arg("-o")
+            .arg("LogLevel=ERROR")
+            .arg("-E")
+            .arg(log.to_string_lossy().into_owned());
+        if let Some(path) = &self.control_path {
+            command = command.arg("-o").arg(format!("ControlPath={path}"));
+        }
+        if !config.control_persist {
+            command = command.arg("-o").arg(format!("ControlPersist={}s", idle.as_secs().max(1)));
+        }
+        for arg in &self.args {
+            command = command.arg(arg);
+        }
+        for (key, value) in environment {
+            command = command.env(key, value);
+        }
+        let status = command.arg("--").arg(&self.target).status().await;
+        // The daemon keeps the file open; it is unlinked, not left behind.
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        let _ = std::fs::remove_file(&log);
+        let status = status.map_err(ConnectionError::new)?;
+        if status == Some(0) && self.check(None).await {
+            return Ok(());
+        }
+        Err(ConnectionError::new(master_failure(&said, status)))
     }
 
     /// Whether a multiplexing master will accept another session.
@@ -140,6 +240,7 @@ impl SshClient {
         use std::hash::{Hash, Hasher};
         let mut hasher = DefaultHasher::new();
         self.target.hash(&mut hasher);
+        self.args.hash(&mut hasher);
         hasher.finish()
     }
 
@@ -161,14 +262,20 @@ impl SshClient {
         if let Some(path) = &self.control_path {
             command = command.arg("-o").arg(format!("ControlPath={path}"));
         }
+        for arg in &self.args {
+            command = command.arg(arg);
+        }
         command
     }
 
     async fn check(&self, control_path: Option<&str>) -> bool {
         let mut command =
             Command::new(&self.program).arg("-O").arg("check").arg("-o").arg("ConnectTimeout=2");
-        if let Some(path) = control_path {
+        if let Some(path) = control_path.or(self.control_path.as_deref()) {
             command = command.arg("-o").arg(format!("ControlPath={path}"));
+        }
+        for arg in &self.args {
+            command = command.arg(arg);
         }
         command = command.arg("--").arg(&self.target);
         match tokio::time::timeout(CHECK_BUDGET, command.capture(1024)).await {
@@ -183,7 +290,7 @@ impl SshClient {
     /// running from this morning.
     async fn discover_alternate_socket(&self) -> Option<String> {
         let config = self.ssh_g().await?;
-        let current = PathBuf::from(&config.control_path);
+        let current = PathBuf::from(config.control_path.as_deref()?);
         let dir = current.parent()?;
         let name = current.file_name().and_then(|n| n.to_str())?;
 
@@ -243,7 +350,11 @@ impl SshClient {
     }
 
     async fn ssh_g(&self) -> Option<SshG> {
-        let command = Command::new(&self.program).arg("-G").arg("--").arg(&self.target);
+        let mut command = Command::new(&self.program).arg("-G");
+        for arg in &self.args {
+            command = command.arg(arg);
+        }
+        let command = command.arg("--").arg(&self.target);
         let captured =
             tokio::time::timeout(CHECK_BUDGET, command.capture(8 * 1024)).await.ok()?.ok()?;
         SshG::parse(&String::from_utf8_lossy(&captured.stdout))
@@ -254,7 +365,8 @@ struct SshG {
     host: String,
     port: u16,
     user: String,
-    control_path: String,
+    control_path: Option<String>,
+    control_persist: bool,
 }
 
 impl SshG {
@@ -263,17 +375,19 @@ impl SshG {
         let mut port = None;
         let mut user = None;
         let mut control_path = None;
+        let mut control_persist = false;
         for line in text.lines() {
             let Some((key, value)) = line.split_once(' ') else { continue };
             match key {
                 "hostname" => host = Some(value.to_owned()),
                 "port" => port = value.parse().ok(),
                 "user" => user = Some(value.to_owned()),
-                "controlpath" => control_path = Some(value.to_owned()),
+                "controlpath" if value != "none" => control_path = Some(value.to_owned()),
+                "controlpersist" => control_persist = !matches!(value, "no" | "0" | "false"),
                 _ => {}
             }
         }
-        Some(Self { host: host?, port: port?, user: user?, control_path: control_path? })
+        Some(Self { host: host?, port: port?, user: user?, control_path, control_persist })
     }
 }
 
@@ -328,6 +442,28 @@ fn is_socket(path: &Path) -> bool {
         let _ = path;
         false
     }
+}
+
+/// A file for the master's log, unique to this process and this call.
+fn master_log() -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let call = NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("tether-ssh-{}-{call}.log", std::process::id()))
+}
+
+/// What a failed `ssh -M` said, its last lines; its exit status when it
+/// said nothing.
+fn master_failure(said: &str, status: Option<i32>) -> String {
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.is_empty() {
+        return match status {
+            Some(0) => "ssh logged in, but no master answered on its socket".to_owned(),
+            Some(code) => format!("ssh exited with status {code}"),
+            None => "ssh was stopped".to_owned(),
+        };
+    }
+    lines[lines.len().saturating_sub(3)..].join("\n")
 }
 
 fn local_host_names() -> Vec<String> {
@@ -404,6 +540,66 @@ mod tests {
             percent_c("RoydeMacBook-Air.local", "login.hpc.arrhenius.naiss.se", 22, "jicli594"),
             "262eb38b5e7150890591c6caa5b44dc96d090b52"
         );
+    }
+
+    #[test]
+    fn ssh_g_reads_how_a_target_shares() {
+        let shared = SshG::parse(
+            "user ada\nhostname lab.example.org\nport 22\ncontrolmaster auto\n\
+             controlpath /home/ada/.ssh/sockets/ada@lab-22\ncontrolpersist 28800\n",
+        )
+        .unwrap();
+        assert_eq!(shared.control_path.as_deref(), Some("/home/ada/.ssh/sockets/ada@lab-22"));
+        assert!(shared.control_persist);
+        let alone = SshG::parse("user ada\nhostname lab\nport 2222\ncontrolpersist no\n").unwrap();
+        assert_eq!((alone.control_path, alone.control_persist, alone.port), (None, false, 2222));
+        let none = SshG::parse("user a\nhostname h\nport 22\ncontrolpath none\n").unwrap();
+        assert_eq!(none.control_path, None);
+    }
+
+    #[test]
+    fn a_failed_master_says_what_ssh_said_last() {
+        let said = "\nssh: connect to host lab port 22: Connection refused\n";
+        assert_eq!(
+            master_failure(said, Some(255)),
+            "ssh: connect to host lab port 22: Connection refused"
+        );
+        assert_eq!(master_failure("", Some(255)), "ssh exited with status 255");
+    }
+
+    /// The same options reach every invocation, and two clients that
+    /// differ in them are two leases.
+    #[test]
+    fn options_before_the_target_are_part_of_the_client() {
+        let plain = SshClient::new("lab");
+        let ported = SshClient::new("lab").args(["-p", "2222"]);
+        assert_ne!(plain.lease_id(), ported.lease_id());
+        assert_eq!(ported.clone().lease_id(), ported.lease_id());
+    }
+
+    /// Against a real host a key logs in to: `TETHER_LIVE_SSH=<alias>
+    /// cargo test -p tether-core live_master -- --ignored`. Its socket is
+    /// its own, and the master is told to exit after.
+    #[tokio::test]
+    #[ignore = "needs a host this machine logs in to with a key"]
+    async fn live_master_is_started_and_attached_to() {
+        let Ok(target) = std::env::var("TETHER_LIVE_SSH") else { return };
+        let client = SshClient::new(target.clone()).args([
+            "-o",
+            "ControlPath=~/.ssh/tether-live-%C",
+            "-o",
+            "BatchMode=yes",
+        ]);
+        assert!(!client.master_running().await, "a live master was already there");
+        client.start_master(&[], Duration::from_secs(30)).await.expect("ssh -M");
+        assert!(client.master_running().await);
+        let echoed = client.exec("echo shared").capture(1024).await.expect("ssh through it");
+        assert_eq!(String::from_utf8_lossy(&echoed.stdout).trim(), "shared");
+        let mut exit = Command::new(&client.program).arg("-O").arg("exit");
+        for arg in &client.args {
+            exit = exit.arg(arg);
+        }
+        let _ = exit.arg("--").arg(&target).capture(1024).await;
     }
 
     #[test]

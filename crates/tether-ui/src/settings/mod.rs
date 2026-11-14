@@ -1,23 +1,28 @@
 //! GPUI paint of the Settings window's content: the Mac `AppSettings`.
 //!
-//! A sidebar of sections and a grouped form, as the Mac app's
-//! `NavigationSplitView` and `.formStyle(.grouped)` draw them: a section's
-//! title in the title bar's row, a pushed page under its back button, and
-//! rows in rounded groups split by hairlines.
+//! A sidebar of sections and a grouped form, as System Settings draws one:
+//! the page's title in the title bar's row (beside a back button when the
+//! page was pushed), and under it a column of groups. A group is an
+//! optional header, its rows in a rounded card split by hairlines, the
+//! buttons that end it standing under the card at its trailing edge, and
+//! its notes set small beneath.
 //!
 //! The view knows no settings. The host hands it the sections and the page
-//! to show as data, and every click is a [`SettingsEvent`] the host answers
-//! by handing it the next page. Only the text fields are the view's own,
-//! kept per page so typing survives a redraw. This view opens no window.
+//! to show as data, and every click or key is a [`SettingsEvent`] the host
+//! answers by handing it the next page. Only the text fields and what has
+//! keyboard focus are the view's own, kept per page so typing survives a
+//! redraw. This view opens no window.
 
+mod controls;
 mod rows;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, FontWeight, Image, IntoElement, Render, Role,
-    Subscription, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px, relative,
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight, Image, IntoElement,
+    KeyDownEvent, Render, Role, Subscription, Window, div, img, linear_color_stop, linear_gradient,
+    prelude::*, px, relative,
 };
 
 use crate::Chrome;
@@ -26,7 +31,8 @@ use crate::form::{Group, Page, Row, SectionRow, SettingsEvent, Tone};
 use crate::icons::{Icon, Style, Symbols, icon};
 use crate::paint::{SYSTEM_FONT, paint};
 use crate::view::Ink;
-use rows::{footer_button, row};
+use controls::{footer_button, push_button};
+use rows::row;
 
 /// `Chrome.settingsSidebarMin`: the sidebar's width.
 pub const SIDEBAR: f32 = 168.0;
@@ -39,13 +45,15 @@ pub const APP_ICON: f32 = 18.0;
 pub const WIDTH: f32 = 820.0;
 pub const HEIGHT: f32 = 552.0;
 
-/// Body text on a Mac, and the sizes the form's other text uses.
+/// The type scale: a Mac's body, the title bar's title, a section's
+/// header, and what is said under a group.
 const BODY: f32 = 13.0;
-const TITLE2: f32 = 17.0;
-const SUBHEADLINE: f32 = 11.0;
+const TITLE: f32 = 15.0;
+const HEADER: f32 = 12.0;
+const FOOTNOTE: f32 = 11.0;
 const CAPTION: f32 = 10.0;
-/// `NSColor.placeholderTextColor` over a dark form: white at this opacity.
-const PLACEHOLDER_ALPHA: f32 = 0.25;
+/// `NSColor.placeholderTextColor`: the text colour at this opacity.
+const PLACEHOLDER_ALPHA: f32 = 0.35;
 /// AppKit's line: ascender to descender, where GPUI's own is taller.
 const LINE: f32 = 1.2;
 /// How much white the top of a badge's gradient (`Color.gradient`) takes.
@@ -58,50 +66,54 @@ const SIDEBAR_RADIUS: f32 = 8.0;
 /// `UIStyle.Mark.badge` and `badgeRadius`.
 const BADGE: f32 = 23.0;
 const BADGE_RADIUS: f32 = 5.0;
-/// `UIStyle.Space.wide`, `page`, `section`.
-const WIDE: f32 = 28.0;
-const PAGE: f32 = 24.0;
-const SECTION: f32 = 16.0;
-/// A pushed page's toolbar: the back button's row.
-const TOOLBAR: f32 = 52.0;
-/// A grouped form's spacing, measured off the Mac app: above the first
-/// section, between sections, and from a section's header to its group.
-const FORM_TOP: f32 = 21.5;
-const FORM_GAP: f32 = 31.5;
-const HEADER_GAP: f32 = 10.5;
-/// The Mac switch, measured: its track, its capsule knob, and their colours.
-const SWITCH_WIDTH: f32 = 36.0;
-const SWITCH_HEIGHT: f32 = 15.5;
-const SWITCH_KNOB: f32 = 20.0;
-const SWITCH_INSET: f32 = 2.0;
-const SWITCH_KNOB_RGB: u32 = 0xDFEBFF;
-const SWITCH_OFF_ALPHA: f32 = 0.16;
-/// A push button's row: taller than a text row.
-const BUTTON_ROW_PAD: f32 = 11.0;
-/// The grouped form's margins, row height and corner.
-const FORM_INSET: f32 = 20.0;
-const FORM_ROW: f32 = 36.0;
-const FORM_ROW_INSET: f32 = 10.0;
-const PANEL_RADIUS: f32 = 10.0;
-/// `UIStyle.controlHeight`: an icon-only action's square.
+/// The title bar's row over the form: as tall as the sidebar's top, so the
+/// title sits level with the traffic lights.
+const TOOLBAR: f32 = SIDEBAR_TOP;
+/// The form's column: never wider than this, centred in the window.
+const COLUMN: f32 = 600.0;
+const COLUMN_INSET: f32 = 20.0;
+/// Rhythm: tight inside a group, generous between groups.
+const GROUP_GAP: f32 = 22.0;
+const HEADER_GAP: f32 = 6.0;
+const UNDER_CARD: f32 = 8.0;
+/// A row: its least height, and the inset of its content and hairline.
+const ROW: f32 = 34.0;
+const ROW_INSET: f32 = 12.0;
+const CARD_RADIUS: f32 = 10.0;
+/// Controls: one height for fields, pop-ups, buttons and wells.
 const CONTROL: f32 = 22.0;
-const BUTTON_HEIGHT: f32 = 23.0;
-const BUTTON_RADIUS: f32 = 6.0;
+const CONTROL_RADIUS: f32 = 6.0;
+/// A text field's width at a row's end, and a shortcut well's.
+const FIELD_WIDTH: f32 = 240.0;
+const WELL_WIDTH: f32 = 96.0;
+/// The Mac switch: its track, its knob, and the off track's ink.
+const SWITCH_WIDTH: f32 = 32.0;
+const SWITCH_HEIGHT: f32 = 18.0;
+const SWITCH_INSET: f32 = 2.0;
+const SWITCH_OFF_ALPHA: f32 = 0.18;
+/// The keyboard focus ring: its width and opacity over the accent.
+const RING: f32 = 2.0;
+const RING_ALPHA: f32 = 0.55;
 
 /// The colours a form needs beyond the chrome's [`Ink`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettingsInk {
     pub chrome: Ink,
-    /// `Theme.window`: behind the form.
+    /// `Theme.window`: behind the form, and inside a text field.
     pub window: u32,
     /// A group's fill.
     pub group: u32,
     /// The selected sidebar row's fill, and its opacity.
     pub selection: u32,
     pub selection_alpha: f32,
-    /// A push button's fill.
+    /// A push button's and a pop-up's fill.
     pub control: u32,
     pub control_alpha: f32,
+    /// How much of [`Self::window`] lies over the sidebar's material: what
+    /// the system's sidebar material tints, so the desktop shows only
+    /// faintly and the two columns read as one window. 1 when the system
+    /// asks for no transparency.
+    pub sidebar_alpha: f32,
 }
 
 pub struct SettingsView {
@@ -115,6 +127,12 @@ pub struct SettingsView {
     pub version: String,
     fields: HashMap<String, (Entity<TextField>, Subscription)>,
     fields_of: String,
+    /// Each focusable control's handle, by its key; kept per page.
+    focus: HashMap<String, FocusHandle>,
+    /// The sidebar's one focus stop: arrows move through its sections.
+    sidebar: Option<FocusHandle>,
+    /// The field with the caret, as of this frame: its frame draws the ring.
+    focused_field: Option<String>,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -135,6 +153,9 @@ impl SettingsView {
             version: String::new(),
             fields: HashMap::new(),
             fields_of: String::new(),
+            focus: HashMap::new(),
+            sidebar: None,
+            focused_field: None,
         }
     }
 
@@ -142,14 +163,15 @@ impl SettingsView {
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         if page.key != self.fields_of {
             self.fields.clear();
+            self.focus.clear();
             self.fields_of = page.key.clone();
         }
         // A field whose row left the page comes back saying what its row says.
         self.fields.retain(|id, _| {
-            page.groups
-                .iter()
-                .flat_map(|group| &group.rows)
-                .any(|row| matches!(row, Row::Field { id: shown, .. } if shown == id))
+            page.groups.iter().flat_map(|group| &group.rows).any(|row| match row {
+                Row::Field { id: shown, .. } | Row::Search { id: shown, .. } => shown == id,
+                _ => false,
+            })
         });
         self.page = page;
         cx.notify();
@@ -182,11 +204,13 @@ impl SettingsView {
         let style = FormStyle {
             placeholder: placeholder.to_owned(),
             secure,
-            subtle: chrome.subtle,
+            subtle: chrome.text,
             subtle_alpha: PLACEHOLDER_ALPHA,
-            leading: false,
+            leading: true,
         };
         let field = cx.new(|cx| TextField::form(value, style, chrome.text, chrome.accent, cx));
+        // A field is a stop for Tab like every other control.
+        let _ = field.read(cx).focus_handle().clone().tab_stop(true);
         let key = id.to_owned();
         let events = cx.subscribe(&field, move |_, _, event: &FieldEvent, cx| {
             cx.emit(match event {
@@ -199,6 +223,15 @@ impl SettingsView {
         field
     }
 
+    /// The focus handle of the control `key`, made the first time it is drawn.
+    fn focus_handle(&mut self, key: &str, cx: &mut Context<Self>) -> FocusHandle {
+        self.focus.entry(key.to_owned()).or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+    }
+
+    fn sidebar_focus(&mut self, cx: &mut Context<Self>) -> FocusHandle {
+        self.sidebar.get_or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
+    }
+
     fn symbol(&self, which: Icon, rgb: u32, alpha: f32) -> AnyElement {
         icon(self.symbols.as_deref(), which, Style::Symbol, rgb, alpha)
     }
@@ -207,11 +240,47 @@ impl SettingsView {
         let (rgb, alpha) = self.ink.chrome.tone(tone);
         paint(rgb, alpha)
     }
+
+    fn secondary(&self) -> gpui::Rgba {
+        paint(self.ink.chrome.subtle, self.ink.chrome.subtle_alpha)
+    }
+
+    /// Tab and Shift-Tab move through the controls; Escape leaves a pushed page.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        match keys.key.as_str() {
+            "tab" if !keys.modifiers.control && !keys.modifiers.platform => {
+                if keys.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+            }
+            "escape" if self.page.back => {
+                cx.emit(SettingsEvent::Back);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = self.ink;
+        self.focused_field = self
+            .fields
+            .iter()
+            .find(|(_, (field, _))| field.read(cx).focus_handle().is_focused(window))
+            .map(|(id, _)| id.clone());
+        let sidebar_focus = self.sidebar_focus(cx);
+        // Nothing has focus when the window opens: the sections take it, so
+        // the arrows work at once, as in System Settings.
+        if window.focused(cx).is_none() {
+            window.focus(&sidebar_focus, cx);
+        }
+        let sidebar_focused = sidebar_focus.is_focused(window);
         div()
             .flex()
             .flex_row()
@@ -220,12 +289,18 @@ impl Render for SettingsView {
             .text_size(px(BODY))
             .line_height(relative(LINE))
             .text_color(paint(ink.chrome.text, ink.chrome.text_alpha))
-            .child(sidebar(self, cx))
+            .on_key_down(cx.listener(Self::key_down))
+            .child(sidebar(self, sidebar_focus, sidebar_focused, cx))
             .child(detail(self, cx))
     }
 }
 
-fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoElement {
+fn sidebar(
+    view: &mut SettingsView,
+    focus: FocusHandle,
+    focused: bool,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
     let ink = view.ink;
     let rows: Vec<AnyElement> = view
         .sections
@@ -246,6 +321,12 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
                     linear_color_stop(paint(section.tint, 1.0), 1.0),
                 ))
                 .child(icon(view.symbols.as_deref(), section.icon, Style::Badge, 0xFFFFFF, 1.0));
+            // With the keyboard in the list, the selection takes the accent.
+            let fill = if focused {
+                paint(ink.chrome.accent, 1.0)
+            } else {
+                paint(ink.selection, ink.selection_alpha)
+            };
             div()
                 .id(("section", index))
                 .role(Role::Tab)
@@ -258,7 +339,8 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
                 .h(px(SIDEBAR_ROW))
                 .px(px(Chrome::SPACE_INLINE))
                 .rounded(px(SIDEBAR_RADIUS))
-                .when(selected, |row| row.bg(paint(ink.selection, ink.selection_alpha)))
+                .when(selected, |row| row.bg(fill))
+                .when(selected && focused, |row| row.text_color(paint(0xFFFFFF, 1.0)))
                 .child(badge)
                 .child(section.title.clone())
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Section(index))))
@@ -272,7 +354,7 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
         .items_center()
         .gap(px(Chrome::SPACE_GROUP))
         .px(px(Chrome::SPACE_INSET))
-        .py(px(PANEL_RADIUS))
+        .py(px(CARD_RADIUS))
         .border_t_1()
         .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha))
         .children(view.app_icon.clone().map(|image| img(image).flex_none().size(px(APP_ICON))))
@@ -284,16 +366,39 @@ fn sidebar(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl Into
                 .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha * 0.7))
                 .child(format!("v{}", view.version)),
         );
-    // Over the window's material a sidebar's labels draw vibrant: full white.
+    let count = view.sections.len();
+    let selected = view.selected;
+    // The material under a tint of the form's own ground, and the form's ink.
     div()
         .flex_none()
         .w(px(SIDEBAR))
         .h_full()
         .flex()
         .flex_col()
-        .text_color(paint(ink.chrome.text, 1.0))
+        .bg(paint(ink.window, ink.sidebar_alpha))
+        .text_color(paint(ink.chrome.text, ink.chrome.text_alpha))
         .child(div().flex_none().h(px(SIDEBAR_TOP)))
-        .child(div().flex().flex_col().gap(px(0.0)).px(px(SIDEBAR_INSET)).children(rows))
+        .child(
+            div()
+                .id("sections")
+                .role(Role::TabList)
+                .track_focus(&focus)
+                .flex()
+                .flex_col()
+                .px(px(SIDEBAR_INSET))
+                .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
+                    let next = match event.keystroke.key.as_str() {
+                        "up" => selected.checked_sub(1),
+                        "down" => Some(selected + 1).filter(|next| *next < count),
+                        _ => return,
+                    };
+                    if let Some(next) = next {
+                        cx.emit(SettingsEvent::Section(next));
+                    }
+                    cx.stop_propagation();
+                }))
+                .children(rows),
+        )
         .child(div().flex_1())
         .child(footer)
 }
@@ -307,40 +412,68 @@ fn sheen(tint: u32) -> u32 {
     lift(16) | lift(8) | lift(0)
 }
 
+/// The title bar's row: Back when the page was pushed, then the title and,
+/// for a page about one thing, what that thing is.
+fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>) -> gpui::Div {
+    let ink = view.ink;
+    let back = page.back.then(|| {
+        let focus = view.focus_handle("back", cx);
+        controls::focusable(
+            div()
+                .id("back")
+                .role(Role::Button)
+                .aria_label("Back")
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(CONTROL + Chrome::SPACE_INLINE))
+                .rounded(px(CONTROL_RADIUS))
+                .child(view.symbol(Icon::ChevronLeft, ink.chrome.text, ink.chrome.text_alpha))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back))),
+            &focus,
+            SettingsEvent::Back,
+            ink,
+            cx,
+        )
+    });
+    let subtitle = (!page.subtitle.is_empty()).then(|| {
+        div()
+            .text_size(px(FOOTNOTE))
+            .text_color(view.secondary())
+            .truncate()
+            .child(page.subtitle.clone())
+    });
+    div()
+        .flex_none()
+        .h(px(TOOLBAR))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(Chrome::SPACE_SMALL))
+        .pl(px(if page.back { Chrome::SPACE_INSET } else { COLUMN_INSET + ROW_INSET }))
+        .pr(px(COLUMN_INSET))
+        .children(back)
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(TITLE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(page.title.clone()),
+                )
+                .children(subtitle),
+        )
+}
+
 fn detail(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoElement {
     let ink = view.ink;
     let page = view.page.clone();
-    let back = page.back.then(|| {
-        div()
-            .id("back")
-            .absolute()
-            .left(px(Chrome::SPACE_INSET))
-            .top(px((TOOLBAR - CONTROL) / 2.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(CONTROL + Chrome::SPACE_GROUP))
-            .rounded(px(BUTTON_RADIUS))
-            .child(view.symbol(Icon::ChevronLeft, ink.chrome.text, ink.chrome.text_alpha))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back)))
-    });
-    let heading = div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(Chrome::SPACE_SMALL))
-        .px(px(WIDE))
-        .pt(px(if page.back { TOOLBAR + PAGE } else { SECTION }))
-        .pb(px(PANEL_RADIUS))
-        .child(
-            div().text_size(px(TITLE2)).font_weight(FontWeight::SEMIBOLD).child(page.title.clone()),
-        )
-        .child(
-            div()
-                .text_size(px(SUBHEADLINE))
-                .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha))
-                .child(page.subtitle.clone()),
-        );
+    let toolbar = toolbar(view, &page, cx);
     let groups: Vec<AnyElement> = page
         .groups
         .iter()
@@ -348,38 +481,51 @@ fn detail(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoE
         .map(|(index, group)| self::group(view, index, group, cx))
         .collect();
     let footer = (!page.buttons.is_empty()).then(|| {
-        div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .gap(px(Chrome::SPACE_GROUP))
-            .px(px(SECTION))
-            .pb(px(SECTION))
-            .pt(px(Chrome::SPACE_GROUP))
-            .children(page.buttons.iter().map(|button| footer_button(view, button, cx)))
+        column().child(
+            div()
+                .w_full()
+                .max_w(px(COLUMN))
+                .flex()
+                .flex_row()
+                .justify_end()
+                .gap(px(Chrome::SPACE_GROUP))
+                .py(px(Chrome::SPACE_INSET))
+                .children(page.buttons.iter().map(|button| footer_button(view, button, cx))),
+        )
     });
     div()
         .relative()
         .flex_1()
+        .min_w(px(0.0))
         .h_full()
         .flex()
         .flex_col()
         .bg(paint(ink.window, 1.0))
-        .children(back)
-        .child(heading)
+        .child(toolbar)
         .child(
             div()
                 .id("form")
                 .flex_1()
                 .overflow_y_scroll()
-                .px(px(FORM_INSET))
-                .pb(px(FORM_INSET))
-                .children(groups),
+                .pb(px(COLUMN_INSET))
+                .child(column().children(groups)),
         )
-        .children(footer)
+        .children(footer.map(|footer| {
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha))
+                .child(footer)
+        }))
 }
 
+/// The form's column: what it holds is centred, and never wider than [`COLUMN`].
+fn column() -> gpui::Div {
+    div().w_full().flex().flex_col().items_center().px(px(COLUMN_INSET))
+}
+
+/// A group: its header, its rows in a card, the buttons that end it under
+/// the card, and its notes.
 fn group(
     view: &mut SettingsView,
     index: usize,
@@ -387,17 +533,30 @@ fn group(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let ink = view.ink;
-    let rows: Vec<AnyElement> = group
+    let notes: Vec<(&str, Tone)> = group
         .rows
         .iter()
+        .filter_map(|row| match row {
+            Row::Note { text, tone } if !text.is_empty() => Some((text.as_str(), *tone)),
+            _ => None,
+        })
+        .collect();
+    let mut body: Vec<&Row> =
+        group.rows.iter().filter(|row| !matches!(row, Row::Note { .. })).collect();
+    let mut bar: Vec<&Row> = Vec::new();
+    while let Some(Row::Button { .. }) = body.last() {
+        bar.insert(0, body.pop().expect("a last row"));
+    }
+    let rows: Vec<AnyElement> = body
+        .iter()
         .enumerate()
-        .map(|(at, row)| {
-            let line = self::row(view, row, cx);
+        .map(|(at, shown)| {
+            let line = row(view, shown, cx);
             div()
                 .when(at > 0, |cell| {
                     cell.child(
                         div()
-                            .mx(px(FORM_ROW_INSET))
+                            .mx(px(ROW_INSET))
                             .h(px(Chrome::HAIRLINE))
                             .bg(paint(ink.chrome.separator, ink.chrome.separator_alpha)),
                     )
@@ -406,25 +565,62 @@ fn group(
                 .into_any_element()
         })
         .collect();
+    let card = (!rows.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .rounded(px(CARD_RADIUS))
+            .bg(paint(ink.group, 1.0))
+            .border_1()
+            .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha * 0.6))
+            .children(rows)
+    });
+    let bar = (!bar.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(Chrome::SPACE_GROUP))
+            .pt(px(if card.is_some() { UNDER_CARD } else { 0.0 }))
+            .children(bar.into_iter().filter_map(|button| match button {
+                Row::Button { id, title, destructive } => {
+                    Some(push_button(view, id, title, *destructive, cx))
+                }
+                _ => None,
+            }))
+    });
+    let notes = (!notes.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(Chrome::SPACE_TIGHT))
+            .px(px(ROW_INSET))
+            .pt(px(if card.is_some() || bar.is_some() { Chrome::SPACE_INLINE } else { 0.0 }))
+            .text_size(px(FOOTNOTE))
+            .children(
+                notes
+                    .into_iter()
+                    .map(|(text, tone)| div().text_color(view.tone(tone)).child(text.to_owned())),
+            )
+    });
     div()
+        .w_full()
+        .max_w(px(COLUMN))
         .flex()
         .flex_col()
-        .pt(px(if index == 0 { FORM_TOP } else { FORM_GAP }))
+        .pt(px(if index == 0 { Chrome::SPACE_TIGHT } else { GROUP_GAP }))
         .children(group.header.clone().map(|header| {
             div()
-                .px(px(FORM_ROW_INSET))
+                .px(px(ROW_INSET))
                 .pb(px(HEADER_GAP))
+                .text_size(px(HEADER))
                 .font_weight(FontWeight::SEMIBOLD)
+                .text_color(view.secondary())
                 .child(header)
         }))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(px(PANEL_RADIUS))
-                .bg(paint(ink.group, 1.0))
-                .children(rows),
-        )
+        .children(card)
+        .children(bar)
+        .children(notes)
         .into_any_element()
 }
 
@@ -435,8 +631,8 @@ fn line() -> gpui::Div {
         .flex_row()
         .items_center()
         .gap(px(Chrome::SPACE_GROUP))
-        .min_h(px(FORM_ROW))
-        .px(px(FORM_ROW_INSET))
+        .min_h(px(ROW))
+        .px(px(ROW_INSET))
 }
 
 #[cfg(all(test, feature = "test-support"))]
@@ -466,6 +662,7 @@ mod clicks {
             selection_alpha: 0.1,
             control: 0xFFFFFF,
             control_alpha: 0.12,
+            sidebar_alpha: 0.78,
         }
     }
 
@@ -518,7 +715,7 @@ mod clicks {
         let page = Page {
             key: "list".into(),
             title: "Identities".into(),
-            subtitle: "Hosts".into(),
+            subtitle: String::new(),
             back: false,
             groups: vec![Group {
                 header: None,
@@ -554,22 +751,17 @@ mod clicks {
             .detach()
         });
         let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
         cx.simulate_click(
             gpui::point(px(60.0), px(SIDEBAR_TOP + SIDEBAR_ROW * 1.5)),
             gpui::Modifiers::none(),
         );
-        // The first row of the form: below the heading and the group's top padding.
-        let top = SECTION
-            + (TITLE2 + SUBHEADLINE) * LINE
-            + Chrome::SPACE_SMALL
-            + PANEL_RADIUS
-            + FORM_TOP
-            + FORM_ROW / 2.0;
-        cx.simulate_click(gpui::point(px(SIDEBAR + 200.0), px(top)), gpui::Modifiers::none());
-        cx.simulate_click(
-            gpui::point(px(SIDEBAR + FORM_INSET + 40.0), px(top + FORM_ROW + 8.0)),
-            gpui::Modifiers::none(),
-        );
+        let link = cx.debug_bounds("link-A").expect("the link is drawn");
+        cx.simulate_click(link.center(), gpui::Modifiers::none());
+        // The button that ends the group stands under its card.
+        let button = cx.debug_bounds("button-delete").expect("the button is drawn");
+        assert!(button.top() > link.bottom());
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
         assert_eq!(
             *events.borrow(),
             [
@@ -577,6 +769,86 @@ mod clicks {
                 SettingsEvent::Link("A".into()),
                 SettingsEvent::Button("delete".into())
             ]
+        );
+    }
+
+    /// Tab reaches a switch, and Space flips it, as a click would.
+    #[gpui::test]
+    fn space_on_a_focused_switch_flips_it(cx: &mut TestAppContext) {
+        let page = Page {
+            key: "general".into(),
+            title: "General".into(),
+            groups: vec![Group {
+                header: Some("Window".into()),
+                rows: vec![Row::Toggle {
+                    id: "top".into(),
+                    label: "Keep Window on Top".into(),
+                    symbol: None,
+                    on: false,
+                    help: None,
+                }],
+            }],
+            ..Page::default()
+        };
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.show(page, cx);
+            view
+        });
+        let view = window.root(cx).unwrap();
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+                seen.borrow_mut().push(event.clone())
+            })
+            .detach()
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        // The sidebar holds focus first; Tab reaches the switch.
+        cx.simulate_keystrokes("tab space");
+        assert_eq!(*events.borrow(), [SettingsEvent::Toggled("top".into(), true)]);
+    }
+
+    /// A stepper's two buttons step down and up.
+    #[gpui::test]
+    fn a_stepper_steps_both_ways(cx: &mut TestAppContext) {
+        let page = Page {
+            key: "appearance".into(),
+            groups: vec![Group {
+                header: None,
+                rows: vec![Row::Stepper {
+                    id: "size".into(),
+                    label: "Size".into(),
+                    value: "13 pt".into(),
+                }],
+            }],
+            ..Page::default()
+        };
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.show(page, cx);
+            view
+        });
+        let view = window.root(cx).unwrap();
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+                seen.borrow_mut().push(event.clone())
+            })
+            .detach()
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        for key in ["step-size-down", "step-size-up"] {
+            let bounds = cx.debug_bounds(key).expect("the step is drawn");
+            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        }
+        assert_eq!(
+            *events.borrow(),
+            [SettingsEvent::Step("size".into(), false), SettingsEvent::Step("size".into(), true)]
         );
     }
 }

@@ -58,6 +58,9 @@ struct Home {
     content_min: NSSize,
     animation: NSWindowAnimationBehavior,
     autosave: String,
+    /// Window numbers of every app's windows in front of it on this Space,
+    /// nearest first. Closing the summon puts it back under them.
+    in_front: Vec<isize>,
 }
 
 struct Quick {
@@ -289,12 +292,14 @@ pub fn present_for_question() {
     });
 }
 
+/// Summoned, the close button only dismisses the overlay (`hide_for_close`).
 pub fn close_decision() -> CloseDecision {
     QUICK
         .try_with(|slot| match slot.try_borrow() {
             Err(_) => CloseDecision::Hide,
             Ok(quick) => match quick.as_ref() {
                 None => CloseDecision::Allow,
+                Some(quick) if quick.quick || quick.after.is_some() => CloseDecision::Hide,
                 Some(quick) => match quick.prefs.close {
                     quick::CloseWindow::Quit => CloseDecision::Quit,
                     quick::CloseWindow::Hide => CloseDecision::Hide,

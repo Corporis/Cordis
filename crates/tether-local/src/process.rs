@@ -241,6 +241,23 @@ impl Command {
     }
 }
 
+impl Command {
+    /// Runs this command until it exits, holding none of its streams.
+    ///
+    /// For a program that leaves something running behind it — `ssh -f`
+    /// forks a daemon that keeps the streams it was given. A pipe would not
+    /// end until that daemon does, so nothing here is a pipe: standard input
+    /// and output are the null device, and the exit status is all there is
+    /// to wait for. What it has to say goes where its arguments send it.
+    pub async fn status(&self) -> Result<Option<i32>, LocalError> {
+        let mut child = spawn_with(self, Stdio::null(), Stdio::null)?;
+        child.wait().await.map(|status| status.code()).map_err(|error| LocalError::NotStarted {
+            program: self.program_name().to_owned(),
+            cause: error.to_string(),
+        })
+    }
+}
+
 /// Reads a pipe to its end, refusing to grow past `limit`.
 async fn drain(
     pipe: &mut (impl tokio::io::AsyncRead + Unpin),
@@ -267,6 +284,10 @@ async fn drain(
 }
 
 fn spawn(command: &Command, stdin: Stdio) -> Result<Child, LocalError> {
+    spawn_with(command, stdin, Stdio::piped)
+}
+
+fn spawn_with(command: &Command, stdin: Stdio, output: fn() -> Stdio) -> Result<Child, LocalError> {
     // iOS forbids an application from starting another process at all.
     // Checked before anything is opened, so the failure is the true one
     // rather than whichever system call happens to be refused first.
@@ -280,14 +301,17 @@ fn spawn(command: &Command, stdin: Stdio) -> Result<Child, LocalError> {
         .args(arguments)
         .env("TERM", term)
         .stdin(stdin)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stdout(output())
+        .stderr(output())
         // Not a terminal window and never will be. The same claims a shell
         // must not inherit would be just as untrue here.
         .kill_on_drop(true);
 
     for claim in FOREIGN_TERMINAL_CLAIMS {
         builder.env_remove(claim);
+    }
+    for (key, value) in command.environment() {
+        builder.env(key, value);
     }
     if let Some(directory) = directory {
         builder.current_dir(directory);
@@ -318,6 +342,32 @@ mod tests {
         assert_eq!(captured.stdout, b"out");
         assert_eq!(captured.stderr, b"err");
         assert!(!captured.succeeded());
+    }
+
+    #[tokio::test]
+    async fn a_program_given_variables_sees_them() {
+        let captured = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("printf %s \"$TETHER_PROBE\"")
+            .env("TETHER_PROBE", "set")
+            .capture(1024)
+            .await
+            .expect("the shell should have run");
+        assert_eq!(captured.stdout, b"set");
+    }
+
+    /// A daemon left holding the streams does not hold up the wait.
+    #[tokio::test]
+    async fn status_returns_when_the_program_exits_though_its_child_lives_on() {
+        let started = std::time::Instant::now();
+        let status = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("(sleep 5 &) ; exit 4")
+            .status()
+            .await
+            .expect("the shell should have run");
+        assert_eq!(status, Some(4));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
     }
 
     #[tokio::test]

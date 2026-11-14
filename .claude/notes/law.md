@@ -13,7 +13,10 @@ tab strip (the system titlebar, where the traffic lights centre), 24pt
 host bar, no second toolbar, no decorated empty states.
 
 macOS menus and the command palette still use words — they are not window
-chrome. Accessibility labels stay; they are not on-screen copy.
+chrome. Accessibility labels stay; they are not on-screen copy. The
+Settings window is not the terminal's chrome either: it is a form, and
+speaks as System Settings does — labelled controls, and a short footer
+under a group only where the control cannot say it.
 
 Alerts, confirmations and sheets follow the same silence: a title and a
 verb. One extra line only when the consequence is not the button. No

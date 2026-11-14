@@ -203,6 +203,9 @@ impl Shell {
         for claim in FOREIGN_TERMINAL_CLAIMS {
             builder.env_remove(claim);
         }
+        for (key, value) in command.environment() {
+            builder.env(key, value);
+        }
 
         let mut child = pair.slave.spawn_command(builder).map_err(|error| {
             LocalError::NotStarted { program: program.to_owned(), cause: error.to_string() }

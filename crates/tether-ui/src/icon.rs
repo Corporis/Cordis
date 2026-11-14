@@ -52,10 +52,20 @@ pub enum Icon {
     Trash,
     /// Open in Finder.
     OpenOutside,
+    /// A pop-up button's mark: it opens a menu of choices.
+    ChevronUpDown,
+    /// Copy to the clipboard.
+    Copy,
+    /// A stepper's step down.
+    Minus,
+    /// Earlier in a list.
+    ChevronUp,
+    /// To the other side.
+    ArrowLeftRight,
 }
 
 impl Icon {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 35] = [
         Self::Terminal,
         Self::Close,
         Self::Plus,
@@ -86,6 +96,11 @@ impl Icon {
         Self::Files,
         Self::Trash,
         Self::OpenOutside,
+        Self::ChevronUpDown,
+        Self::Copy,
+        Self::Minus,
+        Self::ChevronUp,
+        Self::ArrowLeftRight,
     ];
 
     /// The mark a symbol name stands for, when one is bundled: how a host
@@ -127,6 +142,11 @@ impl Icon {
             Self::Files => "folder.fill",
             Self::Trash => "trash",
             Self::OpenOutside => "arrow.up.right.square",
+            Self::ChevronUpDown => "chevron.up.chevron.down",
+            Self::Copy => "doc.on.doc",
+            Self::Minus => "minus",
+            Self::ChevronUp => "chevron.up",
+            Self::ArrowLeftRight => "arrow.left.arrow.right",
         }
     }
 
@@ -162,6 +182,11 @@ impl Icon {
             Self::Files => "icons/folder.svg",
             Self::Trash => "icons/trash.svg",
             Self::OpenOutside => "icons/open-outside.svg",
+            Self::ChevronUpDown => "icons/chevron-up-down.svg",
+            Self::Copy => "icons/copy.svg",
+            Self::Minus => "icons/minus.svg",
+            Self::ChevronUp => "icons/chevron-up.svg",
+            Self::ArrowLeftRight => "icons/arrow-left-right.svg",
         }
     }
 
@@ -198,6 +223,11 @@ impl Icon {
             Self::Files => include_bytes!("../icons/folder.svg"),
             Self::Trash => include_bytes!("../icons/trash.svg"),
             Self::OpenOutside => include_bytes!("../icons/open-outside.svg"),
+            Self::ChevronUpDown => include_bytes!("../icons/chevron-up-down.svg"),
+            Self::Copy => include_bytes!("../icons/copy.svg"),
+            Self::Minus => include_bytes!("../icons/minus.svg"),
+            Self::ChevronUp => include_bytes!("../icons/chevron-up.svg"),
+            Self::ArrowLeftRight => include_bytes!("../icons/arrow-left-right.svg"),
         }
     }
 }

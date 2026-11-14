@@ -157,11 +157,21 @@ pub struct Blank {
     /// How many shells were opened beside this one, and the names it was given.
     pub new_shells: AtomicUsize,
     pub renamed: Mutex<Vec<String>>,
+    /// What [`Surface::shell_waits`] answers: `None`, as on a remote shell,
+    /// until a test says.
+    pub waits: Mutex<Option<bool>>,
 }
 
 impl Blank {
     pub fn shared() -> Arc<Self> {
         Arc::new(Self::default())
+    }
+
+    /// A terminal whose shell waits at its prompt, as a local one at rest.
+    pub fn at_prompt() -> Arc<Self> {
+        let blank = Self::default();
+        *blank.waits.lock().unwrap() = Some(true);
+        Arc::new(blank)
     }
 }
 
@@ -193,6 +203,10 @@ impl Surface for Blank {
 
     fn new_shell(&self) {
         self.new_shells.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn shell_waits(&self) -> Option<bool> {
+        *self.waits.lock().unwrap()
     }
 
     fn rename(&self, name: &str) {

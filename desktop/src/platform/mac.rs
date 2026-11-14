@@ -661,6 +661,15 @@ pub fn foreground_command(shell: Option<u32>) -> Option<String> {
     tether_desktop::foreground::picked(group, info.e_tpgid, leader.as_deref())
 }
 
+/// Whether a local shell waits at its prompt with nothing in front of it.
+/// `None` when the process table cannot say.
+pub fn shell_waits(shell: Option<u32>) -> Option<bool> {
+    let shell_pid = shell?;
+    let info = process(shell_pid)?;
+    let group = if info.pbi_pgid == 0 { shell_pid } else { info.pbi_pgid };
+    Some(tether_desktop::foreground::shell_in_front(group, info.e_tpgid))
+}
+
 fn process(pid: u32) -> Option<libc::proc_bsdinfo> {
     if pid == 0 {
         return None;
@@ -687,6 +696,41 @@ fn name(info: &libc::proc_bsdinfo) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A real shell on a real terminal: at rest it waits; with `sleep` in
+    /// front it does not, and a plugin's line would be `sleep`'s input.
+    #[test]
+    fn a_shell_with_a_program_in_front_does_not_wait() {
+        use std::time::{Duration, Instant};
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let session = runtime
+            .block_on(tether_ffi::open_local(tether_ffi::LocalShell {
+                directory: None,
+                term: "xterm-256color".into(),
+                columns: 80,
+                rows: 24,
+                scrollback_lines: 100,
+                shell: Some("/bin/zsh".into()),
+                history: None,
+            }))
+            .unwrap();
+        let pid = session.local_process_id();
+        let until = |want: Option<bool>| {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(5) {
+                if super::shell_waits(pid) == want {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            false
+        };
+        assert!(until(Some(true)), "the shell at rest");
+        session.send(tether_ffi::TerminalInput::Paste { text: "sleep 5\r".into() }).unwrap();
+        assert!(until(Some(false)), "sleep in front");
+        session.close();
+        assert_eq!(super::shell_waits(None), None);
+    }
+
     #[test]
     fn previews_are_under_this_accounts_own_temporary_directory() {
         use std::os::unix::fs::MetadataExt;

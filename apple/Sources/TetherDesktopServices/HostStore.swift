@@ -64,13 +64,13 @@ struct Host: Identifiable, Hashable, Codable {
 
   /// Whether a connection the person's own `ssh` already holds may carry
   /// this session. Only on a Mac, and only for a host whose settings ask for
-  /// nothing that path would skip: a confirmation, a one-time code, an
-  /// approval from another device.
+  /// nothing that path would skip: a confirmation, an approval from another
+  /// device. A one-time code is not one: the master already answered it.
   var allowsMasterReuse: Bool {
     #if os(macOS)
       guard connectionProblem == nil else { return false }
       guard let authentication = profile?.authentication else { return true }
-      return authentication.confirmation == .automatic && authentication.otp == nil
+      return authentication.confirmation == .automatic
         && authentication.remoteApprovalDevice == nil
     #else
       false

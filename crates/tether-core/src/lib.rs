@@ -44,7 +44,7 @@ pub use forward::Listener;
 pub use local::Local;
 pub use producer::{Output, Producer, ProducerError};
 pub use session::{Ending, SessionError, TerminalSession};
-pub use ssh_client::SshClient;
+pub use ssh_client::{OpenSshConfig, SshClient};
 
 pub use tether_local as local_shell;
 pub use tether_ssh as ssh;

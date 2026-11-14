@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use gpui::{AnyView, AppContext, Context, Entity, Subscription, Window};
 use tether_desktop::plugins::{Attachments, Registry, Store};
 use tether_desktop::split::PaneId;
+use tether_desktop::status_bar::{Move, Side};
 use tether_desktop::sync::lock;
 use tether_ffi::{Session, TerminalInput};
 use tether_plugin::{Host, Plugin};
@@ -42,6 +43,7 @@ mod pages;
 mod popup;
 mod requests;
 mod routing;
+mod shell_tty;
 mod surface;
 
 #[cfg(target_os = "macos")]
@@ -80,6 +82,8 @@ pub(crate) struct Plugins {
     runtime: Handle,
     requests: UnboundedSender<Request>,
     input: Arc<InputSeq>,
+    /// Remote shells' ttys, looked up when a plugin asks.
+    shell_ttys: Arc<shell_tty::ShellTtys>,
     tasks: Mutex<HashMap<String, Arc<Mutex<PluginTasks>>>>,
     input_task: Option<tokio::task::JoinHandle<()>>,
     request_task: Option<gpui::Task<()>>,
@@ -185,6 +189,7 @@ impl Plugins {
             runtime,
             requests,
             input,
+            shell_ttys: Arc::default(),
             tasks: Mutex::default(),
             input_task: Some(input_task),
             request_task: Some(request_task),
@@ -301,9 +306,50 @@ impl Plugins {
         plugins.filter(|plugin| self.is_enabled(&plugin.metadata().id)).cloned().collect()
     }
 
-    /// The enabled plugins with a toggle on the status bar, in order.
-    fn accessories(&self) -> Vec<(String, AccessoryButton)> {
+    /// The enabled plugins with a button on the status bar: id, name, and
+    /// the side it takes by default — a status meter leads.
+    pub(crate) fn status_buttons(&self) -> Vec<(String, String, Side)> {
         self.enabled()
+            .into_iter()
+            .filter(|plugin| plugin.accessory().is_some())
+            .map(|plugin| {
+                let metadata = plugin.metadata();
+                let side =
+                    if plugin.contributes_status_bar() { Side::Leading } else { Side::Trailing };
+                (metadata.id, metadata.name, side)
+            })
+            .collect()
+    }
+
+    /// The status bar's groups, leading then trailing, as arranged.
+    pub(crate) fn status_arrangement(&self) -> (Vec<String>, Vec<String>) {
+        let buttons: Vec<(String, Side)> =
+            self.status_buttons().into_iter().map(|(id, _, side)| (id, side)).collect();
+        lock(&self.store).status_layout().arrange(&buttons)
+    }
+
+    /// Moves `id`'s button as Settings asked, and keeps where it went.
+    pub(crate) fn move_status_button(&self, id: &str, step: Move) -> std::io::Result<()> {
+        let buttons: Vec<(String, Side)> =
+            self.status_buttons().into_iter().map(|(id, _, side)| (id, side)).collect();
+        let mut store = lock(&self.store);
+        let moved = store.status_layout().moved(&buttons, id, step);
+        store.set_status_layout(moved)
+    }
+
+    /// The enabled plugins with a button on the status bar, leading group
+    /// first, each group as arranged.
+    fn accessories(&self) -> Vec<(String, AccessoryButton)> {
+        let (leading, trailing) = self.status_arrangement();
+        let place = |id: &str| {
+            leading
+                .iter()
+                .position(|button| button == id)
+                .map(|at| (0, at))
+                .or_else(|| trailing.iter().position(|button| button == id).map(|at| (1, at)))
+        };
+        let mut placed: Vec<((usize, usize), String, AccessoryButton)> = self
+            .enabled()
             .into_iter()
             .filter_map(|plugin| {
                 let accessory = plugin.accessory()?;
@@ -330,10 +376,17 @@ impl Plugins {
                             .map_or_else(Vec::new, |status| status.ribbon_pulses.clone()),
                         hidden: status.as_ref().is_some_and(|status| status.hidden),
                         segments: status.map_or_else(Vec::new, |status| status.segments),
+                        leading: false,
                     },
                 ))
             })
-            .collect()
+            .filter_map(|(id, button)| {
+                let at = place(&id)?;
+                Some((at, id, AccessoryButton { leading: at.0 == 0, ..button }))
+            })
+            .collect();
+        placed.sort_by_key(|(at, _, _)| *at);
+        placed.into_iter().map(|(_, id, button)| (id, button)).collect()
     }
 }
 

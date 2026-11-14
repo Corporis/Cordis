@@ -92,8 +92,14 @@ impl Host {
         self.id == LOCAL_ID
     }
 
+    /// Whether a ControlMaster the person's own `ssh` holds may carry this
+    /// host's sessions. A one-time code does not stand in the way: the
+    /// master already answered it, and the server asks nothing more of a
+    /// session multiplexed on it. A confirmation, or an approval from
+    /// another device, is a gate the person set on Tether's own logins and
+    /// stays one.
     pub fn allows_master(&self) -> bool {
-        self.confirmation == Confirmation::Automatic && !self.requires_otp && !self.cross_device_otp
+        self.confirmation == Confirmation::Automatic && !self.cross_device_otp
     }
 
     pub fn allows_reuse(&self) -> bool {

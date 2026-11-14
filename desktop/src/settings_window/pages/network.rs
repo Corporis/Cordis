@@ -58,21 +58,52 @@ pub(in crate::settings_window) struct Known<'a> {
     pub(in crate::settings_window) here: &'a [String],
 }
 
-/// The page. `in_use` is the lookup for a tunnel now, done by the caller —
-/// it reads the environment and the system's settings.
+/// Which SSH client logs in. `openssh` is the system's `ssh` when this
+/// machine has one that can share a connection.
+pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&str>) -> Group {
+    use tether_desktop::openssh::Engine;
+    let engine = Engine::chosen(network.ssh, openssh.is_some());
+    let mut rows = vec![Row::Picker {
+        id: "ssh-client".into(),
+        label: "SSH Client".into(),
+        value: engine.label().into(),
+    }];
+    match openssh {
+        Some(program) => {
+            rows.push(Row::Value { label: "OpenSSH".into(), value: program.into() });
+            rows.push(Row::Note {
+                text: "OpenSSH logs in as ssh does in Terminal, and shares one connection per \
+                       host with it. A host with a tunnel or a key in the keychain uses the \
+                       built-in client."
+                    .into(),
+                tone: Tone::Secondary,
+            });
+        }
+        None => rows.push(Row::Note {
+            text: "OpenSSH was not found, so the built-in client logs in.".into(),
+            tone: Tone::Secondary,
+        }),
+    }
+    Group { header: Some("SSH".into()), rows }
+}
+
+/// The page: the proxy, the one a tunnel would use now, and the
+/// Cloudflare account tunnels are made in. `in_use` is the lookup for a
+/// tunnel now, done by the caller — it reads the environment and the
+/// system's settings.
 pub(in crate::settings_window) fn network_page(
     network: &Network,
     in_use: &InUse,
     cloudflare: &Cloudflare,
-    known: &Known<'_>,
+    _known: &Known<'_>,
 ) -> Page {
-    let mut choice = vec![Row::Picker {
+    let mut proxy = vec![Row::Picker {
         id: "proxy".into(),
         label: "Proxy".into(),
         value: network.proxy.label().into(),
     }];
     if let Proxy::Manual(address) = &network.proxy {
-        choice.push(Row::Field {
+        proxy.push(Row::Field {
             id: "proxy-address".into(),
             label: "Address".into(),
             value: address.clone(),
@@ -80,46 +111,77 @@ pub(in crate::settings_window) fn network_page(
             secure: false,
         });
     }
-    let mut now = vec![Row::Value { label: "Tunnels".into(), value: shown(in_use) }];
+    proxy.push(Row::Value { label: "Tunnels Use".into(), value: shown(in_use) });
     if let Err(problem) = in_use {
-        now.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
+        proxy.push(Row::Note { text: problem.clone(), tone: Tone::Danger });
     }
-    now.push(Row::Note {
-        text: "An address is reached without a proxy, as ssh reaches it.".into(),
+    proxy.push(Row::Note {
+        text: "Only Cloudflare tunnels use the proxy. Hosts with an address are reached as ssh \
+               reaches them."
+            .into(),
         tone: Tone::Secondary,
     });
-    let mut groups = vec![
-        Group { header: None, rows: choice },
-        Group { header: Some("In Use".into()), rows: now },
-        Group { header: Some("Cloudflare".into()), rows: cloudflare_rows(cloudflare) },
-    ];
+    let mut account = cloudflare_rows(cloudflare);
     if cloudflare.saved == Ok(true) {
-        groups.extend(access_groups(cloudflare, known));
+        account.insert(
+            1,
+            Row::Link {
+                id: "cloudflare".into(),
+                title: "Sign-In, Machines and Devices".into(),
+                icon: None,
+                mark: None,
+                help: None,
+            },
+        );
     }
     Page {
         key: "network".into(),
         title: Section::Network.title().into(),
-        subtitle: Section::Network.subtitle().into(),
+        subtitle: String::new(),
         back: false,
-        groups,
+        groups: vec![
+            Group { header: Some("Proxy".into()), rows: proxy },
+            Group { header: Some("Cloudflare".into()), rows: account },
+        ],
+        buttons: Vec::new(),
+    }
+}
+
+/// Settings ▸ Network ▸ Cloudflare: who may sign in, the machines Tether
+/// made, and the devices let in to them — read from the account, so it is
+/// what Cloudflare holds.
+pub(in crate::settings_window) fn cloudflare_page(
+    cloudflare: &Cloudflare,
+    known: &Known<'_>,
+) -> Page {
+    let names: Vec<&str> = match &cloudflare.inventory {
+        Some(Ok(accounts)) => accounts.iter().map(account_name).collect(),
+        _ => Vec::new(),
+    };
+    Page {
+        key: "cloudflare".into(),
+        title: "Cloudflare Account".into(),
+        subtitle: names.join(", "),
+        back: true,
+        groups: access_groups(cloudflare, known),
         buttons: Vec::new(),
     }
 }
 
 /// Who may sign in, the machines Tether made, and the devices let in to
-/// them — read from the account, so it is what Cloudflare holds.
+/// them.
 fn access_groups(cloudflare: &Cloudflare, known: &Known<'_>) -> Vec<Group> {
     let accounts = match &cloudflare.inventory {
         None => {
             let text = if cloudflare.loading { "Reading the account…" } else { "" };
             return vec![Group {
-                header: Some("Cloudflare Access".into()),
+                header: None,
                 rows: vec![Row::Note { text: text.into(), tone: Tone::Secondary }],
             }];
         }
         Some(Err(problem)) => {
             return vec![Group {
-                header: Some("Cloudflare Access".into()),
+                header: None,
                 rows: vec![Row::Note { text: problem.clone(), tone: Tone::Danger }, refresh()],
             }];
         }
@@ -133,18 +195,15 @@ fn access_groups(cloudflare: &Cloudflare, known: &Known<'_>) -> Vec<Group> {
     let mut access = vec![
         Row::Field {
             id: "cf-emails".into(),
-            label: "Sign-In Emails".into(),
+            label: "Allowed Emails".into(),
             value: cloudflare.emails.clone().unwrap_or_else(|| people.join(", ")),
             placeholder: "you@example.org".into(),
             secure: false,
         },
-        Row::Button {
-            id: "cf-emails-save".into(),
-            title: "Save Emails".into(),
-            destructive: false,
-        },
+        Row::Button { id: "cf-emails-save".into(), title: "Save".into(), destructive: false },
         Row::Note {
-            text: "Who may sign in through a browser, on a device without this API token.".into(),
+            text: "These people can sign in from a browser, on a device without the API token."
+                .into(),
             tone: Tone::Secondary,
         },
     ];
@@ -152,7 +211,7 @@ fn access_groups(cloudflare: &Cloudflare, known: &Known<'_>) -> Vec<Group> {
         if let Err(problem) = &account.access {
             access.push(Row::Note {
                 text: format!(
-                    "{}: Access cannot be read with this API token. {problem}",
+                    "{}: this API token can’t read Access. {problem}",
                     account_name(account)
                 ),
                 tone: Tone::Warning,
@@ -173,21 +232,21 @@ fn access_groups(cloudflare: &Cloudflare, known: &Known<'_>) -> Vec<Group> {
         .flat_map(|(devices, _)| devices.iter())
         .map(|device| device_row(device, known.here))
         .collect();
-    let none = || vec![Row::Note { text: "None".into(), tone: Tone::Secondary }];
-    let mut devices = if devices.is_empty() { none() } else { devices };
+    let none = |what: &str| vec![Row::Note { text: what.into(), tone: Tone::Secondary }];
+    let mut devices = if devices.is_empty() { none("No devices let in.") } else { devices };
     devices.push(refresh());
     vec![
-        Group { header: Some("Cloudflare Access".into()), rows: access },
+        Group { header: Some("Browser Sign-In".into()), rows: access },
         Group {
             header: Some("Machines".into()),
-            rows: if machines.is_empty() { none() } else { machines },
+            rows: if machines.is_empty() { none("No tunnels in this account.") } else { machines },
         },
         Group { header: Some("Devices".into()), rows: devices },
     ]
 }
 
 fn refresh() -> Row {
-    Row::Button { id: "cf-refresh".into(), title: "Refresh".into(), destructive: false }
+    Row::Button { id: "cf-refresh".into(), title: "Reload Account".into(), destructive: false }
 }
 
 fn account_name(account: &Account) -> &str {
@@ -214,17 +273,17 @@ fn machine_row(machine: &Machine, hosts: &[Host]) -> Row {
         actions.push(RowAction {
             id: format!("{ADOPT}{target}"),
             icon: Icon::Plus,
-            help: "Add Host".into(),
+            help: "Add as a Host".into(),
             enabled: machine.hostname.is_some(),
         });
     }
     actions.push(RowAction {
         id: format!("{DROP}{target}"),
         icon: Icon::Trash,
-        help: "Remove Tunnel".into(),
+        help: "Remove Tunnel…".into(),
         enabled: true,
     });
-    let place = machine.hostname.as_deref().unwrap_or("No hostname");
+    let place = machine.hostname.as_deref().unwrap_or("No Hostname");
     Row::Detail {
         title: host.map_or_else(|| shown_name(&machine.name).to_owned(), Host::display_name),
         detail: format!("{place} · {health}"),
@@ -241,11 +300,11 @@ fn device_row(device: &Device, here: &[String]) -> Row {
     let expires = device.expires.as_deref().and_then(|at| at.get(..10));
     Row::Detail {
         title,
-        detail: expires.map_or_else(|| "Does not expire".into(), |day| format!("Expires {day}")),
+        detail: expires.map_or_else(|| "Never Expires".into(), |day| format!("Expires {day}")),
         actions: vec![RowAction {
             id: format!("{REVOKE}{}:{}", device.account, device.id),
             icon: Icon::Trash,
-            help: "Revoke".into(),
+            help: "Revoke Device…".into(),
             enabled: true,
         }],
     }
@@ -255,22 +314,29 @@ fn device_row(device: &Device, here: &[String]) -> Row {
 fn cloudflare_rows(cloudflare: &Cloudflare) -> Vec<Row> {
     let mut rows = match &cloudflare.saved {
         Err(problem) => vec![Row::Note { text: problem.clone(), tone: Tone::Danger }],
-        Ok(true) => vec![
-            Row::Value { label: "API Token".into(), value: "In the Keychain".into() },
-            Row::Button { id: "cf-forget".into(), title: "Forget Token".into(), destructive: true },
-        ],
+        Ok(true) => vec![Row::Command {
+            label: "API Token".into(),
+            value: "Saved".into(),
+            id: "cf-forget".into(),
+            title: "Remove…".into(),
+            destructive: true,
+        }],
         Ok(false) => vec![
             Row::Field {
                 id: "cf-token".into(),
                 label: "API Token".into(),
                 value: cloudflare.draft.clone(),
-                placeholder: "Tunnel, DNS and Access: Edit".into(),
+                placeholder: "Paste a token".into(),
                 secure: true,
             },
             if cloudflare.checking {
                 Row::Note { text: "Checking…".into(), tone: Tone::Secondary }
             } else {
                 Row::Button { id: "cf-save".into(), title: "Save Token".into(), destructive: false }
+            },
+            Row::Note {
+                text: "Needs Edit permission for Tunnel, DNS and Access.".into(),
+                tone: Tone::Secondary,
             },
         ],
     };
@@ -346,7 +412,7 @@ pub(in crate::settings_window) fn network_sample() -> Page {
     };
     let here = ["S1".to_owned()];
     let known = Known { hosts: std::slice::from_ref(&host), here: &here };
-    network_page(&Network { proxy: Proxy::Off }, &Ok(None), &cloudflare, &known)
+    cloudflare_page(&cloudflare, &known)
 }
 
 #[cfg(test)]
@@ -360,6 +426,19 @@ mod tests {
     }
 
     #[test]
+    fn openssh_is_the_client_when_it_is_here_and_nothing_was_chosen() {
+        let value = |group: &Group| match &group.rows[0] {
+            Row::Picker { value, .. } => value.clone(),
+            _ => String::new(),
+        };
+        let fresh = Network::default();
+        assert_eq!(value(&ssh_group(&fresh, Some("/usr/bin/ssh"))), "OpenSSH");
+        assert_eq!(value(&ssh_group(&fresh, None)), "Built-in");
+        let chosen = Network { ssh: Some(tether_desktop::openssh::Engine::BuiltIn), ..fresh };
+        assert_eq!(value(&ssh_group(&chosen, Some("/usr/bin/ssh"))), "Built-in");
+    }
+
+    #[test]
     fn the_address_field_is_there_only_for_manual() {
         let automatic = network_page(&Network::default(), &Ok(None), &Cloudflare::default(), &NONE);
         let address = |page: &Page| {
@@ -368,7 +447,8 @@ mod tests {
                 .any(|row| matches!(row, Row::Field { id, .. } if id == "proxy-address"))
         };
         assert!(!address(&automatic));
-        let manual = Network { proxy: Proxy::Manual("http://p.lab:3128".into()) };
+        let manual =
+            Network { proxy: Proxy::Manual("http://p.lab:3128".into()), ..Network::default() };
         let page = network_page(&manual, &in_use(&manual), &Cloudflare::default(), &NONE);
         assert!(
             rows(&page)
@@ -379,18 +459,21 @@ mod tests {
 
     #[test]
     fn the_proxy_in_use_is_named_without_its_password() {
-        let manual = Network { proxy: Proxy::Manual("http://me:secret@p.lab:3128".into()) };
+        let manual = Network {
+            proxy: Proxy::Manual("http://me:secret@p.lab:3128".into()),
+            ..Network::default()
+        };
         let page = network_page(&manual, &in_use(&manual), &Cloudflare::default(), &NONE);
         let value = rows(&page).iter().find_map(|row| match row {
-            Row::Value { label, value } if label == "Tunnels" => Some(value.clone()),
+            Row::Value { label, value } if label == "Tunnels Use" => Some(value.clone()),
             _ => None,
         });
         assert_eq!(value.as_deref(), Some("p.lab:3128 · Manual"));
 
-        let bad = Network { proxy: Proxy::Manual("socks5://p.lab".into()) };
+        let bad = Network { proxy: Proxy::Manual("socks5://p.lab".into()), ..Network::default() };
         let page = network_page(&bad, &in_use(&bad), &Cloudflare::default(), &NONE);
         assert!(rows(&page).iter().any(|row| matches!(row, Row::Note { tone: Tone::Danger, .. })));
-        let off = Network { proxy: Proxy::Off };
+        let off = Network { proxy: Proxy::Off, ..Network::default() };
         assert_eq!(shown(&in_use(&off)), "Direct");
     }
 
@@ -430,9 +513,7 @@ mod tests {
             ..Host::local()
         };
         let here = ["S".to_owned()];
-        let page = network_page(
-            &Network::default(),
-            &Ok(None),
+        let page = cloudflare_page(
             &cloudflare,
             &Known { hosts: std::slice::from_ref(&host), here: &here },
         );
@@ -460,5 +541,11 @@ mod tests {
         assert_eq!(emails.as_deref(), Some("ada@example.org"));
         let without = network_page(&Network::default(), &Ok(None), &Cloudflare::default(), &NONE);
         assert!(!rows(&without).iter().any(|row| matches!(row, Row::Detail { .. })));
+        let linked = network_page(&Network::default(), &Ok(None), &cloudflare, &NONE);
+        assert!(
+            rows(&linked)
+                .iter()
+                .any(|row| matches!(row, Row::Link { id, .. } if id == "cloudflare"))
+        );
     }
 }

@@ -13,6 +13,7 @@ mod attach;
 mod client;
 mod clients;
 mod commands;
+mod foreground;
 mod menu;
 mod panel;
 mod scroll;
@@ -73,6 +74,23 @@ impl Plugin for Tmux {
 
     fn commands(&self) -> Vec<Command> {
         catalog()
+    }
+
+    /// Every pane's device: a pane is the size of the client that shows
+    /// it, so the host's size match ties on it. `None` when tmux did not
+    /// answer, so a missing server is not an empty pane list.
+    fn reserved_terminals(&self, lease: Arc<dyn Lease>) -> BoxFuture<Option<Vec<String>>> {
+        Box::pin(async move {
+            let output = lease.execute(sessions::PANE_TTYS.to_owned()).await.ok()?;
+            (output.status == Some(0)).then(|| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+        })
     }
 }
 

@@ -86,16 +86,16 @@ impl Plugin for Ports {
         vec![
             Row::Toggle {
                 id: AUTOMATIC.into(),
-                label: "Automatic".into(),
+                label: "Forward New Ports Automatically".into(),
                 symbol: None,
                 on: host.get(AUTOMATIC).is_none_or(|value| value != "false"),
-                help: Some("Forward a port when it appears".into()),
+                help: None,
             },
             Row::Field {
                 id: IGNORE.into(),
-                label: "Ignore".into(),
+                label: "Never Forward".into(),
                 value: host.get(IGNORE).unwrap_or_default(),
-                placeholder: String::new(),
+                placeholder: "3000, 5432".into(),
                 secure: false,
             },
         ]

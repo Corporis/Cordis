@@ -43,6 +43,10 @@ pub use session::{
     connect_routes_cancellable, local_shell_available, open_local, open_local_with_arguments,
     ssh_master_running,
 };
+pub use session::{
+    EnvVar, OpenSsh, OpenSshConfig, connect_over_openssh_cancellable, openssh_master_running,
+    openssh_program, openssh_resolve, openssh_start_master,
+};
 
 /// One prompt from an interactive authentication exchange.
 ///
@@ -171,6 +175,12 @@ pub enum TetherError {
     /// Nothing was dialled.
     #[error("the route cannot be used: {cause}")]
     RouteUnusable { cause: String },
+
+    /// The system's `ssh` did not leave a master behind: it could not
+    /// reach the host, was refused, or a question went unanswered.
+    /// `cause` is what `ssh` said, in its words.
+    #[error("{cause}")]
+    OpenSshLogin { cause: String },
 }
 
 impl From<tether_core::local_shell::LocalError> for TetherError {

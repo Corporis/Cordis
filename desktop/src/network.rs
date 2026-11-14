@@ -36,6 +36,9 @@ impl Proxy {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Network {
     pub proxy: Proxy,
+    /// Which SSH client logs in; `None` until a person chooses, which is
+    /// the system's OpenSSH when this machine has one ([`Engine::chosen`]).
+    pub ssh: Option<crate::openssh::Engine>,
 }
 
 /// Where a choice of proxy came from, for the page to say.
@@ -63,15 +66,19 @@ impl Network {
             Some("none") => Proxy::Off,
             _ => Proxy::Automatic,
         };
-        Self { proxy }
+        let ssh = value["ssh"].as_str().and_then(crate::openssh::Engine::from_key);
+        Self { proxy, ssh }
     }
 
     pub fn to_json(&self) -> String {
-        let value = match &self.proxy {
+        let mut value = match &self.proxy {
             Proxy::Automatic => json!({"proxy": "automatic"}),
             Proxy::Manual(address) => json!({"proxy": "manual", "address": address}),
             Proxy::Off => json!({"proxy": "none"}),
         };
+        if let Some(engine) = self.ssh {
+            value["ssh"] = json!(engine.key());
+        }
         value.to_string()
     }
 
@@ -181,10 +188,15 @@ mod tests {
 
     #[test]
     fn the_choice_survives_being_written_and_read() {
+        use crate::openssh::Engine;
         for proxy in [Proxy::Automatic, Proxy::Manual("http://p:3128".into()), Proxy::Off] {
-            let network = Network { proxy };
-            assert_eq!(Network::parse(&network.to_json()), network);
+            for ssh in [None, Some(Engine::OpenSsh), Some(Engine::BuiltIn)] {
+                let network = Network { proxy: proxy.clone(), ssh };
+                assert_eq!(Network::parse(&network.to_json()), network);
+            }
         }
+        // A file from before the choice existed: nothing chosen yet.
+        assert_eq!(Network::parse(r#"{"proxy":"none"}"#).ssh, None);
         assert_eq!(Network::parse("not json"), Network::default());
     }
 
@@ -223,13 +235,14 @@ mod tests {
 
     #[test]
     fn manual_is_one_proxy_and_a_bad_address_is_said() {
-        let manual = Network { proxy: Proxy::Manual("http://me:pw@p.lab:3128".into()) };
+        let manual = Network { proxy: Proxy::Manual("http://me:pw@p.lab:3128".into()), ssh: None };
         let (server, source) = manual.proxy_for("x", &none(), &none).unwrap().unwrap();
         assert_eq!((server.describe(), source), ("p.lab:3128".to_owned(), Source::Manual));
-        let bad = Network { proxy: Proxy::Manual("socks5://p.lab".into()) };
+        let bad = Network { proxy: Proxy::Manual("socks5://p.lab".into()), ssh: None };
         assert!(bad.proxy_for("x", &none(), &none).is_err());
         assert_eq!(
-            Network { proxy: Proxy::Off }.proxy_for("x", &none(), &|| scutil_rules(SYSTEM)),
+            Network { proxy: Proxy::Off, ssh: None }
+                .proxy_for("x", &none(), &|| scutil_rules(SYSTEM)),
             Ok(None)
         );
     }

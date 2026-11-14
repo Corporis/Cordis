@@ -32,7 +32,7 @@ pub(super) fn status(
             view.accessories
                 .iter()
                 .enumerate()
-                .filter(|(_, accessory)| accessory.status_meter && !accessory.hidden)
+                .filter(|(_, accessory)| accessory.leading && shown(accessory))
                 .map(|(index, accessory)| {
                     accessory_button(view, index, accessory, rect.height, window, cx)
                 }),
@@ -40,12 +40,12 @@ pub(super) fn status(
         .children(view.mark.map(|mark| status_mark(view, mark, rect.height, cx)))
         .child(div().h(px(rect.height)).flex_1())
         .gap(px(Chrome::SPACE_GROUP));
-    // Trailing: the inspector plugins' toggles, then Settings (`HostStatusBar`).
+    // Trailing: the other plugins' buttons, then Settings (`HostStatusBar`).
     let toggles: Vec<Stateful<gpui::Div>> = view
         .accessories
         .iter()
         .enumerate()
-        .filter(|(_, accessory)| !accessory.status_meter)
+        .filter(|(_, accessory)| !accessory.leading && shown(accessory))
         .map(|(index, accessory)| accessory_button(view, index, accessory, rect.height, window, cx))
         .collect();
     row = row.child(div().flex().flex_row().gap(px(Chrome::SPACE_TIGHT)).children(toggles));
@@ -65,6 +65,11 @@ pub(super) fn status(
         .bg(view.bar_fill())
         .child(hairline(rect.width, true, paint(ink.separator, ink.separator_alpha)))
         .child(row)
+}
+
+/// A meter its plugin hid is not drawn; a plain toggle always is.
+fn shown(accessory: &AccessoryButton) -> bool {
+    !(accessory.status_meter && accessory.hidden)
 }
 
 fn status_mark(
@@ -151,13 +156,32 @@ fn host_button(
             .child(host_label(view))
             .children(view.route.as_ref().map(|route| route_mark(view, route)))
     };
-    cluster.child(icon(
-        view.symbols.as_deref(),
-        Icon::ChevronDown,
-        Style::Accessory,
-        ink.subtle,
-        ink.subtle_alpha,
-    ))
+    let painted = view.picker.cluster.clone();
+    cluster
+        .child(icon(
+            view.symbols.as_deref(),
+            Icon::ChevronDown,
+            Style::Accessory,
+            ink.subtle,
+            ink.subtle_alpha,
+        ))
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    painted.set(Some(Rect {
+                        x: f32::from(bounds.origin.x),
+                        y: f32::from(bounds.origin.y),
+                        width: f32::from(bounds.size.width),
+                        height: f32::from(bounds.size.height),
+                    }));
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
 }
 
 fn host_label(view: &ChromeView) -> gpui::Div {
