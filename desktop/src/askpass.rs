@@ -45,8 +45,9 @@ pub enum Question {
     Passphrase { key: String },
     /// Anything else the server or `ssh` asks: a password, a code, a
     /// keyboard-interactive prompt — answered as the built-in client
-    /// answers one.
-    Prompt,
+    /// answers one. Without the `(user@host) ` `ssh` puts in front of a
+    /// keyboard-interactive prompt: the text is the server's.
+    Prompt { text: String },
 }
 
 impl Question {
@@ -64,8 +65,19 @@ impl Question {
             let key = path.rsplit('/').next().unwrap_or(path).to_owned();
             return Question::Passphrase { key };
         }
-        Question::Prompt
+        Question::Prompt { text: server_prompt(prompt).to_owned() }
     }
+}
+
+/// `(user@host) Verification code: ` as the server sent it. Only that
+/// shape — one word with an `@`, a parenthesis and a space — is `ssh`'s.
+fn server_prompt(prompt: &str) -> &str {
+    let Some((account, rest)) = prompt.strip_prefix('(').and_then(|rest| rest.split_once(") "))
+    else {
+        return prompt;
+    };
+    let ssh_s = account.contains('@') && !account.contains(char::is_whitespace);
+    if ssh_s { rest } else { prompt }
 }
 
 /// The relay: when [`SOCKET`] is set, asks the running app and returns
@@ -127,8 +139,19 @@ mod tests {
             Question::of("Enter passphrase for \"/Users/ada/.ssh/id_ed25519\": "),
             Question::Passphrase { key: "id_ed25519".into() }
         );
-        assert_eq!(Question::of("ada@lab's password: "), Question::Prompt);
-        assert_eq!(Question::of("Verification code: "), Question::Prompt);
+        let prompt = |text: &str| Question::Prompt { text: text.into() };
+        assert_eq!(Question::of("ada@lab's password: "), prompt("ada@lab's password: "));
+        assert_eq!(Question::of("Verification code: "), prompt("Verification code: "));
+        // `ssh` names the account in front of a keyboard-interactive prompt;
+        // the prompt is what the server asked.
+        assert_eq!(
+            Question::of("(jicli594@arrhenius3.hpc.example.se) Verification code: "),
+            prompt("Verification code: ")
+        );
+        assert_eq!(Question::of("(ada@lab) Password: "), prompt("Password: "));
+        // Only that shape is `ssh`'s: a server's own parenthesis stays.
+        assert_eq!(Question::of("(optional) PIN: "), prompt("(optional) PIN: "));
+        assert_eq!(Question::of("(ada@lab)Code: "), prompt("(ada@lab)Code: "));
     }
 
     #[test]

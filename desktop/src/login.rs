@@ -35,23 +35,23 @@ pub fn passphrase(key: &str, fingerprint: Option<&str>, attempt: u32) -> Dialog 
     )
 }
 
-/// A keyboard-interactive round. The first prompt is the title; every
-/// other one labels its own field. The instruction is shown when it adds
-/// something the title does not say.
-pub fn prompts(prompts: &[Prompt], instruction: &str, notice: Option<&str>) -> Dialog {
-    let title = prompts.first().map_or_else(|| "Continue".to_owned(), title_of);
-    let words = instruction.trim();
-    let fields = prompts
-        .iter()
-        .map(|prompt| {
-            let label = title_of(prompt);
-            Field::new(if label == title { String::new() } else { label }, kind_of(prompt))
-        })
-        .collect();
-    let message = notice
-        .map(str::to_owned)
-        .or_else(|| (!words.is_empty() && words != title).then(|| words.to_owned()));
-    Dialog::new(title, message, fields, vec![Action::cancel("Cancel"), Action::confirm("Continue")])
+/// A keyboard-interactive round, titled by the host it logs in to. Each
+/// prompt is the placeholder of its own field. The instruction is shown when
+/// it says more than a field does.
+pub fn prompts(place: &str, prompts: &[Prompt], instruction: &str, notice: Option<&str>) -> Dialog {
+    let fields: Vec<Field> =
+        prompts.iter().map(|prompt| Field::new(label_of(prompt), kind_of(prompt))).collect();
+    let words = instruction.trim().trim_end_matches([':', '：']).trim();
+    let repeats = fields.iter().any(|field| field.placeholder == words);
+    let message =
+        notice.map(str::to_owned).or_else(|| (!words.is_empty() && !repeats).then(|| words.into()));
+    Dialog::new(place, message, fields, vec![Action::cancel("Cancel"), Action::confirm("Continue")])
+}
+
+/// A field's placeholder: the prompt, and the account password as one
+/// whatever the server called it (`ada@lab's password`).
+fn label_of(prompt: &Prompt) -> String {
+    if is_account_password(prompt) { "Password".into() } else { title_of(prompt) }
 }
 
 /// A password for a host with no key and nothing saved.
@@ -227,20 +227,29 @@ mod tests {
     }
 
     #[test]
-    fn a_round_takes_its_title_from_the_first_prompt() {
+    fn a_round_is_titled_by_the_host_and_each_prompt_is_in_its_field() {
         let dialog = prompts(
+            "lab",
             &[prompt("Password: ", false), prompt("Verification code:", false)],
             "Password: ",
             None,
         );
-        assert_eq!(dialog.title, "Password");
-        // An instruction that is not exactly the title is shown, as on a Mac.
-        assert_eq!(dialog.message.as_deref(), Some("Password:"));
-        assert_eq!(prompts(&[prompt("Password:", false)], "Password", None).message, None);
-        assert_eq!(dialog.fields[0], Field::new("", FieldKind::Password));
+        assert_eq!(dialog.title, "lab");
+        assert_eq!(dialog.fields[0], Field::new("Password", FieldKind::Password));
         assert_eq!(dialog.fields[1], Field::new("Verification code", FieldKind::Code));
-        assert_eq!(prompts(&[], "Use your key", None).title, "Continue");
-        assert_eq!(prompts(&[], "Use your key", None).message.as_deref(), Some("Use your key"));
+        // An instruction that only repeats a field says nothing.
+        assert_eq!(dialog.message, None);
+        let code = prompts("lab", &[prompt("Verification code: ", false)], "", None);
+        assert_eq!(code.fields, vec![Field::new("Verification code", FieldKind::Code)]);
+        assert_eq!(code.message, None);
+        // The account password reads as one, whatever the server called it.
+        let named = prompts("lab", &[prompt("ada@lab's password: ", false)], "", None);
+        assert_eq!(named.fields, vec![Field::new("Password", FieldKind::Password)]);
+        let told = prompts("lab", &[], "Use your key", None);
+        assert_eq!(told.message.as_deref(), Some("Use your key"));
+        let notice = prompts("lab", &[prompt("Code:", true)], "Use your key", Some("Again."));
+        assert_eq!(notice.message.as_deref(), Some("Again."));
+        assert_eq!(notice.fields, vec![Field::new("Code", FieldKind::Text)]);
     }
 
     #[test]

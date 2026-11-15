@@ -216,7 +216,7 @@ pub async fn dial(
         password,
         code: code_source(&host),
         verified: verified.clone(),
-        via: None,
+        place: host.display_name(),
         state: Mutex::new(Rounds::default()),
     });
     offered.push(Secret::Interactive { prompter: prompter.clone() });
@@ -366,7 +366,7 @@ fn hop(jump: &Host, asker: &Asker, verified: &Arc<Mutex<Option<String>>>) -> tet
         password,
         code: code_source(jump),
         verified: verified.clone(),
-        via: Some(jump.address()),
+        place: jump.address(),
         state: Mutex::new(Rounds::default()),
     });
     offered.push(Secret::Interactive { prompter });
@@ -579,9 +579,10 @@ struct Prompter {
     password: Option<String>,
     code: Option<(String, Code)>,
     verified: Arc<Mutex<Option<String>>>,
-    /// The jump host asking, by address; `None` for the destination, whose
-    /// name the login is already in front of.
-    via: Option<String>,
+    /// The host a question is titled by: the destination's name, or a jump
+    /// host's address, so a hop's "Password" does not read as the
+    /// destination's.
+    place: String,
     state: Mutex<Rounds>,
 }
 
@@ -674,14 +675,8 @@ impl Prompter {
         answers: &mut [String],
     ) -> bool {
         let asked: Vec<Prompt> = open.iter().map(|index| prompts[*index].clone()).collect();
-        // A hop's question names the hop: "Password" alone would read as the
-        // destination's.
-        let instruction = match &self.via {
-            Some(via) if instruction.trim().is_empty() => via.clone(),
-            Some(via) => format!("{via}\n{}", instruction.trim()),
-            None => instruction.to_owned(),
-        };
-        let Some(reply) = self.asker.ask(login::prompts(&asked, &instruction, notice)).await else {
+        let question = login::prompts(&self.place, &asked, instruction, notice);
+        let Some(reply) = self.asker.ask(question).await else {
             return false;
         };
         if reply.values.len() != open.len() {
@@ -896,7 +891,7 @@ mod prompter_tests {
             password: None,
             code: Some(("Code: ".into(), code)),
             verified: Arc::new(Mutex::new(None)),
-            via: None,
+            place: "lab".into(),
             state: Mutex::new(Rounds::default()),
         }
     }

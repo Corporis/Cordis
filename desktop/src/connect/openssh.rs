@@ -133,7 +133,7 @@ async fn login(
         password,
         code: code_source(host),
         verified: Arc::new(Mutex::new(None)),
-        via: None,
+        place: host.display_name(),
         state: Mutex::new(Rounds::default()),
     });
     let questions = Arc::new(Questions {
@@ -218,8 +218,8 @@ impl Answers for Questions {
             match Question::of(&prompt) {
                 Question::HostKey => self.trust(&prompt).await,
                 Question::Passphrase { key } => self.unlock(&key).await,
-                Question::Prompt => {
-                    let asked = vec![AuthPrompt { text: prompt, echo: false }];
+                Question::Prompt { text } => {
+                    let asked = vec![AuthPrompt { text, echo: false }];
                     self.prompter.answer(String::new(), asked).await.into_iter().next()
                 }
             }
