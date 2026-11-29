@@ -1,20 +1,22 @@
 //! The host library this window owns: the hosts it lists, a password kept
 //! after a login, and this machine's SSH configuration read into it.
 //!
-//! This host is the library's one writer (it replaces the Mac app), so it
-//! holds the snapshot and writes it whole, as `HostStore` did.
+//! This host is the library's one writer (Decisions/0029): it holds the
+//! snapshot and writes it whole; the Apple services only hand it changes.
 
 use gpui::Context;
-use tether_desktop::config_import::{self, Importer};
-use tether_desktop::dialog::{Dialog, Role};
-use tether_desktop::hosts::{self, Host};
-use tether_desktop::library::Library;
+use tether_desktop_core::config_import::{self, Importer};
+use tether_desktop_core::dialog::{Dialog, Role};
+use tether_desktop_core::hosts::{self, Host};
+use tether_desktop_core::library::Library;
 
 use crate::platform::DeviceKeychain;
 use crate::workspace::Desktop;
 
 /// What a person is told when the library cannot be opened at launch.
 pub(crate) const UNOPENED: &str = "Could Not Open Hosts";
+/// Why a change could not be made: there is no library to make it in.
+pub(crate) const UNAVAILABLE: &str = "The host library is not open.";
 const IMPORT_FAILED: &str = "Could Not Import SSH Configuration";
 
 /// The library on this machine, or why it cannot be opened — the list is
@@ -32,8 +34,11 @@ impl Desktop {
         std::iter::once(Host::local()).chain(library).collect()
     }
 
+    /// The hosts listed again after a change, and the Apple services
+    /// handed the library as it now stands.
     pub(crate) fn refresh_hosts(&mut self, cx: &mut Context<Self>) {
-        let _ = crate::platform::apple_service(&serde_json::json!({"action":"libraryChanged"}));
+        self.report_release(cx);
+        self.exchange_library(false, cx);
         self.hosts = self.listed();
         self.sync(cx);
     }

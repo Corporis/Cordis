@@ -7,11 +7,16 @@ use tether_plugin::Lease;
 
 use crate::client::client_of;
 use crate::sessions::{self, Session};
-use crate::state::Core;
+use crate::state::{Core, Resume};
 use crate::{clients, commands};
 
 /// Said when this terminal's tty is not known and tmux has clients.
 const NO_NAME: &str = "This terminal has no name yet.";
+/// Said when nothing shows that the shell would read the attach.
+const NO_PROMPT: &str = "The shell's prompt cannot be seen from here.";
+/// How often, and how far apart, a shell just dialled is asked whether it
+/// has come to its prompt.
+const STARTING: (usize, Duration) = (15, Duration::from_millis(200));
 /// Said when a program, not the shell, would read the attach.
 const PROGRAM_IN_FRONT: &str = "A program is running in this terminal.";
 
@@ -46,9 +51,49 @@ impl Core {
         let Some(lease) = lease else { return };
         let core = Arc::clone(self);
         self.host.spawn(Box::pin(async move {
-            let result = core.reload(lease).await;
+            let result = core.sync(lease).await;
             core.finish(result);
         }));
+    }
+
+    /// Reads the list, then attaches the session a dropped connection or a
+    /// Handoff left to come back to. That is tried once, on this read.
+    pub(crate) async fn sync(self: &Arc<Self>, lease: Arc<dyn Lease>) -> Result<(), String> {
+        let resume = self.lock().resume.take();
+        self.reload(lease).await?;
+        match resume {
+            Some(resume) => self.resume(resume).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Nothing when this terminal already shows a session — its shell may
+    /// have started tmux itself — or the session ended, or another tab has it.
+    async fn resume(&self, resume: Resume) -> Result<(), String> {
+        if self.is_closed() || self.shell_session().is_some() {
+            return Ok(());
+        }
+        let Some(session) = self
+            .listed()
+            .into_iter()
+            .find(|session| session.id == resume.id && session.name == resume.name)
+        else {
+            return Ok(());
+        };
+        if self.shared.owner(&self.host_id, &session.id).is_some() {
+            return Ok(());
+        }
+        // A shell still reading its start files is not at its prompt yet.
+        let (tries, pause) = STARTING;
+        for _ in 1..tries {
+            match self.open_session(session.clone(), None).await {
+                Err(error) if error == PROGRAM_IN_FRONT && !self.is_closed() => {
+                    self.host.sleep(pause).await;
+                }
+                done => return done,
+            }
+        }
+        self.open_session(session, None).await
     }
 
     pub(crate) async fn reload(self: &Arc<Self>, lease: Arc<dyn Lease>) -> Result<(), String> {
@@ -84,6 +129,7 @@ impl Core {
 
     pub(crate) fn connection_changed(self: &Arc<Self>, lease: Option<Arc<dyn Lease>>) {
         let id = lease.as_ref().map(|lease| lease.id());
+        let attached = self.attached();
         {
             let mut state = self.lock();
             if state.lease_id == id {
@@ -91,6 +137,13 @@ impl Core {
             }
             state.lease = lease.clone();
             state.lease_id = id;
+            state.editing = None;
+            state.queued_edits.clear();
+            // Kept across the gap: the drop clears the shell, the redial
+            // comes back to what it showed.
+            if attached.is_some() {
+                state.resume = attached;
+            }
         }
         self.forget_shell();
         self.refresh();
@@ -208,17 +261,20 @@ impl Core {
         if self.is_closed() {
             return Ok(());
         }
-        // No name. A server with no client cannot be the one on screen, so
-        // attaching here does not cover another client. A client that
-        // cannot be named stays put: switching one of several would move a
-        // different terminal.
+        // No name, so a remote shell cannot be asked what is in front of it,
+        // and a client that cannot be named stays put: switching one of
+        // several would move a different terminal. Left is a local shell at
+        // its prompt, beside a server whose clients are not it.
+        if self.surface.shell_waits().is_none() {
+            return Err(NO_NAME.into());
+        }
         let listed = lease.execute(clients::LIST.to_owned()).await?;
         let before = clients::listing(listed.status, &listed.stdout, &listed.stderr);
         if !clients::idle(before.as_deref()) && !clients::no_server(&listed.stdout, &listed.stderr)
         {
             return Err(NO_NAME.into());
         }
-        self.attach_by_typing(&session, window)?;
+        self.attach_by_typing(&session, window, self.surface.shell_waits())?;
         self.learn_tty(lease.as_ref(), &before.unwrap_or_default(), &session.id).await;
         Ok(())
     }
@@ -298,23 +354,29 @@ impl Core {
         // Not a client: the attach is typed at the prompt, if the prompt is
         // what would read it. The host knows for a local shell; a remote
         // one is asked on its own tty.
-        if self.surface.shell_waits().is_none()
-            && crate::foreground::remote_shell_waits(lease.as_ref(), tty).await == Some(false)
-        {
-            return Err(PROGRAM_IN_FRONT.into());
+        let waits = match self.surface.shell_waits() {
+            Some(waits) => Some(waits),
+            None => crate::foreground::remote_shell_waits(lease.as_ref(), tty).await,
+        };
+        if self.is_closed() {
+            return Ok(());
         }
-        self.attach_by_typing(chosen, window)
+        self.attach_by_typing(chosen, window, waits)
     }
 
-    /// Types the attach at the shell's prompt. A program in front of the
-    /// shell would take the line as its own input, so then nothing is typed.
-    pub(crate) fn attach_by_typing(
+    /// Types the attach at the shell's prompt, when `waits` says that is
+    /// what would read it. A program in front takes the line as its own
+    /// input — an agent runs it as a request — so not knowing is a refusal.
+    fn attach_by_typing(
         &self,
         session: &Session,
         window: Option<u32>,
+        waits: Option<bool>,
     ) -> Result<(), String> {
-        if self.surface.shell_waits() == Some(false) {
-            return Err(PROGRAM_IN_FRONT.into());
+        match waits {
+            Some(true) => {}
+            Some(false) => return Err(PROGRAM_IN_FRONT.into()),
+            None => return Err(NO_PROMPT.into()),
         }
         self.hold();
         let line =
@@ -364,8 +426,32 @@ mod tests {
     use tether_plugin::{Attachment, Tab};
 
     use super::*;
-    use crate::Tmux;
     use crate::fixtures::{info, opened};
+    use crate::{Tmux, TmuxTab};
+
+    /// A terminal that connects attaches its plugins with the lease in hand:
+    /// the list is read then, not when the panel is first shown.
+    #[test]
+    fn a_tab_opened_on_a_connection_reads_the_list_at_once() {
+        let host = Arc::new(FakeHost::default());
+        let plugin = Tmux::default();
+        let open = |lease: Option<Arc<dyn Lease>>| {
+            plugin.open(Tab {
+                host_id: "lab".into(),
+                host_label: "lab".into(),
+                lease,
+                host: host.clone(),
+                surface: Blank::shared(),
+                files: None,
+            })
+        };
+        let connected = open(Some(FakeLease::new()));
+        assert!(connected.core.busy());
+        assert!(!connected.core.showing());
+        let unconnected = open(None);
+        assert!(!unconnected.core.busy());
+        assert_eq!(unconnected.core.lock().error, None);
+    }
 
     #[test]
     fn choosing_a_session_on_another_tab_does_not_take_this_terminal() {
@@ -443,15 +529,55 @@ mod tests {
         assert!(surface.lines.lock().unwrap().is_empty());
     }
 
-    /// No client anywhere, or no server: the unnamed shell is the only
-    /// terminal there is, and the attach is typed at its prompt.
+    /// An agent started straight from a remote shell: tmux has no client,
+    /// and the shell has no name to ask about. Nothing is typed into it.
+    #[test]
+    fn an_unnamed_remote_shell_is_not_typed_into_even_beside_an_idle_server() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        lease.respond(clients::LIST, "");
+        let surface = Blank::shared();
+        let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
+        let result =
+            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+        assert_eq!(result, Err(NO_NAME.into()));
+        assert!(surface.lines.lock().unwrap().is_empty());
+    }
+
+    /// A named remote shell is typed into when its own tty says the shell
+    /// is in front, and left alone when it says otherwise or says nothing:
+    /// the name may be one this terminal no longer has.
+    #[test]
+    fn a_remote_shell_is_typed_into_only_when_its_prompt_is_seen() {
+        let ask = crate::foreground::command("/dev/pts/5").unwrap();
+        for (listing, expected) in [
+            ("1001 1001 Ss+\n", Ok(())),
+            ("1001 1200 Ss\n1200 1200 Sl+\n", Err(PROGRAM_IN_FRONT.to_owned())),
+            ("", Err(NO_PROMPT.to_owned())),
+        ] {
+            let host = Arc::new(FakeHost::default());
+            let lease = FakeLease::new();
+            lease.respond(clients::LIST, "/dev/pts/9|$2\n");
+            lease.respond(&ask, listing);
+            let surface = Blank::shared();
+            *surface.tty.lock().unwrap() = Some("/dev/pts/5".into());
+            let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
+            let result =
+                tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+            assert_eq!(result, expected, "{listing:?}");
+            assert_eq!(surface.lines.lock().unwrap().len(), usize::from(expected.is_ok()));
+        }
+    }
+
+    /// No client anywhere, or no server: the unnamed local shell at its
+    /// prompt is the only terminal there is, and the attach is typed.
     #[test]
     fn an_unnamed_shell_on_an_idle_server_attaches_at_once() {
         for listing in ["", "no server running on /tmp/tmux-1000/default"] {
             let host = Arc::new(FakeHost::default());
             let lease = FakeLease::new();
             lease.respond(clients::LIST, listing);
-            let surface = Blank::shared();
+            let surface = Blank::at_prompt();
             let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
             let result =
                 tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
@@ -498,11 +624,105 @@ mod tests {
         assert!(lease.commands().iter().any(|command| command.contains("switch-client")));
     }
 
+    /// The lease the terminal redials on: tmux still lists `dev` as `$1`,
+    /// with no client, so the attach is typed at the new shell's prompt.
+    fn redialled() -> Arc<FakeLease> {
+        let lease = FakeLease::with(2, "");
+        lease.respond(sessions::LIST_SESSIONS, "$1|0|dev\n$2|0|ops\n");
+        lease
+    }
+
+    fn dropped_from_dev(plugin: &Tmux, host: &Arc<FakeHost>, surface: Arc<Blank>) -> TmuxTab {
+        let lease: Arc<dyn Lease> = FakeLease::new();
+        let mut tab = plugin.open(Tab {
+            host_id: "lab".into(),
+            host_label: "lab".into(),
+            lease: Some(lease),
+            host: host.clone(),
+            surface,
+            files: None,
+        });
+        tab.core.set_sessions(vec![info("$1", "dev"), info("$2", "ops")]);
+        tab.core.note_shell(Some("/dev/pts/1".into()), Some("$1".into()));
+        tab.connection_changed(None);
+        assert!(tab.core.shell_session().is_none());
+        tab
+    }
+
+    #[test]
+    fn a_redialled_terminal_comes_back_to_the_session_it_showed() {
+        let host = Arc::new(FakeHost::default());
+        let surface = Blank::at_prompt();
+        let mut tab = dropped_from_dev(&Tmux::default(), &host, surface.clone());
+        let lease = redialled();
+        tab.connection_changed(Some(lease.clone()));
+        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease.clone())), Ok(()));
+        assert_eq!(*surface.lines.lock().unwrap(), ["tmux attach-session -t 'dev'"]);
+        // Once: the next read leaves the shell alone.
+        tab.core.forget_shell();
+        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(surface.lines.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_session_that_ended_or_another_tab_took_is_not_come_back_to() {
+        let host = Arc::new(FakeHost::default());
+        let surface = Blank::at_prompt();
+        let plugin = Tmux::default();
+        let mut tab = dropped_from_dev(&plugin, &host, surface.clone());
+        let lease = redialled();
+        lease.respond(sessions::LIST_SESSIONS, "$1|0|renamed\n");
+        tab.connection_changed(Some(lease.clone()));
+        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert!(surface.lines.lock().unwrap().is_empty());
+
+        let surface = Blank::at_prompt();
+        let mut tab = dropped_from_dev(&plugin, &host, surface.clone());
+        let other = plugin.open(Tab {
+            host_id: "lab".into(),
+            host_label: "lab".into(),
+            lease: None,
+            host: host.clone(),
+            surface: Blank::at_prompt(),
+            files: None,
+        });
+        other.core.set_shell("$1");
+        let lease = redialled();
+        tab.connection_changed(Some(lease.clone()));
+        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert!(surface.lines.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_shell_detached_before_the_drop_stays_a_shell() {
+        let host = Arc::new(FakeHost::default());
+        let surface = Blank::at_prompt();
+        let (_, mut tab) = opened("lab", &host, Some(FakeLease::new()), surface.clone());
+        tab.core.set_sessions(vec![info("$1", "dev")]);
+        tab.connection_changed(None);
+        let lease = redialled();
+        tab.connection_changed(Some(lease.clone()));
+        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert!(surface.lines.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_handoff_comes_back_to_its_session_on_the_first_read() {
+        let host = Arc::new(FakeHost::default());
+        let surface = Blank::at_prompt();
+        let lease = redialled();
+        let (_, mut tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
+        tab.accept_handoff(br#"{"sessionID":"$2","sessionName":"ops"}"#);
+        tab.core.finish(Ok(()));
+        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(*surface.lines.lock().unwrap(), ["tmux attach-session -t 'ops'"]);
+    }
+
     #[test]
     fn a_pane_target_is_claimed_by_its_own_session_on_its_own_host() {
         let host = Arc::new(FakeHost::default());
         let lease = FakeLease::new();
-        let (plugin, owner) = opened("lab", &host, Some(lease.clone()), Blank::shared());
+        let (plugin, owner) = opened("lab", &host, Some(lease.clone()), Blank::at_prompt());
         owner.core.note_shell(Some("/dev/ttys001".into()), Some("$2".into()));
         let (_, panes) = clients::watch("p|/dev/pts/7|$2|@4|%9\n");
         plugin.shared.lock().panes.insert("lab".into(), panes);
@@ -511,7 +731,7 @@ mod tests {
             host_label: "lab".into(),
             lease: Some(lease.clone()),
             host: host.clone(),
-            surface: Blank::shared(),
+            surface: Blank::at_prompt(),
             files: None,
         });
         let other = plugin.open(Tab {
@@ -519,7 +739,7 @@ mod tests {
             host_label: "other".into(),
             lease: Some(lease),
             host,
-            surface: Blank::shared(),
+            surface: Blank::at_prompt(),
             files: None,
         });
         assert_eq!(owner.shown_terminals(), ["pts/7"]);

@@ -4,11 +4,10 @@
 //! taken off it.
 
 use gpui::{ClipboardItem, Context};
-use tether_desktop::library::Library;
-use tether_desktop::library::authorization::{self, Authorization, INSTALLED_HERE, PREPARED};
-use tether_desktop::settings::Page as Route_;
-use tether_desktop::totp::Totp;
-use tether_ffi::CancellationToken;
+use tether_desktop_core::library::Library;
+use tether_desktop_core::library::authorization::{self, Authorization, INSTALLED_HERE, PREPARED};
+use tether_desktop_core::settings::Page as Route_;
+use tether_desktop_core::totp::Totp;
 
 use crate::platform::DeviceKeychain;
 use crate::workspace::Desktop;
@@ -103,15 +102,22 @@ impl Desktop {
     }
 
     /// Runs one change on the library, then lists the hosts again; what
-    /// it could not do is said on the page.
+    /// it could not do is said in a dialog naming the host it was for.
     pub(super) fn change_library(
         &mut self,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Library) -> Result<(), String>,
     ) {
-        let Some(library) = self.library.as_mut() else { return };
-        if let Err(error) = change(library) {
-            library.problem = Some(error);
+        let changed = match self.library.as_mut() {
+            Some(library) => change(library),
+            None => Err(crate::host_library::UNAVAILABLE.into()),
+        };
+        if let Err(error) = changed {
+            let name = self.shown_host().and_then(|id| {
+                self.hosts.iter().find(|host| host.id == id).map(|host| host.display_name())
+            });
+            let title = format!("Could Not Change {}", name.as_deref().unwrap_or("Host"));
+            self.settings_notice(&title, &error, cx);
         }
         self.refresh_hosts(cx);
     }
@@ -171,7 +177,7 @@ impl Desktop {
     }
 
     /// The device name and key typed, checked; `None` says why not.
-    fn typed_authorization(&mut self) -> Option<(String, String)> {
+    fn typed_authorization(&mut self, cx: &mut Context<Self>) -> Option<(String, String)> {
         let form = self.host_form()?;
         let (device, typed) = (form.device.trim().to_owned(), form.public_key.clone());
         if device.is_empty() || typed.trim().is_empty() {
@@ -180,9 +186,7 @@ impl Desktop {
         match authorization::key_material(&typed) {
             Ok(key) => Some((device, key)),
             Err(error) => {
-                if let Some(library) = self.library.as_mut() {
-                    library.problem = Some(error);
-                }
+                self.settings_notice("Not a Public Key", &error, cx);
                 None
             }
         }
@@ -190,7 +194,7 @@ impl Desktop {
 
     /// Prepare Administrator Request: kept, for someone else to install.
     fn prepare_authorization(&mut self, host: &str, cx: &mut Context<Self>) {
-        let Some((device, key)) = self.typed_authorization() else { return };
+        let Some((device, key)) = self.typed_authorization(cx) else { return };
         let record = Authorization::new(host, &key, &device, PREPARED, "awaitingAdministrator");
         self.change_library(cx, |library| library.keep_authorization(&record, &DeviceKeychain));
     }
@@ -199,7 +203,7 @@ impl Desktop {
     /// The record is kept before the server is touched, so a revoke can find
     /// the line even if the network drops after it was written.
     fn install_authorization(&mut self, host: &str, cx: &mut Context<Self>) {
-        let Some((device, key)) = self.typed_authorization() else { return };
+        let Some((device, key)) = self.typed_authorization(cx) else { return };
         let Some(session) = self.connected(host) else {
             self.change_library(cx, |_| Err(NOT_CONNECTED.into()));
             return;
@@ -247,7 +251,10 @@ impl Desktop {
     }
 
     /// A terminal already logged in to `host`, whose lease runs a command.
-    pub(super) fn connected(&self, host: &str) -> Option<std::sync::Arc<tether_ffi::Session>> {
+    pub(super) fn connected(
+        &self,
+        host: &str,
+    ) -> Option<std::sync::Arc<tether_core::TerminalSession>> {
         let host = self.hosts.iter().find(|h| h.id == host)?;
         self.lease_for(host)
     }
@@ -256,7 +263,7 @@ impl Desktop {
     /// thread, and keeps what `finish` makes of the outcome.
     fn run_authorization(
         &mut self,
-        session: std::sync::Arc<tether_ffi::Session>,
+        session: std::sync::Arc<tether_core::TerminalSession>,
         record: Authorization,
         remove: bool,
         cx: &mut Context<Self>,
@@ -271,10 +278,7 @@ impl Desktop {
         }
         let run = self.runtime.spawn(async move {
             let connection = session.connection().ok_or_else(|| NOT_CONNECTED.to_owned())?;
-            let output = connection
-                .execute(script, CancellationToken::new())
-                .await
-                .map_err(|error| error.to_string())?;
+            let output = connection.execute(&script).await.map_err(|error| error.to_string())?;
             if output.status == Some(0) {
                 Ok(())
             } else {

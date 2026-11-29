@@ -9,7 +9,7 @@ API.
 
 ```text
 terminal state → ScreenFrame + palette + damage + pointer overlay
-                          ↓ tether-ffi render types
+                          ↓ tether-view RenderSurface
                    tether-render::draw_update
            cached row layout → shaping → atlas → GPU pass
                           ↓ child surface the host keeps
@@ -34,6 +34,11 @@ terminal state → ScreenFrame + palette + damage + pointer overlay
 - Font size and render dimensions are physical pixels. Host geometry is
   returned to points/DIPs by dividing shared metrics by the same scale.
   Hit testing, terminal resize and IME use those metrics.
+- One Ghostty VT render state supplies visible text, cursor and Kitty
+  placements. Clean rows keep their shared storage across frames. Frames
+  pass image pixels to `tether-render`, which clips them to the grid and
+  draws them in their requested layer. Archives, link detection and
+  terminal replies also use that Ghostty terminal.
 
 ## Mac lifetime and threading
 

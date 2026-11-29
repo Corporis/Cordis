@@ -117,9 +117,9 @@ def source_checks():
 
 
 def ui_boundaries(root=ROOT):
-    # Chrome paints no window and no platform service: `crates/tether-ui`
-    # names none of the window and platform APIs below. `desktop/` owns both
-    # (Decisions/0022).
+    # Chrome paints no window and no platform service: neither its data
+    # (`crates/tether-ui`) nor its painter (`crates/tether-ui-gpui`) names
+    # the window and platform APIs below. `desktop/` owns both (Decisions/0022).
     forbidden = (
         "open_window",
         "gpui_platform",
@@ -130,14 +130,17 @@ def ui_boundaries(root=ROOT):
         "UIAlertController",
         "NSAlert",
     )
-    for path in (root / "crates/tether-ui").rglob("*.rs"):
+    chrome = [*(root / "crates/tether-ui").rglob("*.rs"),
+              *(root / "crates/tether-ui-gpui").rglob("*.rs")]
+    for path in chrome:
         source = path.read_text(encoding="utf-8")
         for word in forbidden:
             require(word not in source, f"UI boundary violation: {path}: {word}")
     # The host names no plugin: the built-in ones are registered in one
     # file and reach the window through `tether-plugin` like any other.
     builtins = root / "desktop/src/builtins.rs"
-    for path in (root / "desktop/src").rglob("*.rs"):
+    host = [*(root / "desktop/src").rglob("*.rs"), *(root / "desktop/core/src").rglob("*.rs")]
+    for path in host:
         if path == builtins:
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -146,17 +149,39 @@ def ui_boundaries(root=ROOT):
                 r"|tether_plugin_tmux|dev\.tether\.tmux"
                 r"|tether_plugin_files|dev\.tether\.files", line),
                     f"Plugin boundary violation: {path}:{number}")
+    web_host_names_no_plugin(root)
     # Outside `desktop/src/platform/` the host names no AppKit or Win32 API:
     # none of the words below, and only these are checked. `std::os::unix`
     # still appears outside it: Unix file modes behind `cfg(unix)`, and
     # `file_edit.rs`, which is compiled on a Mac alone.
     platform = root / "desktop/src/platform"
-    for path in (root / "desktop/src").rglob("*.rs"):
+    for path in host:
         if platform in path.parents:
             continue
         source = path.read_text(encoding="utf-8")
         for word in ("objc2", "NSView", "NSWindow", "CAMetalLayer", "HWND", "windows::"):
             require(word not in source, f"platform API outside desktop/src/platform: {path}: {word}")
+
+
+# Schemes the system, the network or Tether itself answer. Any other scheme
+# in the web host is a package's own, and the host serves every package
+# alike (Decisions/0030); tests use `example…` and `test` for one.
+HOST_SCHEMES = {"about", "data", "file", "ftp", "http", "https", "javascript", "plugin", "smb",
+                "ssh", "tether", "ws", "wss"}
+
+
+def web_host_names_no_plugin(root=ROOT):
+    paths = [*(root / "desktop/core/src/web_plugins").rglob("*.rs"),
+             *(root / "desktop/src/plugin_host").rglob("*.rs"),
+             root / "desktop/src/platform/mac.rs"]
+    for path in paths:
+        if not path.is_file():
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for scheme in re.findall(r'"([A-Za-z][A-Za-z0-9+.-]*)://', line):
+                scheme = scheme.lower()
+                require(scheme in HOST_SCHEMES or scheme == "test" or scheme.startswith("example"),
+                        f"Plugin named in the web host: {path}:{number}: {scheme}://")
 
 
 def common():
@@ -166,75 +191,92 @@ def common():
         languages = run("fc-match", "--format=%{lang}", ":lang=zh-cn", capture=True)
         require("zh" in languages, "Install fonts-dejavu-core and fonts-noto-cjk before checking.")
     run("cargo", "fmt", "--all", "--check")
-    # Clippy over every target compiles the whole workspace at once (what
-    # once caught two calls to functions that no longer existed); the tests
-    # build what they link. A separate full build added a minute and nothing.
-    run("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings")
-    run("cargo", "test", "--locked", "--workspace")
+    # Clippy over every target compiles the core at once (what once caught
+    # two calls to functions that no longer existed); the tests build what
+    # they link. The GPUI crates are the `desktop` job's: this one, CI's,
+    # compiles no UI toolkit, and `tether-view` builds without its feature.
+    core = ["--workspace", *(arg for crate in GPUI_CRATES for arg in ("--exclude", crate))]
+    run("cargo", "clippy", "--locked", *core, "--all-targets", "--", "-D", "warnings")
+    run("cargo", "test", "--locked", *core)
     dependency_boundaries()
 
 
+# What paints with GPUI. Everything else in the workspace links no UI toolkit.
+GPUI_CRATES = ("tether-ui-gpui", "tether-plugin-draw", "tether-plugin-files", "tether-desktop")
+
+
 def dependency_boundaries():
-    # Default features. tether-ui's gpui feature stays off, so this compile
-    # does not include the UI toolkit. The pairs fail if a layer reaches
-    # into another: chrome into the renderer, the renderer into chrome.
+    # The core links no UI toolkit; only the GPUI crates paint. The pairs
+    # fail if a layer reaches into another: chrome into the renderer, the
+    # renderer into chrome, a plugin past its contract.
     for crate, backend in (("tether-terminal", "russh"), ("tether-local", "russh"),
                            ("tether-ssh", "portable-pty"),
-                           ("tether-ui", "wgpu"), ("tether-ui", "russh"),
-                           ("tether-ui", "tether-render"), ("tether-ui", "tether-terminal"),
                            ("tether-render", "gpui"), ("tether-render", "tether-ui"),
                            ("tether-terminal", "gpui"), ("tether-terminal", "tether-ui"),
-                           ("tether-ffi", "gpui"), ("tether-ffi", "tether-ui"),
-                           ("tether-desktop", "gpui"),
+                           ("tether-core", "gpui"), ("tether-core", "tether-ui"),
+                           ("tether-core", "tether-render"), ("tether-core", "wgpu"),
+                           # Chrome as data: no toolkit, renderer or SSH.
+                           ("tether-ui", "gpui"), ("tether-ui", "wgpu"), ("tether-ui", "russh"),
+                           ("tether-ui", "tether-render"), ("tether-ui", "tether-terminal"),
+                           # The view layer draws; its toolkit is its `gpui` feature,
+                           # so a consumer without GPUI embeds it too.
+                           ("tether-view", "gpui"), ("tether-view", "tether-ui"),
+                           ("tether-view", "tether-plugin"), ("tether-view", "tether-desktop"),
+                           # What the desktop decides draws nothing.
+                           ("tether-desktop-core", "gpui"), ("tether-desktop-core", "tether-view"),
+                           ("tether-desktop-core", "tether-render"),
                            # The plugin contract is data: no toolkit, no runtime, no SDK.
                            ("tether-plugin", "gpui"), ("tether-plugin", "tokio"),
-                           ("tether-plugin", "tether-ffi"),
+                           ("tether-plugin", "tether-core"),
                            # A plugin reaches the host only through the contract.
                            ("tether-plugin-ports", "gpui"), ("tether-plugin-ports", "tokio"),
-                           ("tether-plugin-ports", "tether-ffi"), ("tether-plugin-ports", "russh"),
+                           ("tether-plugin-ports", "tether-core"), ("tether-plugin-ports", "russh"),
                            ("tether-plugin-ports", "tether-desktop"),
                            ("tether-plugin-tmux", "gpui"), ("tether-plugin-tmux", "tokio"),
-                           ("tether-plugin-tmux", "tether-ffi"), ("tether-plugin-tmux", "russh"),
+                           ("tether-plugin-tmux", "tether-core"), ("tether-plugin-tmux", "russh"),
                            ("tether-plugin-tmux", "tether-desktop"),
-                           ("tether-plugin-files", "gpui"), ("tether-plugin-files", "tokio"),
-                           ("tether-plugin-files", "tether-ffi"), ("tether-plugin-files", "russh"),
-                           ("tether-plugin-files", "tether-desktop")):
+                           ("tether-plugin-files-core", "gpui"), ("tether-plugin-files-core", "tokio"),
+                           ("tether-plugin-files-core", "tether-core"),
+                           ("tether-plugin-files-core", "russh"),
+                           ("tether-plugin-files-core", "tether-desktop")):
         require(backend not in run("cargo", "tree", "--locked", "-p", crate, capture=True),
                 f"{crate} reaches forbidden backend {backend}")
-    # The feature is not compiled here. The tree still has to stay in its layer:
-    # GPUI for chrome, and not the terminal renderer or the window backend.
-    featured = run("cargo", "tree", "--locked", "-p", "tether-ui", "--features", "gpui",
-                   capture=True)
-    require("gpui v" in featured, "tether-ui gpui feature does not reach its UI toolkit")
-    # The platform crates open windows. Chrome compiles without any of them.
-    for backend in ("wgpu", "russh", "tether-render", "tether-terminal", "gpui_platform",
-                    "gpui_macos", "gpui_windows", "gpui_linux", "portable-pty"):
-        require(backend not in featured, f"tether-ui gpui feature reaches {backend}")
-    # Files paints its inspector. The feature may reach GPUI. It still does
-    # not reach the SDK, SSH, or the host.
-    drawn = run("cargo", "tree", "--locked", "-p", "tether-plugin-files", "--features", "gpui",
-                capture=True)
-    require("gpui v" in drawn, "tether-plugin-files gpui feature does not reach its UI toolkit")
-    for backend in ("russh", "tether-ffi", "tether-desktop"):
-        require(backend not in drawn, f"tether-plugin-files gpui feature reaches {backend}")
+    # What paints reaches GPUI, and still opens no window: not the platform
+    # crates, the terminal renderer, SSH or the host.
+    for crate, forbidden in (
+            ("tether-ui-gpui", ("wgpu", "russh", "tether-render", "tether-terminal",
+                                "portable-pty")),
+            ("tether-plugin-draw", ("tether-core", "tether-desktop")),
+            ("tether-plugin-files", ("russh", "tether-core", "tether-desktop"))):
+        painted = run("cargo", "tree", "--locked", "-p", crate, capture=True)
+        require("gpui v" in painted, f"{crate} does not reach its UI toolkit")
+        for backend in (*forbidden, "gpui_platform", "gpui_macos", "gpui_windows", "gpui_linux"):
+            require(backend not in painted, f"{crate} reaches {backend}")
+    # The embeddable terminal reaches GPUI with its feature, and still no
+    # chrome, no plugin contract and no host: any GPUI program can take it.
+    view = run("cargo", "tree", "--locked", "-p", "tether-view", "--features", "gpui",
+               capture=True)
+    require("gpui v" in view, "tether-view gpui feature does not reach its UI toolkit")
+    for backend in ("tether-ui", "tether-plugin", "tether-desktop"):
+        require(backend not in view, f"tether-view gpui feature reaches {backend}")
 
 
 def desktop():
-    # The GPUI host and the chrome's click tests. Nothing else compiles
-    # `--features gui`, so a GPUI release that moved an API breaks here.
-    run("cargo", "clippy", "--locked", "-p", "tether-desktop", "--features", "gui",
+    # The GPUI crates, which the `linux` job leaves out: the app, its
+    # painted chrome and plugins. A GPUI release that moved an API breaks here.
+    painted = [arg for crate in GPUI_CRATES for arg in ("-p", crate)]
+    run("cargo", "clippy", "--locked", *painted, "--all-targets", "--", "-D", "warnings")
+    run("cargo", "test", "--locked", *painted)
+    run("cargo", "test", "--locked", "-p", "tether-ui-gpui", "--features", "test-support")
+    # The off-screen snapshots are run by hand; compiling them here keeps a
+    # contract change from breaking them unseen.
+    run("cargo", "clippy", "--locked", "-p", "tether-desktop", "--features", "snapshot",
         "--all-targets", "--", "-D", "warnings")
-    # Clippy on the host does not lint these crates. The draw feature and
-    # the painted inspector stay out of the default workspace compile.
-    run("cargo", "clippy", "--locked", "-p", "tether-plugin", "--features", "draw",
+    # The embeddable view, its example GPUI program included: what another
+    # application builds against (Decisions/0031).
+    run("cargo", "clippy", "--locked", "-p", "tether-view", "--features", "gpui",
         "--all-targets", "--", "-D", "warnings")
-    run("cargo", "clippy", "--locked", "-p", "tether-plugin-files", "--features", "gpui",
-        "--all-targets", "--", "-D", "warnings")
-    # The page runner stays off the commit-gate compile. This job runs it.
-    run("cargo", "test", "--locked", "-p", "tether-desktop", "--features", "web", "--lib")
-    # Native page caching and plugin task teardown use the GUI configuration.
-    run("cargo", "test", "--locked", "-p", "tether-desktop", "--features", "gui", "--lib", "--bins")
-    run("cargo", "test", "--locked", "-p", "tether-ui", "--features", "test-support")
+    run("cargo", "test", "--locked", "-p", "tether-view", "--features", "gpui")
 
 
 def gpui_release():
@@ -276,8 +318,22 @@ def require_pinned_xcode():
             "Select that Xcode, or change .xcode-version so CI moves with you.")
 
 
+def one_library_writer(root=ROOT):
+    # The desktop is the host library's one writer (Decisions/0029): the
+    # Apple services open no database and write no keychain item.
+    for path in (root / "apple").rglob("*.swift"):
+        if ".build" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8")
+        require(not re.search(r"\bimport SQLite3\b|\bsqlite3_|identity\.sqlite", text),
+                f"Library writer violation (opens the library): {path}")
+        require(not re.search(r"\bSecItem(Add|Update|Delete)\b", text),
+                f"Library writer violation (writes the keychain): {path}")
+
+
 def apple():
     # The Apple services the GPUI host embeds on a Mac (`apple/`).
+    one_library_writer(ROOT)
     require_pinned_xcode()
     swift_test("--package-path", "apple", env=dict(os.environ))
 

@@ -19,6 +19,8 @@ pub struct FakeShelf {
     delayed_read: Mutex<Option<(String, Arc<AtomicBool>)>>,
     /// What [`FileShelf::edit`] answers: whether an editor took the file.
     pub edits: AtomicBool,
+    /// What [`FileShelf::on_this_machine`] answers.
+    pub local: AtomicBool,
     /// A copy that fails with this, once.
     pub failure: Mutex<Option<TransferError>>,
 }
@@ -226,6 +228,10 @@ impl FileShelf for FakeShelf {
 
     fn supports_editing(&self) -> bool {
         self.edits.load(Ordering::SeqCst)
+    }
+
+    fn on_this_machine(&self) -> bool {
+        self.local.load(Ordering::SeqCst)
     }
 
     fn read(&self, path: String, limit: u64) -> BoxFuture<Result<Vec<u8>, String>> {

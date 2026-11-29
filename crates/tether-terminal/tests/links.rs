@@ -260,6 +260,98 @@ fn a_hyperlink_the_program_attached_wins_over_the_text() {
     assert_eq!(terminal.link_at(Position::new(0, 12)), None, "past the link");
 }
 
+/// A full-screen program draws each row itself and reopens its link on
+/// every row with the same `id` (Claude Code's sign-in URL). Cells under one
+/// id and URI are one link, so it is underlined on all its rows, wherever
+/// the pointer is on it.
+#[test]
+fn a_hyperlink_reopened_on_each_row_under_one_id_is_one_link() {
+    let rows = ["https://example.org/auth?a=1&redirect=https%3A%2F%2Fex", "ample.org%2Fcb&b=2"];
+    let uri = rows.concat();
+    let open = format!("\x1b]8;id=k3x;{uri}\x1b\\");
+    let close = "\x1b]8;;\x1b\\";
+    let terminal = terminal(
+        60,
+        5,
+        &format!("\x1b[2;1H{open}{}{close}\x1b[3;1H{open}{}{close}\x1b[4;1Hdone", rows[0], rows[1]),
+    );
+    for (row, column) in [(1, 3), (2, 3), (2, 17)] {
+        let link = terminal.link_at(Position::new(row, column)).expect("a link");
+        assert_eq!(link.target, LinkTarget::Hyperlink(uri.clone()), "row {row}");
+        assert_eq!(link.text, uri, "row {row}");
+        let spans: Vec<_> =
+            link.spans.iter().map(|span| (span.row, span.start, span.end)).collect();
+        assert_eq!(spans, [(1, 0, 54), (2, 0, 18)], "row {row}");
+    }
+    assert_eq!(terminal.link_at(Position::new(3, 1)), None, "the line after it");
+}
+
+/// Two links opened separately, with no `id`, stay two links even when one
+/// follows the other on the next row.
+#[test]
+fn hyperlinks_without_an_id_are_one_link_per_opening() {
+    let terminal = terminal(
+        40,
+        4,
+        concat!(
+            "\x1b]8;;https://example.org/a\x1b\\first\x1b]8;;\x1b\\\r\n",
+            "\x1b]8;;https://example.org/a\x1b\\second\x1b]8;;\x1b\\\r\n",
+        ),
+    );
+    let link = terminal.link_at(Position::new(1, 2)).expect("a link");
+    assert_eq!(link.text, "second");
+    assert_eq!(link.spans.len(), 1);
+}
+
+/// Claude Code links a path it reports with `OSC 8` and a `file://` URI,
+/// ended by BEL and coloured inside, after wide text on the same row. The
+/// link is found on every cell of the path and on none of the text before.
+#[test]
+fn a_file_link_after_wide_text_is_found_on_its_own_cells() {
+    let uri = "file:///Users/ada/out/crawl-status.csv";
+    let bytes = format!(
+        "CSV 已生成：\x1b]8;;{uri}\x07\x1b[94m/Users/ada/out/crawl-status.csv\x1b[39m\x1b]8;;\x07\r\n"
+    );
+    let terminal = terminal(120, 4, &bytes);
+    // `CSV ` is four cells, then four wide characters of two cells each.
+    for column in 12..43 {
+        let link = terminal.link_at(Position::new(0, column)).expect("a link");
+        assert_eq!(link.target, LinkTarget::Hyperlink(uri.to_owned()), "column {column}");
+        assert_eq!((link.spans[0].start, link.spans[0].end), (12, 43), "column {column}");
+    }
+    assert_eq!(terminal.link_at(Position::new(0, 11)), None, "the colon before it");
+    assert_eq!(terminal.link_at(Position::new(0, 43)), None, "past it");
+}
+
+/// An agent lays out its own paragraphs: it breaks a relative path after a
+/// `/`, mid-sentence in wide text, and indents the rest. The terminal's own
+/// wrap of the same line finds the same link.
+#[test]
+fn a_relative_path_broken_after_a_slash_in_wide_text_is_one_link() {
+    let head = "   误差约为两倍。 盐扫描与塌缩检验 (FIG7/";
+    let rest = "rebuttal/fig7_salt_and_collapse.png";
+    let width: u16 = head.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+    let start = width - "FIG7/".len() as u16;
+    let broken = format!("{head}\r\n   {rest})\r\n");
+    let wrapped = format!("{head}{rest})\r\n");
+    for (layout, columns, bytes, indent) in
+        [("broken", 100, broken, 3), ("wrapped", width, wrapped, 0)]
+    {
+        let terminal = terminal(columns, 4, &bytes);
+        for at in [Position::new(0, start), Position::new(1, indent + 10)] {
+            let link = terminal.link_at(at).unwrap_or_else(|| panic!("{layout}: a link at {at:?}"));
+            assert_eq!(link.text, format!("FIG7/{rest}"), "{layout}");
+            let spans: Vec<_> =
+                link.spans.iter().map(|span| (span.row, span.start, span.end)).collect();
+            assert_eq!(
+                spans,
+                [(0, start, width), (1, indent, indent + rest.len() as u16)],
+                "{layout}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_working_directory_is_what_the_shell_last_reported() {
     let mut terminal = Terminal::new(ScreenSize::new(80, 4));
@@ -295,23 +387,38 @@ fn a_working_directory_report_that_is_not_one_is_ignored() {
     assert_eq!(terminal.working_directory(), Some("/home/ada"));
 }
 
-/// Inserting before a wide character can push its right half off the edge
-/// of the row, leaving the left half in the last column. It is one column
-/// there, as the screen draws it, and a link over it stays on the screen.
-/// Found by `fuzz/terminal_links`: the span ended a column past the row.
+/// Insertion at the right edge discards a wide glyph that no longer fits.
 #[test]
-fn a_wide_character_pushed_to_the_edge_stays_on_the_screen() {
+fn a_link_stops_before_a_wide_character_discarded_at_the_edge() {
     let terminal = terminal(
         4,
         2,
         "\x1b]8;;https://example.org\x1b\\ab👧\x1b]8;;\x1b\\\x1b[4h\x1b[1;1Hx\x1b[4l",
     );
-    let link = terminal.link_at(Position::new(0, 3)).expect("a link");
-    assert_eq!(link.text, "ab👧");
-    assert_eq!((link.spans[0].start, link.spans[0].end), (1, 4));
+    assert_eq!(terminal.screen().row_text(0), "xab");
+    let link = terminal.link_at(Position::new(0, 2)).expect("a link");
+    assert_eq!(link.text, "ab");
+    assert_eq!((link.spans[0].start, link.spans[0].end), (1, 3));
+    assert_eq!(terminal.link_at(Position::new(0, 3)), None);
     let widths: u16 =
         terminal.screen().rows().next().unwrap().iter().map(|cell| u16::from(cell.width)).sum();
     assert_eq!(widths, 4);
+}
+
+#[test]
+fn adjacent_hyperlinks_to_the_same_uri_keep_their_own_spans() {
+    let terminal = terminal(
+        40,
+        2,
+        concat!(
+            "\x1b]8;;https://example.org/a\x1b\\first\x1b]8;;\x1b\\",
+            "\x1b]8;;https://example.org/a\x1b\\second\x1b]8;;\x1b\\",
+        ),
+    );
+    let first = terminal.link_at(Position::new(0, 4)).unwrap();
+    let second = terminal.link_at(Position::new(0, 5)).unwrap();
+    assert_eq!(first.text, "first");
+    assert_eq!(second.text, "second");
 }
 
 #[test]

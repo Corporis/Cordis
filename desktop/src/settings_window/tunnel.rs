@@ -12,14 +12,14 @@ use std::time::{Duration, Instant};
 
 use gpui::Context;
 use serde_json::{Value, json};
-use tether_desktop::cloudflare::API_TOKEN_ITEM;
-use tether_desktop::cloudflare::access::{self, DeviceToken};
-use tether_desktop::cloudflare::api::{ApiError, Client, Curl, Health};
-use tether_desktop::cloudflare::remote::{self, Paths, Progress};
-use tether_desktop::dialog::{Action, Dialog, Field, FieldKind, Role};
-use tether_desktop::network::{Network, system_rules};
-use tether_desktop::settings::Section;
-use tether_ffi::{CancellationToken, RemoteConnection};
+use tether_core::{CancellationToken, Connection};
+use tether_desktop_core::cloudflare::API_TOKEN_ITEM;
+use tether_desktop_core::cloudflare::access::{self, DeviceToken};
+use tether_desktop_core::cloudflare::api::{ApiError, Client, Curl, Health};
+use tether_desktop_core::cloudflare::remote::{self, Paths, Progress};
+use tether_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Role};
+use tether_desktop_core::network::{Network, system_rules};
+use tether_desktop_core::settings::Section;
 use tokio::sync::mpsc;
 
 use crate::platform::{self, DeviceKeychain, secrets};
@@ -121,7 +121,7 @@ impl Desktop {
     fn run_tunnel_setup(
         &mut self,
         host: String,
-        session: Arc<tether_ffi::Session>,
+        session: Arc<tether_core::TerminalSession>,
         plan: Plan,
         cx: &mut Context<Self>,
     ) {
@@ -276,7 +276,7 @@ impl Desktop {
         &mut self,
         dialog: &Dialog,
         cx: &mut Context<Self>,
-    ) -> Option<tokio::sync::oneshot::Receiver<Option<tether_desktop::dialog::Reply>>> {
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<tether_desktop_core::dialog::Reply>>> {
         let settings = self.settings.as_ref()?;
         settings.window.update(cx, |_, window, _| platform::ask(window, dialog)).ok()
     }
@@ -284,7 +284,7 @@ impl Desktop {
 
 /// A hostname a tunnel can be reached at: labels of letters, digits and
 /// hyphens, at least two of them.
-fn valid_hostname(name: &str) -> bool {
+pub(super) fn valid_hostname(name: &str) -> bool {
     let labels: Vec<&str> = name.split('.').collect();
     labels.len() >= 2
         && name.len() <= 253
@@ -378,7 +378,7 @@ pub(super) fn store_devices(devices: &[DeviceToken]) -> Result<(), String> {
 }
 
 async fn set_up(
-    session: &tether_ffi::Session,
+    session: &tether_core::TerminalSession,
     plan: &Plan,
     steps: &mpsc::UnboundedSender<Step>,
 ) -> Result<Option<String>, String> {
@@ -466,7 +466,7 @@ async fn set_up(
 /// progress read until it settles. A warning when it runs but will not
 /// outlive the last login.
 async fn install(
-    connection: &RemoteConnection,
+    connection: &Connection,
     run_token: &str,
     say: &impl Fn(&'static str),
 ) -> Result<Option<String>, String> {
@@ -500,11 +500,8 @@ async fn install(
 
 /// A command's output, or why it failed. The output is remote data: only
 /// read, never shown.
-async fn run(connection: &RemoteConnection, command: &str) -> Result<String, String> {
-    let output = connection
-        .execute(command.to_owned(), CancellationToken::new())
-        .await
-        .map_err(|error| error.to_string())?;
+async fn run(connection: &Connection, command: &str) -> Result<String, String> {
+    let output = connection.execute(command).await.map_err(|error| error.to_string())?;
     if output.status != Some(0) {
         return Err("A command on the host failed.".into());
     }
@@ -513,21 +510,16 @@ async fn run(connection: &RemoteConnection, command: &str) -> Result<String, Str
 
 /// Copies each text to its path on the host, through a folder only this
 /// account can read here too, removed as soon as it is copied.
-async fn upload(connection: &RemoteConnection, files: &[(&str, &String)]) -> Result<(), String> {
+async fn upload(connection: &Connection, files: &[(&str, &String)]) -> Result<(), String> {
     let staging = staging_dir()?;
     let result = async {
-        let remote = connection.files(CancellationToken::new()).await.map_err(|e| e.to_string())?;
+        let remote = connection.files().await.map_err(|e| e.to_string())?;
+        let never = CancellationToken::new();
         for (index, (text, path)) in files.iter().enumerate() {
             let local = staging.join(index.to_string());
             write_private(&local, text)?;
             remote
-                .upload(
-                    local.to_string_lossy().into_owned(),
-                    (*path).clone(),
-                    true,
-                    None,
-                    CancellationToken::new(),
-                )
+                .upload(&local.to_string_lossy(), path, true, |_| {}, &never)
                 .await
                 .map_err(|e| e.to_string())?;
         }
@@ -564,7 +556,7 @@ fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
 }
 
 async fn remove(
-    session: Option<Arc<tether_ffi::Session>>,
+    session: Option<Arc<tether_core::TerminalSession>>,
     api_token: Option<String>,
     tunnel: Value,
 ) -> Result<(), String> {

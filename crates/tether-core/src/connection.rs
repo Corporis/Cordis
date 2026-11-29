@@ -18,14 +18,22 @@
 //! [`Producer`]: crate::Producer
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tether_local::{Command, Stream};
 use tether_ssh::{Output, Session, Shell};
 use tether_terminal::{Options, ScreenSize};
 
+use crate::error::TetherError;
 use crate::local::Local;
 use crate::session::TerminalSession;
 use crate::ssh_client::SshClient;
+
+/// How much a command run for its answer may produce before it is refused.
+const ANSWER_LIMIT: usize = 1024 * 1024;
+
+/// How long such a command is given to answer.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Why a command could not be run, or stopped being runnable.
 ///
@@ -102,13 +110,30 @@ pub enum Connection {
 }
 
 impl Connection {
-    /// Runs `command` and waits for everything it had to say.
+    /// Runs `command` without a terminal or another authentication, and
+    /// waits for everything it had to say.
     ///
-    /// `limit` bounds each stream. A command run for its answer has an
-    /// expected size, and one that exceeds it is either the wrong command or
-    /// a program in a loop — reading it to the end would answer a mistake by
-    /// exhausting memory.
-    pub async fn capture(&self, command: &str, limit: usize) -> Result<Capture, ConnectionError> {
+    /// Bounded in size and in time: a command run for its answer has an
+    /// expected size and an expected duration, and one that exceeds either
+    /// is the wrong command or a program in a loop — waiting it out would
+    /// answer a mistake by exhausting memory or a person's patience.
+    pub async fn execute(&self, command: &str) -> Result<Capture, TetherError> {
+        self.execute_within(command, ANSWER_TIMEOUT).await
+    }
+
+    async fn execute_within(
+        &self,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<Capture, TetherError> {
+        tokio::time::timeout(timeout, self.capture(command, ANSWER_LIMIT))
+            .await
+            .map_err(|_| TetherError::TimedOut { millis: timeout.as_millis() as u64 })?
+            .map_err(TetherError::from)
+    }
+
+    /// `command`'s output, each stream bounded by `limit`.
+    async fn capture(&self, command: &str, limit: usize) -> Result<Capture, ConnectionError> {
         match self {
             Self::Remote(session) => {
                 let mut channel = session.exec(command).await.map_err(ConnectionError::new)?;
@@ -138,7 +163,6 @@ impl Connection {
                 })
             }
             Self::OpenSsh(client) => {
-                let client = client.clone().with_resolved_path().await;
                 let captured =
                     client.exec(command).capture(limit).await.map_err(ConnectionError::new)?;
                 Ok(Capture {
@@ -161,12 +185,9 @@ impl Connection {
             Self::Local => Stream::start(&shell_command(command))
                 .map(|stream| Channel::Local(Box::new(stream)))
                 .map_err(ConnectionError::new),
-            Self::OpenSsh(client) => {
-                let client = client.clone().with_resolved_path().await;
-                Stream::start(&client.exec(command))
-                    .map(|stream| Channel::Local(Box::new(stream)))
-                    .map_err(ConnectionError::new)
-            }
+            Self::OpenSsh(client) => Stream::start(&client.exec(command))
+                .map(|stream| Channel::Local(Box::new(stream)))
+                .map_err(ConnectionError::new),
         }
     }
 
@@ -201,12 +222,9 @@ impl Connection {
                     .map(|stream| Channel::Local(Box::new(stream)))
                     .map_err(ConnectionError::new)
             }
-            Self::OpenSsh(client) => {
-                let client = client.clone().with_resolved_path().await;
-                Stream::start(&client.subsystem("sftp"))
-                    .map(|stream| Channel::Local(Box::new(stream)))
-                    .map_err(ConnectionError::new)
-            }
+            Self::OpenSsh(client) => Stream::start(&client.subsystem("sftp"))
+                .map(|stream| Channel::Local(Box::new(stream)))
+                .map_err(ConnectionError::new),
         }
     }
 
@@ -222,12 +240,13 @@ impl Connection {
         size: ScreenSize,
         options: Options,
     ) -> Result<TerminalSession, ConnectionError> {
-        self.shell_recorded(term, size, options, None).await
+        self.shell_recorded(term, &[], size, options, None).await
     }
 
     pub async fn shell_recorded(
         &self,
         term: &str,
+        environment: &[(String, String)],
         size: ScreenSize,
         options: Options,
         history: Option<crate::history::HistoryArchive>,
@@ -235,7 +254,11 @@ impl Connection {
         match self {
             Self::Remote(session) => {
                 let shell = session
-                    .shell(term, tether_ssh::WindowSize::new(size.columns as u32, size.rows as u32))
+                    .shell(
+                        term,
+                        environment,
+                        tether_ssh::WindowSize::new(size.columns as u32, size.rows as u32),
+                    )
                     .await
                     .map_err(ConnectionError::new)?;
                 Ok(TerminalSession::start_with(
@@ -248,16 +271,22 @@ impl Connection {
                     history,
                 ))
             }
-            Self::Local => Local::new()
-                .term(term)
-                .size(size)
-                .options(options)
-                .history(history)
-                .open()
-                .await
-                .map_err(ConnectionError::new),
+            Self::Local => Local::running(
+                environment
+                    .iter()
+                    .fold(tether_local::Command::login_shell(), |shell, (key, value)| {
+                        shell.env(key, value)
+                    }),
+            )
+            .term(term)
+            .size(size)
+            .options(options)
+            .history(history)
+            .open()
+            .await
+            .map_err(ConnectionError::new),
             Self::OpenSsh(client) => {
-                client.clone().connect_recorded(term, size, options, history).await
+                client.clone().connect_recorded(term, environment, size, options, history).await
             }
         }
     }
@@ -354,4 +383,47 @@ impl Channel {
 /// The channel, unless it has already been closed.
 fn ended(shell: &mut Option<Shell>) -> Result<&mut Shell, ConnectionError> {
     shell.as_mut().ok_or_else(|| ConnectionError::new("the channel has been closed"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::forward::Forwards;
+
+    async fn local_lease() -> Connection {
+        let session = Local::new().open().await.expect("a local shell");
+        session.connection().expect("a local session leases a connection")
+    }
+
+    #[tokio::test]
+    async fn a_command_answers_with_its_output() {
+        let output = local_lease().await.execute("echo leased").await.expect("echo runs");
+        assert_eq!(output.status, Some(0));
+        assert_eq!(output.text().trim(), "leased");
+    }
+
+    /// Running out of time is not cancellation, and says how long it waited.
+    #[tokio::test]
+    async fn a_command_that_runs_too_long_times_out() {
+        let lease = local_lease().await;
+        let result = lease.execute_within("sleep 5", Duration::from_millis(50)).await;
+        assert!(matches!(result, Err(TetherError::TimedOut { millis: 50 })), "{result:?}");
+    }
+
+    /// A panic while the table was held does not leave a forward that can
+    /// never be stopped.
+    #[tokio::test]
+    async fn a_poisoned_table_still_stops_a_forward() {
+        let forwards = Arc::new(Forwards::on(local_lease().await));
+        let forwarded = forwards.forward(4000).await.expect("a local forward");
+        assert!(forwarded.already_local);
+
+        let poisoner = Arc::clone(&forwards);
+        let panicked = std::thread::spawn(move || poisoner.poison()).join();
+        assert!(panicked.is_err());
+
+        forwards.stop(4000);
+        assert_eq!(forwards.len(), 0);
+        assert!(forwards.forward(4001).await.is_ok());
+    }
 }

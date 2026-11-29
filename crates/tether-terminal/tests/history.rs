@@ -3,7 +3,7 @@
 use tether_terminal::{Options, ScreenSize, Scroll, Terminal};
 
 #[test]
-fn recording_matches_the_unmodified_engine_for_the_compatibility_corpus() {
+fn recording_does_not_change_the_terminal_corpus() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
     for name in ["shell", "agent", "vim", "less", "git", "dashboard", "finder", "tmux"] {
         let bytes = std::fs::read(directory.join(format!("{name}.vt"))).unwrap();
@@ -25,4 +25,38 @@ fn recording_matches_the_unmodified_engine_for_the_compatibility_corpus() {
             assert_eq!(plain.screen(), recorded.screen(), "{name} oldest chunks {chunk_size}");
         }
     }
+}
+
+/// Reading rows for the archive moves the viewport over them; it comes back
+/// to what the person scrolled to, and the rows are the ones that went past.
+#[test]
+fn recording_leaves_a_scrolled_back_viewport_where_it_was() {
+    let options = Options { scrollback_lines: 500 };
+    let mut plain = Terminal::with_options(ScreenSize::new(12, 4), options);
+    let mut recorded = Terminal::with_options(ScreenSize::new(12, 4), options);
+    recorded.record_history();
+    let first: String = (0..50).map(|line| format!("{line}\r\n")).collect();
+    let more: String = (50..200).map(|line| format!("{line}\r\n")).collect();
+    for terminal in [&mut plain, &mut recorded] {
+        terminal.feed(first.as_bytes());
+        terminal.scroll(Scroll::Lines(20));
+        terminal.take_history_events();
+        terminal.feed(more.as_bytes());
+    }
+    assert_eq!(plain.viewport(), recorded.viewport());
+    assert!(recorded.viewport().offset > 0);
+    assert_eq!(plain.screen(), recorded.screen());
+    let rows: Vec<String> = recorded
+        .take_history_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            tether_terminal::HistoryEvent::Row(row) => {
+                Some(row.cells.iter().map(|cell| cell.text.as_str()).collect::<String>())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 150);
+    assert_eq!(rows[0].trim_end(), "47");
+    assert_eq!(rows[149].trim_end(), "196");
 }

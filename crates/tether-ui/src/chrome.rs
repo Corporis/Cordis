@@ -54,6 +54,18 @@ impl Chrome {
     /// A popover's corners (`UIStyle.panelRadius`) — the host picker, a
     /// note: the window's own rounding, so what floats over the terminal reads as the window's.
     pub const POPOVER_RADIUS: f32 = 10.0;
+    /// The strip above the selected horizontal tab: the tab rises out of
+    /// the strip's bottom line and starts this far below its top.
+    pub const TAB_LIFT: f32 = 5.0;
+    /// The selected tab's top corners.
+    pub const TAB_RADIUS: f32 = 7.0;
+    /// The curves where the selected tab's sides meet the strip's bottom line.
+    pub const TAB_FILLET: f32 = 5.0;
+    /// The line between two unselected tabs.
+    pub const TAB_SEPARATOR: f32 = 14.0;
+    /// How much of the text colour washes the strip around the selected tab:
+    /// the tab is the terminal's own fill, the strip a shade off it.
+    pub const TAB_STRIP_WASH: f32 = 0.045;
     /// `UIStyle.selectionOpacity`.
     pub const SELECTION_OPACITY: f32 = 0.12;
     /// `UIStyle.title` on a Mac. Horizontal chips draw it at medium weight.

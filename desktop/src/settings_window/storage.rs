@@ -1,9 +1,9 @@
 //! Settings ▸ Files: what the copies of remote files take, where they are,
-//! and clearing the previews.
+//! and clearing the cache (`crate::cache`).
 
 use gpui::Context;
-use tether_desktop::settings::Section;
-use tether_desktop::ssh_config::abbreviate;
+use tether_desktop_core::settings::Section;
+use tether_desktop_core::ssh_config::abbreviate;
 use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
 use crate::platform;
@@ -18,7 +18,8 @@ const OPEN_FAILED: &str = "Could Not Open Folder";
 /// What the copies of remote files take on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Storage {
-    previews: u64,
+    /// The cache here: previews and pastes.
+    cache: u64,
     /// Edit copies, where a file can be opened to be edited.
     editing: Option<u64>,
     /// Edit copies with an edit not written back, under roots a change of
@@ -30,9 +31,9 @@ impl Storage {
     /// Walks both directories, after letting go of the stranded edit copies
     /// with nothing unsent: not for the window's thread. `targets` are the
     /// hosts' profiles as they are now.
-    fn measure(targets: &[tether_desktop::history::Target]) -> Self {
+    fn measure(targets: &[tether_desktop_core::history::Target]) -> Self {
         let stranded = stranded_edits(targets);
-        Self { previews: crate::files_shelf::preview_bytes(), editing: editing_bytes(), stranded }
+        Self { cache: crate::cache::bytes(), editing: editing_bytes(), stranded }
     }
 }
 
@@ -48,14 +49,14 @@ fn editing_bytes() -> Option<u64> {
 
 #[cfg(target_os = "macos")]
 fn stranded_edits(
-    targets: &[tether_desktop::history::Target],
+    targets: &[tether_desktop_core::history::Target],
 ) -> Option<(usize, std::path::PathBuf)> {
     crate::file_edit::stranded_edits(targets)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn stranded_edits(
-    _targets: &[tether_desktop::history::Target],
+    _targets: &[tether_desktop_core::history::Target],
 ) -> Option<(usize, std::path::PathBuf)> {
     None
 }
@@ -78,7 +79,7 @@ impl Desktop {
         }
     }
 
-    /// What the copies take, after clearing the previews when `clear`; the
+    /// What the copies take, after clearing the cache when `clear`; the
     /// page shows it when it arrives. A full directory is many small files,
     /// so neither is done on the window's thread.
     pub(super) fn measure_storage(&mut self, clear: bool, cx: &mut Context<Self>) {
@@ -86,14 +87,14 @@ impl Desktop {
         let targets: Vec<_> = self
             .hosts
             .iter()
-            .filter_map(|host| tether_desktop::history::Target::of(host, library))
+            .filter_map(|host| tether_desktop_core::history::Target::of(host, library))
             .collect();
         cx.spawn(async move |this, cx| {
             let storage = cx
                 .background_executor()
                 .spawn(async move {
                     if clear {
-                        crate::files_shelf::clear_previews();
+                        crate::cache::clear();
                     }
                     Storage::measure(&targets)
                 })
@@ -109,9 +110,9 @@ impl Desktop {
         .detach();
     }
 
-    /// The folder itself, made if no preview has yet, so there is one to open.
-    pub(super) fn open_previews(&self, cx: &mut Context<Self>) {
-        match crate::files_shelf::previews() {
+    /// The cache itself, made if nothing has been kept yet, so there is one to open.
+    pub(super) fn open_cache(&self, cx: &mut Context<Self>) {
+        match crate::cache::here(crate::cache::PREVIEWS).and_then(|_| crate::cache::location()) {
             Ok(directory) => self.open_in_finder(&directory, cx),
             Err(error) => self.settings_notice(OPEN_FAILED, &error.to_string(), cx),
         }
@@ -158,7 +159,7 @@ fn size_label(bytes: u64) -> String {
     }
 }
 
-/// `FilesSettings`' Previews: where they are, what they take, and Clear.
+/// `FilesSettings`' cache: where it is, what it takes, and Clear.
 /// Edit copies are shown and never cleared here: one may hold the only copy
 /// of an edit, and goes by itself once written back and its editor has quit.
 /// Those a change of profile left behind with an edit unsent are counted,
@@ -195,31 +196,27 @@ pub(super) fn files_page(storage: Option<Storage>) -> Page {
         }]
     };
     let size = |bytes: Option<u64>| bytes.map(size_label).unwrap_or_else(|| "Measuring…".into());
-    let previews = storage.as_ref().map(|storage| storage.previews);
+    let cache = storage.as_ref().map(|storage| storage.cache);
     let mut groups = vec![Group {
-        header: Some("Previews".into()),
+        header: Some("Cache".into()),
         rows: vec![
             Row::Actions {
                 label: "Location".into(),
-                value: crate::files_shelf::preview_location()
-                    .ok()
-                    .as_deref()
-                    .map(shown)
-                    .unwrap_or_default(),
+                value: crate::cache::location().ok().as_deref().map(shown).unwrap_or_default(),
                 actions: open(FILES_OPEN),
             },
             Row::Actions {
                 label: "Size".into(),
-                value: size(previews),
+                value: size(cache),
                 actions: vec![RowAction {
                     id: FILES_CLEAR.into(),
                     icon: Icon::Trash,
-                    help: "Clear Previews".into(),
-                    enabled: previews != Some(0),
+                    help: "Clear Cache".into(),
+                    enabled: cache != Some(0),
                 }],
             },
             Row::Note {
-                text: "Copies made to preview a file. Clearing them is safe.".into(),
+                text: "Previews and pasted files, kept a week. Clearing them is safe.".into(),
                 tone: Tone::Secondary,
             },
         ],
@@ -288,24 +285,24 @@ mod tests {
             .collect()
     }
 
-    /// Clear is the page's one destructive thing, and it is the previews'.
+    /// Clear is the page's one destructive thing, and it is the cache's.
     #[test]
-    fn files_shows_both_stores_and_clears_only_previews() {
+    fn files_shows_both_stores_and_clears_only_the_cache() {
         let unmeasured = files_page(None);
         assert_eq!(unmeasured.key, "files");
         assert_eq!(unmeasured.title, "Files");
-        assert_eq!(unmeasured.groups[0].header.as_deref(), Some("Previews"));
+        assert_eq!(unmeasured.groups[0].header.as_deref(), Some("Cache"));
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[0] else { panic!("location") };
-        assert!(value.ends_with("Tether/Previews/GPUI"), "{value}");
+        assert!(value.ends_with(".cache/tether"), "{value}");
         assert!(value.chars().count() <= PATH_SHOWN, "{value}");
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[1] else { panic!("size") };
         assert_eq!(value, "Measuring…");
         let clear = |page: &Page| {
             files_actions(page).into_iter().find(|action| action.0 == FILES_CLEAR).unwrap()
         };
-        assert_eq!(clear(&unmeasured), (FILES_CLEAR.into(), "Clear Previews".into(), true));
+        assert_eq!(clear(&unmeasured), (FILES_CLEAR.into(), "Clear Cache".into(), true));
 
-        let measured = |previews| Storage { previews, editing: Some(2_000_000), stranded: None };
+        let measured = |cache| Storage { cache, editing: Some(2_000_000), stranded: None };
         let empty = files_page(Some(measured(0)));
         assert!(!clear(&empty).2);
         let full = files_page(Some(measured(3_000)));
@@ -338,9 +335,8 @@ mod tests {
     #[cfg(target_os = "macos")]
     fn edit_copies_open_in_finder_and_say_how_many_were_left_behind() {
         let stranded = std::path::PathBuf::from("/tmp/stranded-root");
-        let page = |stranded| {
-            files_page(Some(Storage { previews: 0, editing: Some(2_000_000), stranded }))
-        };
+        let page =
+            |stranded| files_page(Some(Storage { cache: 0, editing: Some(2_000_000), stranded }));
         let edits = |page: &Page| page.groups[1].rows.clone();
         let none = edits(&page(None));
         let Row::Actions { label, actions, .. } = &none[0] else { panic!("location") };

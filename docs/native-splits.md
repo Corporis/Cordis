@@ -1,6 +1,6 @@
 # Splits
 
-A tab holds a split tree (`desktop/src/split.rs`). Each leaf is one terminal,
+A tab holds a split tree (`desktop/core/src/split.rs`). Each leaf is one terminal,
 with its own session, history and plugin attachments. A branch holds two
 children, left then right or top then bottom, and the first child's share.
 The tree is a value: every change returns a new one.

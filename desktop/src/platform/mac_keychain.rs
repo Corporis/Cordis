@@ -1,8 +1,7 @@
-//! The Mac app's keychain items, read and written as it does (`Keychain`,
-//! `DeviceCredentialStore`): generic passwords in the data-protection
-//! keychain, this device only, never synchronized. Reading them needs the
-//! app's keychain access group, which a team-signed bundle carries
-//! (`scripts/build-desktop-app.sh`).
+//! This device's keychain items: generic passwords in the data-protection
+//! keychain, this device only, never synchronized. The desktop is the only
+//! writer. Reading them needs the app's keychain access group, which a
+//! team-signed bundle carries (`scripts/build-desktop-app.sh`).
 
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
@@ -11,9 +10,13 @@ use security_framework::passwords::{
     set_generic_password_options,
 };
 
-/// `<bundle id>.host-password`: saved passwords, one item per host.
+/// Saved passwords, one item per host. Only the desktop reads or writes
+/// them (Decisions/0029), so this is their one name: fixed rather than
+/// derived from the bundle identifier, so a build signed under another
+/// (`TETHER_BUNDLE_ID`) still finds the passwords already saved.
 pub const PASSWORDS: &str = "Roy-Kid.Tether.host-password";
-/// Keys and one-time-code seeds kept on this device.
+/// Keys, one-time-code seeds and this device's identity. The Apple services
+/// read device credentials under the name the desktop hands them.
 pub const CREDENTIALS: &str = "dev.tether.device-credentials";
 
 /// `errSecItemNotFound`.

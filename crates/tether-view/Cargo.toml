@@ -1,0 +1,103 @@
+[package]
+name = "tether-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The view layer an application embeds: a session's screen drawn by tether-render, and behind `gpui` a terminal view any GPUI program can show."
+
+[features]
+default = []
+# Per-frame timings from the renderer, for evaluation builds only.
+diagnostics = ["tether-render/diagnostics"]
+# `TerminalView`: one session, shown and driven inside a GPUI program. Off by
+# default, like tether-ui's, so the commit gate and a headless consumer link
+# no UI toolkit. GPUI's platform crate comes with it: the example opens its
+# own window with it, and any GPUI program already links it.
+gpui = [
+    "dep:gpui",
+    "dep:gpui_platform",
+    "dep:raw-window-handle",
+    "dep:tokio",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+    "dep:objc2-quartz-core",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+]
+
+# tether-view → { tether-render, tether-core } (spec §3). The surface takes a
+# native layer or window handle, never a toolkit type (spec §14); the GPUI
+# view is a layer on top of it, behind its feature.
+[dependencies]
+tether-core = { path = "../tether-core" }
+tether-render = { path = "../tether-render" }
+# Which printed addresses open as web pages (`links`).
+url = "2"
+gpui = { workspace = true, optional = true }
+# `font-kit` is the Mac text system. Without it GPUI installs one that draws no glyphs.
+gpui_platform = { workspace = true, optional = true, features = ["font-kit"] }
+raw-window-handle = { version = "0.6", optional = true }
+# The view's redraw loop waits for a frame or a clock; no runtime is used.
+tokio = { workspace = true, optional = true }
+
+# The child surface on a Mac: a `CAMetalLayer` under GPUI's view, and the
+# input method's composing text over it. The versions the desktop builds.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "NSAttributedString",
+    "NSColor",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSResponder",
+    "NSStringDrawing",
+    "NSView",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "NSAttributedString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNull",
+    "NSString",
+    "NSValue",
+    "objc2-core-foundation",
+] }
+objc2-quartz-core = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "CALayer",
+    "CAMetalLayer",
+    "CAShapeLayer",
+    "CATextLayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-core-graphics = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "CGColor",
+    "CGPath",
+    "objc2",
+] }
+objc2-core-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "CFCGTypes",
+] }
+
+[dev-dependencies]
+# The example's shell runs on a runtime of its own: tether-core's sessions do.
+tokio = { workspace = true }
+
+# What a frame costs on this side of the renderer. Phase 4 chose a GPU stack
+# by measurement (spec §23), so the measurement is a command, not a memory.
+[[bin]]
+name = "frame-cost"
+path = "src/bin/frame-cost.rs"
+
+# An unrelated GPUI program showing a shell on this machine: the proof the
+# terminal embeds (spec §27).
+[[example]]
+name = "embed"
+required-features = ["gpui"]

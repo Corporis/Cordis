@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use gpui::{AsyncWindowContext, Context, WeakEntity};
-use tether_desktop::split::PaneId;
-use tether_plugin::{Plugin, Tab};
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::web_plugins::Package;
+use tether_plugin::Tab;
 use tokio::sync::{oneshot, watch};
 
 #[cfg(target_os = "macos")]
@@ -13,8 +14,9 @@ use super::edit::EditUi;
 use super::surface::{SessionSurface, lease};
 use crate::workspace::Desktop;
 
-/// The most one plugin hands to another device with a terminal (Handoff).
-const MAX_HANDOFF_STATE: usize = 16 * 1024;
+/// The most one plugin hands to another device with a terminal (Handoff),
+/// and the most a received one may carry: the one limit for both directions.
+pub(crate) const MAX_HANDOFF_STATE: usize = 16 * 1024;
 
 /// A plugin's ask to bring its terminal's session back. `false` when the window is gone.
 pub(super) fn answer_reconnect(
@@ -30,10 +32,10 @@ pub(super) fn answer_reconnect(
             let _ = reply.send(false);
         } else if this.is_live(pane) {
             let _ = reply.send(true);
-        } else if matches!(this.stages.get(&pane), Some(Stage::Connecting | Stage::Asking))
+        } else if matches!(this.terminals.stage(pane), Some(Stage::Connecting | Stage::Asking))
             || this.reconnect_pane(pane, window, cx)
         {
-            if matches!(this.stages.get(&pane), Some(Stage::Connecting | Stage::Asking)) {
+            if matches!(this.terminals.stage(pane), Some(Stage::Connecting | Stage::Asking)) {
                 this.plugins.reconnects.entry(pane).or_default().push(reply);
             } else {
                 let _ = reply.send(this.is_live(pane));
@@ -56,7 +58,7 @@ impl Desktop {
     fn tab(&self, pane: PaneId, plugin: &str) -> Option<Tab> {
         let session = self.plugins.sessions.get(&pane)?.subscribe();
         let lease = session.borrow().as_deref().and_then(lease);
-        let host_id = self.host_of.get(&pane)?.clone();
+        let host_id = self.terminals.host(pane)?.to_owned();
         let host_label = self
             .hosts
             .iter()
@@ -89,7 +91,7 @@ impl Desktop {
     /// terminal that already has them, hears that the session changed.
     pub(crate) fn attach_plugins(&mut self, pane: PaneId) {
         // Those already on it first: the new ones are given the session as they attach.
-        let session = self.panes.get(&pane).map(|pane| pane.session.clone());
+        let session = self.terminals.live(pane).map(|pane| pane.session.clone());
         let lease = session.as_deref().and_then(lease);
         let binding = self.plugins.sessions.entry(pane).or_insert_with(|| watch::channel(None).0);
         binding.send_replace(session);
@@ -99,9 +101,12 @@ impl Desktop {
         );
         #[cfg(target_os = "macos")]
         let editor = self.file_editor(pane, &connection);
+        let on_this_machine = crate::platform::REVEALS_FILES
+            && self.terminals.host(pane) == Some(tether_desktop_core::hosts::LOCAL_ID);
         self.plugins.files.entry(pane).or_insert_with(|| {
             Arc::new(crate::files_shelf::SessionFiles {
                 connection,
+                on_this_machine,
                 #[cfg(target_os = "macos")]
                 editor,
             })
@@ -112,15 +117,19 @@ impl Desktop {
             if !self.plugins.attachments.has(pane, &id)
                 && let Some(tab) = self.tab(pane, &id)
             {
-                let attachment = plugin.attach(tab);
-                self.plugins.attachments.insert(pane, &id, attachment);
+                let attached = match self.plugins.registry.package(&id) {
+                    Some(package) => package.attach_page(tab),
+                    None => (plugin.attach(tab), None),
+                };
+                let registry = &self.plugins.registry;
+                self.plugins.attachments.insert(pane, &id, attached, |id| registry.rank(id));
             }
         }
-        if let Some(states) = self.handoff_plugins.remove(&pane) {
-            for (plugin, state) in states {
-                if let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin) {
-                    attachment.accept_handoff(&state);
-                }
+        let states =
+            self.terminals.get_mut(pane).map(|terminal| std::mem::take(&mut terminal.handoff));
+        for (plugin, state) in states.unwrap_or_default() {
+            if let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin) {
+                attachment.accept_handoff(&state);
             }
         }
     }
@@ -160,6 +169,7 @@ impl Desktop {
         if let Some(files) = self.plugins.files.get(&pane) {
             files.connection.disconnected();
         }
+        self.plugins.shell_ttys.forget(pane);
         self.plugins.attachments.connection_changed(pane, None);
     }
 
@@ -183,7 +193,6 @@ impl Desktop {
     pub(crate) fn detach_plugins(&mut self, pane: PaneId) {
         self.disconnect_plugins(pane);
         self.plugins.sessions.remove(&pane);
-        self.plugins.shell_ttys.forget(pane);
         self.plugins.files.remove(&pane);
         if self.plugins.shown.as_ref().is_some_and(|(shown, _)| *shown == pane) {
             self.plugins.shown = None;
@@ -197,7 +206,7 @@ impl Desktop {
     /// Settings ▸ Extensions: off closes it on every terminal; on attaches
     /// it to every open one.
     pub(crate) fn set_plugin_enabled(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
-        let switched = tether_desktop::sync::lock(&self.plugins.store).set_enabled(id, on);
+        let switched = tether_desktop_core::sync::lock(&self.plugins.store).set_enabled(id, on);
         if let Err(error) = switched {
             let title = if on { "Could Not Turn On" } else { "Could Not Turn Off" };
             self.settings_notice(title, &error.to_string(), cx);
@@ -216,14 +225,18 @@ impl Desktop {
         cx.notify();
     }
 
-    /// Removes an installed web package: the directory, the registration,
-    /// its attachments and its storage. A built-in plugin has no directory.
+    /// Removes an installed web package: what it runs — pages, streams,
+    /// attachments — stops first, then the directory, the registration and
+    /// its storage go. A built-in plugin has no directory. One whose files
+    /// would not go is attached again, as it was.
     pub(crate) fn uninstall_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Err(error) = tether_desktop::web_plugins::remove_installed(id) {
+        self.plugins.stop_plugin(id);
+        if let Err(error) = tether_desktop_core::web_plugins::remove_installed(id) {
+            self.attach_plugins_everywhere();
             self.report_package_error("Could Not Uninstall", error, cx);
+            self.sync_plugins(cx);
             return;
         }
-        self.plugins.stop_plugin(id);
         self.plugins.registry.unregister(id);
         if let Err(error) = self.plugins.forget(id) {
             // The package is gone; only what it kept was not dropped.
@@ -236,15 +249,23 @@ impl Desktop {
         cx.notify();
     }
 
-    /// Rebinds an updated web package without changing its switch, strings or grants.
+    /// Rebinds an updated web package without changing its switch or
+    /// strings; its grants become what it now declares. Those are saved
+    /// before anything stops, so a refusal leaves the old one running.
     pub(crate) fn replace_plugin(
         &mut self,
-        plugin: Arc<dyn Plugin>,
+        package: Arc<dyn Package>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let id = plugin.metadata().id;
+        let id = package.metadata().id;
+        if !self.plugins.registry.is_package(&id) {
+            return Err(format!("{id} is not installed"));
+        }
+        self.plugins
+            .allow_declared(&*package)
+            .map_err(|error| format!("its network access was not saved: {error}"))?;
         self.plugins.stop_plugin(&id);
-        self.plugins.registry.replace(plugin)?;
+        self.plugins.registry.replace(package)?;
         self.attach_plugins_everywhere();
         self.sync_plugins(cx);
         cx.notify();

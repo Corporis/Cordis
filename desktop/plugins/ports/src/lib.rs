@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use tether_plugin::ui::{Empty, Item, TextStyle, Tone};
 use tether_plugin::{
-    Accessory, Attachment, Host, Lease, Metadata, Panel, PanelEvent, Plugin, Row, SettingsEvent,
-    Tab,
+    Accessory, Attachment, Host, Lease, Metadata, Notice, Panel, PanelEvent, Plugin, Row,
+    SettingsEvent, Tab,
 };
 
 pub use table::{AUTOMATIC, Cadence, IGNORE, PortRow, Table};
@@ -102,12 +102,15 @@ impl Plugin for Ports {
     }
 
     fn setting(&self, host: &dyn Host, event: &SettingsEvent) {
-        match event {
+        let kept = match event {
             SettingsEvent::Toggled(id, on) if id == AUTOMATIC => {
-                host.set(AUTOMATIC, if *on { "true" } else { "false" });
+                host.set(AUTOMATIC, if *on { "true" } else { "false" })
             }
             SettingsEvent::Changed(id, text) if id == IGNORE => host.set(IGNORE, text),
-            _ => {}
+            _ => Ok(()),
+        };
+        if let Err(reason) = kept {
+            host.notice(Notice { title: "Not Saved".into(), body: reason, activation: None });
         }
     }
 }
@@ -272,7 +275,7 @@ mod tests {
 
     fn automatic() -> Arc<FakeHost> {
         let host = Arc::new(FakeHost::default());
-        host.set(AUTOMATIC, "true");
+        host.set(AUTOMATIC, "true").unwrap();
         host
     }
 
@@ -343,8 +346,8 @@ mod tests {
     #[test]
     fn ignored_and_manual_ports_wait_to_be_asked() {
         let host = Arc::new(FakeHost::default());
-        host.set(AUTOMATIC, "false");
-        host.set(IGNORE, "9000");
+        host.set(AUTOMATIC, "false").unwrap();
+        host.set(IGNORE, "9000").unwrap();
         let lease = FakeLease::with(1, "8000\tmolab\n9000\tother");
         let ports = Ports::default();
         let mut attached = ports.attach(tab(&host, &lease));
@@ -407,5 +410,16 @@ mod tests {
         ports.setting(&host, &SettingsEvent::Changed(IGNORE.into(), "8080".into()));
         assert!(matches!(&ports.settings(&host)[0], Row::Toggle { on: false, .. }));
         assert_eq!(host.get(IGNORE).as_deref(), Some("8080"));
+    }
+
+    #[test]
+    fn a_setting_the_host_refuses_is_told_not_dropped() {
+        let host = FakeHost::default();
+        *host.refuse.lock().unwrap() = Some("The disk is full.".into());
+        Ports::default().setting(&host, &SettingsEvent::Changed(IGNORE.into(), "8080".into()));
+        assert_eq!(host.get(IGNORE), None);
+        let notices = host.notices.lock().unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].body, "The disk is full.");
     }
 }

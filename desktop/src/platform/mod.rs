@@ -1,6 +1,6 @@
 //! What only a platform can do. The workspace calls these and names no OS.
 
-use tether_desktop::sync::lock;
+use tether_desktop_core::sync::lock;
 
 mod device_code;
 pub use device_code::{CodeProblem, DeviceCode, device_code};
@@ -24,9 +24,9 @@ mod mac_page;
 #[cfg(target_os = "macos")]
 mod mac_page_isolation;
 #[cfg(target_os = "macos")]
-mod mac_preedit;
-#[cfg(target_os = "macos")]
 mod mac_quick;
+#[cfg(target_os = "macos")]
+pub(crate) use mac_quick::keep_frame;
 #[cfg(target_os = "macos")]
 mod mac_quicklook;
 #[cfg(target_os = "macos")]
@@ -51,23 +51,16 @@ pub fn apple_service(_request: &serde_json::Value) -> Option<Result<serde_json::
     None
 }
 #[cfg(target_os = "macos")]
-mod mac_legacy;
-#[cfg(target_os = "macos")]
 pub use mac::exclude_from_backup;
 #[cfg(target_os = "macos")]
 pub use mac::{
-    TerminalLayer, answer_terminate, foreground_command, install_quit_guard, opaque_required,
-    place_window, repair_window, shell_waits,
+    answer_terminate, foreground_command, install_quit_guard, opaque_required, place_window,
+    repair_window, restart_frames, shell_waits,
 };
 #[cfg(target_os = "macos")]
 pub(crate) use mac::{
-    account_temporary, companion_service, companion_settings, open_external, open_folder,
-    open_no_follow, reveal_file,
+    companion_service, companion_settings, open_external, open_folder, open_no_follow, reveal_file,
 };
-#[cfg(target_os = "macos")]
-pub(crate) use mac_legacy::inherit_plugin_preferences;
-#[cfg(target_os = "macos")]
-pub use mac_legacy::{adopt_legacy_preferences, legacy_key_bindings};
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn open_external(_url: &str) -> bool {
@@ -79,31 +72,50 @@ pub(crate) fn open_folder(_path: &std::path::Path) -> bool {
     false
 }
 
-/// This account's own temporary directory: Windows gives each account its
-/// own; elsewhere the runtime directory, or the cache.
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn account_temporary() -> std::io::Result<std::path::PathBuf> {
-    if cfg!(windows) {
-        return Ok(std::env::temp_dir());
+/// Whether [`reveal_file`] has a file manager to show a file in.
+pub(crate) const REVEALS_FILES: bool = cfg!(any(target_os = "macos", windows));
+
+/// Shows `path`, a file or a folder, selected in File Explorer. Explorer
+/// exits 1 even when it shows it, so a started Explorer is the answer.
+#[cfg(windows)]
+pub(crate) fn reveal_file(path: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    let path = windows_path(path);
+    if !std::path::Path::new(&path).exists() {
+        return false;
     }
-    dirs::runtime_dir()
-        .or_else(dirs::cache_dir)
-        .ok_or_else(|| std::io::Error::other("This account has no temporary directory."))
+    // `/select,` takes the rest of the line as one path, quoted as written.
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{path}\""))
+        .spawn()
+        .is_ok()
+}
+
+/// No file manager here: nothing is shown.
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) fn reveal_file(_path: &str) -> bool {
+    false
+}
+
+/// A path as SFTP spells one on Windows (`/C:/Users/ada`), as Windows does
+/// (`C:\Users\ada`). A path already in Windows' form is kept.
+#[cfg(any(windows, test))]
+fn windows_path(path: &str) -> String {
+    let drive = |text: &str| {
+        let bytes = text.as_bytes();
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+    };
+    let path = match path.strip_prefix('/') {
+        Some(rest) if drive(rest) => rest,
+        _ => path,
+    };
+    path.replace('/', "\\")
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn exclude_from_backup(_path: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
-
-#[cfg(not(target_os = "macos"))]
-pub fn legacy_key_bindings(_scope: &str) -> tether_desktop::keys::KeyBindings {
-    Default::default()
-}
-
-/// No other app's preferences to carry over here.
-#[cfg(not(target_os = "macos"))]
-pub fn adopt_legacy_preferences() {}
 
 /// Nothing here asks for an opaque window yet.
 #[cfg(not(target_os = "macos"))]
@@ -141,7 +153,7 @@ pub(crate) use mac_page::PageView;
 
 /// The chrome's marks as this platform draws them, or `None` for the bundled ones.
 #[cfg(target_os = "macos")]
-pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
+pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
     Some(std::sync::Arc::new(mac_symbols::SfSymbols::default()))
 }
 
@@ -157,7 +169,7 @@ pub fn app_icon(_points: f32) -> Option<std::sync::Arc<gpui::Image>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
+pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
     None
 }
 
@@ -165,8 +177,8 @@ pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui::Symbols>> {
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
-    TerminalLayer, answer_terminate, ask, choose_directory, choose_file, dismiss,
-    foreground_command, install_quit_guard, menu, place_window, repair_window, shell_waits,
+    answer_terminate, ask, choose_directory, choose_file, dismiss, foreground_command,
+    install_quit_guard, menu, place_window, repair_window, restart_frames, shell_waits,
 };
 
 /// This device's secret store: the Mac app's keychain items.
@@ -272,7 +284,7 @@ pub fn apply_preferences() {}
 
 /// Registers the quick terminal's chords. `true` for a slot that is set
 /// and could not be registered, so whoever set it can say so.
-pub fn quick_shortcuts(bindings: [Option<tether_desktop::keys::KeyBinding>; 2]) -> [bool; 2] {
+pub fn quick_shortcuts(bindings: [Option<tether_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
     #[cfg(target_os = "macos")]
     return mac_quick::shortcuts(bindings);
     #[cfg(not(target_os = "macos"))]
@@ -287,7 +299,7 @@ pub fn toggle_quick_terminal() {
     mac_quick::toggle();
 }
 
-pub fn quick_key_supported(binding: &tether_desktop::keys::KeyBinding) -> bool {
+pub fn quick_key_supported(binding: &tether_desktop_core::keys::KeyBinding) -> bool {
     #[cfg(target_os = "macos")]
     return mac_quick::key_code(binding).is_some();
     #[cfg(not(target_os = "macos"))]
@@ -330,9 +342,13 @@ pub fn hide_for_close() {}
 /// The library's view of this device's secret store.
 pub struct DeviceKeychain;
 
-impl tether_desktop::library::Keychain for DeviceKeychain {
+impl tether_desktop_core::library::Keychain for DeviceKeychain {
     fn password(&self, id: &str) -> Result<Option<String>, String> {
         secrets::read(secrets::PASSWORDS, id)
+    }
+
+    fn credential(&self, id: &str) -> Result<Option<String>, String> {
+        secrets::read(secrets::CREDENTIALS, id)
     }
 
     fn remember(&self, id: &str, label: &str, password: &str) -> Result<(), String> {
@@ -349,5 +365,19 @@ impl tether_desktop::library::Keychain for DeviceKeychain {
 
     fn keep_credential(&self, id: &str, label: &str, value: &str) -> Result<(), String> {
         secrets::write(secrets::CREDENTIALS, id, label, value)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::windows_path;
+
+    #[test]
+    fn an_sftp_path_on_windows_is_shown_in_windows_form() {
+        assert_eq!(windows_path("/C:/Users/ada/report.csv"), r"C:\Users\ada\report.csv");
+        assert_eq!(windows_path("C:/Users/ada"), r"C:\Users\ada");
+        assert_eq!(windows_path(r"C:\Users\ada"), r"C:\Users\ada");
+        // No drive: a share or a relative path keeps its shape.
+        assert_eq!(windows_path("/srv/data"), r"\srv\data");
     }
 }

@@ -10,12 +10,12 @@ of that SDK. The app is the GPUI desktop, on macOS and Windows
 
 The value is composition, boundaries and API — not engine internals. SSH,
 cryptography, VT parsing and text shaping are composed from mature upstream
-crates (`russh`, `aws-lc-rs`, `alacritty_terminal`, `wgpu`, `cosmic-text`).
+crates (`russh`, `aws-lc-rs`, `libghostty-vt`, `wgpu`, `cosmic-text`).
 
-The defining document is `.claude/notes/remote-platform-spec.md`, mirrored
-byte-for-byte in `molab-apple`, an external consumer. The two copies must change
-together. Read it before touching architecture. The Swift facade it describes
-is not on this branch; it will be designed again (`Decisions/0027`).
+The defining document is `.claude/notes/remote-platform-spec.md`. Read it
+before touching architecture. A consumer embeds the SDK as Rust crates:
+`tether-core` for sessions, and `tether-view`, whose `gpui` feature gives any
+GPUI program the same `TerminalView` the desktop shows (`Decisions/0031`).
 
 ## Where things live
 
@@ -23,17 +23,23 @@ is not on this branch; it will be designed again (`Decisions/0027`).
   an empty crate for a future phase is a layer added "because it may be useful
   later", which the spec forbids (§22).
 - `desktop/` — the GPUI workspace (`Decisions/0022`). It owns the
-  macOS `Tether.app` executable and also runs on Windows.
-  `desktop/plugin-api` is its plugin contract and `desktop/plugins/` the
-  built-in plugins, which use that contract and nothing else (`Decisions/0023`).
-  `desktop/src/web_plugins` is the web plugin host. Everything tmux the app
-  shows is in `desktop/plugins/tmux`.
+  macOS `Tether.app` executable and also runs on Windows. `desktop/src` is
+  the app, which paints; `desktop/core` (`tether-desktop-core`) is what it
+  decides, which draws nothing — hosts, keys, logins, imports, plugins.
+  `desktop/plugin-api` is its plugin contract, `desktop/plugin-draw` the
+  inspector a plugin paints, and `desktop/plugins/` the built-in plugins,
+  which use them and nothing else (`Decisions/0023`); the file browser's
+  logic is `desktop/plugins/files-core`, its view `desktop/plugins/files`.
+  `desktop/core/src/web_plugins` is the web plugin host. Everything tmux the
+  app shows is in `desktop/plugins/tmux`.
 - `apple/` — `TetherDesktopServices`, the Apple services the desktop embeds
-  on a Mac: the host library and its iCloud sync, keychain secrets,
-  Credential Exchange, Handoff, trusted devices, key-binding sync,
-  `known_hosts` and `~/.ssh/config` import. A Swift package with no package
-  dependencies, reached through one JSON C entry point
-  (`tether_desktop_services_v1`). It draws nothing.
+  on a Mac: the host library's iCloud (CloudKit) sync, Credential Exchange,
+  Handoff, trusted devices and key-binding sync. It writes neither the
+  library nor the keychain: what it brings is handed to the desktop, the
+  library's one writer, and the desktop hands the library back
+  (`Decisions/0029`; `check.py` is the test). A Swift package with no
+  package dependencies, reached through one JSON C entry point
+  (`tether_desktop_services_v1`). It draws nothing and asks nothing.
   `apple/Extensions/CredentialProvider` is the extension that makes Tether a
   Credential Exchange destination; `apple/Assets.xcassets` holds the icon.
 - `.claude/notes/` — the specification and durable project knowledge.
@@ -52,17 +58,28 @@ is not on this branch; it will be designed again (`Decisions/0027`).
   other's tree. `cargo tree -p tether-local | grep russh` is the test.
 - **Backends are confined.** `russh` types stop inside `tether-ssh`;
   `portable-pty` and `anyhow` stop inside `tether-local`;
-  `alacritty_terminal` types stop inside `tether-terminal`; `russh-sftp`
+  `libghostty-vt` types stop inside `tether-terminal`; `russh-sftp`
   types stop inside `tether-files` (spec §8).
 - **Headless first.** The core must connect, authenticate, run a shell and
   expose terminal state with no UI framework linked. An acceptance criterion,
   not an aspiration (spec §15).
+- **What paints is GPUI; the rest is core.** No feature switches the
+  toolkit off. A crate either paints with GPUI unconditionally —
+  `tether-desktop`, `tether-ui-gpui`, `tether-plugin-draw`,
+  `tether-plugin-files` — or links no toolkit at all: the SDK,
+  `tether-ui`, `tether-desktop-core`, the plugin contract, tmux, ports and
+  `tether-plugin-files-core`. Logic goes in the core, where CI and fuzz
+  test it. `tether-view`'s `gpui` feature is the one switch, for a
+  consumer that draws otherwise (a phone).
 - **No UI toolkit types in the frontend contract** (spec §14).
 - **Chrome, cells, and platform services stay apart.** On Windows and Mac
-  GPUI owns the window (ADR 0022). `tether-ui` lays out and, behind its
-  `gpui` feature, paints the chrome; it opens no window and calls no
+  GPUI owns the window (ADR 0022). `tether-ui` lays out the chrome as
+  data and `tether-ui-gpui` paints it; neither opens a window or calls a
   platform API. `tether-render` draws the terminal into a child surface
-  and does not link GPUI. What belongs to a platform — Keychain, iCloud,
+  and does not link GPUI. `tether-view`, behind its `gpui` feature, is the
+  terminal any GPUI program embeds (`TerminalView`): it owns its child
+  surface and places it at its own bounds, and knows no plugin, chrome or
+  desktop. What belongs to a platform — Keychain, iCloud,
   Handoff, the credential extension, hotkeys, tray — lives under
   `desktop/src/platform/`, which reaches the Apple services in `apple/`
   through their one entry point. `cargo tree` and `check.py` are the test.
@@ -84,7 +101,7 @@ is not on this branch; it will be designed again (`Decisions/0027`).
   does not load downloaded native code. Host access goes through the
   capability API (`.claude/notes/law.md`, web-plugin-host).
 - **One dialog path.** Every alert, confirmation and question — the app's,
-  a plugin's, a handshake's — is a `tether_desktop::dialog::Dialog` shown
+  a plugin's, a handshake's — is a `tether_desktop_core::dialog::Dialog` shown
   through `platform::ask`. Only `desktop/src/platform/mac_dialog.rs` touches
   `NSAlert`; the Apple services ask nothing. `check.py` is the test.
   A failure a person has to act on is one of these, naming the host and the
@@ -95,13 +112,15 @@ is not on this branch; it will be designed again (`Decisions/0027`).
   Identity…, Manage Hosts and a password manager's import all open Settings
   there, with the host (edited in place, saved as it changes) or the import
   pushed over the list
-  (`desktop/src/settings.rs`).
+  (`desktop/core/src/settings.rs`).
 
 ## Working here
 
 Install the repository-local commit gate once per clone with
 `python scripts/install-hooks.py`. It rejects partial staging. On a Mac a
-commit runs `linux` only: source checks, `cargo fmt`, Clippy, and `cargo test`.
+commit runs `linux` only: source checks, `cargo fmt`, Clippy, and `cargo test`
+over the core — every crate but the four that paint, so no UI toolkit is
+compiled. The `desktop` job builds and tests those four.
 Before a push, run the Mac jobs here:
 `python scripts/check.py --job apple --job desktop --job gpui-release`.
 GitHub Actions runs one job, `linux`, on a push to master; nothing on dev,
@@ -114,17 +133,21 @@ Commits go straight to dev and master. A CI job is one `check.py --job <name>`.
 ./scripts/tether.sh --check                       # cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/tether.sh --test                        # cargo test --workspace
 ./scripts/tether.sh --build-app                   # macOS Tether.app
+./scripts/tether.sh --build-app --install         # and replace /Applications/Tether.app: a running one is killed, the new one opened
 
 cargo build
 cargo test
 cargo tree -p tether-terminal    # must show no russh
 cargo tree -p tether-local       # must show no russh either
-cargo tree -p tether-ui          # must show no wgpu and no tether-render
+cargo tree -p tether-ui          # must show no gpui, wgpu or tether-render
+cargo tree -p tether-desktop-core  # must show no gpui: what the app decides draws nothing
 cargo tree -p tether-render      # must show no gpui
-cargo tree -p tether-desktop     # must show no gpui: the toolkit is --features gui
-cargo tree -p tether-plugin-ports  # the contract only: no gpui, tokio or tether-ffi
-cargo test -p tether-ui --features test-support   # the chrome's click tests
-cargo run -p tether-desktop --features gui        # the GPUI host
+cargo tree -p tether-view        # must show no gpui: the toolkit is --features gpui
+cargo tree -p tether-view --features gpui  # no tether-ui, tether-plugin or tether-desktop
+cargo tree -p tether-plugin-ports  # the contract only: no gpui, tokio or tether-core
+cargo test -p tether-ui-gpui --features test-support   # the chrome's click tests
+cargo build -p tether-view --features gpui --examples  # the embedding proof (spec §27)
+cargo run -p tether-desktop                       # the GPUI host
 python scripts/bump-gpui.py                       # GPUI to Zed's latest stable tag
 
 swift test --package-path apple                   # the Apple services
@@ -164,7 +187,7 @@ Two things run on demand rather than on every change:
 
 ```bash
 ./scripts/tether.sh --fuzz 60                     # needs nightly + cargo-fuzz
-cargo run --release -p tether-ffi --bin frame-cost   # what a frame costs
+cargo run --release -p tether-view --bin frame-cost  # what a frame costs
 ```
 
 The terminal's compatibility corpus (`crates/tether-terminal/tests/corpus/`)
@@ -180,8 +203,15 @@ TETHER_BLESS=1 cargo test -p tether-terminal --test corpus   # then read the dif
 
 Phase 0 is closed. `aws-lc-rs` is the cryptography on every target. The
 binding seam and artifact shape it decided served the Swift and C# apps,
-which are gone (`Decisions/0027`). `tether-ffi` stays, for the types the
-desktop uses; no binding is generated from it.
+which are gone (`Decisions/0027`), and so is the facade they were bound
+through. `tether-core` is the one public API a consumer imports — one
+`TerminalSession`, its leases and files, `TetherError` and the frontend
+contract — and `tether-view` draws it with `tether-render`. Behind its
+`gpui` feature, `tether_view::TerminalView` is one session shown and driven
+in any GPUI program: keys, the input method, the pointer, selection, the
+wheel and links are its own, and it tells its host what happened through
+one `TerminalEvent`. The desktop is one consumer, a view per pane; its
+example (`crates/tether-view/examples/embed.rs`) is another.
 
 Phase 2's acceptance is in place — recorded §12 workloads asserted against
 screen state, and `cargo-fuzz` over everything that reads remote bytes. Phase 4
@@ -213,8 +243,11 @@ one device keeps, the others log in with, and letting go of one here lets go
 of it everywhere. A host with no key gets one from Create SSH Key, and that
 key syncs too. Each secret stays in its device's keychain; the host's record
 carries it — the password and seed as encrypted fields — and nothing logs
-it. A deleted host takes its secrets out of the keychain. On a Mac the
-library, its sync and the keychain are the Apple services in `apple/`.
+it. A deleted host takes its secrets out of the keychain; one the keychain
+will not let go of is said in a dialog and tried again with the next change.
+The desktop is the library's one writer (`Decisions/0029`): on a Mac the
+Apple services in `apple/` fetch and send iCloud's records, and hand what
+arrives to the desktop, which applies it and hands the library back.
 
 A password manager can export into the library (Credential Exchange). The
 export is started there; Tether is offered as a destination because it
@@ -225,14 +258,16 @@ for that host's user — is offered for that host, keys, passwords and codes
 alike, with what the host already has left unchosen; the rest is folded
 away to be given a host by hand or left behind. An import never creates a
 host, and nothing the person did not choose is stored. On a Mac
-`~/.ssh/config` is read, never written. On launch, when the file would
+`~/.ssh/config` is read, never written, by the desktop
+(`desktop/core/src/config_import`). On launch, when the file would
 change a host, a dialog asks whether to import it; agreeing copies the file
 over the hosts it names. Declining leaves the library until the next open,
 or until Import in Settings, which overwrites those hosts without asking
 again. A host the file does not name stays. A quiet read (`ConfigImport`)
 still updates a stanza someone edited and never undoes an untouched one.
-`~/.ssh/known_hosts` is still only read. The sync button reads the whole
-library through iCloud again.
+`~/.ssh/known_hosts` is still only read (`desktop/core/src/known_hosts.rs`).
+Shortcuts are kept in `window.json`; iCloud only carries them. The sync
+button reads the whole library through iCloud again.
 
 On a Mac GPUI owns the workspace window. The native integration under
 `desktop/src/platform/` presents that same workspace as the quick terminal.
@@ -258,10 +293,11 @@ tab's own shell `tmux attach-session`, and the terminal shows what tmux
 draws, its status line and splits included. A tab that is already a client
 — whatever runs inside tmux — is switched with `switch-client`; nothing is
 typed. A remote shell's tty is looked up on its connection, as the Mac
-`ShellTTY` did (`desktop/src/shell_tty.rs`). The attach line is typed only
-at a prompt: never while a program is in front of the shell
-(`Surface::shell_waits`, or the far side's `ps` on its tty), and on a tty
-not yet known only when tmux has no client it could be. The app never
+`ShellTTY` did (`desktop/core/src/shell_tty.rs`), and is that session's alone: a
+redial is another shell on another tty, though an OpenSSH lease has the same
+id. The attach line is typed only at a prompt that is *seen*
+(`Surface::shell_waits`, or the far side's `ps` on its tty). Not knowing —
+no tty yet, no answer — types nothing. The app never
 learns what a session is. Scrolling an attached pane back is tmux's own
 copy mode, which the plugin enters and drives; that history is tmux's. A control-mode client
 that draws panes here is the spec's later native integration (§17), not
@@ -272,9 +308,20 @@ on a remote session, `ssh -s` through a ControlMaster, and this machine's own
 `sftp-server` locally — one client, `tether-files`, over any byte stream.
 Transfers land whole or not at all, and nothing is replaced unless asked.
 The browser is a tab plugin kept in the inspector, and a
-path printed in the terminal opens with ⌘-click or a force click: the
-terminal finds the shape, the plugin
-checks it exists.
+path printed in the terminal opens with ⌘-click, as every terminal link
+does: the terminal finds the shape, the plugin checks it exists. A
+relative path is the terminal's: in the pane tmux shows, in the directory
+the shell reports, or — a remote shell that reports none — where the
+program in front of its tty is working, asked of the far side
+(`desktop/core/src/working_directory.rs`; `Surface::working_directory`, which
+the browser's first open and its terminal button use too). Only when none
+is known is it guessed at. One not there is said by the link, as a tooltip. Files
+copied in Finder, and a picture on the clipboard, paste into a folder of
+the cache where the shell runs, sent over the terminal's own files session,
+and their paths there are typed, so an agent's command line takes a
+screenshot by its path. ⌘V pastes them; ⌃V does too where the shell is
+elsewhere, and stays the program's key for text and on this machine
+(`desktop/src/workspace/clipboard.rs`).
 
 Space previews; Download keeps a copy that is nobody's business after; on a
 Mac, opening a file edits it. The copy opens in whatever the Mac opens it
@@ -285,17 +332,32 @@ lands only while the copy still matches it. Otherwise the person chooses
 Replace, Save as Copy or Discard My Changes; nothing is overwritten unasked.
 What lands, lands in the same file, never swapped in under its name: an app
 that has it open keeps it, and one that reloads on change does.
+Opening a file that already has a copy compares the far side's bytes before
+the editor opens it: a file replaced under the same name, size and time
+(`cp -p`, `rsync -t`, the same second) is pulled in, or asked about over an
+edit, never shown stale. While it stays open, a change is noticed by size
+and time only.
 An edit copy
 lives under Application Support and goes once it is written back and its
 editor has quit; one with an edit not yet written back stays across launches.
-Previews and other copies that can be fetched again live in this account's
-own temporary directory, never the shared `/tmp`, closed to other accounts.
-Settings ▸ Files shows where they are and what they take, and clears them.
+Previews, and files pasted into a terminal, live in one cache, the same
+place on every machine: `~/.cache/tether` (`previews`, `pasted`), closed to
+other accounts, never the shared `/tmp`. Each is a folder named by when it
+was made; the app sweeps folders older than a week on a timer, here and on
+each machine a terminal is connected to, rather than checking as it writes
+(`desktop/src/cache.rs`). Settings ▸ Files shows where the cache is and what
+it takes, and clears it.
 
 A session can forward the user's own loopback ports on that machine to this
 device. The listener is on this side of the lease — a direct-tcpip channel,
 `ssh -W` through a ControlMaster, or the port itself when the shell is
 already here — and the inspector lists them.
+
+A program can draw images with Kitty graphics, through tmux's Unicode
+placeholders too. `TerminalSession::fit` tells the far side the size of a
+cell in pixels, which such programs need. SSH asks for `TERM_PROGRAM` as a
+local shell gets it; a server sets it only if its `AcceptEnv` allows. Sixel
+and iTerm2's OSC 1337 are not drawn: libghostty-vt does not decode them.
 
 A consumer can hand its palette down, and the engine answers the far side's
 colour queries from it. Cells still report colour *names* —

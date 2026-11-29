@@ -3,8 +3,8 @@
 //! A shortcut is recorded by pressing it; one that two commands share is
 //! marked, and a command changed from its default resets on its own.
 
-use tether_desktop::keys::KeyBinding;
-use tether_desktop::settings::Section;
+use tether_desktop_core::keys::KeyBinding;
+use tether_desktop_core::settings::Section;
 use tether_ui::{Group, Page, Row, Slot, Tone};
 
 /// The page's own state: what is searched for, how it is laid out, which

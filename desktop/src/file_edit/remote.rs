@@ -6,7 +6,8 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use tether_ffi::{CancellationToken, FileError, FileKind, RemoteFiles};
+use tether_core::files::{Error as FileError, Kind as FileKind};
+use tether_core::{CancellationToken, RemoteFiles};
 
 use super::install::{Installed, install};
 use super::record::{
@@ -43,7 +44,7 @@ pub(super) async fn version(
     files: &RemoteFiles,
     path: &str,
 ) -> Result<Option<RemoteVersion>, String> {
-    match files.stat(path.into()).await {
+    match files.stat(path).await {
         Ok(entry) if entry.kind == FileKind::File && entry.modified.is_some() => {
             Ok(Some(RemoteVersion::from(&entry)))
         }
@@ -56,6 +57,25 @@ pub(super) async fn version(
     }
 }
 
+/// Whether the far side's file, as `current`, still holds what the copy
+/// held when they last matched. A replacement can keep the size and the
+/// time (`cp -p`, `rsync -t`, a write in the same second), so the bytes are
+/// compared. A record that knows no hash has nothing to compare: it differs.
+pub(super) async fn holds_synced(
+    files: &RemoteFiles,
+    directory: &Path,
+    record: &Record,
+    current: RemoteVersion,
+) -> Result<bool, String> {
+    let Some(hash) = &record.hash else { return Ok(false) };
+    if current != record.remote {
+        return Ok(false);
+    }
+    let temporary = Temporary::new(directory);
+    download(files, &record.path, &temporary.0, current).await?;
+    Ok(&Content::read(&temporary.0).map_err(describe)?.hash == hash)
+}
+
 pub(super) async fn download(
     files: &RemoteFiles,
     path: &str,
@@ -63,7 +83,7 @@ pub(super) async fn download(
     expected: RemoteVersion,
 ) -> Result<(), String> {
     files
-        .download(path.into(), local.to_string_lossy().into_owned(), None, CancellationToken::new())
+        .download(path, &local.to_string_lossy(), |_| {}, &CancellationToken::new())
         .await
         .map_err(describe)?;
     fs::set_permissions(local, fs::Permissions::from_mode(0o600)).map_err(describe)?;
@@ -159,12 +179,12 @@ pub(super) async fn publish(
     };
     let written = files
         .write_back(
-            source.0.to_string_lossy().into_owned(),
-            record.path.clone(),
+            &source.0.to_string_lossy(),
+            &record.path,
             expected.size,
             expected.modified,
-            None,
-            CancellationToken::new(),
+            |_| {},
+            &CancellationToken::new(),
         )
         .await
         .map_err(describe)?;
@@ -206,13 +226,7 @@ pub(super) async fn upload_beside(
         let marker = if number == 1 { " edited".into() } else { format!(" edited {number}") };
         let path = format!("{parent}/{stem}{marker}{suffix}");
         match files
-            .upload(
-                source.to_string_lossy().into_owned(),
-                path.clone(),
-                false,
-                None,
-                CancellationToken::new(),
-            )
+            .upload(&source.to_string_lossy(), &path, false, |_| {}, &CancellationToken::new())
             .await
         {
             Ok(_) => {

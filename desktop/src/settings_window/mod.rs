@@ -20,11 +20,10 @@ use gpui::{
     App, AppContext, Bounds, Context, Entity, Subscription, TitlebarOptions, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
-use tether_desktop::library::KeyChoice;
-use tether_desktop::settings::{Page as Route_, Route, Section};
-use tether_ui::{
-    Icon, Ink, Page, SectionRow, SettingsEvent, SettingsInk, SettingsView, settings_metrics,
-};
+use tether_desktop_core::library::KeyChoice;
+use tether_desktop_core::settings::{Page as Route_, Route, Section};
+use tether_ui::{Icon, Page, SectionRow, SettingsEvent};
+use tether_ui_gpui::{Ink, SettingsInk, SettingsView, settings_metrics};
 
 pub(crate) use self::draft::Draft;
 use self::identity::HostForm;
@@ -304,7 +303,7 @@ impl Desktop {
             return authorize_page(self.library.as_ref(), id, &settings.host_form);
         }
         if let (Section::Network, Some(settings)) = (route.section, &self.settings) {
-            let network = tether_desktop::network::Network::load();
+            let network = tether_desktop_core::network::Network::load();
             let cloudflare =
                 pages::Cloudflare { saved: self.cloudflare_saved(), ..settings.cloudflare.clone() };
             let here = self.devices_here();
@@ -314,8 +313,9 @@ impl Desktop {
             }
             let mut page =
                 pages::network_page(&network, &pages::in_use(&network), &cloudflare, &known);
-            let program = tether_ffi::openssh_program();
-            let openssh = tether_desktop::openssh::available(&program).then_some(program.as_str());
+            let program = tether_core::SshClient::system_program();
+            let openssh =
+                tether_desktop_core::openssh::available(&program).then_some(program.as_str());
             page.groups.insert(0, pages::ssh_group(&network, openssh));
             return page;
         }
@@ -402,7 +402,7 @@ impl Desktop {
         }
         if field == "proxy-address" {
             self.save_network(|network| {
-                network.proxy = tether_desktop::network::Proxy::Manual(text)
+                network.proxy = tether_desktop_core::network::Proxy::Manual(text)
             });
             return true;
         }
@@ -440,7 +440,9 @@ impl Desktop {
                 self.flush_draft(cx);
                 self.settings_push(Route_::Authorize(host.clone()), None);
             }
-            (_, Some(Route_::Host(_) | Route_::NewHost), "key") => self.pick_key(cx),
+            (_, Some(Route_::Host(_) | Route_::NewHost | Route_::NewTunnelHost), "key") => {
+                self.pick_key(cx)
+            }
             _ => return false,
         }
         true
@@ -449,7 +451,7 @@ impl Desktop {
     /// One of a row's action buttons. `true` when the page is to be drawn again.
     fn settings_action(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         match id {
-            FILES_OPEN => self.open_previews(cx),
+            FILES_OPEN => self.open_cache(cx),
             FILES_CLEAR => self.measure_storage(true, cx),
             EDITS_OPEN | STRANDED_OPEN => self.open_edit_copies(id, cx),
             _ => {
@@ -492,6 +494,7 @@ impl Desktop {
     fn settings_picker(&mut self, route: &Route, id: &str, cx: &mut Context<Self>) {
         match id {
             "confirmation" => self.pick_confirmation(cx),
+            "connection-method" => self.pick_connection_method(cx),
             "jump" => self.pick_jump(cx),
             "proxy" => self.pick_proxy(cx),
             "ssh-client" => self.pick_ssh_client(cx),
@@ -529,7 +532,7 @@ impl Desktop {
                 let index = Section::ALL.iter().position(|s| *s == Section::KeyBindings);
                 self.choose_section(route, index.unwrap_or(0), cx);
             }
-            tether_desktop::appearance_menu::IMPORT_FONT => {
+            tether_desktop_core::appearance_menu::IMPORT_FONT => {
                 self.import_terminal_font(cx);
                 return false;
             }

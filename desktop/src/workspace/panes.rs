@@ -3,15 +3,14 @@
 use std::sync::Arc;
 
 use gpui::{Context, Window};
-use tether_desktop::quick::TerminalAppearance;
-use tether_desktop::split::{Direction, PaneId};
-use tether_desktop::workspaces::WorkspaceId;
-use tether_ffi::{Session, open_local};
+use tether_core::TerminalSession;
+use tether_desktop_core::quick::TerminalAppearance;
+use tether_desktop_core::split::{Direction, PaneId};
+use tether_desktop_core::workspaces::WorkspaceId;
+use tether_view::ChildSurface;
 
 use super::Desktop;
 use crate::hosting::Stage;
-use crate::pane::Pane;
-use crate::platform::TerminalLayer;
 
 impl Desktop {
     /// A terminal on the current host: a new tab (`⌘T`), or into `page` (`⌘N`).
@@ -23,14 +22,15 @@ impl Desktop {
     ) {
         // A host that left the library opens nothing.
         let Some(host) = self.listed_current() else { return };
-        if !host.is_local() {
-            self.open_remote(host, page, window, cx);
+        // One the library cannot reach yet is not given a tab to fail in.
+        if let Some(problem) = host.route_problem() {
+            let title = format!("Could Not Connect to {}", host.display_name());
+            self.notice(&title, &problem, window);
             return;
         }
-        let id = self.new_terminal_id();
-        self.host_of.insert(id, host.id);
+        let id = self.terminals.create(&host.id);
         self.workspaces = self.workspaces.adopting(id, page);
-        self.start_shell(id, window, cx);
+        self.connect_terminals(vec![id], host, window, cx);
     }
 
     /// `⌘\` and `⇧⌘\`: a new terminal beside the selected one.
@@ -42,31 +42,20 @@ impl Desktop {
     ) {
         let Some(beside) = self.shown() else { return };
         let Some(host) = self.listed_current() else { return };
-        let id = self.new_terminal_id();
-        self.host_of.insert(id, host.id.clone());
+        let id = self.terminals.create(&host.id);
         self.workspaces = self.workspaces.splitting(beside, id, direction);
-        if host.is_local() {
-            self.start_shell(id, window, cx);
-        } else {
-            self.split_remote(id, beside, window, cx);
-        }
-    }
-
-    pub(crate) fn new_terminal_id(&mut self) -> PaneId {
-        self.next_pane += 1;
-        let id = PaneId(self.next_pane);
-        self.serials.insert(id, format!("Terminal {}", self.next_pane));
-        id
+        self.connect_terminals(vec![id], host, window, cx);
     }
 
     pub(crate) fn start_shell(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
-        self.stages.insert(id, Stage::Connecting);
+        self.terminals.set_stage(id, Stage::Connecting);
+        self.note_dialled(id, &tether_desktop_core::hosts::Host::local());
         let launch = self.history_launch(id);
-        let layer = match TerminalLayer::attach(window) {
-            Ok(layer) => layer,
+        let surface = match ChildSurface::attach(window) {
+            Ok(surface) => surface,
             Err(error) => {
                 eprintln!("tether-desktop: {error}");
-                self.stages.insert(id, Stage::Down(error.clone()));
+                self.terminals.set_stage(id, Stage::Down(error.clone()));
                 self.sync(cx);
                 self.notice("Could Not Open Terminal", &error, window);
                 return;
@@ -74,19 +63,19 @@ impl Desktop {
         };
         let (sender, receiver) = tokio::sync::oneshot::channel();
         self.runtime.spawn(async move {
-            let _ = sender.send(open_local(crate::connect::shell(launch, true)).await);
+            let _ = sender.send(crate::connect::open_shell(launch).await);
         });
         cx.spawn_in(window, async move |this, cx| {
             let opened = receiver.await;
             let _ = this.update_in(cx, |this, window, cx| match opened {
-                Ok(Ok(session)) => this.attach(id, session, layer, cx),
+                Ok(Ok(session)) => this.attach(id, session, surface, window, cx),
                 failure => {
                     if this.workspaces.containing(id).is_some() {
                         let message = match failure {
                             Ok(Err(error)) => error.to_string(),
                             _ => "The shell could not be started.".to_owned(),
                         };
-                        this.stages.insert(id, Stage::Down(message.clone()));
+                        this.terminals.set_stage(id, Stage::Down(message.clone()));
                         this.sync(cx);
                         this.notice("Could Not Open Terminal", &message, window);
                     }
@@ -97,59 +86,28 @@ impl Desktop {
         self.sync(cx);
     }
 
+    /// The session's view takes terminal `id`'s place in the layout.
     pub(crate) fn attach(
         &mut self,
         id: PaneId,
-        session: Arc<Session>,
-        layer: TerminalLayer,
+        session: Arc<TerminalSession>,
+        surface: ChildSurface,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.workspaces.containing(id).is_none() {
-            session.close();
+            session.close_in_place();
             return;
         }
-        self.stages.insert(id, Stage::Connected);
-        let (sender, mut receiver) = tokio::sync::watch::channel(());
-        let watched = session.clone();
-        let stopped = session.clone();
-        self.runtime.spawn(async move {
-            while watched.await_change().await {
-                if sender.send(()).is_err() {
-                    break;
-                }
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            while receiver.changed().await.is_ok() {
-                // A single pending wake covers every session change so far.
-                if this.update(cx, |this, cx| this.redraw(id, cx)).is_err() {
-                    return;
-                }
-            }
-            let _ = this.update(cx, |this, cx| this.stopped(id, &stopped, cx));
-        })
-        .detach();
-        let mut pane = Pane::new(session, layer, self.ink(cx).accent, self.appearance);
+        self.terminals.set_stage(id, Stage::Connected);
+        let mut pane = self.terminal_pane(id, session, surface, window, cx);
         pane.refresh_labels();
-        self.panes.insert(id, pane);
+        // A reconnect: the screen kept while it dialled is let go.
+        if let Some(previous) = self.terminals.attach(id, pane) {
+            previous.close();
+        }
         self.attach_plugins(id);
         self.sync(cx);
-    }
-
-    fn redraw(&mut self, id: PaneId, cx: &mut Context<Self>) {
-        let Some(pane) = self.panes.get_mut(&id) else { return };
-        // A program's copy (`OSC 52`) arrives on the wake that carried it.
-        if let Some(copied) = pane.take_copy() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied));
-        }
-        let cursor = pane.cursor();
-        let renamed = pane.refresh_labels();
-        pane.draw();
-        if renamed {
-            self.sync(cx);
-        } else if pane.cursor() != cursor {
-            cx.notify();
-        }
     }
 
     pub(crate) fn select(&mut self, id: PaneId, cx: &mut Context<Self>) {
@@ -163,42 +121,42 @@ impl Desktop {
         cx.notify();
     }
 
-    /// One terminal goes, and its split folds. Asked first: `request_close`.
+    /// One terminal goes, and its split folds, kept for Restore Tab.
+    /// Asked first: `request_close`.
     pub(crate) fn close_terminal(&mut self, id: PaneId) {
         self.remember_terminal(id);
+        self.discard_terminal(id);
+    }
+
+    /// One terminal goes with its session, and nothing is kept of it.
+    pub(crate) fn discard_terminal(&mut self, id: PaneId) {
         // The strip is the current host's: the selection stays in it.
         self.workspaces = self
             .workspaces
-            .closing_among(id, |other| self.host_of.get(&other) == Some(&self.current));
+            .closing_among(id, |other| self.terminals.host(other) == Some(self.current.as_str()));
         self.forget(id);
     }
 
     /// A tab and every terminal in it. Asked first: `request_close_tab`.
     pub(crate) fn close_page(&mut self, page: WorkspaceId) {
         self.remember_page(page);
-        let (workspaces, gone) = self
-            .workspaces
-            .closing_page_among(page, |other| self.host_of.get(&other) == Some(&self.current));
+        let (workspaces, gone) = self.workspaces.closing_page_among(page, |other| {
+            self.terminals.host(other) == Some(self.current.as_str())
+        });
         self.workspaces = workspaces;
         for id in gone {
             self.forget(id);
         }
     }
 
+    /// The one place a terminal's state goes: everything the window keeps
+    /// about it, its session closed, and what the plugins keep for it.
     fn forget(&mut self, id: PaneId) {
         self.detach_plugins(id);
-        if let Some(mut pane) = self.panes.remove(&id) {
-            pane.close();
+        if let Some(terminal) = self.terminals.remove(id) {
+            terminal.close();
         }
-        self.stages.remove(&id);
-        self.host_of.remove(&id);
-        self.last_by_host.retain(|_, last| *last != id);
-        self.serials.remove(&id);
-        self.pinned.remove(&id);
         self.renaming = self.renaming.filter(|renamed| *renamed != super::Renaming::Terminal(id));
-        self.titles.remove(&id);
-        self.history.panes.remove(&id);
-        self.handoff_plugins.remove(&id);
     }
 
     pub(crate) fn set_terminal_appearance(
@@ -224,9 +182,7 @@ impl Desktop {
             };
             cx.notify();
         });
-        for pane in self.panes.values_mut() {
-            pane.set_appearance(appearance);
-        }
-        cx.notify();
+        // The terminals take the new look with the chrome's ink (`apply_ink`).
+        self.apply_ink(cx);
     }
 }

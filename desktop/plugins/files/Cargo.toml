@@ -4,18 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Files: browse, preview and move files where the shell is."
+description = "Files: browse, preview and move files where the shell is, painted with GPUI."
 publish = false
 
 [features]
-# The inspector this plugin paints. Off by default, so the commit gate
-# compiles the browser without a UI toolkit. The gui host turns it on.
-gpui = ["dep:gpui", "dep:tether-ui", "tether-plugin/draw"]
+test-support = ["gpui/test-support"]
 
 [dependencies]
 tether-plugin = { path = "../../plugin-api" }
-gpui = { workspace = true, optional = true }
-tether-ui = { path = "../../../crates/tether-ui", optional = true, features = ["gpui"] }
-
-[dev-dependencies]
-tether-plugin = { path = "../../plugin-api", features = ["testing"] }
+tether-plugin-draw = { path = "../../plugin-draw" }
+tether-plugin-files-core = { path = "../files-core" }
+gpui = { workspace = true }
+tether-ui = { path = "../../../crates/tether-ui" }
+tether-ui-gpui = { path = "../../../crates/tether-ui-gpui" }

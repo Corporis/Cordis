@@ -1,0 +1,192 @@
+//! Sessions that stop, and the way back: Reconnect.
+//!
+//! A shell that exited has ended, and nothing is asked. A connection that
+//! went away is down: its host's lost-connection question goes up — one
+//! per host at a time, so a sleep that drops ten tabs asks once — and its
+//! Reconnect brings back every terminal of that host that is down.
+
+use std::sync::Arc;
+
+use gpui::{Context, Window};
+use tether_core::{Ending, TerminalSession};
+use tether_desktop_core::hosts::Host;
+use tether_desktop_core::login;
+use tether_desktop_core::split::PaneId;
+
+use super::Stage;
+use crate::workspace::{Desktop, Terminals};
+
+impl Desktop {
+    /// The status bar's Reconnect ("Restart" here): the same terminal again.
+    pub(crate) fn reconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.shown() else { return };
+        self.reconnect_pane(id, window, cx);
+    }
+
+    /// `id` again, when it is down or ended: `false` when it is not, or
+    /// cannot be (its host left, or changed, which is said).
+    pub(crate) fn reconnect_pane(
+        &mut self,
+        id: PaneId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(host) = self.reconnectable(id, window) else { return false };
+        self.reconnect_terminals(vec![id], host, window, cx);
+        true
+    }
+
+    fn reconnectable(&self, id: PaneId, window: &mut Window) -> Option<Host> {
+        if !matches!(self.terminals.stage(id), Some(Stage::Down(_) | Stage::Ended)) {
+            return None;
+        }
+        let host_id = self.terminals.host(id)?;
+        let host = self.hosts.iter().find(|host| host.id == host_id)?.clone();
+        if !self.terminals.dialled_as(id, &host) {
+            let title = format!("Could Not Reconnect to {}", host.display_name());
+            self.notice(&title, "The host configuration changed. Open a new terminal.", window);
+            return None;
+        }
+        Some(host)
+    }
+
+    /// The old sessions' history is written out now; each last screen
+    /// stays until its new session takes its place (`attach`), so a
+    /// reconnect that fails sets the terminal aside rather than closing it.
+    fn reconnect_terminals(
+        &mut self,
+        ids: Vec<PaneId>,
+        host: Host,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for id in &ids {
+            if let Some(pane) = self.terminals.live(*id) {
+                pane.session.close_in_place();
+            }
+        }
+        self.connect_terminals(ids, host, window, cx);
+    }
+
+    /// How a session that stopped is shown: a shell that exited ended; a
+    /// connection that went away is down, and its host's question asked.
+    pub(crate) fn stopped(
+        &mut self,
+        id: PaneId,
+        session: &Arc<TerminalSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.terminals.live(id).is_some_and(|pane| Arc::ptr_eq(&pane.session, session)) {
+            return;
+        }
+        // Only a live session stops: one closed for a reconnect already
+        // gave way to the login under way.
+        if !self.is_live(id) {
+            return;
+        }
+        let stage = stage_after(session.ending());
+        self.terminals.set_stage(id, stage.clone());
+        self.disconnect_plugins(id);
+        self.check_history(id, cx);
+        if let Stage::Down(reason) = stage {
+            self.ask_lost(id, reason, window, cx);
+        }
+        self.sync(cx);
+    }
+
+    /// Connection Lost, for `id`'s host, unless that host's is already up.
+    /// Reconnect brings back every terminal of the host that is down; Not
+    /// Now leaves them as they are.
+    fn ask_lost(
+        &mut self,
+        id: PaneId,
+        reason: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let host_id = self.terminals.host(id);
+        let Some(host) = self.hosts.iter().find(|host| Some(host.id.as_str()) == host_id) else {
+            return;
+        };
+        let host = host.clone();
+        if !self.lost_asking.insert(host.id.clone()) {
+            return;
+        }
+        let dialog = login::lost(&host.display_name(), &reason, host.is_local());
+        let asker = self.asker(None);
+        cx.spawn_in(window, async move |this, cx| {
+            let again = asker.ask(dialog).await.is_some();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.lost_asking.remove(&host.id);
+                if again {
+                    this.reconnect_host(&host.id, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Every terminal of `host` that is down, on one login.
+    fn reconnect_host(&mut self, host: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let down = down_on(host, &self.terminals);
+        let Some(&first) = down.first() else { return };
+        let Some(host) = self.reconnectable(first, window) else { return };
+        let ids: Vec<PaneId> =
+            down.into_iter().filter(|id| self.terminals.dialled_as(*id, &host)).collect();
+        self.reconnect_terminals(ids, host, window, cx);
+        self.sync(cx);
+    }
+}
+
+/// A shell that exited, or was closed, ended; a connection lost is down,
+/// with why.
+fn stage_after(ending: Option<Ending>) -> Stage {
+    match ending {
+        Some(Ending::Lost(cause)) => Stage::Down(format!("The connection was lost. {cause}")),
+        _ => Stage::Ended,
+    }
+}
+
+/// `host`'s terminals that are down, oldest first.
+fn down_on(host: &str, terminals: &Terminals) -> Vec<PaneId> {
+    let mut down: Vec<PaneId> = terminals
+        .on_host(host)
+        .filter(|id| matches!(terminals.stage(*id), Some(Stage::Down(_))))
+        .collect();
+    down.sort_by_key(|id| id.0);
+    down
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_connection_is_down_with_why_and_an_exit_is_the_end() {
+        let lost = stage_after(Some(Ending::Lost("Broken pipe.".into())));
+        assert_eq!(lost, Stage::Down("The connection was lost. Broken pipe.".into()));
+        assert_eq!(stage_after(Some(Ending::Exited(0))), Stage::Ended);
+        assert_eq!(stage_after(Some(Ending::Closed)), Stage::Ended);
+        assert_eq!(stage_after(None), Stage::Ended);
+    }
+
+    /// Reconnect from a lost host's question brings back what is down
+    /// there, and leaves what ended, and other hosts, alone.
+    #[test]
+    fn reconnect_takes_every_terminal_of_the_host_that_is_down() {
+        let mut terminals = Terminals::default();
+        let stages = [
+            ("A", Stage::Down("lost".into())),
+            ("A", Stage::Ended),
+            ("A", Stage::Down("lost".into())),
+            ("B", Stage::Down("lost".into())),
+        ];
+        for (host, stage) in stages {
+            let id = terminals.create(host);
+            terminals.set_stage(id, stage);
+        }
+        terminals.create("A");
+        assert_eq!(down_on("A", &terminals), [PaneId(1), PaneId(3)]);
+    }
+}

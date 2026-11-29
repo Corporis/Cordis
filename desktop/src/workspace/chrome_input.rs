@@ -5,9 +5,10 @@
 use std::time::Duration;
 
 use gpui::{Context, Window};
-use tether_desktop::split::PaneId;
-use tether_desktop::workspaces::drop_side;
-use tether_ui::{ChromeEvent, Kind, Note, Side};
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::workspaces::drop_side;
+use tether_ui::{Kind, Side};
+use tether_ui_gpui::{ChromeEvent, Note};
 
 use super::Desktop;
 use crate::platform;
@@ -32,7 +33,9 @@ impl Desktop {
             ChromeEvent::DropOnCanvas { from, x, y } => self.drop_on_canvas(from, x, y, cx),
             ChromeEvent::ColumnWidth { side, width } => self.set_column_width(side, width, cx),
             ChromeEvent::TitlebarDoubleClick => platform::titlebar_double_click(window),
-            ChromeEvent::OpenNote(plugin) => self.show_plugin(&plugin, cx),
+            ChromeEvent::OpenNote(plugin, activation) => {
+                self.open_notice(&plugin, activation.as_deref(), cx)
+            }
             // The window takes the keyboard back; `chrome_event` does that.
             _ => {}
         }
@@ -41,7 +44,7 @@ impl Desktop {
     /// Two chips on this host, both in the strip.
     fn dragged_pair(&self, from: usize, to: PaneId) -> Option<PaneId> {
         let dragged = *self.strip().get(from)?;
-        (self.host_of.get(&dragged) == self.host_of.get(&to)).then_some(dragged)
+        (self.terminals.host(dragged) == self.terminals.host(to)).then_some(dragged)
     }
 
     /// `TabSet.reorder`: same host only.
@@ -100,7 +103,7 @@ impl Desktop {
     pub(crate) fn post_note(
         &mut self,
         plugin: &str,
-        notice: &tether_plugin::Notification,
+        notice: tether_plugin::Notice,
         cx: &mut Context<Self>,
     ) {
         let cut = |text: &str, most: usize| text.chars().take(most).collect::<String>();
@@ -110,6 +113,7 @@ impl Desktop {
             title: cut(&notice.title, NOTE_TITLE),
             body: cut(&notice.body, NOTE_BODY),
             plugin: plugin.to_owned(),
+            activation: notice.activation,
         };
         self.chrome.update(cx, |view, cx| view.post_note(note, cx));
     }
@@ -144,7 +148,7 @@ impl Desktop {
             return;
         }
         self.open_at_launch = None;
-        let open_local = tether_desktop::quick::Preferences::load().open_local;
+        let open_local = tether_desktop_core::quick::Preferences::load().open_local;
         if open_local && self.workspaces.pages().is_empty() {
             self.open(None, window, cx);
         }

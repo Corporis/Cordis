@@ -109,6 +109,46 @@ fn unicode_style_wraps_and_primary_screen_survive_alternate_screen() {
 }
 
 #[test]
+fn legacy_alternate_screens_do_not_enter_the_archive() {
+    let dir = ArchiveDir::new();
+    let archive = HistoryArchive::create(&dir.0, None).unwrap();
+    let mut terminal = terminal(24, 3, 20);
+    terminal.feed(b"old\r\nnew\r\nprompt\r\n");
+    commit(&mut terminal, &archive);
+    let expected = all(&dir);
+    for mode in [47, 1047] {
+        terminal.feed(format!("\x1b[?{mode}hTUI\r\nprivate\r\nredraw\r\n").as_bytes());
+        assert!(terminal.modes().alternate_screen);
+        assert_eq!(terminal.history_lines(), 0);
+        commit(&mut terminal, &archive);
+        assert_eq!(all(&dir), expected);
+        terminal.feed(format!("\x1b[?{mode}l").as_bytes());
+        commit(&mut terminal, &archive);
+        assert_eq!(all(&dir), expected);
+    }
+}
+
+#[test]
+fn one_write_archives_primary_rows_on_both_sides_of_a_full_screen_application() {
+    let dir = ArchiveDir::new();
+    let archive = HistoryArchive::create(&dir.0, None).unwrap();
+    let mut terminal = terminal(20, 2, 0);
+    terminal.feed(b"one\r\ntwo\r\nthree\r\n\x1b[?25;01049hfull-screen\r\ntemporary\r\n\x1b[?1049l");
+    terminal.feed(b"four\r\nfive");
+    commit(&mut terminal, &archive);
+    assert_eq!(terminal.history_lines(), 0);
+    assert_eq!(all(&dir), ["one", "two", "three", "four", "five"]);
+
+    // The terminal has already freed its in-memory history, so a depth
+    // change alone cannot tell the archive that the user cleared it.
+    terminal.feed(b"\x1b[00");
+    terminal.feed(b"03J");
+    commit(&mut terminal, &archive);
+    assert!(read_history(&dir.0, 0, 10).unwrap().is_empty());
+    assert_eq!(all(&dir), ["four", "five"]);
+}
+
+#[test]
 fn explicit_clear_also_erases_persisted_history() {
     let dir = ArchiveDir::new();
     let archive = HistoryArchive::create(&dir.0, None).unwrap();
@@ -247,7 +287,11 @@ async fn restored_display_never_becomes_pty_input_or_terminal_replies() {
             self.writes.lock().unwrap().push(bytes);
             Ok(())
         }
-        async fn resize(&mut self, _: ScreenSize) -> Result<(), ProducerError> {
+        async fn resize(
+            &mut self,
+            _: ScreenSize,
+            _: Option<[u32; 2]>,
+        ) -> Result<(), ProducerError> {
             Ok(())
         }
         async fn next_output(&mut self) -> Option<Output> {

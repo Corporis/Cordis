@@ -25,6 +25,8 @@ struct KeyBindingSyncEntry: Codable {
   var change: KeyBindingChange
   var dirty = true
   var systemFields: Data?
+  /// iCloud changed it and the desktop has not taken the change yet.
+  var undelivered: Bool?
 }
 
 struct KeyBindingArchive: Codable {

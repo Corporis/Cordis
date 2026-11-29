@@ -4,31 +4,30 @@
 //! when no program has the mouse, or with Shift (`KeyCaptureView.menu`).
 
 use gpui::{ClipboardItem, Context, Window};
-use tether_desktop::links;
-use tether_desktop::split::PaneId;
-use tether_desktop::tab_menu::{self, Choice, Menu, Terminals};
-use tether_ffi::TerminalLink;
+use tether_core::terminal::Link;
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::tab_menu::{self, Choice, Menu, Terminals};
+use tether_view::links;
 
 use crate::platform;
 use crate::plugin_host::FileLink;
 use crate::workspace::Desktop;
 
 struct MenuLink {
-    link: TerminalLink,
+    link: Link,
     file: Option<FileLink>,
 }
 
 impl Terminals for Desktop {
     fn menu_title(&self, id: PaneId) -> String {
-        let state = self.stages.get(&id).map_or("Connecting", crate::hosting::Stage::name);
-        format!("{} — {state}", self.titles.get(&id).cloned().unwrap_or_default())
+        let state = self.terminals.stage(id).map_or("Connecting", crate::hosting::Stage::name);
+        format!("{} — {state}", self.title_of(id).unwrap_or_default())
     }
 
     /// A split opens another terminal beside this one: on this machine
     /// always, on another only while this one is connected (`canPerform`).
     fn can_split(&self, id: PaneId) -> bool {
-        self.is_live(id)
-            || self.host_of.get(&id).is_some_and(|host| host == tether_desktop::hosts::LOCAL_ID)
+        self.is_live(id) || self.terminals.host(id) == Some(tether_desktop_core::hosts::LOCAL_ID)
     }
 
     fn can_rename(&self) -> bool {
@@ -53,11 +52,11 @@ impl Desktop {
     pub(crate) fn open_terminal_menu(
         &mut self,
         id: PaneId,
-        link: Option<TerminalLink>,
+        link: Option<Link>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let link = link.map(|link| MenuLink { file: self.file_link(id, &link), link });
+        let link = link.map(|link| MenuLink { file: self.file_link(id, &link, cx), link });
         let web = link.as_ref().is_some_and(|link| links::web_address(&link.link).is_some());
         let files = link
             .as_ref()

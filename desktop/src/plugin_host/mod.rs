@@ -4,7 +4,7 @@
 //! A plugin's [`Host`] runs its work on the session runtime and sends what
 //! needs the window — a redraw, a question, the terminal brought forward —
 //! back over one channel. Its [`Lease`] is the terminal's own session
-//! (`RemoteConnection`). Its [`Surface`] is that session's screen: a line
+//! (`Connection`). Its [`Surface`] is that session's screen: a line
 //! to run waits its turn behind a key, so the two are not interleaved.
 //! The inspector column draws one path for the plugin whose toggle is on:
 //! the panel the host paints, or the view that plugin painted. On a Mac a
@@ -18,14 +18,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gpui::{AnyView, AppContext, Context, Entity, Subscription, Window};
-use tether_desktop::plugins::{Attachments, Registry, Store};
-use tether_desktop::split::PaneId;
-use tether_desktop::status_bar::{Move, Side};
-use tether_desktop::sync::lock;
-use tether_ffi::{Session, TerminalInput};
+use tether_core::TerminalSession;
+use tether_core::terminal::Input;
+use tether_desktop_core::plugins::{Attachments, Registry, Store};
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::status_bar::{Move, Side};
+use tether_desktop_core::sync::lock;
+use tether_desktop_core::web_plugins::Package;
 use tether_plugin::{Host, Plugin};
 use tether_ui::panel::PanelEvent;
-use tether_ui::{AccessoryButton, PanelView};
+use tether_ui_gpui::{AccessoryButton, MenuView, PanelView};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
@@ -48,6 +50,7 @@ mod surface;
 
 #[cfg(target_os = "macos")]
 pub(crate) use edit::{EditAction, EditUi};
+pub(crate) use lifecycle::MAX_HANDOFF_STATE;
 pub(crate) use routing::{FileLink, PluginShortcut};
 
 use host::{DesktopHost, PluginTasks};
@@ -58,20 +61,26 @@ pub(crate) struct Plugins {
     pub(crate) registry: Registry,
     store: Arc<Mutex<Store>>,
     attachments: Attachments,
-    sessions: HashMap<PaneId, watch::Sender<Option<Arc<Session>>>>,
+    sessions: HashMap<PaneId, watch::Sender<Option<Arc<TerminalSession>>>>,
     files: HashMap<PaneId, Arc<crate::files_shelf::SessionFiles>>,
     #[cfg(target_os = "macos")]
-    editors: HashMap<tether_desktop::history::Target, Arc<crate::file_edit::Editor>>,
+    editors: HashMap<tether_desktop_core::history::Target, Arc<crate::file_edit::Editor>>,
     reconnects: HashMap<PaneId, Vec<oneshot::Sender<bool>>>,
     /// The panel the host draws, when the open plugin did not paint its own.
     pub(crate) panel: Entity<PanelView>,
+    /// The list a plugin's status contribution hands the host, drawn as a menu.
+    pub(crate) menu: Entity<MenuView>,
     /// The plugin's own view, when the open inspector is one it painted.
     pub(crate) drawn: Option<AnyView>,
-    drawn_canvas: Option<Arc<tether_plugin::draw::Canvas>>,
+    drawn_canvas: Option<Arc<tether_plugin_draw::Canvas>>,
     drawn_for: Option<(PaneId, String)>,
     /// The plugin the inspector is open on (`inspectorPlugin`).
     inspector: Option<String>,
     popup_anchor: Option<tether_ui::Rect>,
+    /// The popup shows the list the open plugin's status contribution
+    /// handed the host, this tall unless it was dragged to a size.
+    #[cfg(target_os = "macos")]
+    status_panel: Option<f32>,
     popup_sizes: HashMap<String, (f32, f32)>,
     popup_drag: Option<(gpui::Point<gpui::Pixels>, tether_ui::Rect)>,
     /// The pages covering the inspector and running behind it.
@@ -88,7 +97,7 @@ pub(crate) struct Plugins {
     input_task: Option<tokio::task::JoinHandle<()>>,
     request_task: Option<gpui::Task<()>>,
     pub(crate) shutting_down: bool,
-    _events: Subscription,
+    _events: [Subscription; 2],
 }
 
 impl Drop for Plugins {
@@ -98,16 +107,15 @@ impl Drop for Plugins {
 }
 
 impl Plugins {
+    /// Stops everything `id` runs: its work, its pages and their streams,
+    /// then its attachments, and last what it holds plugin-wide.
     fn stop_plugin(&mut self, id: &str) {
         if let Some(tasks) = lock(&self.tasks).remove(id) {
             lock(&tasks).stop();
         }
         #[cfg(target_os = "macos")]
         self.drop_plugin_pages(id);
-        if let Some(plugin) = self.registry.find(id) {
-            plugin.deactivate();
-        }
-        self.attachments.close_plugin(id);
+        self.registry.retire(id, &mut self.attachments);
         if self.shown.as_ref().is_some_and(|(_, plugin)| plugin == id) {
             self.shown = None;
         }
@@ -149,6 +157,14 @@ impl Plugins {
         lock(&self.store).grant_network(id, urls)
     }
 
+    /// Installing, updating or reloading a package is consent to what its
+    /// manifest declares — its exact addresses, and its companion's: they
+    /// are allowed from then on, and any it no longer declares are not.
+    /// Revoke… still withdraws them.
+    pub(crate) fn allow_declared(&mut self, package: &dyn Package) -> std::io::Result<()> {
+        self.grant_network(&package.metadata().id, &package.declared().addresses())
+    }
+
     pub(crate) fn new(
         registry: Registry,
         runtime: Handle,
@@ -157,10 +173,22 @@ impl Plugins {
     ) -> Self {
         let store = open_store(&registry);
         let panel = cx.new(|_| {
-            PanelView::new(tether_ui::Ink::for_appearance(window.appearance()), platform::symbols())
+            PanelView::new(
+                tether_ui_gpui::Ink::for_appearance(window.appearance()),
+                platform::symbols(),
+            )
+        });
+        let menu = cx.new(|_| {
+            MenuView::new(
+                tether_ui_gpui::Ink::for_appearance(window.appearance()),
+                platform::symbols(),
+            )
         });
         let events = cx.subscribe(&panel, |this, _, event: &PanelEvent, cx| {
             this.panel_event(event.clone(), cx);
+        });
+        let menu_events = cx.subscribe(&menu, |this, _, event: &PanelEvent, cx| {
+            this.status_menu_event(event.clone(), cx);
         });
         let (requests, receiver) = tokio::sync::mpsc::unbounded_channel();
         let input = InputSeq::new();
@@ -176,11 +204,14 @@ impl Plugins {
             editors: HashMap::new(),
             reconnects: HashMap::new(),
             panel,
+            menu,
             drawn: None,
             drawn_canvas: None,
             drawn_for: None,
             inspector: None,
             popup_anchor: None,
+            #[cfg(target_os = "macos")]
+            status_panel: None,
             popup_sizes: HashMap::new(),
             popup_drag: None,
             #[cfg(target_os = "macos")]
@@ -194,7 +225,7 @@ impl Plugins {
             input_task: Some(input_task),
             request_task: Some(request_task),
             shutting_down: false,
-            _events: events,
+            _events: [events, menu_events],
         }
     }
 
@@ -234,6 +265,15 @@ impl Plugins {
         })
     }
 
+    /// The files session of `pane`'s shell, for the host's own use: a paste,
+    /// the cache's sweep.
+    pub(crate) fn file_connection(
+        &self,
+        pane: PaneId,
+    ) -> Option<crate::files_shelf::FileConnection> {
+        self.files.get(&pane).map(|shelf| shelf.connection.clone())
+    }
+
     fn clear_drawn(&mut self) {
         self.drawn = None;
         self.drawn_canvas = None;
@@ -251,13 +291,24 @@ impl Plugins {
         false
     }
 
+    /// The status popup's menu, when it holds a list the host draws rather than a page.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn popup_menu(&self) -> Option<Entity<MenuView>> {
+        self.status_panel.is_some().then(|| self.menu.clone())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn popup_menu(&self) -> Option<Entity<MenuView>> {
+        None
+    }
+
     /// Sends now when the queue is idle and the shell is at its prompt.
     pub(crate) fn dispatch_key(
         &self,
         pane: PaneId,
-        input: TerminalInput,
+        input: Input,
         waits: bool,
-        send: impl FnOnce(TerminalInput),
+        send: impl FnOnce(Input),
     ) {
         if let Some(_guard) = self.input.try_fast(waits) {
             send(input);
@@ -392,23 +443,15 @@ impl Plugins {
 
 /// The plugins' store, with what a removed package left behind dropped.
 fn open_store(registry: &Registry) -> Store {
-    let store = tether_desktop::plugins::store_path()
+    let mut store = tether_desktop_core::plugins::store_path()
         .map_or_else(Store::in_memory, |path| Store::open(&path));
     // At launch, with no window to tell: what was not written stays as
     // it was on disk, and the next change writes the whole store again.
     let unwritten = |error: std::io::Error| eprintln!("tether-desktop: plugins: {error}");
-    #[cfg(target_os = "macos")]
-    let store = {
-        let mut store = store;
-        platform::inherit_plugin_preferences(&mut store, registry.plugins())
-            .unwrap_or_else(unwritten);
-        store
-    };
     // A package removed from the command line, or by hand, left its strings
     // and grants here. One that is on disk but did not load keeps them.
-    let mut store = store;
-    if let Some(on_disk) = tether_desktop::web_plugins::directory()
-        .and_then(|dir| tether_desktop::web_plugins::ids_on_disk(&dir))
+    if let Some(on_disk) = tether_desktop_core::web_plugins::directory()
+        .and_then(|dir| tether_desktop_core::web_plugins::ids_on_disk(&dir))
     {
         store
             .retain(|id| registry.find(id).is_some() || on_disk.contains(id))

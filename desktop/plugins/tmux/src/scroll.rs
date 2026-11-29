@@ -166,8 +166,18 @@ impl Core {
     }
 
     pub(crate) async fn panes_now(self: &Arc<Self>) -> Option<Vec<wheel::Pane>> {
-        if let Some(panes) = self.lock().scroll.panes.clone() {
-            if self.lock().scroll.panes_at.elapsed() >= wheel::PANE_TTL {
+        // Read under one guard and release it here: the guard of an `if let`
+        // scrutinee lives through the whole block, and `schedule_panes` locks.
+        let cached = {
+            let state = self.lock();
+            state
+                .scroll
+                .panes
+                .clone()
+                .map(|panes| (panes, state.scroll.panes_at.elapsed() >= wheel::PANE_TTL))
+        };
+        if let Some((panes, stale)) = cached {
+            if stale {
                 self.schedule_panes();
             }
             return Some(panes);
@@ -283,6 +293,29 @@ mod tests {
     use super::*;
     use crate::clients;
     use crate::fixtures::opened;
+
+    #[test]
+    fn known_panes_answer_without_taking_the_state_lock_twice() {
+        let host = Arc::new(FakeHost::default());
+        let (_, tab) = opened("lab", &host, None, Blank::shared());
+        let core = Arc::clone(&tab.core);
+        {
+            let mut state = core.lock();
+            state.scroll.panes = Some(Vec::new());
+            // Stale, so the refresh path that locks again is taken as well.
+            state.scroll.panes_at = Instant::now() - wheel::PANE_TTL * 2;
+        }
+        let (sent, received) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(block_on(core.panes_now()).map(|panes| panes.len()));
+        });
+        let answered = received.recv_timeout(Duration::from_secs(2));
+        if answered.is_err() {
+            // Dropping the tab would wait on the same stuck lock.
+            std::mem::forget(tab);
+        }
+        assert_eq!(answered, Ok(Some(0)), "panes_now deadlocked on the state lock");
+    }
 
     #[test]
     fn opening_a_relative_link_uses_the_tmux_pane_that_drew_it() {

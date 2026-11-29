@@ -38,7 +38,7 @@ pub struct FakeHost {
     pub refreshes: AtomicUsize,
     /// Spawned work is kept, not run: a poll loop would never return.
     pub spawned: AtomicUsize,
-    pub notices: Mutex<Vec<(String, String)>>,
+    pub notices: Mutex<Vec<crate::Notice>>,
     /// Questions with several verbs, and what [`Host::choose`] answers.
     pub choices: Mutex<Vec<(String, Vec<String>)>>,
     pub choice: Mutex<Option<usize>>,
@@ -51,10 +51,16 @@ pub struct FakeHost {
     pub previewer: std::sync::atomic::AtomicBool,
     pub looked: Mutex<Vec<Vec<String>>>,
     pub copied: Mutex<Vec<String>>,
+    /// Paths shown in the file manager; each is shown.
+    pub revealed: Mutex<Vec<String>>,
     /// Text questions asked — title, verb, initial — and what
     /// [`Host::ask_text`] answers. `None` is Cancel.
     pub texts: Mutex<Vec<(String, String, String)>>,
     pub typed: Mutex<Option<String>>,
+    /// What [`Host::set`] refuses, as the reason it gives. `None` keeps all.
+    pub refuse: Mutex<Option<String>>,
+    /// The addresses [`Host::network_allowed`] answers yes for.
+    pub granted: Mutex<Vec<String>>,
 }
 
 impl FakeHost {
@@ -85,8 +91,16 @@ impl Host for FakeHost {
         self.kept.lock().unwrap().get(key).cloned()
     }
 
-    fn set(&self, key: &str, value: &str) {
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        if let Some(reason) = self.refuse.lock().unwrap().clone() {
+            return Err(reason);
+        }
         self.kept.lock().unwrap().insert(key.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn network_allowed(&self, url: &str) -> bool {
+        self.granted.lock().unwrap().iter().any(|granted| granted == url)
     }
 
     fn confirm(&self, title: &str, verb: &str) -> BoxFuture<bool> {
@@ -95,8 +109,8 @@ impl Host for FakeHost {
         Box::pin(async move { yes })
     }
 
-    fn notify(&self, title: &str, body: &str) {
-        self.notices.lock().unwrap().push((title.to_owned(), body.to_owned()));
+    fn notice(&self, notice: crate::Notice) {
+        self.notices.lock().unwrap().push(notice);
     }
 
     fn choose(&self, title: &str, verbs: &[&str], _cancel: &str) -> BoxFuture<Option<usize>> {
@@ -121,7 +135,8 @@ impl Host for FakeHost {
 
     fn choose_folder(&self, key: &str) {
         if let Some(folder) = self.folder.lock().unwrap().clone() {
-            self.set(key, &folder);
+            // A refusal keeps what was there, as the host's does.
+            let _ = self.set(key, &folder);
         }
     }
 
@@ -138,6 +153,11 @@ impl Host for FakeHost {
     fn copy_text(&self, text: String) {
         self.copied.lock().unwrap().push(text);
     }
+
+    fn reveal_file(&self, path: String) -> BoxFuture<bool> {
+        self.revealed.lock().unwrap().push(path);
+        Box::pin(async { true })
+    }
 }
 
 /// A terminal that records what a plugin asked of it.
@@ -145,6 +165,9 @@ impl Host for FakeHost {
 pub struct Blank {
     pub tty: Mutex<Option<String>>,
     pub directory: Mutex<Option<String>>,
+    /// What [`Surface::working_directory`] finds when no directory was
+    /// reported, as asking the far side does.
+    pub looked_up: Mutex<Option<String>>,
     pub mouse: std::sync::atomic::AtomicBool,
     pub reconnects: std::sync::atomic::AtomicBool,
     pub lines: Mutex<Vec<String>>,
@@ -157,6 +180,8 @@ pub struct Blank {
     /// How many shells were opened beside this one, and the names it was given.
     pub new_shells: AtomicUsize,
     pub renamed: Mutex<Vec<String>>,
+    /// What [`Surface::link_note`] said, in order.
+    pub noted: Mutex<Vec<String>>,
     /// What [`Surface::shell_waits`] answers: `None`, as on a remote shell,
     /// until a test says.
     pub waits: Mutex<Option<bool>>,
@@ -182,6 +207,11 @@ impl Surface for Blank {
 
     fn directory(&self) -> Option<String> {
         self.directory.lock().unwrap().clone()
+    }
+
+    fn working_directory(&self) -> BoxFuture<Option<String>> {
+        let found = self.directory().or_else(|| self.looked_up.lock().unwrap().clone());
+        Box::pin(async move { found })
     }
 
     fn mouse(&self) -> bool {
@@ -211,6 +241,10 @@ impl Surface for Blank {
 
     fn rename(&self, name: &str) {
         self.renamed.lock().unwrap().push(name.to_owned());
+    }
+
+    fn link_note(&self, note: &str) {
+        self.noted.lock().unwrap().push(note.to_owned());
     }
 
     fn report_wheel(&self, lines: i32, column: u16, row: u16) {

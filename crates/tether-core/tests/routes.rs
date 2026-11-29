@@ -1,5 +1,4 @@
-//! Several ways to one machine: which one is taken, when the next is tried,
-//! and when it is not.
+//! SSH over the selected direct or tunnel route.
 //!
 //! The fake host from tether-ssh stands behind two fakes of the kind a
 //! network puts in the way — an edge that carries the stream as WebSocket
@@ -195,12 +194,11 @@ async fn a_websocket_route_carries_the_handshake_and_its_headers() {
     let transport = websocket(edge).header("x-access-token", "a token").unwrap();
 
     let session = dial(named_destination())
-        .routes(vec![Route::over(transport)])
+        .route(Route::over(transport))
         .connect(key())
         .await
         .expect("a session over the WebSocket");
 
-    assert_eq!(session.route(), Some(0));
     let banner = support::BANNER.trim();
     tokio::time::timeout(Duration::from_secs(10), async {
         while !session.screen().text().contains(banner) {
@@ -220,112 +218,76 @@ async fn a_websocket_route_carries_the_handshake_and_its_headers() {
 }
 
 #[tokio::test]
-async fn an_unreachable_route_gives_way_to_the_next() {
-    let (host, _) = support::listen(accepting_the_key()).await;
-    let (edge, seen) = edge(host, Edge::Pass).await;
+async fn an_unreachable_tunnel_never_dials_the_reachable_ssh_address() {
+    let direct = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = direct.local_addr().unwrap();
     let gone = dead_port().await;
-
-    let session = dial(Endpoint::new(gone.ip().to_string(), gone.port()))
-        .routes(vec![Route::direct(), Route::over(websocket(edge))])
-        .connect(key())
-        .await
-        .expect("the second route");
-
-    assert_eq!(session.route(), Some(1));
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    let error = failed(
+        dial(Endpoint::new(address.ip().to_string(), address.port()))
+            .route(Route::over(websocket(gone)))
+            .connect(key())
+            .await,
+    );
+    assert!(matches!(error, DialError::Ssh(SshError::Unreachable { .. })));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), direct.accept()).await.is_err(),
+        "the unselected SSH listener received a connection"
+    );
 }
 
 #[tokio::test]
-async fn a_route_that_never_answers_gives_way_after_the_reach_timeout() {
+async fn the_selected_route_times_out() {
     let (host, _) = support::listen(accepting_the_key()).await;
     let (silent, _) = edge(host, Edge::Silent).await;
-    let (edge, _) = edge(host, Edge::Pass).await;
-
-    let started = std::time::Instant::now();
-    let session = dial(named_destination())
-        .reach_timeout(Duration::from_millis(300))
-        .routes(vec![Route::over(websocket(silent)), Route::over(websocket(edge))])
-        .connect(key())
-        .await
-        .expect("the second route");
-
-    assert_eq!(session.route(), Some(1));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    let error = failed(
+        dial(Endpoint::new(host.ip().to_string(), host.port()))
+            .reach_timeout(Duration::from_millis(300))
+            .route(Route::over(websocket(silent)))
+            .connect(key())
+            .await,
+    );
+    assert!(matches!(error, DialError::Ssh(SshError::Unreachable { .. })));
 }
 
 #[tokio::test]
 async fn a_sign_in_the_far_side_asks_for_ends_the_dial() {
     let (host, _) = support::listen(accepting_the_key()).await;
     let (gate, _) = edge(host, Edge::Refuse(403)).await;
-    let (edge, after) = edge(host, Edge::Pass).await;
 
-    let error = dial(named_destination())
-        .routes(vec![Route::over(websocket(gate)), Route::over(websocket(edge))])
-        .connect(key())
-        .await;
+    let error = dial(named_destination()).route(Route::over(websocket(gate))).connect(key()).await;
     let error = failed(error);
 
     match error {
         DialError::Transport(error) => assert!(error.needs_authorization(), "{error}"),
         other => panic!("expected a sign-in, got {other:?}"),
     }
-    assert!(after.lock().unwrap().is_empty(), "the next route was not tried");
 }
 
 #[tokio::test]
 async fn a_host_key_that_is_not_trusted_ends_the_dial() {
     let (host, _) = support::listen(accepting_the_key()).await;
     let (first, _) = edge(host, Edge::Pass).await;
-    let (second, after) = edge(host, Edge::Pass).await;
 
     let error = dial(named_destination())
         .verifier(Arc::new(RejectAll))
-        .routes(vec![Route::over(websocket(first)), Route::over(websocket(second))])
+        .route(Route::over(websocket(first)))
         .connect(key())
         .await;
     let error = failed(error);
 
     assert!(matches!(error, DialError::Ssh(SshError::HostRejected { .. })), "{error:?}");
-    assert!(after.lock().unwrap().is_empty(), "the next route was not tried");
 }
 
 #[tokio::test]
 async fn a_refused_login_ends_the_dial() {
     let (host, observed) = support::listen(support::Policy::default()).await;
     let (first, _) = edge(host, Edge::Pass).await;
-    let (second, after) = edge(host, Edge::Pass).await;
 
-    let error = dial(named_destination())
-        .routes(vec![Route::over(websocket(first)), Route::over(websocket(second))])
-        .connect(key())
-        .await;
+    let error = dial(named_destination()).route(Route::over(websocket(first))).connect(key()).await;
     let error = failed(error);
 
     assert!(matches!(error, DialError::Refused { .. }), "{error:?}");
-    assert!(after.lock().unwrap().is_empty(), "the next route was not tried");
     assert_eq!(observed.lock().unwrap().public_key_attempts, 0, "the key was only offered");
-}
-
-#[tokio::test]
-async fn when_every_route_is_unreachable_each_is_named() {
-    let first = dead_port().await;
-    let second = dead_port().await;
-
-    let error = dial(named_destination())
-        .routes(vec![
-            Route::over(Transport::tcp(first.ip().to_string(), first.port())),
-            Route::over(websocket(second)),
-        ])
-        .connect(key())
-        .await;
-    let error = failed(error);
-
-    let DialError::Ssh(SshError::Unreachable { endpoint, cause }) = error else {
-        panic!("expected unreachable, got {error:?}");
-    };
-    assert_eq!(endpoint, "box.lab.internal:22");
-    assert!(cause.contains(&first.to_string()), "{cause}");
-    assert!(cause.contains(&format!("ws://{second}")), "{cause}");
 }
 
 #[tokio::test]
@@ -334,13 +296,12 @@ async fn a_websocket_goes_through_an_http_proxy() {
     let (edge, seen) = edge(host, Edge::Pass).await;
     let (proxy, requests) = proxy(200).await;
 
-    let session = dial(named_destination())
-        .routes(vec![Route::over(websocket(edge).proxy(Some(proxy)))])
+    let _session = dial(named_destination())
+        .route(Route::over(websocket(edge).proxy(Some(proxy))))
         .connect(key())
         .await
         .expect("a session through the proxy");
 
-    assert_eq!(session.route(), Some(0));
     assert_eq!(seen.lock().unwrap().len(), 1);
     assert_eq!(*requests.lock().unwrap(), vec![format!("CONNECT {edge} HTTP/1.1")]);
 }
@@ -350,15 +311,12 @@ async fn ssh_itself_goes_through_an_http_proxy() {
     let (host, _) = support::listen(accepting_the_key()).await;
     let (proxy, requests) = proxy(200).await;
 
-    let session = dial(named_destination())
-        .routes(vec![Route::over(
-            Transport::tcp(host.ip().to_string(), host.port()).proxy(Some(proxy)),
-        )])
+    let _session = dial(named_destination())
+        .route(Route::over(Transport::tcp(host.ip().to_string(), host.port()).proxy(Some(proxy))))
         .connect(key())
         .await
         .expect("a session through the proxy");
 
-    assert_eq!(session.route(), Some(0));
     assert_eq!(*requests.lock().unwrap(), vec![format!("CONNECT {host} HTTP/1.1")]);
 }
 
@@ -368,9 +326,7 @@ async fn a_proxy_that_wants_credentials_is_unreachable_and_says_why() {
     let (proxy, _) = proxy(407).await;
 
     let error = dial(named_destination())
-        .routes(vec![Route::over(
-            Transport::tcp(host.ip().to_string(), host.port()).proxy(Some(proxy)),
-        )])
+        .route(Route::over(Transport::tcp(host.ip().to_string(), host.port()).proxy(Some(proxy))))
         .connect(key())
         .await;
     let error = failed(error);
@@ -384,9 +340,8 @@ async fn a_proxy_that_wants_credentials_is_unreachable_and_says_why() {
 #[tokio::test]
 async fn a_direct_dial_still_reaches_its_own_address() {
     let (host, _) = support::listen(accepting_the_key()).await;
-    let session = dial(Endpoint::new(host.ip().to_string(), host.port()))
+    let _session = dial(Endpoint::new(host.ip().to_string(), host.port()))
         .connect(key())
         .await
         .expect("a direct session");
-    assert_eq!(session.route(), Some(0));
 }

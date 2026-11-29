@@ -167,14 +167,16 @@ mod tests {
             })
         };
         let first = open();
-        assert_eq!(host.spawned.load(Ordering::SeqCst), 1);
+        // The watch, and the list read a connected tab starts.
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 2);
         plugin.shared.lock().panes.insert("lab".into(), Vec::new());
         // Disabling stops the watch task without running it to its end.
         first.core.close();
         plugin.deactivate();
         assert!(plugin.shared.lock().panes.is_empty());
         let _second = open();
-        assert_eq!(host.spawned.load(Ordering::SeqCst), 2);
+        // Watched again, and read again.
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 4);
     }
 
     #[test]

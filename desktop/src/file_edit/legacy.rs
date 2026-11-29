@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use tether_desktop::library::swift_date;
+use tether_desktop_core::library::swift_date;
 use uuid::Uuid;
 
 use super::RECORD;

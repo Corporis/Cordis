@@ -23,10 +23,6 @@ impl Desktop {
         if !apple.credential.is_null() {
             groups.insert(0, self.credential_group());
         }
-        if let Some(problem) = apple.state["credentialProblem"].as_str() {
-            let rows = vec![note(problem, Tone::Warning)];
-            groups.insert(0, Group { header: Some("Credential Exchange".into()), rows });
-        }
         groups
     }
 

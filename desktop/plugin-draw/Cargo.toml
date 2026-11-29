@@ -1,0 +1,11 @@
+[package]
+name = "tether-plugin-draw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The inspector a desktop plugin paints with GPUI, and what a drag out of it carries."
+publish = false
+
+[dependencies]
+gpui = { workspace = true }

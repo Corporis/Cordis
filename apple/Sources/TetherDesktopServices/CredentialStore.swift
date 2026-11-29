@@ -1,31 +1,15 @@
 import CryptoKit
 import Foundation
 
-/// Device-local credentials use distinct Keychain items, even when two hosts
-/// reference the same logical account. No secret is included in HostProfile.
+/// Keys, seeds and this device's identity, as the desktop keeps them in the
+/// keychain. Read here; written only by the desktop (Decisions/0029).
 struct DeviceCredentialStore: Sendable {
   let secrets: any SecretStore
-  init(secrets: any SecretStore = Keychain(service: "dev.tether.device-credentials")) { self.secrets = secrets }
+  init(secrets: any SecretStore) { self.secrets = secrets }
 
   func read(_ id: UUID) throws -> String {
     guard let value = try secrets.password(for: id) else { throw IdentityError.missingCredential }
     return value
-  }
-  func write(_ value: String, id: UUID, label: String) throws {
-    try secrets.remember(value, for: Host(id: id, label: label, hostname: label, port: 22, username: "credential"))
-  }
-  func forget(_ id: UUID) throws { try secrets.forget(id) }
-  func saved() throws -> [SavedSecret] { try secrets.saved() }
-  func generateSSHKey(id: UUID, label: String) throws -> String {
-    let key = P256.Signing.PrivateKey()
-    try write(key.pemRepresentation, id: id, label: label)
-    var publicBlob = Data()
-    for field in [Data("ecdsa-sha2-nistp256".utf8), Data("nistp256".utf8), key.publicKey.x963Representation] {
-      var length = UInt32(field.count).bigEndian
-      withUnsafeBytes(of: &length) { publicBlob.append(contentsOf: $0) }
-      publicBlob.append(field)
-    }
-    return "ecdsa-sha2-nistp256 \(publicBlob.base64EncodedString()) tether-\(id.uuidString)"
   }
 }
 
@@ -111,53 +95,5 @@ struct TOTP: Codable, Equatable, Sendable {
     let truncated = digest[offset..<offset + 4].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } & 0x7fffffff
     let divisor: UInt32 = digits == 8 ? 100_000_000 : 1_000_000
     return String(format: "%0*u", digits, truncated % divisor)
-  }
-}
-
-extension HostStore {
-  /// One tap, one key. It is this device's, and the next sync gives the same
-  /// key to the other devices on this Apple ID. It only logs in once the
-  /// server has been told its public half.
-  func generateKey(for host: Host) {
-    do {
-      guard host.profile != nil else { throw IdentityError.invalidConfiguration }
-      let secretID = Self.syncedKeyID(for: host.id)
-      let publicKey = try credentials.generateSSHKey(id: secretID, label: host.label)
-      do {
-        try update { state in
-          guard var record = state.records[host.id], !record.deleted else { throw IdentityError.needsReview }
-          let credential = record.profile.authentication.primary.id
-          state.bindings[credential] = LocalCredentialBinding(credentialID: credential, secretID: secretID, publicKey: publicKey)
-          record.dirty = true
-          record.syncedKeyDigest = nil
-          record.forgetSharedKey = nil
-          state.records[host.id] = record
-        }
-        scheduleSync()
-      } catch {
-        try? credentials.forget(secretID)
-        throw error
-      }
-    } catch { recordProblem(error) }
-  }
-
-  func setOTP(_ text: String, for host: Host) {
-    do { try setOTP(TOTP(importing: text), for: host) } catch { recordProblem(error) }
-  }
-
-  func setOTP(_ otp: TOTP, for host: Host) throws {
-    guard var profile = host.profile else { throw IdentityError.invalidConfiguration }
-    let descriptor = profile.authentication.otp ?? .oneTimeCode(for: profile)
-    let secretID = UUID()
-    try credentials.write(otp.stored, id: secretID, label: host.label + " OTP")
-    profile.authentication.otp = descriptor
-    let selected = profile
-    try update { state in
-      guard var record = state.records[host.id], !record.deleted, record.conflicts.isEmpty else { throw IdentityError.needsReview }
-      record.profile = selected; record.dirty = true; record.forgetSharedCode = nil; state.records[host.id] = record
-      state.bindings[descriptor.id] = LocalCredentialBinding(credentialID: descriptor.id, secretID: secretID)
-      state.approvals[host.id] = selected.securityDigest
-    }
-    scheduleSync()
   }
 }

@@ -2,9 +2,9 @@
 //! trust and what it was told to keep — saved host keys, and the passwords
 //! in this device's keychain — each visible, and each undone here.
 
-use tether_desktop::hosts::Host;
-use tether_desktop::known_hosts;
-use tether_desktop::settings::Section;
+use tether_desktop_core::hosts::Host;
+use tether_desktop_core::known_hosts;
+use tether_desktop_core::settings::Section;
 use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
 /// A Delete action's id: which keychain item.

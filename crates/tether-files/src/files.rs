@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::protocol::FileAttributes;
 
 use crate::entry::{Entry, Kind};
 use crate::error::{Error, Result};
@@ -81,12 +82,34 @@ impl Files {
         Ok(Entry::new(name_of(path).to_owned(), path.to_owned(), &metadata))
     }
 
-    /// Makes one directory. Its parent must exist.
+    /// Makes one directory. Its parent must exist; anything already at
+    /// `path`, a directory with things in it too, is `Exists`.
     pub async fn make_directory(&self, path: &str) -> Result<()> {
         match self.sftp.create_dir(path).await {
             Ok(()) => Ok(()),
-            Err(error) => Err(self.explain(error, path).await),
+            // "Not empty" is the answer for a removal, not for a directory
+            // that cannot be made because one is there.
+            Err(error) => match self.explain(error, path).await {
+                Error::NotEmpty { path } => Err(Error::Exists { path }),
+                other => Err(other),
+            },
         }
+    }
+
+    /// Makes one directory closed to other accounts (0700), or closes the
+    /// one already there. A link is refused, so a name someone else left
+    /// cannot lead somewhere of theirs. Its parent must exist.
+    pub async fn make_private_directory(&self, path: &str) -> Result<()> {
+        match self.make_directory(path).await {
+            Ok(()) | Err(Error::Exists { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        if self.lstat(path).await?.kind != Kind::Directory {
+            return Err(Error::Failed { cause: format!("{path} is not a directory") });
+        }
+        let mut attributes = FileAttributes::empty();
+        attributes.permissions = Some(0o700);
+        self.sftp.set_metadata(path, attributes).await.map_err(|error| self.fail(error, path))
     }
 
     /// Moves `from` to `to`.

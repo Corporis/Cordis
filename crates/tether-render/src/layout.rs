@@ -5,7 +5,7 @@
 //! `cosmic-text` and `glyphon`. What happens here is where a run sits on the
 //! grid, what colour it is, and which cells are not text at all.
 
-use crate::draw::{BgRect, Cell, CursorQuad, DrawList, LinkUnderline, Overlay, Rgba, TextRun};
+use crate::draw::{BgRect, Cell, CursorQuad, DrawList, ImageQuad, Overlay, Rgba, TextRun};
 use crate::frame::{Caret, Frame, RunStyle};
 use crate::metrics::FontMetrics;
 use crate::palette::Palette;
@@ -22,8 +22,8 @@ pub fn prepare(frame: &Frame, metrics: &FontMetrics, palette: &Palette) -> DrawL
 /// rebuild only damaged rows with these same layout functions.
 ///
 /// The overlay is the pointer's own marks: a selection and link underlines.
-/// Both are just rects under the glyphs, which is what the Swift
-/// `LinkUnderline` draws and what `UIStyle.selectionOpacity` tints.
+/// Both are just rects under the glyphs: what
+/// `UIStyle.selectionOpacity` tints, and a 1px rule per row of a link.
 pub fn prepare_with_overlay(
     frame: &Frame,
     metrics: &FontMetrics,
@@ -42,7 +42,45 @@ pub fn prepare_with_overlay(
         append_row(&mut list, row, index, visible_columns, metrics, palette);
     }
     append_marks(&mut list, frame, metrics, palette, overlay);
+    place_images(&mut list, frame, metrics);
     list
+}
+
+fn place_images(list: &mut DrawList, frame: &Frame, metrics: &FontMetrics) {
+    let cell = [metrics.cell_width, metrics.line_height];
+    let grid = [metrics.cells_width(frame.columns), metrics.cell_y(frame.rows)];
+    // The engine accepts integer cell metrics. Scale back to the renderer's
+    // metrics so an image fitted to cells uses the same grid as the text.
+    let scale = cell.map(|dimension| dimension / dimension.round().max(1.0));
+    for image in &frame.images {
+        let mut quad = ImageQuad {
+            rgba: image.rgba.clone(),
+            pixel_size: image.pixel_size,
+            bounds: [0.0; 4],
+            uv: [0.0; 4],
+            z: image.z,
+        };
+        for axis in 0..2 {
+            let start =
+                image.cell[axis] as f32 * cell[axis] + image.cell_offset[axis] as f32 * scale[axis];
+            let length = image.size[axis] as f32 * scale[axis];
+            let source_start = image.source[axis] as f32;
+            let source_length = image.source[axis + 2] as f32;
+            let extent = image.pixel_size[axis] as f32;
+            if length <= 0.0 || source_length <= 0.0 || extent <= 0.0 {
+                break;
+            }
+            let near = start.max(0.0);
+            let far = (start + length).min(grid[axis]);
+            quad.bounds[axis] = near;
+            quad.bounds[axis + 2] = far;
+            quad.uv[axis] = (source_start + source_length * ((near - start) / length)) / extent;
+            quad.uv[axis + 2] = (source_start + source_length * ((far - start) / length)) / extent;
+        }
+        if quad.bounds[0] < quad.bounds[2] && quad.bounds[1] < quad.bounds[3] {
+            list.images.push(quad);
+        }
+    }
 }
 
 fn append_row(
@@ -216,6 +254,7 @@ impl LayoutCache {
             list.rects.extend(placement::extensions(&self.rows, grid, origin, &placed, complete));
         }
         append_marks(&mut list, frame, metrics, palette, overlay);
+        place_images(&mut list, frame, metrics);
         if let Some((x, y)) = origin {
             list.translate(x, y);
         }
@@ -241,8 +280,15 @@ fn push_overlay(list: &mut DrawList, metrics: &FontMetrics, overlay: &Overlay, c
         }
     }
 
-    for underline in &overlay.link_underlines {
-        push_link_underline(list, metrics, underline, overlay.link_color);
+    // A 1px rule at each row's baseline, the same for every kind of link.
+    for span in &overlay.link_underlines {
+        list.rects.push(BgRect {
+            x: metrics.cell_x(span.start),
+            y: metrics.cell_y(span.row) + metrics.line_height - 1.0,
+            width: metrics.cells_width(span.end.saturating_sub(span.start)),
+            height: 1.0,
+            color: overlay.link_color,
+        });
     }
 }
 
@@ -266,33 +312,6 @@ fn selection_columns(anchor: Cell, focus: Cell, row: u32, columns: u32) -> (u32,
         (0, columns)
     };
     (left.min(columns), right.min(columns))
-}
-
-fn push_link_underline(
-    list: &mut DrawList,
-    metrics: &FontMetrics,
-    underline: &LinkUnderline,
-    color: Rgba,
-) {
-    // A 1px rule at the cell's baseline. Solid when the host has confirmed
-    // the thing exists; dashed while it is still asking (0015).
-    let y = metrics.cell_y(underline.span.row) + metrics.line_height - 1.0;
-    let x = metrics.cell_x(underline.span.start);
-    let width = metrics.cells_width(underline.span.end.saturating_sub(underline.span.start));
-
-    if underline.confirmed {
-        list.rects.push(BgRect { x, y, width, height: 1.0, color });
-        return;
-    }
-
-    // Dotted: 2px dash, 2px gap. Cheap and reads as "not yet known".
-    let mut cursor = x;
-    let end = x + width;
-    while cursor < end {
-        let dash = (end - cursor).min(2.0);
-        list.rects.push(BgRect { x: cursor, y, width: dash, height: 1.0, color });
-        cursor += 4.0;
-    }
 }
 
 /// Foreground and background as this renderer draws them.
@@ -329,6 +348,7 @@ mod tests {
             history_lines: 0,
             title: String::new(),
             lines: vec![Row { runs }],
+            images: Vec::new(),
         }
     }
 
@@ -433,6 +453,7 @@ mod tests {
                 Row { runs: vec![styled("bbbbbbbbbb", 10)] },
                 Row { runs: vec![styled("cccccccccc", 10)] },
             ],
+            images: Vec::new(),
         };
         let overlay = Overlay {
             // From (8, 0) to (2, 2): three rows, partial first and last.

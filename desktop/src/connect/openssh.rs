@@ -1,47 +1,35 @@
-//! Logging in with the system's OpenSSH (`tether_desktop::openssh`).
+//! Logging in with the system's OpenSSH (`tether_desktop_core::openssh`).
 //!
 //! The login is `ssh`'s: it reads `~/.ssh/config`, offers the keys and the
 //! agent `ssh` would, checks `~/.ssh/known_hosts`, and leaves a ControlMaster
-//! behind it. Each tab after is a session on that master — and so is an
-//! `ssh` typed in a terminal, when the configuration gives the host a
-//! ControlPath. Every question `ssh` has comes here through `askpass` and is
-//! answered as the built-in client answers one: the saved password, a code
-//! from this device's seed, or a dialog.
+//! behind it for Tether sessions on the same direct route. Login questions
+//! are delivered to the desktop through askpass.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tether_desktop::askpass::Question;
-use tether_desktop::hosts::Host;
-use tether_desktop::login;
-use tether_desktop::openssh::{self as plan, Engine, Plan, Resolved};
-use tether_ffi::{AuthPrompt, CancellationToken, EnvVar, InteractivePrompter, OpenSsh};
+use tether_core::ssh::{Challenge, Prompt, Prompter as _};
+use tether_core::{SshClient, TetherError};
+use tether_desktop_core::askpass::Question;
+use tether_desktop_core::hosts::Host;
+use tether_desktop_core::login;
+use tether_desktop_core::openssh::{self as plan, Engine, Plan, Resolved};
 
-use super::{
-    Asker, Dialled, Failure, Prompter, Rounds, code_source, saved_password, shell, ssh_target,
-};
+use super::prompter::{Prompter, Rounds, code_source};
+use super::{Asker, Dialled, Failure, Launch, Login, TERM, environment, first_size, options};
 use crate::askpass_server::{self, Answers};
-use crate::workspace::HistoryLaunch;
 
-/// A dial through OpenSSH: a master already running for the host — this
-/// app's, or one a terminal left — or, with OpenSSH chosen, a login that
-/// leaves one. `None` is "not this way": the built-in client logs in.
-pub(super) async fn dial(
-    host: &Host,
-    jumps: &[Host],
-    typed: Option<String>,
-    saved: bool,
-    asker: &Asker,
-    history: Option<HistoryLaunch>,
-) -> Option<Result<Dialled, Failure>> {
-    let planned = if plan::current() == Engine::OpenSsh { reach(host, jumps).await } else { None };
-    let running =
-        planned.clone().unwrap_or_else(|| OpenSsh { target: ssh_target(host), args: Vec::new() });
-    if tether_ffi::openssh_master_running(running.clone()).await {
-        return Some(attach(running, history, None).await);
+/// Open a direct connection with its own ControlPath. An unrelated master
+/// for the same alias may have been started with a different route.
+pub(super) async fn dial(login: &Login) -> Result<Dialled, Failure> {
+    let ssh = reach(&login.host).await;
+    if ssh.master_running().await {
+        return attach(ssh, login.history.clone(), None).await;
     }
-    login(host, planned?, typed, saved, asker, history).await
+    log_in(login, ssh)
+        .await
+        .unwrap_or_else(|| Err(Failure::connection("OpenSSH askpass could not be started.".into())))
 }
 
 /// Whether a dial would log in through OpenSSH, which asks its own
@@ -52,33 +40,23 @@ pub(crate) fn logs_in(host: &Host) -> bool {
         && plan::unsupported(host, &[]).is_none()
 }
 
-/// The command line that reaches `host` the way `ssh` typed in a terminal
-/// would, or `None` when only the built-in client can.
-async fn reach(host: &Host, jumps: &[Host]) -> Option<OpenSsh> {
-    if let Some(why) = plan::unsupported(host, jumps) {
-        eprintln!("tether-desktop: {} logs in with the built-in client: {why}", host.label);
-        return None;
+/// Keep the alias's authentication options while pinning the endpoint,
+/// transport and multiplexing socket to the selected direct route.
+async fn reach(host: &Host) -> SshClient {
+    let mut chosen = plan::explicit(host, &[]);
+    if fits(host).await {
+        chosen.target = host.label.trim().to_owned();
     }
-    let mut hops = Vec::new();
-    for jump in jumps {
-        if fits(jump).await {
-            hops.push(jump.label.trim().to_owned());
-        } else if jump.key_path.is_some() {
-            eprintln!(
-                "tether-desktop: {} logs in with the built-in client: jump host {} has a key \
-                 file the configuration does not name",
-                host.label, jump.label
-            );
-            return None;
-        } else {
-            hops.push(plan::jump_spec(jump));
-        }
-    }
-    let chosen =
-        if fits(host).await { plan::aliased(host, &hops) } else { plan::explicit(host, &hops) };
-    let resolved = resolve(&chosen).await?;
-    let chosen = if resolved.control_path { chosen } else { plan::with_own_socket(chosen) };
-    Some(OpenSsh { target: chosen.target, args: chosen.args })
+    chosen.args.extend([
+        "-o".into(),
+        format!("Hostname={}", host.hostname),
+        "-o".into(),
+        "ProxyCommand=none".into(),
+        "-o".into(),
+        "ProxyJump=none".into(),
+    ]);
+    let chosen = plan::with_own_socket(chosen);
+    SshClient::new(chosen.target).args(chosen.args)
 }
 
 /// Whether the host's label is a configuration alias for this very host.
@@ -92,8 +70,8 @@ async fn fits(host: &Host) -> bool {
 }
 
 async fn resolve(chosen: &Plan) -> Option<Resolved> {
-    let ssh = OpenSsh { target: chosen.target.clone(), args: chosen.args.clone() };
-    let config = tether_ffi::openssh_resolve(ssh).await?;
+    let ssh = SshClient::new(chosen.target.clone()).args(chosen.args.iter().cloned());
+    let config = ssh.resolve().await?;
     Some(Resolved {
         hostname: config.hostname,
         user: config.user,
@@ -103,33 +81,27 @@ async fn resolve(chosen: &Plan) -> Option<Resolved> {
 }
 
 async fn attach(
-    ssh: OpenSsh,
-    history: Option<HistoryLaunch>,
+    ssh: SshClient,
+    history: Option<Launch>,
     typed: Option<String>,
 ) -> Result<Dialled, Failure> {
-    tether_ffi::connect_over_openssh_cancellable(
-        ssh,
-        shell(history, false),
-        CancellationToken::new(),
-    )
-    .await
-    .map(|session| Dialled { session, typed })
-    .map_err(|error| Failure::connection(login::describe(&error, &[])))
+    let history = history.and_then(Launch::archive);
+    ssh.connect_recorded(TERM, &environment(), first_size(), options(), history)
+        .await
+        .map(|session| Dialled { session: Arc::new(session), typed })
+        .map_err(|error| {
+            let error = TetherError::ShellRefused { cause: error.cause };
+            Failure::connection(login::describe(&error, &[]))
+        })
 }
 
 /// `ssh -M` with this app answering its questions, then a tab on the
 /// master it left. `None` when askpass cannot be set up here.
-async fn login(
-    host: &Host,
-    ssh: OpenSsh,
-    typed: Option<String>,
-    saved: bool,
-    asker: &Asker,
-    history: Option<HistoryLaunch>,
-) -> Option<Result<Dialled, Failure>> {
-    let password = typed.clone().or_else(|| saved.then(|| saved_password(host)).flatten());
+async fn log_in(request: &Login, ssh: SshClient) -> Option<Result<Dialled, Failure>> {
+    let host = &request.host;
+    let password = request.typed.clone().or_else(|| request.refused.saved_password(host));
     let prompter = Arc::new(Prompter {
-        asker: asker.clone(),
+        asker: request.asker.clone(),
         password,
         code: code_source(host),
         verified: Arc::new(Mutex::new(None)),
@@ -137,40 +109,17 @@ async fn login(
         state: Mutex::new(Rounds::default()),
     });
     let questions = Arc::new(Questions {
-        asker: asker.clone(),
+        asker: request.asker.clone(),
         prompter: prompter.clone(),
         place: (host.hostname.clone(), host.port),
         declined: AtomicBool::new(false),
         unlocks: Mutex::new(HashMap::new()),
     });
-    let registration = match askpass_server::register(questions.clone()) {
-        Ok(registration) => registration,
-        Err(error) => {
-            eprintln!("tether-desktop: {} logs in with the built-in client: {error}", host.label);
-            return None;
-        }
-    };
-    let environment = match registration.environment() {
-        Ok(environment) => environment,
-        Err(error) => {
-            eprintln!("tether-desktop: {} logs in with the built-in client: {error}", host.label);
-            return None;
-        }
-    };
-    ensure_ssh_folder();
-    let environment = environment.into_iter().map(|(key, value)| EnvVar { key, value }).collect();
-    let started = tether_ffi::openssh_start_master(
-        ssh.clone(),
-        environment,
-        plan::IDLE_SECONDS,
-        CancellationToken::new(),
-    )
-    .await;
-    drop(registration);
+    let started = start_master(host, &ssh, questions.clone()).await?;
     let typed_in_round = prompter.state.lock().ok().and_then(|state| state.typed.clone());
-    let typed = typed.or(typed_in_round);
+    let typed = request.typed.clone().or(typed_in_round);
     Some(match started {
-        Ok(()) => attach(ssh, history, typed).await,
+        Ok(()) => attach(ssh, request.history.clone(), typed).await,
         Err(error) => Err(Failure {
             refused: login::refused(&error),
             reason: login::describe(&error, &[]),
@@ -178,6 +127,35 @@ async fn login(
             sign_in: None,
         }),
     })
+}
+
+/// The master, started with askpass pointed at `questions`. `None` when
+/// askpass cannot be set up here: the login reports an error.
+async fn start_master(
+    host: &Host,
+    ssh: &SshClient,
+    questions: Arc<Questions>,
+) -> Option<Result<(), TetherError>> {
+    let registration = askpass(host, askpass_server::register(questions))?;
+    let environment = askpass(host, registration.environment())?;
+    ensure_ssh_folder();
+    let idle = std::time::Duration::from_secs(plan::IDLE_SECONDS);
+    let started = ssh
+        .start_master(&environment, idle)
+        .await
+        .map_err(|error| TetherError::OpenSshLogin { cause: error.cause });
+    // Askpass answers until the master is up, and no longer.
+    drop(registration);
+    Some(started)
+}
+
+/// What askpass gave, or `None` after saying why the built-in client logs in.
+fn askpass<T>(host: &Host, result: Result<T, String>) -> Option<T> {
+    result
+        .map_err(|error| {
+            eprintln!("tether-desktop: {} OpenSSH askpass failed: {error}", host.label)
+        })
+        .ok()
 }
 
 /// `~/.ssh`, where this app's own sockets go: `ssh` makes no folder for one.
@@ -219,8 +197,15 @@ impl Answers for Questions {
                 Question::HostKey => self.trust(&prompt).await,
                 Question::Passphrase { key } => self.unlock(&key).await,
                 Question::Prompt { text } => {
-                    let asked = vec![AuthPrompt { text, echo: false }];
-                    self.prompter.answer(String::new(), asked).await.into_iter().next()
+                    let asked = Challenge {
+                        name: String::new(),
+                        instruction: String::new(),
+                        prompts: vec![Prompt { text, echo: false }],
+                    };
+                    self.prompter
+                        .answer(&asked)
+                        .await
+                        .and_then(|answers| answers.into_iter().next())
                 }
             }
         };
@@ -254,11 +239,11 @@ impl Questions {
     }
 
     async fn confirm(&self, prompt: &str) -> Option<String> {
-        let question = tether_desktop::dialog::Dialog::confirm(
+        let question = tether_desktop_core::dialog::Dialog::confirm(
             prompt.lines().next().unwrap_or("Allow?").trim(),
             None,
             "Allow",
-            tether_desktop::dialog::Role::Confirm,
+            tether_desktop_core::dialog::Role::Confirm,
             Vec::new(),
         );
         self.asker.ask(question).await.map(|_| String::new())

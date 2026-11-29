@@ -46,7 +46,7 @@ enum CredentialExchange {
   /// address, and its user name is the host's — a shared name alone, with
   /// another account, is somebody else's login. Two items naming one host
   /// leave it to the person.
-  static func choices(for items: [Item], hosts: [Host]) -> [Choice] {
+  static func choices(for items: [Item], hosts: [LibraryHost]) -> [Choice] {
     var claimed: [UUID: Int] = [:]
     let named: [UUID?] = items.map { item in
       let found = hosts.filter { Self.matches(item, $0) }
@@ -63,21 +63,28 @@ enum CredentialExchange {
 
   /// The item on that host, choosing what the host does not have yet. What
   /// it has is replaced only when the person turns it on.
-  static func choice(_ item: Item, for host: Host?) -> Choice {
+  static func choice(_ item: Item, for host: LibraryHost?) -> Choice {
     Choice(item: item, host: host?.id,
-      password: item.secrets.password != nil && host?.remembersPassword != true,
-      code: item.secrets.code != nil && host?.otpSecretID == nil,
-      privateKey: item.secrets.privateKey != nil && host.map(hasKey) != true)
+      password: item.secrets.password != nil && host?.password != true,
+      code: item.secrets.code != nil && host?.code != true,
+      privateKey: item.secrets.privateKey != nil && host?.key != true)
   }
 
-  static func matches(_ item: Item, _ host: Host) -> Bool {
-    guard !host.isLocal, let user = item.userName, user == host.username else { return false }
+  /// The library holds no `localhost`: every host it hands over is one to match.
+  static func matches(_ item: Item, _ host: LibraryHost) -> Bool {
+    guard let user = item.userName, user == host.username else { return false }
     return !item.names.isDisjoint(with: [fold(host.label), fold(host.hostname)].filter { !$0.isEmpty })
   }
 
-  /// Whether the host already logs in with a key of this device's.
-  static func hasKey(_ host: Host) -> Bool {
-    host.credentialSecretID != nil || host.keyPath != nil || host.usesDefaultKeys
+  /// What the desktop is handed for a choice: the secrets taken, nothing else.
+  static func adoption(_ choice: Choice) -> [String: Any]? {
+    guard let host = choice.host, choice.takesAnything else { return nil }
+    var item: [String: Any] = ["host": host.uuidString]
+    let secrets = choice.item.secrets
+    if choice.password, let password = secrets.password { item["password"] = password }
+    if choice.code, let code = secrets.code { item["code"] = code.stored }
+    if choice.privateKey, let key = secrets.privateKey { item["privateKey"] = key }
+    return item
   }
 
   private static func item(_ item: ASImportableItem) -> Item? {
@@ -121,12 +128,20 @@ enum CredentialExchange {
   /// text of a key file instead is taken at its word too. Either way it is
   /// PEM by the time it reaches the keychain, as every other key there is.
   static func privateKey(_ data: Data) -> String? {
-    if let text = String(data: data, encoding: .utf8), HostStore.looksLikePrivateKey(text) {
+    if let text = String(data: data, encoding: .utf8), looksLikePrivateKey(text) {
       return text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
     }
     guard !data.isEmpty, data.count <= 16 * 1024, data.first == 0x30 else { return nil }
     let body = data.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
     return "-----BEGIN PRIVATE KEY-----\n\(body)\n-----END PRIVATE KEY-----\n"
+  }
+
+  /// PEM text of a private key, and not too long to be one: a guard on
+  /// what an export holds before it is offered at all.
+  static func looksLikePrivateKey(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.utf8.count <= 64 * 1024 && trimmed.contains("-----BEGIN ")
+      && trimmed.contains("PRIVATE KEY") && trimmed.contains("-----END ")
   }
 
   private static func fold(_ name: String) -> String {

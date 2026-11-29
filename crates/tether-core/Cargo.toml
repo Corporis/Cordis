@@ -11,10 +11,15 @@ tether-terminal = { path = "../tether-terminal" }
 tether-ssh = { path = "../tether-ssh" }
 tether-local = { path = "../tether-local" }
 tether-tunnel = { path = "../tether-tunnel" }
+# Files where a shell is running: SFTP over a lease's channel. russh-sftp
+# types stop inside tether-files (spec §8).
+tether-files = { path = "../tether-files" }
 tokio = { workspace = true, features = ["io-util"] }
+# The cancellation a long call takes — the type tether-files' transfers check.
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-sha1 = "0.10"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -22,7 +27,6 @@ rusqlite = { version = "0.40.1", features = ["bundled"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
-async-trait = { workspace = true }
 # The in-process fake host in tether-ssh's test support is a russh server.
 # Tests only: russh types still stop at tether-ssh's public surface (§8).
 russh = { workspace = true }

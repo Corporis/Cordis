@@ -8,42 +8,18 @@ description = "The Windows and Mac host: a GPUI window around the shared chrome 
 publish = false
 
 [features]
-# Off by default, like tether-ui's `gpui`: the commit gate tests the pure
-# workspace logic without compiling a UI toolkit or a window backend. The
-# binary needs it.
-gui = [
-    "dep:gpui",
-    "dep:gpui_platform",
-    "tether-ui/gpui",
-    "tether-plugin/draw",
-    "tether-plugin-files/gpui",
-    "tether-ffi/render",
-    "dep:tokio",
-    "dep:async-trait",
-    "dep:raw-window-handle",
-    "dep:objc2",
-    "dep:objc2-app-kit",
-    "dep:objc2-foundation",
-    "dep:objc2-user-notifications",
-    "dep:objc2-quartz-core",
-    "dep:objc2-core-foundation",
-    "dep:objc2-core-graphics",
-    "dep:libc",
-    "dep:block2",
-    "dep:dispatch2",
-    "dep:security-framework",
-    "dep:wry",
-    "dep:objc2-web-kit",
-    "web",
-]
 # Draws Settings and the chrome off screen to PNGs (`snapshot.rs`), by hand.
-snapshot = ["gui", "gpui/test-support", "gpui_platform/test-support", "tether-plugin/testing"]
-# The page runner. Off the commit-gate compile; `gui` includes it, so the app runs pages.
-web = ["dep:boa_engine"]
+snapshot = ["gpui/test-support", "gpui_platform/test-support", "tether-plugin/testing"]
 
 [dependencies]
+# What a host decides, which draws nothing: the core this app paints.
+tether-desktop-core = { path = "core" }
+tether-ui-gpui = { path = "../crates/tether-ui-gpui" }
+tether-plugin-draw = { path = "plugin-draw" }
 tether-ui = { path = "../crates/tether-ui" }
-tether-ffi = { path = "../crates/tether-ffi" }
+tether-core = { path = "../crates/tether-core" }
+# Each terminal's view: `TerminalView`, the SDK's GPUI embedding.
+tether-view = { path = "../crates/tether-view", features = ["gpui"] }
 # Which proxy a tunnel goes through: the SDK's rules (curl's), not a copy.
 tether-tunnel = { path = "../crates/tether-tunnel" }
 tether-plugin = { path = "plugin-api" }
@@ -53,49 +29,31 @@ tether-plugin-tmux = { path = "plugins/tmux" }
 tether-plugin-files = { path = "plugins/files" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-rusqlite = { version = "0.40.1", features = ["bundled"] }
 dirs = "6"
-hmac = "0.12"
-sha1 = "0.10"
 sha2 = "0.10"
 base64 = "0.22"
-glob = "0.3"
 url = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 uuid = { version = "1", features = ["serde", "v4"] }
-# Create SSH Key: a P-256 key as the Mac app makes one (`library::keygen`).
-# The version russh already builds; no new crate.
-p256 = { version = "0.14", default-features = false, features = ["arithmetic", "getrandom", "pem", "pkcs8", "std"] }
-# A GitHub release's zip archive, inflated (`web_plugins::package::zip`). russh's.
-flate2 = "1"
-# Access sign-in: the token comes back sealed in a NaCl box to a key made
-# for that one sign-in, as cloudflared receives it (`cloudflare::access`).
-# The box is X25519, HSalsa20, XSalsa20 and Poly1305: the versions russh
-# already builds, so no crate is added to the tree.
-curve25519-dalek = { version = "5", default-features = false }
-salsa20 = "0.11"
-poly1305 = "0.9"
-getrandom = "0.4"
-gpui = { workspace = true, optional = true }
+gpui = { workspace = true }
 # `font-kit` is the Mac text system. Without it GPUI installs one that draws no glyphs.
-gpui_platform = { workspace = true, optional = true, features = ["font-kit"] }
-tokio = { workspace = true, optional = true }
-async-trait = { workspace = true, optional = true }
-raw-window-handle = { version = "0.6", optional = true }
-boa_engine = { version = "0.20.0", default-features = false, optional = true }
+gpui_platform = { workspace = true, features = ["font-kit"] }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+raw-window-handle = { version = "0.6" }
 
 [dev-dependencies]
 tether-plugin = { path = "plugin-api", features = ["testing"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = { version = "0.2", optional = true }
-block2 = { version = "0.6", optional = true }
+libc = { version = "0.2" }
+block2 = { version = "0.6" }
 # The main queue, for work AppKit must see on its next turn (`platform::mac::later`).
 # The version GPUI's Mac platform already builds.
-dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std"] }
-security-framework = { version = "3", optional = true, features = ["OSX_10_15"] }
-objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+security-framework = { version = "3", features = ["OSX_10_15"] }
+objc2 = { version = "0.6" }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSAlert",
     "NSApplication",
     "NSAttributedString",
@@ -141,7 +99,7 @@ objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false,
     "objc2-core-graphics",
     "objc2-quartz-core",
 ] }
-objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "NSArray",
     "NSBundle",
     "NSURL",
@@ -158,7 +116,7 @@ objc2-foundation = { version = "=0.3.2", optional = true, default-features = fal
     "NSString",
     "objc2-core-foundation",
 ] }
-objc2-quartz-core = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
     "std",
     "CALayer",
     "CAMetalLayer",
@@ -168,26 +126,25 @@ objc2-quartz-core = { version = "=0.3.2", optional = true, default-features = fa
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
-objc2-core-graphics = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = [
     "CGPath",
     "objc2",
 ] }
-objc2-core-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
     "CFCGTypes",
     "CFPreferences",
 ] }
-objc2-user-notifications = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
     "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
     "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound",
     "UNNotificationTrigger", "UNUserNotificationCenter",
 ] }
-# The inspector's web view. Off the commit-gate compile: `gui` names it,
-# and only a Mac builds it. Devtools, transparency and fullscreen stay off;
+# The inspector's web view, on a Mac. Devtools, transparency and fullscreen stay off;
 # those call private WebKit entry points.
-wry = { version = "0.53.5", optional = true }
+wry = { version = "0.53.5" }
 # The web view's content rule list (`mac_page_isolation.rs`); wry has no API
 # for one. The version wry itself builds against.
-objc2-web-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
     "block2",
     "objc2-app-kit",
@@ -201,4 +158,3 @@ objc2-web-kit = { version = "=0.3.2", optional = true, default-features = false,
 [[bin]]
 name = "tether-desktop"
 path = "src/main.rs"
-required-features = ["gui"]

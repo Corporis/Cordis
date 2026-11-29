@@ -10,7 +10,7 @@
 //! over a [`Transport`] — an ordered duplex byte stream, and nothing else. No
 //! SSH or process type crosses into this crate, which is what lets one
 //! implementation serve a remote session, an OpenSSH ControlMaster and this
-//! machine, the same way `tether-tmux` does.
+//! machine.
 //!
 //! Everything a server says is untrusted input (spec §18): names are data,
 //! never paths to be interpreted locally, and a tree is removed without

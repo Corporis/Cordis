@@ -18,7 +18,7 @@ phone — holds nothing, and has to sign in through a browser, as
 `cloudflared access` does.
 
 How an edge is signed into is a consumer's business (0024): this is the
-desktop host's, under `desktop/src/cloudflare/`, and the SDK still knows only
+desktop host's, under `desktop/core/src/cloudflare/`, and the SDK still knows only
 a WebSocket route with headers.
 
 ## Decision

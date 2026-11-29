@@ -80,6 +80,17 @@ pub struct CursorQuad {
     pub shape: crate::frame::Caret,
 }
 
+/// A clipped image. Bounds are physical pixels and UVs are texture fractions,
+/// both ordered left, top, right, bottom.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageQuad {
+    pub rgba: std::sync::Arc<[u8]>,
+    pub pixel_size: [u32; 2],
+    pub bounds: [f32; 4],
+    pub uv: [f32; 4],
+    pub z: i32,
+}
+
 /// A cell on the grid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
@@ -104,24 +115,14 @@ pub struct CellSpan {
 pub struct Overlay {
     /// A drag selection, as the two cells the drag started and ended on.
     pub selection: Option<(Cell, Cell)>,
-    /// Underlines under a hovered link. `confirmed` is solid; the dotted
-    /// look is a dashed run of quads, which is what `LinkUnderline` draws
-    /// while the host is still asking whether the thing exists.
-    pub link_underlines: Vec<LinkUnderline>,
+    /// Underlines under a hovered link: one span per row it is drawn on
+    /// (Decision/0015: a wrapped link is one link, and covers every row).
+    pub link_underlines: Vec<CellSpan>,
     /// What to fill a selected cell with. The consumer owns this the way it
     /// owns the palette (Decision 0011); the caller's selection tint.
     pub selection_color: Rgba,
     /// What to underline a link with.
     pub link_color: Rgba,
-}
-
-/// A link drawn across one or more rows (Decision/0015: a wrapped link is
-/// one link, and covers both rows).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LinkUnderline {
-    pub span: CellSpan,
-    /// Solid once the host says the thing exists; dotted while it is asking.
-    pub confirmed: bool,
 }
 
 /// Everything one frame needs painted, in paint order.
@@ -134,13 +135,17 @@ pub struct DrawList {
     pub rects: Vec<BgRect>,
     /// Glyphs, top-to-bottom, left-to-right within a row.
     pub texts: Vec<TextRun>,
+    pub images: Vec<ImageQuad>,
     /// At most one caret, after the text so a block sits over its glyph.
     pub cursor: Option<CursorQuad>,
 }
 
 impl DrawList {
     pub fn is_empty(&self) -> bool {
-        self.rects.is_empty() && self.texts.is_empty() && self.cursor.is_none()
+        self.rects.is_empty()
+            && self.texts.is_empty()
+            && self.images.is_empty()
+            && self.cursor.is_none()
     }
 }
 

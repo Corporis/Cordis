@@ -26,7 +26,7 @@ final class HandoffService {
   private(set) var receivedToken = UUID()
 
   @ObservationIgnored private var archive: HandoffArchive
-  @ObservationIgnored private weak var store: HostStore?
+  @ObservationIgnored private weak var store: LibraryMirror?
   @ObservationIgnored private var listener: NWListener?
   @ObservationIgnored private var browser: NWBrowser?
   @ObservationIgnored private var links: [HandoffLink] = []
@@ -42,7 +42,7 @@ final class HandoffService {
 
   /// Idempotent. Does nothing until this device has an identity, and does
   /// not run from a store's initializer: tests build many stores.
-  func start(_ store: HostStore) {
+  func start(_ store: LibraryMirror) {
     self.store = store
     guard !started, store.handoffLocal() != nil else { return }
     started = true

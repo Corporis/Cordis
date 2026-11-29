@@ -1,13 +1,14 @@
 //! Settings and workspace integration for the macOS service backend.
 
+mod library;
 mod rows;
 
 use gpui::{Context, Window};
 use serde_json::{Value, json};
-use tether_desktop::dialog::{Action, Dialog, Role};
-use tether_desktop::keys::{KeyBindings, binding_slots};
-use tether_desktop::settings::Route;
-use tether_desktop::tab_menu::Entry;
+use tether_desktop_core::dialog::{Action, Dialog, Role};
+use tether_desktop_core::keys::KeyBindings;
+use tether_desktop_core::settings::Route;
+use tether_desktop_core::tab_menu::Entry;
 use tether_ui::SettingsEvent;
 
 use crate::{platform, workspace::Desktop};
@@ -26,6 +27,10 @@ pub(crate) struct Apple {
     /// The workspace about to open was saved, not just handed over: a
     /// library without its hosts yet leaves it for later, unsaid.
     resume_quietly: bool,
+    /// Which write of the library the services were last handed.
+    pushed: Option<u64>,
+    /// The failure last said, so a poll that keeps failing says it once.
+    reported: Option<String>,
 }
 
 impl Desktop {
@@ -38,33 +43,54 @@ impl Desktop {
         platform::quick_shortcuts(self.bindings.global())
     }
 
+    /// What the services hold for this window, every 750 ms: the library
+    /// changes and shortcuts they were handed, and their state. `false`
+    /// when there are no services to ask.
     pub(crate) fn poll_apple(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(response) = platform::apple_service(&json!({"action":"state"})) else {
-            return false;
+        let state = match platform::apple_service(&json!({"action":"state"})) {
+            None => return false,
+            Some(Err(error)) => {
+                self.fail("Could Not Reach Apple Services", &error, cx);
+                return true;
+            }
+            Some(Ok(state)) => state,
         };
-        let Ok(state) = response else { return true };
-        if self.apple.state == state {
+        let wanted = state["wantsLibrary"] == true;
+        let applied = (wanted || state["libraryChanges"].as_u64().unwrap_or(0) > 0)
+            && self.exchange_library(wanted, cx);
+        if applied {
+            self.hosts = self.listed();
+            self.sync(cx);
+        }
+        if state["keyBindingChanges"].as_u64().unwrap_or(0) > 0 {
+            self.take_key_bindings(cx);
+        }
+        if self.apple.state == state && !applied {
             return true;
         }
         let old = std::mem::replace(&mut self.apple.state, state);
+        self.tell_credential_problem(&old, cx);
         let imported = self.take_credential(&old);
-        if old["revision"] != self.apple.state["revision"]
-            || old["scope"] != self.apple.state["scope"]
-        {
-            self.reopen_library(cx);
-        }
-        if old["shortcuts"] != self.apple.state["shortcuts"]
-            || old["scope"] != self.apple.state["scope"]
-        {
-            self.adopt_apple_bindings();
-        }
-        self.receive_handoff(&old, cx);
+        self.receive_handoff(&old, applied, cx);
         if imported {
             self.open_settings(Some(Route::showing(None)), cx);
         } else {
             self.refresh_apple_settings(cx);
         }
         true
+    }
+
+    /// An export that could not be read is said once, as it arrives: the
+    /// export was started in the password manager, so nothing here waits on it.
+    fn tell_credential_problem(&self, old: &Value, cx: &mut Context<Self>) {
+        let problem = &self.apple.state["credentialProblem"];
+        if let Some(text) = problem.as_str()
+            && *problem != old["credentialProblem"]
+        {
+            let dialog =
+                tether_desktop_core::dialog::Dialog::notice("Could Not Import Credentials", text);
+            self.tell(dialog, cx);
+        }
     }
 
     /// A password manager's export, newly arrived: `true` when there is one to show.
@@ -77,33 +103,12 @@ impl Desktop {
         !self.apple.credential.is_null()
     }
 
-    /// A library that cannot be opened again keeps the one already open;
-    /// `open` has said why.
-    fn reopen_library(&mut self, cx: &mut Context<Self>) {
-        if let Ok(library) = crate::host_library::open() {
-            self.library = Some(library);
-            self.hosts = self.listed();
-            self.sync(cx);
-        }
-    }
-
-    fn adopt_apple_bindings(&mut self) {
-        let keys = self.apple.state["shortcuts"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(id, value)| Some((id.clone(), binding_slots(value)?)))
-            .collect();
-        self.bindings = crate::commands::Bindings::new(keys);
-        self.quick_unregistered = self.apply_global_shortcuts();
-    }
-
     /// `WorkspaceView`: a workspace handed over opens at once while this
     /// window is in front; one saved from before opens at launch, or once
-    /// the library holds its hosts. Otherwise it waits in Settings.
-    fn receive_handoff(&mut self, old: &Value, cx: &mut Context<Self>) {
+    /// iCloud brought the library its hosts. Otherwise it waits in Settings.
+    fn receive_handoff(&mut self, old: &Value, applied: bool, cx: &mut Context<Self>) {
         let state = &self.apple.state;
-        let launched = old.is_null() || old["revision"] != state["revision"];
+        let launched = old.is_null() || applied;
         let saved = launched && state["handoffSaved"] == true;
         let arrived = !old.is_null()
             && old["handoffToken"] != state["handoffToken"]
@@ -349,11 +354,12 @@ impl Desktop {
         self.poll_apple(cx);
     }
 
+    /// Tells iCloud which shortcuts changed, as `window.json` now has them.
     pub(crate) fn sync_apple_bindings(
         &self,
         old: &KeyBindings,
         next: &KeyBindings,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let ids: std::collections::BTreeSet<_> = old
             .keys()
             .chain(next.keys())
@@ -372,14 +378,11 @@ impl Desktop {
                 }
             }
         }
-        if let Some(reply) = platform::apple_service(&json!({
+        let request = json!({
             "action":"shortcuts","ids":ids,"bindings":wire,
             "scope":self.library.as_ref().map_or("local", |library| library.scope())
-        })) {
-            reply?;
-            return Ok(true);
-        }
-        Ok(false)
+        });
+        platform::apple_service(&request).unwrap_or(Ok(Value::Null)).map(drop)
     }
 }
 

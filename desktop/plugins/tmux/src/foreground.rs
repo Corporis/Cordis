@@ -8,8 +8,8 @@ use tether_plugin::Lease;
 
 use crate::commands::quote;
 
-/// `ps` for the processes on `tty`, by pid, parent, group and the
-/// terminal's foreground group: columns both procps and BSD `ps` print.
+/// `ps` for the processes on `tty`, by group, the terminal's foreground
+/// group and state: columns both procps and BSD `ps` print.
 pub(crate) fn command(tty: &str) -> Option<String> {
     let device = tty.trim().strip_prefix("/dev/").unwrap_or(tty.trim());
     let valid = !device.is_empty()
@@ -17,30 +17,26 @@ pub(crate) fn command(tty: &str) -> Option<String> {
     valid
         .then(|| quote(device))
         .flatten()
-        .map(|device| format!("ps -o pid= -o ppid= -o pgid= -o tpgid= -t {device}"))
+        .map(|device| format!("ps -o pgid= -o tpgid= -o stat= -t {device}"))
 }
 
 /// `Some(true)` when the shell's group is in front, `Some(false)` when
 /// another is, `None` when the listing cannot say.
 ///
-/// The shell is the one process whose parent is not on the tty — the
-/// sshd session it was started under is not.
+/// The shell is the session leader, the one process `ps` marks `s`: what a
+/// prompt leaves running on the tty after its parent is gone is not.
 pub(crate) fn shell_in_front(listing: &str) -> Option<bool> {
-    let rows: Vec<[i64; 4]> = listing
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace().map(|field| field.parse::<i64>().ok());
-            Some([fields.next()??, fields.next()??, fields.next()??, fields.next()??])
-        })
-        .collect();
-    let on_tty = |pid: i64| rows.iter().any(|row| row[0] == pid);
-    let mut roots = rows.iter().filter(|row| !on_tty(row[1]));
-    let shell = roots.next()?;
-    if roots.next().is_some() {
+    let mut leaders = listing.lines().filter_map(|line| {
+        let mut fields = line.split_whitespace();
+        let group = fields.next()?.parse::<i64>().ok()?;
+        let foreground = fields.next()?.parse::<i64>().ok()?;
+        fields.next()?.get(1..)?.contains('s').then_some((group, foreground))
+    });
+    let (group, foreground) = leaders.next()?;
+    if leaders.next().is_some() {
         return None;
     }
-    let foreground = shell[3];
-    (foreground > 0).then_some(foreground == shell[2])
+    (foreground > 0).then_some(foreground == group)
 }
 
 /// Asks the far side. `None` when it did not answer.
@@ -58,26 +54,29 @@ mod tests {
 
     #[test]
     fn the_prompt_waits_while_the_shell_s_group_is_in_front() {
-        // bash under sshd (900), nothing running.
-        assert_eq!(shell_in_front(" 1001   900  1001  1001\n"), Some(true));
+        // bash, nothing running.
+        assert_eq!(shell_in_front(" 1001  1001 Ss+\n"), Some(true));
         // Claude Code (node) started from it, in its own group.
-        let busy = " 1001   900  1001  1200\n 1200  1001  1200  1200\n 1201  1200  1200  1200\n";
+        let busy = " 1001  1200 Ss\n 1200  1200 Sl+\n 1200  1200 S+\n";
         assert_eq!(shell_in_front(busy), Some(false));
+        // A prompt's helper that outlived its parent, and zsh on a Mac.
+        assert_eq!(shell_in_front(" 1001  1001 Ss+\n 1100  1001 SNl\n"), Some(true));
         assert_eq!(shell_in_front(""), None);
         assert_eq!(shell_in_front("garbage\n"), None);
-        // Two roots on one tty: not a guess.
-        assert_eq!(shell_in_front(" 1 0 1 1\n 2 0 2 1\n"), None);
+        // No leader, or two: not a guess.
+        assert_eq!(shell_in_front(" 1200  1200 S+\n"), None);
+        assert_eq!(shell_in_front(" 1 1 Ss\n 2 1 Ss\n"), None);
     }
 
     #[test]
     fn only_a_device_name_reaches_the_command() {
         assert_eq!(
             command("/dev/pts/5").as_deref(),
-            Some("ps -o pid= -o ppid= -o pgid= -o tpgid= -t 'pts/5'")
+            Some("ps -o pgid= -o tpgid= -o stat= -t 'pts/5'")
         );
         assert_eq!(
             command("ttys004").as_deref(),
-            Some("ps -o pid= -o ppid= -o pgid= -o tpgid= -t 'ttys004'")
+            Some("ps -o pgid= -o tpgid= -o stat= -t 'ttys004'")
         );
         assert_eq!(command("pts/5; rm -rf ~"), None);
         assert_eq!(command(""), None);

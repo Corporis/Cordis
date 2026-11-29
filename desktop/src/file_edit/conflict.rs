@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use tether_desktop::dialog::{Action, Dialog, Role, Shortcut};
-use tether_ffi::RemoteFiles;
+use tether_core::RemoteFiles;
+use tether_desktop_core::dialog::{Action, Dialog, Role, Shortcut};
 
 use super::record::{Aside, Record};
 use super::remote::{publish, pull, save_copy, upload_beside};

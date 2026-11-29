@@ -1,9 +1,9 @@
 //! Settings ▸ Network's two controls: the proxy menu and the manual address.
 
 use gpui::Context;
-use tether_desktop::cloudflare::API_TOKEN_ITEM;
-use tether_desktop::cloudflare::api::{Client, Curl};
-use tether_desktop::network::{Network, Proxy, system_rules};
+use tether_desktop_core::cloudflare::API_TOKEN_ITEM;
+use tether_desktop_core::cloudflare::api::{Client, Curl};
+use tether_desktop_core::network::{Network, Proxy, system_rules};
 
 use crate::platform::secrets;
 use crate::workspace::Desktop;
@@ -33,12 +33,11 @@ impl Desktop {
         });
     }
 
-    /// OpenSSH or the built-in client. Chosen, it holds — also on a machine
-    /// that later loses `ssh`, where the built-in client stands in.
+    /// The SSH client the person chose for direct connections.
     pub(super) fn pick_ssh_client(&mut self, cx: &mut Context<Self>) {
-        use tether_desktop::openssh::{self, Engine};
+        use tether_desktop_core::openssh::{self, Engine};
         let network = Network::load();
-        let available = openssh::available(&tether_ffi::openssh_program());
+        let available = openssh::available(&tether_core::SshClient::system_program());
         let current = Engine::chosen(network.ssh, available);
         let entries = Engine::ALL
             .iter()

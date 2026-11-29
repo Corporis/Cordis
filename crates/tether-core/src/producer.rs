@@ -65,10 +65,12 @@ pub trait Producer: Send + 'static {
     fn write(&mut self, bytes: Vec<u8>) -> impl Future<Output = Result<(), ProducerError>> + Send;
 
     /// Tells the far end the screen changed size, so full-screen programs
-    /// redraw and line editing wraps in the right place.
+    /// redraw and line editing wraps in the right place. `cell` is the width
+    /// and height of one cell in pixels, when a frontend has said.
     fn resize(
         &mut self,
         size: ScreenSize,
+        cell: Option<[u32; 2]>,
     ) -> impl Future<Output = Result<(), ProducerError>> + Send;
 
     /// The next thing produced, or `None` once the stream is over.
@@ -82,6 +84,12 @@ pub trait Producer: Send + 'static {
     fn close(self) -> impl Future<Output = ()> + Send;
 }
 
+/// The grid in pixels, and zero where nobody knows the size of a cell.
+fn pixels(size: ScreenSize, cell: Option<[u32; 2]>) -> [u32; 2] {
+    let [width, height] = cell.unwrap_or_default();
+    [width.saturating_mul(size.columns.into()), height.saturating_mul(size.rows.into())]
+}
+
 // MARK: - The two producers this workspace ships
 
 impl Producer for tether_ssh::Shell {
@@ -89,8 +97,13 @@ impl Producer for tether_ssh::Shell {
         tether_ssh::Shell::write(self, bytes).await.map_err(ProducerError::new)
     }
 
-    async fn resize(&mut self, size: ScreenSize) -> Result<(), ProducerError> {
-        let window = tether_ssh::WindowSize::new(size.columns as u32, size.rows as u32);
+    async fn resize(
+        &mut self,
+        size: ScreenSize,
+        cell: Option<[u32; 2]>,
+    ) -> Result<(), ProducerError> {
+        let window = tether_ssh::WindowSize::new(size.columns as u32, size.rows as u32)
+            .pixels(pixels(size, cell));
         tether_ssh::Shell::resize(self, window).await.map_err(ProducerError::new)
     }
 
@@ -120,8 +133,14 @@ impl Producer for tether_local::Shell {
         tether_local::Shell::write(self, bytes).await.map_err(ProducerError::new)
     }
 
-    async fn resize(&mut self, size: ScreenSize) -> Result<(), ProducerError> {
-        let window = tether_local::WindowSize::new(size.columns, size.rows);
+    async fn resize(
+        &mut self,
+        size: ScreenSize,
+        cell: Option<[u32; 2]>,
+    ) -> Result<(), ProducerError> {
+        // A kernel's window size is 16 bits a side.
+        let [width, height] = pixels(size, cell).map(|side| u16::try_from(side).unwrap_or(0));
+        let window = tether_local::WindowSize::new(size.columns, size.rows).pixels([width, height]);
         // An `ioctl`, so it does not await anything — but the trait is async
         // because the remote producer's resize crosses a network, and a
         // shape that fits only the cheap case is the wrong shape.

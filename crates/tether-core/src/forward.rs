@@ -4,10 +4,12 @@
 //! asked, per accepted connection, to open TCP to its own loopback — a
 //! direct-tcpip channel on an authenticated session, `ssh -W` through a
 //! ControlMaster, and nothing at all when the shell is already here.
-//! Listening and the copy stay on this side of the FFI boundary: a page
-//! loaded through the tunnel is not a stream of UniFFI calls.
+//! Listening and the copy stay here, in the core: a page loaded through the
+//! tunnel is not a stream of calls across the facade.
 
+use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::sync::{Mutex, MutexGuard};
 
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -16,9 +18,13 @@ use tether_local::Stream;
 use tether_ssh::Shell;
 
 use crate::connection::{Connection, ConnectionError};
+use crate::error::TetherError;
 
 /// How many ports past the one asked for are tried when it is taken.
 const BIND_ATTEMPTS: u16 = 50;
+
+/// How many forwards one holder keeps on a lease at once.
+const FORWARD_LIMIT: usize = 20;
 
 /// A local listener, or the note that the port was already on this machine.
 ///
@@ -54,6 +60,104 @@ impl Drop for Listener {
     fn drop(&mut self) {
         let _ = self.stop.send(true);
     }
+}
+
+/// A port forwarded to `127.0.0.1` on this machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ForwardedPort {
+    pub local_port: u16,
+    /// The shell is already on this machine, so `local_port` is the
+    /// program's own port and nothing was bound over it.
+    pub already_local: bool,
+}
+
+impl From<&Listener> for ForwardedPort {
+    fn from(listener: &Listener) -> Self {
+        Self { local_port: listener.local_port, already_local: listener.already_local }
+    }
+}
+
+/// The forwards one holder keeps on a lease, by the far side's port.
+///
+/// The holder's, not the lease's: a lease is cloned into every session on
+/// it, and a forward lives exactly as long as whoever asked for it keeps
+/// this table. Dropping it closes every listener in it.
+pub struct Forwards {
+    connection: Connection,
+    table: Mutex<HashMap<u16, Listener>>,
+}
+
+impl Forwards {
+    /// An empty table on `connection`.
+    pub fn on(connection: Connection) -> Self {
+        Self { connection, table: Mutex::new(HashMap::new()) }
+    }
+
+    /// The table. A panic elsewhere while it was held leaves a map whose
+    /// every entry is still a whole listener, so it is used as is rather
+    /// than refusing every later forward and stop.
+    fn table(&self) -> MutexGuard<'_, HashMap<u16, Listener>> {
+        self.table.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Listens on `127.0.0.1` and connects accepted sockets to
+    /// `127.0.0.1:port` where the lease's shell is running.
+    ///
+    /// Asking again for a port that is already forwarded returns the
+    /// existing listener. A local shell reports the port and does not bind.
+    pub async fn forward(&self, port: u16) -> Result<ForwardedPort, TetherError> {
+        if let Some(existing) = self.existing(port)? {
+            return Ok(existing);
+        }
+        let listener = self.connection.listen(port).await?;
+        let mut table = self.table();
+        if let Some(listener) = table.get(&port) {
+            return Ok(listener.into());
+        }
+        if table.len() >= FORWARD_LIMIT {
+            return Err(too_many());
+        }
+        let forwarded = ForwardedPort::from(&listener);
+        table.insert(port, listener);
+        Ok(forwarded)
+    }
+
+    /// The forward already held for `port`, or whether there is room for one.
+    fn existing(&self, port: u16) -> Result<Option<ForwardedPort>, TetherError> {
+        if port < 1024 {
+            return Err(TetherError::Protocol {
+                cause: "ports below 1024 are not forwarded".into(),
+            });
+        }
+        let table = self.table();
+        match table.get(&port) {
+            Some(listener) => Ok(Some(listener.into())),
+            None if table.len() >= FORWARD_LIMIT => Err(too_many()),
+            None => Ok(None),
+        }
+    }
+
+    /// Closes the local listener for `port`, and the connections it accepted.
+    pub fn stop(&self, port: u16) {
+        self.table().remove(&port);
+    }
+}
+
+#[cfg(test)]
+impl Forwards {
+    /// Panics while holding the table, as a bug elsewhere would.
+    pub(crate) fn poison(&self) {
+        let _held = self.table.lock().unwrap();
+        panic!("poison the forward table");
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.table().len()
+    }
+}
+
+fn too_many() -> TetherError {
+    TetherError::Protocol { cause: "too many forwarded ports".into() }
 }
 
 impl Connection {
@@ -116,12 +220,9 @@ impl Connection {
                 .await
                 .map(Pipe::Socket)
                 .map_err(ConnectionError::new),
-            Self::OpenSsh(client) => {
-                let client = client.clone().with_resolved_path().await;
-                Stream::start(&client.forward_stdio(port))
-                    .map(|stream| Pipe::Process(Box::new(stream)))
-                    .map_err(ConnectionError::new)
-            }
+            Self::OpenSsh(client) => Stream::start(&client.forward_stdio(port))
+                .map(|stream| Pipe::Process(Box::new(stream)))
+                .map_err(ConnectionError::new),
         }
     }
 }

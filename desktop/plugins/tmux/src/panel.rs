@@ -41,8 +41,8 @@ impl Core {
             .as_ref()
             .and_then(|id| listed.iter().find(|session| &session.id == id))
             .cloned();
-        let toolbar = toolbar(&state, drilled.as_ref());
-        let rows = match drilled {
+        let mut toolbar = toolbar(&state, drilled.as_ref());
+        let mut rows = match drilled {
             Some(session) => {
                 // The second level, in place of the first: the session's
                 // name over its windows.
@@ -53,11 +53,21 @@ impl Core {
             None => {
                 let mut rows = Vec::new();
                 if state.lease.is_some() || !listed.is_empty() {
-                    rows.push(header(&self.host_label, "new-shell", "New shell"));
+                    let refresh = if state.busy {
+                        Item::Busy
+                    } else {
+                        Item::button("refresh-tab", "arrow.clockwise", "Refresh tab")
+                    };
+                    rows.push(header(&self.host_label, [refresh], "new-shell", "New shell"));
                     rows.push(shell_row(state.shell_session.is_none()));
                     rows.push(vec![Item::Divider]);
                 }
-                rows.push(header("tmux sessions", "new", "New session"));
+                rows.push(header("tmux sessions", toolbar.drain(..), "new", "New session"));
+                if let Some((id, initial)) = &state.editing
+                    && id == "new"
+                {
+                    rows.push(vec![Item::Edit { id: id.clone(), initial: initial.clone() }]);
+                }
                 rows.extend(
                     listed
                         .iter()
@@ -66,6 +76,10 @@ impl Core {
                 rows
             }
         };
+        if let Some((id, initial)) = &state.editing
+            && let Some(row) = rows.iter_mut().find(|row| matches!(row.first(), Some(Item::Text { press: Some(target), .. }) if target == id)) {
+            *row = vec![Item::Edit { id: id.clone(), initial: initial.clone() }];
+        }
         Panel {
             toolbar,
             rows,
@@ -74,11 +88,18 @@ impl Core {
     }
 }
 
-/// A section's name, and its add mark at the trailing edge: the plus
-/// alone, its name the tooltip (`header(_:add:)`).
-fn header(title: &str, add: &str, help: &str) -> Vec<Item> {
+/// Keep section actions beside their title, with the add button last.
+fn header(
+    title: &str,
+    controls: impl IntoIterator<Item = Item>,
+    add: &str,
+    help: &str,
+) -> Vec<Item> {
     let title = if title.trim().is_empty() { "Shell" } else { title };
-    vec![Item::Header(title.into()), Item::Spacer, Item::button(add, "plus", help)]
+    let mut row = vec![Item::Header(title.into()), Item::Spacer];
+    row.extend(controls);
+    row.push(Item::button(add, "plus", help));
+    row
 }
 
 fn toolbar(state: &State, drilled: Option<&Session>) -> Vec<Item> {
@@ -202,18 +223,34 @@ mod tests {
     use crate::fixtures::{info, opened};
 
     #[test]
-    fn the_inspector_is_quiet_until_it_is_shown_and_asks_nothing() {
+    /// Hidden, the inspector draws nothing; the list was already being read
+    /// in the background since the tab opened (the watch, then the read).
+    fn the_inspector_draws_nothing_until_it_is_shown() {
         let host = Arc::new(FakeHost::default());
         let lease = FakeLease::new();
         let (_, mut tab) = opened("lab", &host, Some(Arc::clone(&lease)), Blank::shared());
         assert_eq!(tab.inspector(), Panel::default());
-        assert!(lease.commands().is_empty());
-        assert_eq!(host.spawned.load(Ordering::SeqCst), 1);
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 2);
         tab.shown(true);
         assert!(lease.commands().is_empty());
         assert!(tab.inspector().rows.iter().any(|row| {
             row.iter().any(|item| matches!(item, Item::Text { text, .. } if text == "Shell"))
         }));
+    }
+
+    #[test]
+    fn refresh_and_add_share_each_section_header() {
+        let host = Arc::new(FakeHost::default());
+        let (_, tab) = opened("lab", &host, Some(FakeLease::new()), Blank::shared());
+        let panel = tab.core.panel();
+        assert!(panel.toolbar.is_empty());
+        for (row, refresh, add) in [(0, "refresh-tab", "new-shell"), (3, "refresh", "new")] {
+            assert!(matches!(
+                panel.rows[row].as_slice(),
+                [Item::Header(_), Item::Spacer, Item::Button { id, .. }, Item::Button { id: last, .. }]
+                    if id == refresh && last == add
+            ));
+        }
     }
 
     fn windowed(id: &str, name: &str) -> Session {

@@ -1,17 +1,5 @@
-//! Archive rows at the engine's semantic boundary, before the bounded grid
-//! evicts them. This adapter delegates VT behavior to the upstream Handler.
-use crate::{
-    Cell,
-    terminal::{Sink, style_of},
-    wide,
-};
-use alacritty_terminal::vte::ansi::*;
-use alacritty_terminal::{
-    grid::Dimensions,
-    index::{Column, Line},
-    term::{Term, TermMode, cell::Flags},
-};
-use cursor_icon::CursorIcon;
+//! Persisted row format and the display-only replay of saved rows.
+use crate::Cell;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryRow {
@@ -35,188 +23,75 @@ pub(crate) struct Capture {
     pub main_screen: Vec<HistoryRow>,
     pub main_history: usize,
     pub reflowed: bool,
+    pub boundary: Boundary,
 }
 
-pub(crate) fn row(term: &Term<Sink>, line: i32) -> HistoryRow {
-    let grid = term.grid();
-    let columns = grid.columns();
-    let cells = (0..columns)
-        .filter_map(|column| {
-            let cell = &grid[Line(line)][Column(column)];
-            if wide::is_right_half(&grid[Line(line)], column) {
-                return None;
+/// Boundaries at which the primary grid can become inaccessible or be cleared.
+/// Ordinary text and terminal operations are executed and interpreted by Ghostty.
+#[derive(Default)]
+pub(crate) struct Boundary {
+    escape: bool,
+    csi: bool,
+    params: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Checkpoint {
+    Screen,
+    ClearHistory,
+    Reset,
+}
+
+impl Boundary {
+    pub fn next(&mut self, bytes: &[u8]) -> Option<(usize, Checkpoint)> {
+        for (index, &byte) in bytes.iter().enumerate() {
+            let checkpoint = if byte == 0x1b {
+                self.escape = true;
+                self.csi = false;
+                None
+            } else if std::mem::take(&mut self.escape) {
+                self.csi = matches!(byte, b'[' | 0x9b);
+                self.params.clear();
+                (byte == b'c').then_some(Checkpoint::Reset)
+            } else if self.csi {
+                match byte {
+                    b'0'..=b'9' | b';' | b'?' if self.params.len() < 128 => {
+                        self.params.push(byte);
+                        None
+                    }
+                    0..=0x17 | 0x19 | 0x1c..=0x1f => None,
+                    _ => {
+                        self.csi = false;
+                        match byte {
+                            b'J' if parameter(&self.params) == Some(3) => {
+                                Some(Checkpoint::ClearHistory)
+                            }
+                            b'h' | b'l' | b'r'
+                                if self.params.strip_prefix(b"?").is_some_and(|params| {
+                                    params
+                                        .split(|&b| b == b';')
+                                        .any(|p| matches!(parameter(p), Some(47 | 1047 | 1049)))
+                                }) =>
+                            {
+                                Some(Checkpoint::Screen)
+                            }
+                            _ => None,
+                        }
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(checkpoint) = checkpoint {
+                return Some((index, checkpoint));
             }
-            let spacer =
-                cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
-            let mut text =
-                if spacer { " ".to_owned() } else { wide::published_char(cell.c).to_string() };
-            if !spacer && let Some(extra) = cell.zerowidth() {
-                text.extend(extra);
-            }
-            Some(Cell {
-                text,
-                width: wide::width(&grid[Line(line)], column),
-                style: style_of(cell),
-            })
-        })
-        .collect();
-    HistoryRow {
-        columns: columns as u16,
-        wrapped: grid[Line(line)][Column(columns - 1)].flags.contains(Flags::WRAPLINE),
-        cells,
-    }
-}
-
-pub(crate) fn screen(term: &Term<Sink>) -> Vec<HistoryRow> {
-    (0..term.grid().screen_lines()).map(|line| row(term, line as i32)).collect()
-}
-
-pub(crate) struct Recording<'a> {
-    pub term: &'a mut Term<Sink>,
-    pub capture: &'a mut Capture,
-    pub limit: usize,
-}
-
-impl Recording<'_> {
-    fn mutate(&mut self, operation: impl FnOnce(&mut Term<Sink>)) {
-        if self.term.mode().contains(TermMode::ALT_SCREEN) {
-            operation(self.term);
-            return;
         }
-        let before = self.term.grid().history_size();
-        // One VT operation can scroll at most a screen. Reserve headroom only
-        // for that operation; Unlimited never changes the live grid's limit.
-        let capacity = before + self.term.grid().screen_lines() + 1;
-        self.term.grid_mut().update_history(capacity);
-        operation(self.term);
-        let after = self.term.grid().history_size();
-        for line in -(after.saturating_sub(before) as i32)..0 {
-            self.capture.events.push(HistoryEvent::Row(row(self.term, line)));
-        }
-        self.term.grid_mut().update_history(self.limit);
+        None
     }
 }
 
-macro_rules! delegate {
-    ($($name:ident($($arg:ident: $ty:ty),*);)*) => {$(
-        fn $name(&mut self, $($arg: $ty),*) { self.term.$name($($arg),*); }
-    )*};
-}
-macro_rules! capture {
-    ($($name:ident($($arg:ident: $ty:ty),*);)*) => {$(
-        fn $name(&mut self, $($arg: $ty),*) { self.mutate(|term| term.$name($($arg),*)); }
-    )*};
-}
-
-impl Handler for Recording<'_> {
-    delegate! {
-        set_title(a0: Option<String>);
-        set_cursor_style(a0: Option<CursorStyle>);
-        set_cursor_shape(a0: CursorShape);
-        goto(a0: i32, a1: usize);
-        goto_line(a0: i32);
-        goto_col(a0: usize);
-        insert_blank(a0: usize);
-        move_up(a0: usize);
-        move_down(a0: usize);
-        identify_terminal(a0: Option<char>);
-        device_status(a0: usize);
-        move_forward(a0: usize);
-        move_backward(a0: usize);
-        move_down_and_cr(a0: usize);
-        move_up_and_cr(a0: usize);
-        backspace();
-        carriage_return();
-        bell();
-        substitute();
-        set_horizontal_tabstop();
-        scroll_down(a0: usize);
-        insert_blank_lines(a0: usize);
-        erase_chars(a0: usize);
-        delete_chars(a0: usize);
-        move_backward_tabs(a0: u16);
-        move_forward_tabs(a0: u16);
-        save_cursor_position();
-        restore_cursor_position();
-        clear_line(a0: LineClearMode);
-        clear_tabs(a0: TabulationClearMode);
-        set_tabs(a0: u16);
-        reverse_index();
-        terminal_attribute(a0: Attr);
-        set_mode(a0: Mode);
-        unset_mode(a0: Mode);
-        report_mode(a0: Mode);
-        report_private_mode(a0: PrivateMode);
-        set_scrolling_region(a0: usize, a1: Option<usize>);
-        set_keypad_application_mode();
-        unset_keypad_application_mode();
-        set_active_charset(a0: CharsetIndex);
-        configure_charset(a0: CharsetIndex, a1: StandardCharset);
-        set_color(a0: usize, a1: Rgb);
-        dynamic_color_sequence(a0: String, a1: usize, a2: &str);
-        reset_color(a0: usize);
-        clipboard_store(a0: u8, a1: &[u8]);
-        clipboard_load(a0: u8, a1: &str);
-        decaln();
-        push_title();
-        pop_title();
-        text_area_size_pixels();
-        text_area_size_chars();
-        set_hyperlink(a0: Option<Hyperlink>);
-        set_mouse_cursor_icon(a0: CursorIcon);
-        report_keyboard_mode();
-        push_keyboard_mode(a0: KeyboardModes);
-        pop_keyboard_modes(a0: u16);
-        set_keyboard_mode(a0: KeyboardModes, a1: KeyboardModesApplyBehavior);
-        set_modify_other_keys(a0: ModifyOtherKeys);
-        report_modify_other_keys();
-        set_scp(a0: ScpCharPath, a1: ScpUpdateMode);
-    }
-    capture! {
-        put_tab(a0: u16);
-        input(a0: char);
-        linefeed();
-        newline();
-        scroll_up(a0: usize);
-        delete_lines(a0: usize);
-    }
-    fn set_private_mode(&mut self, mode: PrivateMode) {
-        // Save the primary screen before upstream exchanges its grids.
-        // Only a screen-mode switch needs this copy, not ordinary SGR input.
-        if matches!(mode, PrivateMode::Named(NamedPrivateMode::SwapScreenAndSetRestoreCursor))
-            && !self.term.mode().contains(TermMode::ALT_SCREEN)
-        {
-            self.capture.main_screen = screen(self.term);
-            self.capture.main_history = self.term.grid().history_size();
-            self.capture.reflowed = false;
-        }
-        self.term.set_private_mode(mode);
-    }
-    fn unset_private_mode(&mut self, mode: PrivateMode) {
-        let was_alt = self.term.mode().contains(TermMode::ALT_SCREEN);
-        self.term.unset_private_mode(mode);
-        if was_alt && !self.term.mode().contains(TermMode::ALT_SCREEN) && self.capture.reflowed {
-            self.capture.events.push(HistoryEvent::Truncate(self.capture.main_history));
-            let depth = self.term.grid().history_size();
-            for line in -(depth as i32)..0 {
-                self.capture.events.push(HistoryEvent::Row(row(self.term, line)));
-            }
-            self.term.grid_mut().update_history(self.limit);
-            self.capture.reflowed = false;
-        }
-    }
-
-    fn clear_screen(&mut self, mode: ClearMode) {
-        if matches!(mode, ClearMode::Saved) && !self.term.mode().contains(TermMode::ALT_SCREEN) {
-            self.capture.events.push(HistoryEvent::Clear);
-        }
-        self.mutate(|term| term.clear_screen(mode));
-    }
-    fn reset_state(&mut self) {
-        self.capture.events.push(HistoryEvent::Clear);
-        self.capture.main_screen.clear();
-        self.term.reset_state();
-    }
+fn parameter(bytes: &[u8]) -> Option<u16> {
+    std::str::from_utf8(bytes).ok()?.parse().ok()
 }
 
 /// Produce only text and SGR from a structured archive. Never replay remote

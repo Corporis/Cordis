@@ -1,4 +1,4 @@
-//! The running app's end of `askpass` (`tether_desktop::askpass`): one Unix
+//! The running app's end of `askpass` (`tether_desktop_core::askpass`): one Unix
 //! socket, in this account's own temporary directory and open to this
 //! account alone, that hands each question to the login it belongs to.
 //!
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use tether_desktop::askpass::{self, Request, Response};
+use tether_desktop_core::askpass::{self, Request, Response};
 
 /// The longest question read: `ssh`'s host-key notice is a few hundred bytes.
 const LONGEST: u64 = 64 * 1024;

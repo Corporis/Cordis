@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use tether_desktop::plugins::Registry;
+use tether_desktop_core::plugins::Registry;
 
 pub(crate) fn registry() -> Registry {
     let mut registry = Registry::default();
@@ -16,7 +16,7 @@ pub(crate) fn registry() -> Registry {
     if let Err(error) = registry.register(Arc::new(tether_plugin_tmux::Tmux::default())) {
         eprintln!("tether-desktop: {error}");
     }
-    if let Err(error) = registry.register(Arc::new(tether_plugin_files::Files)) {
+    if let Err(error) = registry.register(Arc::new(tether_plugin_files::plugin())) {
         eprintln!("tether-desktop: {error}");
     }
     registry

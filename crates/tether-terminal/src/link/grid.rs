@@ -2,51 +2,57 @@
 //! authoritative for soft wraps and wide cells. Hard breaks are kept until
 //! the neighboring edge tokens give a reason to join them.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
-use alacritty_terminal::grid::{Dimensions, Grid, Row};
-use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::{Cell, Flags};
+use ghostty_vt::screen::CellWide;
 
 use super::{Link, LinkSpan, LinkTarget, Token, classify, continues, tokens};
-use crate::{Position, wide};
+use crate::{
+    Cell, Position, ScreenSize, Viewport,
+    ghostty::{Ghostty, GridCell},
+};
 
 const LOOKAROUND: usize = 4096;
 const MAX_ROWS: i32 = 256;
 const MAX_HARD_BREAKS: usize = 8;
 const MAX_MARKS: usize = 16;
 
-pub(crate) fn at(grid: &Grid<Cell>, position: Position) -> Option<Link> {
-    let view = View { grid, top: -(grid.display_offset() as i32) };
+pub(crate) fn at(
+    ghostty: &Ghostty,
+    size: ScreenSize,
+    viewport: Viewport,
+    position: Position,
+) -> Option<Link> {
+    let depth = i32::try_from(ghostty.history_depth()).ok()?;
+    let view = View {
+        ghostty,
+        top: depth - viewport.offset as i32,
+        oldest: depth - viewport.history as i32,
+        bottom: depth + i32::from(size.rows),
+        size,
+        rows: RefCell::default(),
+    };
     let row = view.top + i32::from(position.row);
     let column = usize::from(position.column);
-    if !view.visible(row) || column >= grid.columns() {
+    if !view.visible(row) || column >= view.columns() {
         return None;
     }
     let cells = view.cells(row);
-    let column = if wide::is_right_half(cells, column) { column - 1 } else { column };
-    if cells[Column(column)].flags.intersects(Flags::LEADING_WIDE_CHAR_SPACER | Flags::HIDDEN) {
+    let column = if right_half(&cells, column) { column - 1 } else { column };
+    let cell = &cells[column];
+    if cell.wide == CellWide::SpacerHead || cell.cell.style.hidden {
         return None;
     }
+    if cell.hyperlink {
+        return view.hyperlink(row, column);
+    }
     let region = view.region(row, column)?;
-    let hyperlink = cells[Column(column)].hyperlink();
-    let line = view.read(row, column, &region, hyperlink.is_some());
+    let line = view.read(row, column, &region);
     let text = &line.content;
     let index = text.cells.iter().position(|cell| cell.row == row && cell.column == column)?;
-    if let Some(hyperlink) = hyperlink {
-        let same = |cell: &Glyph| {
-            let cell = &view.cells(cell.row)[Column(cell.column)];
-            !cell.flags.contains(Flags::HIDDEN) && cell.hyperlink().as_ref() == Some(&hyperlink)
-        };
-        let start = text.cells[..index].iter().rposition(|cell| !same(cell)).map_or(0, |i| i + 1);
-        let end = index + text.cells[index..].iter().take_while(|cell| same(cell)).count();
-        return Some(Link {
-            text: text.value[text.offsets(start..end)].to_owned(),
-            target: LinkTarget::Hyperlink(hyperlink.uri().to_owned()),
-            spans: view.spans(&text.cells[start..end]),
-        });
-    }
-
     let byte = text.cells[index].byte;
     let token = tokens(&text.value).find(|token| token.range.contains(&byte))?;
     let initial = line.part(token)?;
@@ -98,12 +104,6 @@ struct Glyph {
 struct Text {
     value: String,
     cells: Vec<Glyph>,
-}
-
-impl Text {
-    fn offsets(&self, cells: Range<usize>) -> Range<usize> {
-        self.cells[cells.start].byte..self.cells.get(cells.end).map_or(self.value.len(), |g| g.byte)
-    }
 }
 
 struct LogicalLine {
@@ -161,37 +161,55 @@ impl LogicalLine {
 }
 
 struct View<'a> {
-    grid: &'a Grid<Cell>,
+    ghostty: &'a Ghostty,
     top: i32,
+    oldest: i32,
+    bottom: i32,
+    size: ScreenSize,
+    rows: RefCell<HashMap<i32, Rc<[GridCell]>>>,
 }
 
 impl View<'_> {
-    fn cells(&self, row: i32) -> &Row<Cell> {
-        &self.grid[Line(row)]
+    fn cells(&self, row: i32) -> Rc<[GridCell]> {
+        Rc::clone(self.rows.borrow_mut().entry(row).or_insert_with(|| {
+            (0..self.size.columns)
+                .map(|column| {
+                    self.ghostty.grid_cell(row as usize, column).unwrap_or_else(|| GridCell {
+                        cell: Cell::blank(),
+                        wide: CellWide::Narrow,
+                        hyperlink: false,
+                    })
+                })
+                .collect()
+        }))
+    }
+
+    fn columns(&self) -> usize {
+        usize::from(self.size.columns)
     }
 
     fn visible(&self, row: i32) -> bool {
-        (self.top..self.top + self.grid.screen_lines() as i32).contains(&row)
+        (self.top..self.top + i32::from(self.size.rows)).contains(&row)
     }
 
     fn available(&self, row: i32) -> bool {
-        (self.grid.topmost_line().0..=self.grid.bottommost_line().0).contains(&row)
+        (self.oldest..self.bottom).contains(&row)
     }
 
     /// A rule is a stroke continued in an adjacent row. A pipe in a command
     /// or a single box-drawing character is just a text delimiter.
     fn rule(&self, row: i32, column: usize) -> bool {
-        is_rule(self.cells(row)[Column(column)].c)
+        is_rule(&self.cells(row)[column].cell.text)
             && [row - 1, row + 1]
                 .into_iter()
-                .any(|other| self.available(other) && is_rule(self.cells(other)[Column(column)].c))
+                .any(|other| self.available(other) && is_rule(&self.cells(other)[column].cell.text))
     }
 
     fn region(&self, row: i32, column: usize) -> Option<Range<usize>> {
         if self.rule(row, column) {
             return None;
         }
-        let columns = self.grid.columns();
+        let columns = self.columns();
         let left = (column.saturating_sub(LOOKAROUND)..column)
             .rev()
             .find(|col| self.rule(row, *col))
@@ -204,7 +222,7 @@ impl View<'_> {
 
     fn same_boundaries(&self, row: i32, region: &Range<usize>) -> bool {
         (region.start == 0 || self.rule(row, region.start - 1))
-            && (region.end == self.grid.columns() || self.rule(row, region.end))
+            && (region.end == self.columns() || self.rule(row, region.end))
     }
 
     fn wraps(&self, row: i32, region: &Range<usize>) -> bool {
@@ -213,20 +231,20 @@ impl View<'_> {
         }
         let cells = self.cells(row);
         let last = region.end - 1;
-        let end = &cells[Column(last)];
-        if region.start == 0 && region.end == self.grid.columns() {
-            return end.flags.contains(Flags::WRAPLINE);
+        let end = &cells[last];
+        if region.start == 0 && region.end == self.columns() {
+            return self.wraps_row(row);
         }
         // A split can write a newline at its inner margin. Treat it as a
         // wrap only while the same rules enclose both rows.
         self.same_boundaries(row, region)
             && self.same_boundaries(row + 1, region)
-            && (wide::is_right_half(cells, last)
-                || end.c != ' '
-                || end.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER))
+            && (right_half(&cells, last)
+                || end.cell.text != " "
+                || end.wide == CellWide::SpacerHead)
     }
 
-    fn read(&self, row: i32, column: usize, region: &Range<usize>, explicit: bool) -> LogicalLine {
+    fn read(&self, row: i32, column: usize, region: &Range<usize>) -> LogicalLine {
         let left = region.start.max(column.saturating_sub(LOOKAROUND));
         let right = region.end.min(column + LOOKAROUND + 1);
         let width = region.end - region.start;
@@ -249,33 +267,28 @@ impl View<'_> {
             let end = if row == last && !clipped_end {
                 (left..right)
                     .rfind(|&col| {
-                        let cell = &cells[Column(col)];
-                        !matches!(cell.c, ' ' | '\t')
-                            || wide::is_right_half(cells, col)
-                            || cell.hyperlink().is_some()
+                        let cell = &cells[col];
+                        cell.cell.text != " " || right_half(&cells, col) || cell.hyperlink
                     })
                     .map_or(left, |col| col + 1)
             } else {
                 right
             };
             for column in left..end {
-                let cell = &cells[Column(column)];
-                if cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
-                    || wide::is_right_half(cells, column)
-                {
+                let cell = &cells[column];
+                if cell.wide == CellWide::SpacerHead || right_half(&cells, column) {
                     continue;
                 }
-                let width = usize::from(wide::width(cells, column)).min(right - column);
+                let width = usize::from(cell.cell.width).min(right - column);
                 content.cells.push(Glyph { byte: content.value.len(), row, column, width });
-                let marks = cell.zerowidth().unwrap_or_default();
-                if cell.flags.contains(Flags::HIDDEN)
-                    || (!explicit && (cell.hyperlink().is_some() || marks.len() > MAX_MARKS))
+                if cell.cell.style.hidden
+                    || cell.hyperlink
+                    || cell.cell.text.chars().take(MAX_MARKS + 2).count() > MAX_MARKS + 1
                 {
                     content.value.push('\0');
-                    continue;
+                } else {
+                    content.value.push_str(&cell.cell.text);
                 }
-                content.value.push(wide::published_char(cell.c));
-                content.value.extend(marks.iter().take(MAX_MARKS));
             }
         }
         LogicalLine { content, first, last, clipped_start, clipped_end }
@@ -290,7 +303,7 @@ impl View<'_> {
         if self.region(row, column).as_ref() != Some(region) {
             return None;
         }
-        let line = self.read(row, column, region, false);
+        let line = self.read(row, column, region);
         if (earlier && line.last != row) || (!earlier && line.first != row) {
             return None;
         }
@@ -305,6 +318,121 @@ impl View<'_> {
                 && continues(&edge.content.value, &part.content.value, part.indented)
         };
         joins.then_some(part)
+    }
+
+    fn wraps_row(&self, row: i32) -> bool {
+        self.ghostty
+            .grid_ref(row as usize, 0)
+            .and_then(|cell| cell.row().ok())
+            .is_some_and(|row| row.is_wrapped() == Ok(true))
+    }
+
+    fn hyperlink(&self, row: i32, column: usize) -> Option<Link> {
+        let point = (row, column);
+        let uri = self.ghostty.hyperlink_uri(row as usize, column as u16)?;
+        let formatted = self.format_link(point, point)?;
+        let explicit = hyperlink_ids(&formatted).next().flatten().filter(|id| !id.is_empty());
+        let positions: Vec<_> = if let Some(id) = explicit {
+            // Ghostty's formatter emits the explicit id it stored in the
+            // linked cell. Match it as well as the URI across visible rows.
+            (self.top..self.top + i32::from(self.size.rows))
+                .filter(|&row| {
+                    self.ghostty
+                        .grid_ref(row as usize, 0)
+                        .and_then(|cell| cell.row().ok())
+                        .is_some_and(|row| row.has_hyperlink() == Ok(true))
+                })
+                .flat_map(|row| {
+                    let cells = self.cells(row);
+                    let uri = &uri;
+                    (0..self.columns()).filter_map(move |column| {
+                        let cell = &cells[column];
+                        if !cell.hyperlink
+                            || cell.cell.style.hidden
+                            || cell.wide == CellWide::SpacerHead
+                            || right_half(&cells, column)
+                            || !self
+                                .ghostty
+                                .hyperlink_uri(row as usize, column as u16)
+                                .is_some_and(|value| value == *uri)
+                        {
+                            return None;
+                        }
+                        let point = (row, column);
+                        let formatted = self.format_link(point, point)?;
+                        (hyperlink_ids(&formatted).next() == Some(Some(id))).then_some(point)
+                    })
+                })
+                .collect()
+        } else {
+            let start =
+                std::iter::successors(Some(point), |&at| self.link_neighbor(at, true)).last()?;
+            std::iter::successors(Some(start), |&at| self.link_neighbor(at, false)).collect()
+        };
+
+        let mut text = String::new();
+        let mut spans: Vec<LinkSpan> = Vec::new();
+        for (row, column) in positions {
+            let cells = self.cells(row);
+            let cell = &cells[column].cell;
+            text.extend(cell.text.chars().take(MAX_MARKS + 1));
+            let row = (row - self.top) as u16;
+            let start = column as u16;
+            let end = (column + usize::from(cell.width)).min(self.columns()) as u16;
+            match spans.last_mut() {
+                Some(span) if span.row == row && span.end == start => span.end = end,
+                _ => spans.push(LinkSpan { row, start, end }),
+            }
+        }
+        Some(Link { text, target: LinkTarget::Hyperlink(uri), spans })
+    }
+
+    fn format_link(
+        &self,
+        start: (i32, usize),
+        end: (i32, usize),
+    ) -> Option<ghostty_vt::alloc::Bytes> {
+        self.ghostty
+            .format_link_cells((start.0 as usize, start.1 as u16), (end.0 as usize, end.1 as u16))
+    }
+
+    fn link_neighbor(&self, at: (i32, usize), earlier: bool) -> Option<(i32, usize)> {
+        let (row, column) = at;
+        let cells = self.cells(row);
+        let next = if earlier {
+            if column > 0 {
+                (row, column - 1)
+            } else if self.visible(row - 1) && self.wraps_row(row - 1) {
+                (row - 1, self.columns() - 1)
+            } else {
+                return None;
+            }
+        } else {
+            let next = column + usize::from(cells[column].cell.width);
+            if next < self.columns() && cells[next].wide != CellWide::SpacerHead {
+                (row, next)
+            } else if self.visible(row + 1) && self.wraps_row(row) {
+                (row + 1, 0)
+            } else {
+                return None;
+            }
+        };
+        let cells = self.cells(next.0);
+        let mut column = next.1;
+        if earlier && cells[column].wide == CellWide::SpacerHead {
+            column = column.checked_sub(1)?;
+        }
+        if right_half(&cells, column) {
+            column -= 1;
+        }
+        let next = (next.0, column);
+        if cells[column].cell.style.hidden || !cells[column].hyperlink {
+            return None;
+        }
+        let formatted = self.format_link(at.min(next), at.max(next))?;
+        // Adjacent links with identical URIs are still separate when the
+        // program opened them independently. Ghostty emits two OSC 8 opens.
+        (hyperlink_ids(&formatted).count() == 1).then_some(next)
     }
 
     fn link(&self, text: &Text, quote: Option<char>, row: i32, column: usize) -> Option<Link> {
@@ -337,24 +465,40 @@ impl View<'_> {
     }
 }
 
-fn is_rule(c: char) -> bool {
+fn right_half(cells: &[GridCell], column: usize) -> bool {
+    cells[column].wide == CellWide::SpacerTail
+        && column.checked_sub(1).is_some_and(|previous| cells[previous].cell.width == 2)
+}
+
+/// Read the OSC 8 openings in Ghostty's own VT-format export. The closing
+/// sequence has an empty URI, while a link without an explicit id has no id.
+fn hyperlink_ids(vt: &[u8]) -> impl Iterator<Item = Option<&[u8]>> {
+    vt.split(|&b| b == 0x1b).filter_map(|field| {
+        let mut fields = field.strip_prefix(b"]8;")?.splitn(2, |&b| b == b';');
+        let params = fields.next()?;
+        let uri = fields.next()?;
+        (!uri.is_empty()).then(|| params.strip_prefix(b"id="))
+    })
+}
+
+fn is_rule(c: &str) -> bool {
     matches!(
         c,
-        '|' | '│'
-            | '┃'
-            | '║'
-            | '┆'
-            | '┇'
-            | '┊'
-            | '┋'
-            | '╎'
-            | '╏'
-            | '├'
-            | '┤'
-            | '┼'
-            | '╞'
-            | '╡'
-            | '╪'
-            | '╫'
+        "|" | "│"
+            | "┃"
+            | "║"
+            | "┆"
+            | "┇"
+            | "┊"
+            | "┋"
+            | "╎"
+            | "╏"
+            | "├"
+            | "┤"
+            | "┼"
+            | "╞"
+            | "╡"
+            | "╪"
+            | "╫"
     )
 }

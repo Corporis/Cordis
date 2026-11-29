@@ -12,7 +12,7 @@ use objc2_app_kit::{
     NSMenuItem,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSObject, NSObjectProtocol, NSString};
-use tether_desktop::tab_menu::Entry;
+use tether_desktop_core::tab_menu::Entry;
 
 pub(crate) fn about() {
     let Some(marker) = MainThreadMarker::new() else { return };
@@ -26,7 +26,7 @@ pub(crate) fn about() {
             &[NSFontAttributeName, NSForegroundColorAttributeName],
             &values,
         );
-        let text = NSString::from_str(&tether_ffi::composition().join("\n"));
+        let text = NSString::from_str(&tether_core::composition().join("\n"));
         let credits = NSAttributedString::new_with_attributes(&text, &attributes);
         let options =
             NSDictionary::from_slices(&[NSAboutPanelOptionCredits], &[&*credits as &AnyObject]);

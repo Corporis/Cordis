@@ -14,6 +14,8 @@ Dev launcher and verify harness. Nothing runs unless you pass a flag.
 Build:
   --build-app [--config debug|release]       assemble macOS Tether.app with GPUI (default debug)
   --build-desktop [--config debug|release]   alias for --build-app
+  --install [--config debug|release]         build, close running Tether copies, install in
+                                             /Applications and launch the installed app
   --provision                                ask Xcode for this team's profiles
 
 Signing (builds without a team are ad-hoc: they run, but have no iCloud sync):
@@ -30,6 +32,7 @@ Verify / test (each is standalone):
 Examples:
   ./scripts/tether.sh --build-app
   ./scripts/tether.sh --build-app --config release
+  ./scripts/tether.sh --build-app --config release --install
   ./scripts/tether.sh --provision --team ABCDE12345
   ./scripts/tether.sh --fuzz 60
   ./scripts/tether.sh --check
@@ -38,6 +41,7 @@ EOF
 }
 
 DO_BUILD_APP=0
+DO_INSTALL=0
 DO_PROVISION=0
 DO_FUZZ=0
 DO_RECORD_CORPUS=0
@@ -51,15 +55,10 @@ CORPUS_NAMES=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --build-app|--build-desktop)
-      DO_BUILD_APP=1
-      if [[ "${2:-}" == "--config" ]]; then
-        [[ -n "${3:-}" ]] || { echo "--config needs a value" >&2; usage >&2; exit 2; }
-        CONFIG="$3"
-        shift 2
-      fi
-      ;;
+    --build-app|--build-desktop) DO_BUILD_APP=1 ;;
+    --config) CONFIG="${2:?--config needs a value}"; shift ;;
     --provision) DO_PROVISION=1 ;;
+    --install) DO_INSTALL=1 ;;
     --team)
       [[ -n "${2:-}" ]] || { echo "--team needs a value" >&2; usage >&2; exit 2; }
       TEAM="$2"
@@ -93,7 +92,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ $DO_BUILD_APP -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
+if [[ $DO_BUILD_APP -eq 0 && $DO_INSTALL -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
   && $DO_RECORD_CORPUS -eq 0 && $DO_CHECK -eq 0 && $DO_TEST -eq 0 ]]; then
   usage
   exit 2
@@ -105,7 +104,9 @@ if [[ $DO_PROVISION -eq 1 ]]; then
   TETHER_TEAM="$TEAM" "$ROOT/scripts/provision.sh"
 fi
 
-if [[ $DO_BUILD_APP -eq 1 ]]; then
+if [[ $DO_INSTALL -eq 1 ]]; then
+  TETHER_TEAM="$TEAM" "$ROOT/scripts/install-app.sh" --config "$CONFIG"
+elif [[ $DO_BUILD_APP -eq 1 ]]; then
   if [[ "$CONFIG" != debug && "$CONFIG" != release ]]; then
     echo "--config must be debug or release, got: $CONFIG" >&2
     usage >&2

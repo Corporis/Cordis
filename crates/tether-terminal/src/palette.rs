@@ -55,21 +55,3 @@ pub struct Palette {
     /// The sixteen ANSI colours: eight normal, then eight bright.
     pub ansi: [Rgb; 16],
 }
-
-/// Where the named colours sit in the index space a query uses.
-const FOREGROUND: usize = 256;
-const BACKGROUND: usize = 257;
-const CURSOR: usize = 258;
-
-impl Palette {
-    /// The colour a query is asking about, if this palette has one.
-    pub(crate) fn at(&self, index: usize) -> Option<Rgb> {
-        match index {
-            0..=15 => Some(self.ansi[index]),
-            FOREGROUND => Some(self.foreground),
-            BACKGROUND => Some(self.background),
-            CURSOR => Some(self.cursor),
-            _ => None,
-        }
-    }
-}

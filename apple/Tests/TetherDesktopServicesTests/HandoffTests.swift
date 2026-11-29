@@ -3,7 +3,6 @@ import Foundation
 import Testing
 
 @testable import TetherDesktopServices
-import struct TetherDesktopServices.Host
 
 @MainActor
 @Suite("Handoff")
@@ -18,7 +17,7 @@ struct HandoffTests {
   }
 
   private func snapshot() -> HandoffSnapshot {
-    let host = Host(label: "lab", hostname: "lab.example", port: 22, username: "ada", keyPath: nil)
+    let host = (id: UUID(), name: "lab")
     let terminal = UUID()
     return HandoffSnapshot(
       pages: [.init(hostID: host.id, name: "shell", focused: terminal, layout: nil, terminals: [

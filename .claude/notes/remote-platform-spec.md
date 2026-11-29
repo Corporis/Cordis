@@ -1,15 +1,10 @@
 # Tether — an embeddable SSH terminal platform
 
-> The defining specification.
->
-> Mirrored byte-for-byte in two repositories: **`Tether`** (where it governs the
-> SDK and the app) and **`molab-apple`** (where it tells a consumer what it is
-> consuming). Neither copy is a summary and neither is subordinate. Change them
-> together, in the same change, or the project has two different north stars and
-> does not know it.
+> The defining specification. It lives in this repository only.
 >
 > Supersedes the Swift-native specification of 2026-09-16 in full. The platform
-> is these Rust components, with Swift as a consumer of the built artifact.
+> is these Rust components; an application embeds them as Rust crates, and a
+> GPUI application drops in their view (Decisions/0027, 0031).
 
 ---
 
@@ -33,7 +28,7 @@ Two products live in this repository:
 - **the app** — a standalone terminal client, the first consumer of the SDK and
   the proof that its frontend contract is sufficient.
 
-molab is another consumer. It must not influence the core architecture.
+Other applications are consumers too. None may influence the core architecture.
 
 A consuming application should be able to embed a terminal, authenticate an SSH
 session and style the result without understanding SSH, PTYs, escape sequences,
@@ -79,19 +74,23 @@ Application
 ```text
 tether-terminal    VT engine boundary: bytes → state → damage; input encoding
 tether-ssh         transport, authentication, host trust, channels, shell
+tether-local       a shell on this machine: the other producer
+tether-tunnel      byte streams that are not a plain socket (proxy, WebSocket)
+tether-files       files where a shell runs, over SFTP on any byte stream
 tether-core        session orchestration + the public API a consumer imports
 tether-render      terminal state → GPU draw
-tether-view/swift  SwiftUI / UIKit view + Swift bindings
-tether-app/apple   the flagship application
+tether-view        the view an application embeds; with `gpui`, a TerminalView
+tether-ui          the app's window chrome (GPUI behind a feature)
+desktop            the flagship application, on GPUI (macOS, Windows)
 ```
 
 Dependency direction is one-way and enforced by the build graph:
 
 ```text
-tether-core   → { tether-terminal, tether-ssh }
-tether-render → tether-terminal            (never tether-ssh)
-tether-view   → { tether-render, tether-core }
-tether-app    → tether-view
+tether-core   → { tether-terminal, tether-ssh, tether-local, tether-tunnel, tether-files }
+tether-render → its own frame types        (never tether-ssh, never GPUI)
+tether-view   → { tether-render, tether-core }   (GPUI only behind `gpui`)
+desktop       → { tether-view, tether-ui }
 ```
 
 `tether-terminal` must never link an SSH symbol. That is not a convention — it
@@ -100,23 +99,25 @@ in a document. A consumer who wants to render a local terminal, a recording or
 a serial port must be able to take `tether-terminal` and `tether-render`
 without SSH coming along.
 
-A consuming application imports **`tether-core`** and **`tether-view/swift`**.
-Everything else is an implementation detail it may ignore.
+A consuming application imports **`tether-core`** and **`tether-view`**.
+Everything else is an implementation detail it may ignore. A headless consumer
+takes `tether-core` alone; a GPUI application turns on `tether-view`'s `gpui`
+feature and drops a `TerminalView` into its own element tree.
 
 ---
 
 # 4. Technology stack
 
-Rust for everything the components are made of; platform-native bindings and
-views on top.
+Rust for everything the components are made of, the view included. Platform
+services an application needs (a keychain, a cloud) are the application's.
 
 | Role | Choice | Why it qualifies |
 |---|---|---|
 | Async runtime | `tokio` | tokio-rs org · 973M downloads |
 | SSH | `russh` | warp-tech org · 7.0M · pure Rust, async, keyboard-interactive |
 | Cryptography | `aws-lc-rs` (russh default) | aws org · 226M · `ring` is the fallback feature |
-| Terminal engine | `alacritty_terminal` | alacritty org · 1.6M · carries `vte` (75M) |
-| Swift bindings | `uniffi` | mozilla org · 12.5M · async fns and async callback interfaces |
+| Terminal engine | `libghostty-vt` | Ghostty library · VT grid, scrollback, Kitty graphics |
+| UI toolkit (view, app) | `gpui` | zed-industries · Zed's own toolkit · Decisions/0022 |
 | Errors | `thiserror` | 1.47B downloads |
 | Logging | `tracing` | tokio-rs org · 852M |
 | Serialisation | `serde` | serde-rs org · 1.40B |
@@ -125,11 +126,6 @@ views on top.
 | GPU text | `glyphon`, or `parley` + `vello` | decided in Phase 4 by measurement |
 | Property tests | `proptest` | proptest-rs org · 189M |
 | Fuzzing | `cargo-fuzz` + `arbitrary` | rust-fuzz org · 161M |
-
-`uniffi` is MPL-2.0 rather than MIT/Apache. That is file-level copyleft: linking
-it into a closed or MIT-licensed application is unencumbered, and only changes
-to MPL files themselves carry obligations. Recorded so nobody rediscovers it
-during a license review.
 
 Deferred, with the decision recorded when it is made: the GPU text stack
 (Phase 4) and SFTP (Phase 6, `russh-sftp` is person-maintained and needs the §5
@@ -195,10 +191,10 @@ complexity without payment, and §22 forbids it.
 # 7. Layering
 
 ```text
-A  bindings & runtime     uniffi scaffolding, the Tokio runtime, FFI seam
-B  protocol components    tether-terminal, tether-ssh
+A  runtime                the Tokio runtime, owned explicitly by the consumer
+B  protocol components    tether-terminal, tether-ssh, tether-local, tether-tunnel, tether-files
 C  session                tether-core — orchestration and the public API
-D  presentation           tether-render, tether-view/swift
+D  presentation           tether-render, tether-view
 ```
 
 Layer A deals in implementation detail. Layer B speaks domain concepts, never
@@ -227,7 +223,7 @@ Terminal dimensions do **not** belong on the stream — they belong to the
 interactive shell (§11), which keeps the stream usable by non-PTY producers.
 
 **Backend confinement.** `russh` handles, error codes and connection semantics
-stop inside `tether-ssh`. `alacritty_terminal` types stop inside
+stop inside `tether-ssh`. `libghostty-vt` types stop inside
 `tether-terminal`. Replacing either must not reach past its component.
 
 **Host-trust storage.** The core owns the trust model and the decision rules;
@@ -270,7 +266,7 @@ challenges — text, echo flag, instruction, round. A higher layer decides how a
 person answers them.
 
 This is the reason `russh` was chosen over the alternatives available to a
-Swift-native design, and it crosses the FFI seam upward (§13). It is the
+Swift-native design, and it travels upward to the application (§13). It is the
 hardest shape in the system and gets its own abstraction and its own tests with
 a scripted responder, requiring no server.
 
@@ -294,7 +290,7 @@ Channel setup and PTY negotiation stay internal.
 
 # 12. Terminal
 
-`tether-terminal` wraps `alacritty_terminal` behind our own contract:
+`tether-terminal` wraps `libghostty-vt` behind our own contract:
 
 ```text
 byte stream → engine → screen state + incremental damage
@@ -320,46 +316,40 @@ agent interfaces — not by chasing historical completeness.
 
 ---
 
-# 13. Bindings and concurrency across the language boundary
+# 13. Embedding and concurrency
 
-This is the seam a Rust core buys, and the one place where getting it wrong is
-expensive.
+The seam an application meets is Rust, in two crates: `tether-core`'s async
+API, and `tether-view`'s view.
 
-`uniffi` generates the Swift surface. Rust `async fn` becomes Swift
-`async`/`await`; Rust futures are driven by the **foreign** runtime, so Swift's
-cooperative executor and a Rust event loop never fight. Errors cross as typed
-Swift errors. Callback interfaces carry interaction *upward* — which is how
-keyboard-interactive asks a person a question.
+Requirements on the core's API:
 
-Requirements on the seam:
+- cancellation is **part of the API** — an explicit token a caller signals,
+  honoured mid-authentication — never left to the caller's executor. Phase 0
+  measured why: a future its caller stops polling is not a cancelled
+  handshake;
+- timeouts are honoured inside the core and observable by the caller;
+- remote output reaches a consumer as state and damage it pulls, not as a
+  callback into its UI;
+- the Tokio runtime's ownership and lifetime are explicit, not ambient;
+- interaction travels upward through traits the application implements
+  (prompts, host trust, key passphrases), answered asynchronously;
+- no backend type, error number, raw pointer or C callback appears in it.
 
-- cancellation propagates in both directions, including mid-authentication;
-- timeouts are honoured on the Rust side and observable from Swift;
-- remote output reaches a consumer as an async sequence, not a callback;
-- a Tokio runtime's ownership and lifetime are explicit, not ambient;
-- no dispatch queue, pthread, raw pointer, C callback or backend error number
-  appears in the generated surface.
+Requirements on the view:
 
-Two of those requirements the generated code does **not** meet on its own, and
-neither is discoverable by reading the surface — both were measured in Phase 0
-(Decision 0003):
+- one terminal is one `TerminalView` the application places in its own layout;
+  it owns its drawing surface, input, IME, selection, scrolling and links;
+- it tells its host what happened through one event type, and asks it only
+  where the host must answer at once (whether a wheel is the host's, where the
+  host draws over it); the host's own key bindings win by the toolkit's own
+  dispatch order, not by a hook;
+- it names no application type: no plugin, chrome, preference or platform
+  service of the app that ships beside it;
+- without the `gpui` feature it links no toolkit, so a headless consumer and a
+  measurement tool take it with nothing extra.
 
-- Swift's structured cancellation does not reach a Rust future. The generated
-  `uniffiRustCallAsync` polls to completion and never consults
-  `Task.isCancelled`, so a cancelled three-second call returned normally after
-  3002ms. Cancellation is therefore **part of the Rust API** — an explicit
-  token a caller can signal — and is not left to the binding layer.
-- The generated file does not compile under Swift 6 strict concurrency.
-
-Both are absorbed by a thin Swift façade that Tether owns: generated bindings
-are an internal Swift 5 module, the façade is the Swift 6 surface a consumer
-sees, and it ties `withTaskCancellationHandler` to the token so consumers still
-write ordinary structured concurrency. Generated code is an implementation
-detail of that façade, never the public surface. Any binding-level behaviour
-claimed here is a claim to be measured from Swift, never inferred.
-
-`aws-lc-rs` compiles native code; that it builds cleanly for Apple targets from
-`cargo` alone, with no CMake in a consumer's path, is a Phase 0 gate.
+`aws-lc-rs` compiles native code; that it builds from `cargo` alone, with no
+CMake in a consumer's path, was a Phase 0 gate and stays one.
 
 ---
 
@@ -368,12 +358,12 @@ claimed here is a claim to be measured from Swift, never inferred.
 Rendering is **not** in the core. The boundary is:
 
 ```text
-tether-terminal → state + damage → tether-render → tether-view → application
+tether-terminal → state + damage → tether-core → tether-view (tether-render) → application
 ```
 
 `tether-render` is a component we publish, not an abstract contract with no
 implementation — a consumer must not have to write a terminal renderer. But it
-sits beside the core, never inside it, so that the same core serves a SwiftUI
+sits beside the core, never inside it, so that the same core serves a GPUI
 view, a web view, a headless test and a renderer that does not exist yet.
 
 The genuinely hard and genuinely generic parts — shaping, font fallback, emoji,
@@ -471,7 +461,7 @@ touch the local environment. Remote terminal data is untrusted input.
 | SSH integration | controlled OpenSSH, including a Linux container for the full authentication matrix |
 | Terminal | recorded byte streams → asserted state; snapshot regressions |
 | Boundaries | `tether-terminal` links no SSH symbol; the contract compiles with no UI framework |
-| Bindings | the generated Swift surface exercised from Swift, including cancellation |
+| Embedding | an example GPUI application builds against the public API alone; the view's logic is tested without a window; cancellation is exercised through the core's token |
 | Parsers | `cargo-fuzz` + `arbitrary` on everything that reads remote bytes |
 | End-to-end | connect → shell → terminal → input → SSH, headless |
 
@@ -484,10 +474,10 @@ server: it is a fixture, and a Linux container gives the full matrix.
 
 # 20. Performance
 
-Sensitive areas: network reads, the FFI boundary, VT parsing, screen mutation,
+Sensitive areas: network reads, the core–view boundary, VT parsing, screen mutation,
 scrollback, Unicode, damage propagation, GPU submission.
 
-Constraints: no per-byte task creation; no needless copying across FFI; no
+Constraints: no per-byte task creation; no needless copying into the view; no
 whole-screen copies per update; bounded scrollback; coalesced high-frequency
 updates. Optimise after profiling. Do not reach for unsafe or lock-free
 structures without a measurement that demands it.
@@ -496,13 +486,10 @@ structures without a measurement that demands it.
 
 # 21. Build and distribution
 
-Cargo is the source of truth. A Swift consumer experiences Tether as a Swift
-package regardless of how the Rust below is produced.
-
-Native artifacts are build outputs, not source dependencies: reproducible, built
-by our CI from pinned sources. A consumer must not need Rust, CMake or a network
-to build their app — how that is achieved (XCFramework, prebuilt binary target,
-build plugin) is a Phase 0 decision recorded as an ADR.
+Cargo is the source of truth. A consumer depends on `tether-core` and
+`tether-view` as crates, pinned like any other; the compilers are pinned in
+this repository (`rust-toolchain.toml`) and CI builds from pinned sources. A
+consumer needs no CMake and no generated code to build their application.
 
 ---
 
@@ -521,28 +508,28 @@ Every component, boundary and abstraction is paid for by a demonstrated need.
 
 # 23. Phases
 
-**Phase 0 — validate.** The binding seam end to end: an async Rust call reaching
-Swift, a callback interface carrying an interactive prompt upward, cancellation
-crossing in both directions, `aws-lc-rs` building for Apple targets from cargo
-alone, and the artifact shape a Swift consumer sees. Decisions recorded as ADRs.
+**Phase 0 — validate.** Closed. It proved an async call carrying an interactive
+prompt upward, cancellation in both directions, and `aws-lc-rs` building for
+Apple targets from cargo alone. The Swift binding it
+validated is gone (Decision 0027).
 
 **Phase 1 — headless SSH shell.** Transport, host verification, all three
 authentication families, PTY, interactive shell, read/write, resize, disconnect.
 *Done when* a headless test logs into a server that **requires interactive
 authentication**, holds a shell, resizes it and disconnects cleanly.
 
-**Phase 2 — terminal.** `tether-terminal` over `alacritty_terminal`: the damage
+**Phase 2 — terminal.** `tether-terminal` over `libghostty-vt`: the damage
 contract, input encoding, and the compatibility corpus. *Done when* recorded
 streams from §12's workloads produce asserted state and the fuzzers run clean.
 
 **Phase 3 — composition.** `tether-core` binds shell and terminal behind the
-public API. *Done when* the whole session works headlessly through that API and
-through the generated Swift surface. The core is then ready for frontend work.
+public API. *Done when* the whole session works headlessly through that API. The core is
+then ready for frontend work.
 
-**Phase 4 — rendering and view.** `tether-render` and `tether-view/swift`. The
-GPU text stack is chosen here, by measurement.
+**Phase 4 — rendering and view.** `tether-render` and `tether-view`. The GPU
+text stack is chosen here, by measurement.
 
-**Phase 5 — the app.** `tether-app/apple`.
+**Phase 5 — the app.** `desktop`, on GPUI.
 
 **Phase 6 — extended.** tmux, file transfer, forwarding, jump hosts, pooling,
 persistence. None is a prerequisite for the architecture.
@@ -562,7 +549,7 @@ The first product is the headless engine.
 
 This specification fixes architecture, technology and boundaries. It
 deliberately does not fix type names, API signatures, file layout, buffer
-design, actor hierarchy, binding details, UI architecture or renderer
+design, actor hierarchy, view details, UI architecture or renderer
 architecture.
 
 Those are discovered through upstream documentation, source inspection,
@@ -591,13 +578,14 @@ primitives.
 
 # 27. Completion criterion
 
-Tether succeeds when an unrelated application imports two components and obtains
-a working, styleable SSH terminal without importing a UI framework to get there,
-and without needing to understand:
+Tether succeeds when an unrelated application imports two components —
+`tether-core`, and `tether-view` with its GPUI view — and obtains a working,
+styleable SSH terminal, headless without any UI framework at all, and without
+needing to understand:
 
 ```text
-russh · aws-lc-rs · alacritty_terminal · wgpu · PTY negotiation ·
-VT parsing · terminal buffers · the FFI seam · tmux protocol
+russh · aws-lc-rs · libghostty-vt · wgpu · PTY negotiation ·
+VT parsing · terminal buffers · surfaces and input methods · tmux protocol
 ```
 
 At that point frontend development becomes an independent problem rather than

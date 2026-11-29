@@ -84,7 +84,7 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
 
 ## Capabilities and Constraints
 
-- SSH comes from `russh`, the terminal engine from `alacritty_terminal`, and
+- SSH comes from `russh`, terminal emulation from `libghostty-vt`, and
   crypto from `aws-lc-rs`. Tether owns the composition and does not rewrite
   these engines (spec §2, §5).
 - The SDK never knows its consumers. No consumer's name, wording or storage
@@ -94,7 +94,7 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
   assumed to mean OTP). Host verification is strict. Passwords stay on the
   device that saved them. Private keys sync with the host library.
 - Every alert, confirmation and question goes through one path: a
-  `tether_desktop::dialog::Dialog` shown through `platform::ask`.
+  `tether_desktop_core::dialog::Dialog` shown through `platform::ask`.
 - The terminal answers colour queries from the consumer's palette. Cells still
   report colour names.
 - Terminal font size is independent of the chrome and is never shrunk to make
@@ -130,7 +130,7 @@ accessory, inspector, lease, Zen.
   fonts. The hosts and output shown in them are illustrative.
 - Real terminal output recorded from real programs:
   `crates/tether-terminal/tests/corpus/`.
-- Frame-cost measurement: `cargo run --release -p tether-ffi --bin frame-cost`.
+- Frame-cost measurement: `cargo run --release -p tether-view --bin frame-cost`.
 - Developer docs: `docs/plugins.md`, `.claude/notes/remote-platform-spec.md`,
   `.claude/notes/web-plugin-host.md`.
 - **Absent, so never fabricate:** testimonials, user counts, App Store

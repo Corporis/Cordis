@@ -1,6 +1,6 @@
 # 0024 — A route is how a host is reached
 
-Status: proposed
+Status: revised 2026-11-24
 Date: 2026-11-12
 Phase: 6 (extended — jump hosts, forwarding)
 
@@ -15,11 +15,11 @@ and the opposite can be true too.
 
 `tether_ssh::Connection::connect_over` already takes a handshake over any
 byte stream. What was missing was a way to open those streams, and a way to
-say "try this way, then that one".
+select the transport a host profile uses.
 
 ## Decision
 
-**A dial takes routes, most preferred first. A route reaches the first
+**A dial takes one selected route. A route reaches the first
 machine over a transport, then forwards through any jump hosts.**
 
 - **`tether-tunnel`** is a new crate. It opens a `Stream` from a
@@ -32,26 +32,11 @@ machine over a transport, then forwards through any jump hosts.**
   It knows nothing about SSH and nothing about which service runs an edge.
   Upgrade headers belong to the caller. Their values, and any proxy
   password, are never printed.
-- **`tether_core::Route`** is `{ transport: Option<Transport>, jumps }`, and
-  `Dial::routes` takes a list of them.
-  - `Dial::through` is now shorthand for a single route.
-  - A dial with no routes behaves as before: one direct route.
-  - The session reports which route carried it (`TerminalSession::route`),
-    so the consumer can show it.
-- **The next route is tried only when the far side could not be reached.**
-  That covers a refused or failed socket, a proxy refusal, a TLS failure,
-  an upgrade that failed for any reason other than a sign-in, a timeout, or
-  a jump host that would not forward. The dial stops, and nothing further
-  is tried, on any of these:
-  - a host key the verifier refuses;
-  - a refused login;
-  - a gateway that asks for a sign-in (a redirect, `401` or `403` in answer
-    to the upgrade);
-  - an address that can never work.
-
-  Going round any of those would hide something the person has to see.
-  When every route fails, the error names each route and the reason it
-  failed, in the order they were tried.
+- **`Dial::route`** takes a single transport and jump chain. A new dial
+  starts with a direct route. Each connection stops on its first route error.
+- **The desktop profile records the user's choice** of direct SSH, SSH via
+  a jump chain, or Cloudflare Tunnel. Older profiles with a tunnel need a
+  choice before the next connection. A terminal shows the route it opened.
 - **Opening a route's first stream is bounded** (20 s by default,
   `Dial::reach_timeout`). The bound covers only opening the stream: the
   socket, the proxy, TLS and the upgrade. It does not cover the SSH
@@ -72,15 +57,6 @@ machine over a transport, then forwards through any jump hosts.**
   `ProxyRules::from_environment` reads `http_proxy` / `https_proxy` /
   `all_proxy` / `no_proxy` with curl's rules when a consumer asks it to.
   The SDK applies no environment by itself, and never to SSH over TCP.
-- **The FFI** gains:
-  - the `Route` enum (`Direct`, `Jumps`, `WebSocket`);
-  - `connect_routes` and `connect_routes_cancellable`;
-  - `Session.route()`;
-  - two errors, appended last so that existing variants keep their numbers:
-    `SignInRequired { host, location }` and `RouteUnusable { cause }`.
-
-  `connect` and `connect_cancellable` are unchanged for callers.
-
 ## Dependencies (spec §5)
 
 Downloads are from crates.io on 2026-11-12. All of these are infrastructure

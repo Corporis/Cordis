@@ -3,9 +3,9 @@
 use std::collections::HashMap;
 
 use gpui::{App, Keystroke, WindowHandle};
-use tether_desktop::keys::KeyBinding;
-use tether_desktop::split::Direction;
-use tether_ui::edit;
+use tether_desktop_core::keys::KeyBinding;
+use tether_desktop_core::split::Direction;
+use tether_ui_gpui::edit;
 
 use crate::workspace::Desktop;
 
@@ -37,6 +37,8 @@ pub(crate) enum Command {
     Copy,
     Paste,
     ChangeHost,
+    ConnectSsh,
+    ConnectTunnel,
     ManageHosts,
     Host(usize),
     Palette,
@@ -46,6 +48,7 @@ pub(crate) enum Command {
     Zen,
     PreviousTab,
     NextTab,
+    Tab(usize),
     PreviousTerminal,
     NextTerminal,
     Split(Direction),
@@ -60,7 +63,7 @@ pub(crate) enum Command {
 }
 
 type Slots = [Option<KeyBinding>; 2];
-pub(crate) use tether_desktop::keys::KeyBindings as Overrides;
+pub(crate) use tether_desktop_core::keys::KeyBindings as Overrides;
 
 struct Definition {
     title: &'static str,
@@ -115,6 +118,8 @@ const GROUPS: &[(&str, &[Definition])] = &[
         "Host",
         &[
             command("Change Host…", "changeHost", ChangeHost, "Cmd+Shift+h"),
+            command("Connect via SSH…", "connectSsh", ConnectSsh, ""),
+            command("Connect via Tunnel…", "connectTunnel", ConnectTunnel, ""),
             command("Manage Hosts…", "manageHosts", ManageHosts, ""),
         ],
     ),
@@ -153,16 +158,31 @@ const GROUPS: &[(&str, &[Definition])] = &[
     ),
 ];
 
+/// Tab N among the tabs the current host shows, as every Mac terminal
+/// numbers its tabs. In no menu: the Window menu would only list numbers.
+const TABS: &[Definition] = &[
+    command("Tab 1", "switchTab1", Tab(0), "Cmd+1"),
+    command("Tab 2", "switchTab2", Tab(1), "Cmd+2"),
+    command("Tab 3", "switchTab3", Tab(2), "Cmd+3"),
+    command("Tab 4", "switchTab4", Tab(3), "Cmd+4"),
+    command("Tab 5", "switchTab5", Tab(4), "Cmd+5"),
+    command("Tab 6", "switchTab6", Tab(5), "Cmd+6"),
+    command("Tab 7", "switchTab7", Tab(6), "Cmd+7"),
+    command("Tab 8", "switchTab8", Tab(7), "Cmd+8"),
+    command("Tab 9", "switchTab9", Tab(8), "Cmd+9"),
+];
+
+/// Host N in the Host menu. Control joins Command so ⌘N stays the tab's.
 const HOSTS: &[Definition] = &[
-    command("Host 1", "switchHost1", Host(0), "Cmd+1"),
-    command("Host 2", "switchHost2", Host(1), "Cmd+2"),
-    command("Host 3", "switchHost3", Host(2), "Cmd+3"),
-    command("Host 4", "switchHost4", Host(3), "Cmd+4"),
-    command("Host 5", "switchHost5", Host(4), "Cmd+5"),
-    command("Host 6", "switchHost6", Host(5), "Cmd+6"),
-    command("Host 7", "switchHost7", Host(6), "Cmd+7"),
-    command("Host 8", "switchHost8", Host(7), "Cmd+8"),
-    command("Host 9", "switchHost9", Host(8), "Cmd+9"),
+    command("Host 1", "switchHost1", Host(0), "Cmd+Ctrl+1"),
+    command("Host 2", "switchHost2", Host(1), "Cmd+Ctrl+2"),
+    command("Host 3", "switchHost3", Host(2), "Cmd+Ctrl+3"),
+    command("Host 4", "switchHost4", Host(3), "Cmd+Ctrl+4"),
+    command("Host 5", "switchHost5", Host(4), "Cmd+Ctrl+5"),
+    command("Host 6", "switchHost6", Host(5), "Cmd+Ctrl+6"),
+    command("Host 7", "switchHost7", Host(6), "Cmd+Ctrl+7"),
+    command("Host 8", "switchHost8", Host(7), "Cmd+Ctrl+8"),
+    command("Host 9", "switchHost9", Host(8), "Cmd+Ctrl+9"),
 ];
 
 pub(crate) fn items() -> impl Iterator<Item = (&'static str, Command)> {
@@ -175,12 +195,15 @@ pub(crate) fn title(command: Command) -> &'static str {
 }
 
 fn definitions() -> impl Iterator<Item = &'static Definition> {
-    GROUPS.iter().flat_map(|(_, items)| items.iter()).chain(HOSTS)
+    GROUPS.iter().flat_map(|(_, items)| items.iter()).chain(TABS).chain(HOSTS)
 }
 
 /// The menu a command is in, which Settings ▸ Key Bindings groups by; the
-/// host switches, in no menu, are Host's.
+/// tab switches, in no menu, are Window's, and the host switches Host's.
 pub(crate) fn group_of(id: &str) -> &'static str {
+    if TABS.iter().any(|item| item.id == id) {
+        return "Window";
+    }
     GROUPS
         .iter()
         .find(|(_, items)| items.iter().any(|item| item.id == id))
@@ -341,7 +364,7 @@ fn install_app_verbs(workspace: WindowHandle<Desktop>, cx: &mut App) {
     #[cfg(target_os = "macos")]
     cx.on_action(|_: &About, _| crate::platform::about());
     cx.on_action(move |_: &KeyboardShortcuts, cx| {
-        use tether_desktop::settings::{Route, Section};
+        use tether_desktop_core::settings::{Route, Section};
         let _ = workspace.update(cx, |this, _, cx| {
             this.open_settings(Some(Route::default().choosing(Section::KeyBindings)), cx);
         });
@@ -384,6 +407,25 @@ mod tests {
         assert_eq!(bindings.lookup(&Keystroke::parse("cmd-shift-t").unwrap()), None);
         assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-alt-r").unwrap()), Some(ReopenTab));
         assert_eq!(bindings.lookup(&Keystroke::parse("f8").unwrap()), Some(ReopenTab));
-        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-9").unwrap()), Some(Host(8)));
+    }
+
+    /// ⌘N is the tab, as in every Mac terminal; the host is ⌃⌘N, and
+    /// nothing else holds either.
+    #[test]
+    fn command_digits_pick_a_tab_and_control_command_digits_a_host() {
+        let bindings = Bindings::new(Overrides::new());
+        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-1").unwrap()), Some(Tab(0)));
+        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-9").unwrap()), Some(Tab(8)));
+        assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-cmd-1").unwrap()), Some(Host(0)));
+        assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-cmd-9").unwrap()), Some(Host(8)));
+        assert_eq!(bindings.lookup(&Keystroke::parse("alt-1").unwrap()), None);
+        assert_eq!(group_of("switchTab3"), "Window");
+        assert_eq!(group_of("switchHost3"), "Host");
+        let mut chords: Vec<_> =
+            bindings.settings().flat_map(|(_, _, slots)| slots.into_iter().flatten()).collect();
+        let count = chords.len();
+        chords.sort_by_key(|chord| chord.symbols());
+        chords.dedup();
+        assert_eq!(chords.len(), count, "two commands share a default chord");
     }
 }

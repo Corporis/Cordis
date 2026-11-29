@@ -1,0 +1,228 @@
+//! Each terminal's view as the workspace hears it: the view's events mapped
+//! to the workspace's actions, and the hooks it answers — typed input goes
+//! through the plugins' queue, and a wheel is offered to the plugins first.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{App, AppContext, ClipboardItem, Context, Focusable, IntoElement, Window};
+use tether_core::TerminalSession;
+use tether_core::terminal::{Input, Link};
+use tether_desktop_core::split::PaneId;
+use tether_plugin::WheelClaim;
+use tether_ui_gpui::Ink;
+use tether_view::{ChildSurface, TerminalEvent, TerminalStyle, TerminalView, Wheel, WheelRoute};
+
+use super::Desktop;
+use crate::pane::Pane;
+
+impl Desktop {
+    /// A view of `session` for terminal `id`, wired to the workspace.
+    pub(crate) fn terminal_pane(
+        &mut self,
+        id: PaneId,
+        session: Arc<TerminalSession>,
+        surface: ChildSurface,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Pane {
+        let style = self.terminal_style(cx);
+        let view = cx.new(|cx| TerminalView::new(session.clone(), surface, style, cx));
+        let desktop = cx.entity().downgrade();
+        view.update(cx, |view, _| {
+            let typed = desktop.clone();
+            view.route_input(move |input, cx| {
+                if let Err(error) = typed.update(cx, |this, _| this.send_to(id, input)) {
+                    eprintln!("tether-desktop: input: {error}");
+                }
+            });
+            let wheeled = desktop.clone();
+            view.claim_wheel(move |wheel, cx| {
+                let claimed =
+                    wheeled.update(cx, |this, _| this.plugins.claim_wheel(id, plugin_wheel(wheel)));
+                claimed.map_or(WheelRoute::Pass, route)
+            });
+            view.set_link_tip(move |hint, _, cx| {
+                let ink = desktop
+                    .upgrade()
+                    .map_or_else(|| Ink::for_dark(true), |this| this.read(cx).ink(cx));
+                tether_ui_gpui::tip_card(ink, hint).into_any_element()
+            });
+        });
+        let ended = session.clone();
+        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+            this.terminal_event(id, &ended, event, window, cx);
+        });
+        Pane::new(session, view, events)
+    }
+
+    fn terminal_event(
+        &mut self,
+        id: PaneId,
+        session: &Arc<TerminalSession>,
+        event: &TerminalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalEvent::Pressed => self.select(id, cx),
+            TerminalEvent::Changed => self.terminal_changed(id, cx),
+            TerminalEvent::Ended(_) => self.stopped(id, session, window, cx),
+            TerminalEvent::LinkActivated(link) => self.open_link(id, link, cx),
+            TerminalEvent::ContextMenu(link) => {
+                self.open_terminal_menu(id, link.clone(), window, cx)
+            }
+            TerminalEvent::Clipboard(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+            }
+            TerminalEvent::FilesDropped(paths) => {
+                self.drop_files(id, paths);
+                self.select(id, cx);
+            }
+            TerminalEvent::SurfaceFailed(problem) => self.surface_failed(id, problem, cx),
+            // A chip is named from the program in front and the directory
+            // (`refreshLabels`), not from the title a program sets.
+            TerminalEvent::TitleChanged(_) => {}
+        }
+    }
+
+    /// The screen changed: what the chip is named from, and the history.
+    fn terminal_changed(&mut self, id: PaneId, cx: &mut Context<Self>) {
+        let renamed = self.terminals.live_mut(id).is_some_and(Pane::refresh_labels);
+        self.check_history(id, cx);
+        if renamed {
+            self.sync(cx);
+        }
+    }
+
+    /// A terminal that cannot be drawn says so once, naming its host; it is
+    /// not tried again until its size changes.
+    fn surface_failed(&mut self, id: PaneId, problem: &str, cx: &mut Context<Self>) {
+        let Some(record) = self.terminals.get_mut(id).filter(|record| !record.told.surface) else {
+            return;
+        };
+        record.told.surface = true;
+        let title = format!("Could Not Draw Terminal for {}", self.host_name(id));
+        self.tell(tether_desktop_core::dialog::Dialog::notice(title, problem.to_owned()), cx);
+    }
+
+    /// A web page opens in the browser; a path, with the tab's plugins.
+    fn open_link(&mut self, pane: PaneId, link: &Link, cx: &mut Context<Self>) {
+        if let Some(address) = tether_view::links::web_address(link) {
+            cx.open_url(address);
+        } else if let Some(file) = self.file_link(pane, link, cx) {
+            self.open_printed_path(pane, file, None);
+        }
+    }
+
+    /// Paths on the shell's machine, typed at its prompt as words, with no
+    /// Return, behind any key still waiting for it.
+    pub(crate) fn paste_paths(&self, pane: PaneId, paths: &[String]) {
+        let text = tether_plugin::text::shell_words(paths);
+        if text.is_empty() {
+            return;
+        }
+        let Some(session) = self.terminals.live(pane).map(|target| target.session.clone()) else {
+            return;
+        };
+        let waits = self.plugins.input_waits(pane);
+        self.plugins.dispatch_key(pane, Input::Paste(text), waits, move |input| {
+            if let Err(error) = session.send(&input) {
+                eprintln!("tether-desktop: drop: {error}");
+            }
+        });
+    }
+
+    /// Files from this machine: a local shell types their paths; elsewhere a
+    /// path here means nothing there, so the first plugin to take them decides.
+    fn drop_files(&mut self, pane: PaneId, paths: &[PathBuf]) {
+        let local = self.terminals.host(pane) == Some(tether_desktop_core::hosts::LOCAL_ID);
+        if local {
+            let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+            if let Some(target) = self.terminals.live(pane) {
+                target.type_paths(&paths);
+            }
+            return;
+        }
+        let paths: Vec<String> = paths.iter().map(|path| path.display().to_string()).collect();
+        self.plugins.offer_files(pane, &paths);
+    }
+
+    /// Typed input for terminal `id`, through the plugins' queue: sent now
+    /// when it is idle and the shell is at its prompt.
+    pub(crate) fn send_to(&self, id: PaneId, input: Input) {
+        if !self.is_live(id) {
+            return;
+        }
+        let Some(session) = self.terminals.live(id).map(|pane| pane.session.clone()) else {
+            return;
+        };
+        let waits = self.plugins.input_waits(id);
+        self.plugins.dispatch_key(id, input, waits, move |input| {
+            if let Err(error) = session.send(&input) {
+                eprintln!("tether-desktop: input: {error}");
+            }
+        });
+    }
+
+    /// How every terminal is drawn now.
+    pub(crate) fn terminal_style(&self, cx: &App) -> TerminalStyle {
+        crate::pane::style(self.appearance, self.window_dark, self.ink(cx).accent)
+    }
+
+    /// Settings, the window's light or dark, or the chrome's accent changed.
+    pub(crate) fn restyle_terminals(&mut self, cx: &mut Context<Self>) {
+        let style = self.terminal_style(cx);
+        for (_, pane) in self.terminals.lives() {
+            pane.view.update(cx, |view, cx| view.set_style(style.clone(), cx));
+        }
+    }
+
+    /// The palette's background under the terminals, and how opaque.
+    pub(crate) fn backdrop(&self) -> (u32, f32) {
+        crate::pane::backdrop(self.appearance, self.window_dark)
+    }
+
+    /// Whether the keyboard is the workspace's: the window's own focus or a
+    /// terminal's, not a field in the chrome or the palette.
+    pub(crate) fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.focus.is_focused(window)
+            || self.terminals.lives().any(|(_, pane)| pane.view.focus_handle(cx).is_focused(window))
+    }
+
+    /// The keyboard follows the terminal on screen: while the workspace has
+    /// it, the shown terminal's view does, wherever the selection moved.
+    pub(crate) fn follow_focus(&self, window: &mut Window, cx: &mut App) {
+        let Some(shown) = self.shown().and_then(|id| self.terminals.live(id)) else { return };
+        let target = shown.view.focus_handle(cx);
+        if !target.is_focused(window) && self.has_keyboard(window, cx) {
+            window.focus(&target, cx);
+        }
+    }
+}
+
+fn plugin_wheel(wheel: Wheel) -> tether_plugin::Wheel {
+    tether_plugin::Wheel { lines: wheel.lines, column: wheel.column, row: wheel.row }
+}
+
+fn route(claim: WheelClaim) -> WheelRoute {
+    match claim {
+        WheelClaim::Pass => WheelRoute::Pass,
+        WheelClaim::Taken => WheelRoute::Taken,
+        WheelClaim::Report => WheelRoute::Report,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wheel_reaches_the_plugins_and_their_claim_comes_back() {
+        let wheel = plugin_wheel(Wheel { lines: -3, row: 4, column: 7 });
+        assert_eq!((wheel.lines, wheel.row, wheel.column), (-3, 4, 7));
+        assert_eq!(route(WheelClaim::Pass), WheelRoute::Pass);
+        assert_eq!(route(WheelClaim::Taken), WheelRoute::Taken);
+        assert_eq!(route(WheelClaim::Report), WheelRoute::Report);
+    }
+}

@@ -1,9 +1,9 @@
 //! Settings ▸ Identities: the host list, and the page any route is on.
 
-use tether_desktop::hosts::Host;
-use tether_desktop::library::Library;
-use tether_desktop::settings::{Page as Route_, Route, Section};
-use tether_desktop::ssh_config::abbreviate;
+use tether_desktop_core::hosts::Host;
+use tether_desktop_core::library::Library;
+use tether_desktop_core::settings::{Page as Route_, Route, Section};
+use tether_desktop_core::ssh_config::abbreviate;
 use tether_ui::{Group, Icon, Page, Row, Tone};
 
 use super::general::{appearance_page, general_page};
@@ -23,7 +23,7 @@ pub(crate) fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Rou
         None if section == Section::Security => security_page(&Ok(Vec::new()), &[]),
         None if section == Section::Files => files_page(None),
         None if section == Section::Network => {
-            let network = tether_desktop::network::Network::load();
+            let network = tether_desktop_core::network::Network::load();
             let known = super::Known { hosts: &[], here: &[] };
             super::network_page(&network, &super::in_use(&network), &Default::default(), &known)
         }
@@ -32,7 +32,7 @@ pub(crate) fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Rou
         }
         Some(Route_::Host(id)) => host_page(library, draft, id, &HostForm::default(), None),
         Some(Route_::Authorize(id)) => authorize_page(library, id, &HostForm::default()),
-        Some(Route_::NewHost) => {
+        Some(Route_::NewHost | Route_::NewTunnelHost) => {
             let hosts = library.map(Library::hosts).unwrap_or_default();
             new_host_page(draft, &hosts)
         }
@@ -66,9 +66,6 @@ fn identities_page(library: Option<&Library>) -> Page {
         mark: None,
         help: None,
     });
-    if let Some(problem) = library.and_then(|l| l.problem.clone()) {
-        list.push(Row::Note { text: problem, tone: Tone::Danger });
-    }
     Page {
         key: "identities".into(),
         title: Section::Identities.title().into(),
@@ -89,7 +86,7 @@ fn identities_page(library: Option<&Library>) -> Page {
 /// `SyncSettings`' SSH Configuration: the file, Import, and the hosts it
 /// names that cannot be dialled from here.
 fn config_group(library: Option<&Library>, hosts: &[Host]) -> Group {
-    let location = tether_desktop::config_import::location();
+    let location = tether_desktop_core::config_import::location();
     let path = location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default();
     let mut rows = vec![if library.is_some() {
         Row::Command {
@@ -133,7 +130,7 @@ fn keys_group(library: Option<&Library>) -> Option<Group> {
 
 #[cfg(test)]
 mod tests {
-    use tether_desktop::library::HostEdit;
+    use tether_desktop_core::library::HostEdit;
 
     use super::super::host::jump_choices;
     use super::*;

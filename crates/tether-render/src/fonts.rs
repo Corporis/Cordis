@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 const ALIAS_LANGUAGE: fontdb::Language = fontdb::Language::English_UnitedStates;
 
-use crate::{FontMetrics, RenderError};
+use crate::RenderError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontFace {
@@ -20,9 +20,6 @@ pub struct FontFace {
 struct Catalogue {
     db: fontdb::Database,
     faces: Vec<FontFace>,
-    /// Path → the faces that registration returned for it. A deduped file
-    /// still remembers those faces; it does not claim a source it never stored.
-    files: std::collections::HashMap<String, Vec<FontFace>>,
     generation: u64,
 }
 
@@ -47,22 +44,9 @@ fn catalogue() -> &'static Mutex<Catalogue> {
         db.set_monospace_family("Consolas");
         // A stored face id has to be a family query. PostScript names are not
         // families until they are installed beside the public family.
-        install_identity_aliases(&mut db, None);
+        install_identity_aliases(&mut db);
         let faces = published_faces(&db);
-        let mut files = std::collections::HashMap::<String, Vec<FontFace>>::new();
-        for face in db.faces() {
-            let Some(path) = source_path(&face.source) else { continue };
-            if face.post_script_name.is_empty() {
-                continue;
-            }
-            let record = FontFace {
-                id: face.post_script_name.clone(),
-                family: public_family(face),
-                name: face.post_script_name.clone(),
-            };
-            files.entry(canonical_key(path)).or_default().push(record);
-        }
-        Mutex::new(Catalogue { db, faces, files, generation: 0 })
+        Mutex::new(Catalogue { db, faces, generation: 0 })
     })
 }
 
@@ -77,23 +61,6 @@ const UNDRAWABLE: &str = "font has no TrueType, CFF or bitmap glyphs to draw";
 
 /// Validate before publishing anything to the live catalogue.
 pub fn register_font(data: Vec<u8>) -> Result<Vec<FontFace>, RenderError> {
-    register_with_alias(data, None)
-}
-
-/// CoreText virtual system fonts expose tables rather than file URLs. Compose
-/// their OpenType container with fontations; never reimplement font encoding.
-pub fn register_font_tables(
-    tables: Vec<(u32, Vec<u8>)>,
-    alias: &str,
-) -> Result<Vec<FontFace>, RenderError> {
-    let mut builder = write_fonts::FontBuilder::new();
-    for (tag, data) in tables {
-        builder.add_raw(write_fonts::types::Tag::new(&tag.to_be_bytes()), data);
-    }
-    register_with_alias(builder.build(), Some(alias))
-}
-
-fn register_with_alias(data: Vec<u8>, alias: Option<&str>) -> Result<Vec<FontFace>, RenderError> {
     if data.is_empty() || data.len() as u64 > MAX_FONT_BYTES {
         return Err(RenderError::Font("font must contain between 1 byte and 128 MiB".into()));
     }
@@ -119,20 +86,10 @@ fn register_with_alias(data: Vec<u8>, alias: Option<&str>) -> Result<Vec<FontFac
             family: face.families.first().map_or(String::new(), |f| f.0.clone()),
             name: face.post_script_name.clone(),
         };
-        if catalogue.faces.iter().any(|existing| existing.id == stable) {
-            // A later alias is the same rule as file registration.
-            if let Some(alias) = alias.filter(|alias| !alias.is_empty())
-                && add_alias_to_published_id(&mut catalogue.db, &stable, alias)
-            {
-                catalogue.generation += 1;
-            }
-        } else {
+        if !catalogue.faces.iter().any(|existing| existing.id == stable) {
             // A private family alias selects this exact face even when a
             // system or imported font has the same public family name.
             face.families.push((stable, ALIAS_LANGUAGE));
-            if let Some(alias) = alias.filter(|alias| !alias.is_empty()) {
-                face.families.push((alias.to_owned(), ALIAS_LANGUAGE));
-            }
             catalogue.db.push_face_info(face);
             catalogue.faces.push(record.clone());
             catalogue.generation += 1;
@@ -140,109 +97,6 @@ fn register_with_alias(data: Vec<u8>, alias: Option<&str>) -> Result<Vec<FontFac
         result.push(record);
     }
     Ok(result)
-}
-
-/// Native system-font files remain memory mapped instead of copied over FFI.
-///
-/// `alias`, when set, is an extra family name on every face in the file
-/// (the system monospace alias). The path is recorded only after at least
-/// one face parses; a later good file at the same path is not ignored.
-pub fn register_font_file(path: &str, alias: Option<&str>) -> Result<Vec<FontFace>, RenderError> {
-    let key = canonical_key(std::path::Path::new(path));
-    let len = std::fs::metadata(&key).map_err(|error| RenderError::Font(error.to_string()))?.len();
-    if len == 0 || len > MAX_FONT_BYTES {
-        return Err(RenderError::Font("font must contain between 1 byte and 128 MiB".into()));
-    }
-    {
-        let mut catalogue = lock_catalogue();
-        if let Some(existing) = catalogue.files.get(&key).cloned() {
-            return Ok(apply_stored_alias(&mut catalogue, &key, &existing, alias));
-        }
-    }
-    // Parse outside the catalogue mutex. A slow disk must not stall a frame.
-    // `load_font_file` keeps a memory-mapped `Source::File`. The bytes are
-    // read only when a face has no PostScript name and needs a content id.
-    let mut parsed = fontdb::Database::new();
-    parsed.load_font_file(&key).map_err(|error| RenderError::Font(error.to_string()))?;
-    if parsed.is_empty() {
-        return Err(RenderError::Font("not a supported TTF, OTF or TTC font".into()));
-    }
-    drop_undrawable_faces(&mut parsed);
-    if parsed.is_empty() {
-        return Err(RenderError::Font(UNDRAWABLE.into()));
-    }
-    normalize_monospace_metadata(&mut parsed);
-    if parsed.is_empty() {
-        return Err(RenderError::Font("not a supported TTF, OTF or TTC font".into()));
-    }
-    install_identity_aliases(&mut parsed, alias.filter(|alias| !alias.is_empty()));
-    let digest = if parsed.faces().any(|face| face.post_script_name.is_empty()) {
-        let bytes = std::fs::read(&key).map_err(|error| RenderError::Font(error.to_string()))?;
-        content_digest(&bytes)
-    } else {
-        String::new()
-    };
-    let mut catalogue = lock_catalogue();
-    if let Some(existing) = catalogue.files.get(&key).cloned() {
-        return Ok(apply_stored_alias(&mut catalogue, &key, &existing, alias));
-    }
-    let mut changed = false;
-    let mut result = Vec::new();
-    for face in parsed.faces().cloned() {
-        let id = if face.post_script_name.is_empty() {
-            format!("{digest}:{}", face.index)
-        } else {
-            face.post_script_name.clone()
-        };
-        if let Some(existing) = catalogue.faces.iter().find(|existing| existing.id == id).cloned() {
-            if let Some(alias) = alias.filter(|alias| !alias.is_empty()) {
-                changed |= add_alias_to_published_id(&mut catalogue.db, &id, alias);
-            }
-            result.push(existing);
-            continue;
-        }
-        let mut face = face;
-        if !face.families.iter().any(|(name, _)| name == &id) {
-            face.families.push((id.clone(), ALIAS_LANGUAGE));
-        }
-        let record = FontFace {
-            id: id.clone(),
-            family: public_family(&face),
-            name: if face.post_script_name.is_empty() { id } else { face.post_script_name.clone() },
-        };
-        face.id = fontdb::ID::dummy();
-        catalogue.db.push_face_info(face);
-        catalogue.faces.push(record.clone());
-        result.push(record);
-        changed = true;
-    }
-    if result.is_empty() {
-        return Err(RenderError::Font("not a supported TTF, OTF or TTC font".into()));
-    }
-    catalogue.files.insert(key, result.clone());
-    if changed {
-        catalogue.generation += 1;
-    }
-    Ok(result)
-}
-
-fn apply_stored_alias(
-    catalogue: &mut Catalogue,
-    key: &str,
-    existing: &[FontFace],
-    alias: Option<&str>,
-) -> Vec<FontFace> {
-    if let Some(alias) = alias.filter(|alias| !alias.is_empty()) {
-        let mut changed = false;
-        for face in existing {
-            changed |= add_alias_to_published_id(&mut catalogue.db, &face.id, alias);
-        }
-        if changed {
-            catalogue.generation += 1;
-            catalogue.files.insert(key.to_owned(), existing.to_vec());
-        }
-    }
-    existing.to_vec()
 }
 
 fn content_digest(data: &[u8]) -> String {
@@ -263,29 +117,6 @@ pub(crate) fn snapshot() -> (FontSystem, u64) {
 
 pub(crate) fn generation() -> u64 {
     lock_catalogue().generation
-}
-
-pub fn measure_fonts(size: f32, primary: &str, wide: &str) -> Result<FontMetrics, RenderError> {
-    // Measurement is GPU-independent. The cache lock does not cover shaping.
-    type Key = (u32, String, String, u64);
-    static CACHE: OnceLock<Mutex<std::collections::HashMap<Key, FontMetrics>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    let key = (size.to_bits(), primary.to_owned(), wide.to_owned(), generation());
-    {
-        let cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(metrics) = cache.get(&key) {
-            return Ok(*metrics);
-        }
-    }
-    let (mut fonts, _) = snapshot();
-    let metrics =
-        crate::renderer::measure_font(&mut fonts, size, &family_name(primary), &family_name(wide))?;
-    let mut cache = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if cache.len() >= 256 {
-        cache.clear();
-    }
-    cache.insert(key, metrics);
-    Ok(metrics)
 }
 
 /// A catalogue id is a family alias on that face, so it is used unchanged.
@@ -312,8 +143,8 @@ fn public_family(face: &fontdb::FaceInfo) -> String {
     )
 }
 
-/// Puts each face's published id on its family list, plus `extra` when set.
-fn install_identity_aliases(db: &mut fontdb::Database, extra: Option<&str>) {
+/// Puts each face's published id on its family list.
+fn install_identity_aliases(db: &mut fontdb::Database) {
     let snapshot = db.faces().cloned().collect::<Vec<_>>();
     for mut face in snapshot {
         let mut changed = false;
@@ -323,53 +154,12 @@ fn install_identity_aliases(db: &mut fontdb::Database, extra: Option<&str>) {
             face.families.push((face.post_script_name.clone(), ALIAS_LANGUAGE));
             changed = true;
         }
-        if let Some(alias) = extra.filter(|alias| !alias.is_empty())
-            && !face.families.iter().any(|(name, _)| name == alias)
-        {
-            face.families.push((alias.to_owned(), ALIAS_LANGUAGE));
-            changed = true;
-        }
         if changed {
             db.remove_face(face.id);
             face.id = fontdb::ID::dummy();
             db.push_face_info(face);
         }
     }
-}
-
-/// `id` is the published face id: a PostScript name, or `sha256:index` for a
-/// face that has neither. Byte faces never store that id as `post_script_name`.
-fn add_alias_to_published_id(db: &mut fontdb::Database, id: &str, alias: &str) -> bool {
-    let Some(mut face) = db
-        .faces()
-        .find(|face| {
-            face.post_script_name == id || face.families.iter().any(|(name, _)| name == id)
-        })
-        .cloned()
-    else {
-        return false;
-    };
-    if face.families.iter().any(|(name, _)| name == alias) {
-        return false;
-    }
-    db.remove_face(face.id);
-    face.id = fontdb::ID::dummy();
-    face.families.push((alias.to_owned(), ALIAS_LANGUAGE));
-    db.push_face_info(face);
-    true
-}
-
-fn source_path(source: &fontdb::Source) -> Option<&std::path::Path> {
-    match source {
-        fontdb::Source::File(path) => Some(path.as_path()),
-        _ => None,
-    }
-}
-
-fn canonical_key(path: &std::path::Path) -> String {
-    std::fs::canonicalize(path)
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
 }
 
 /// Tables holding glyph images swash can paint: TrueType and CFF outlines,
@@ -432,21 +222,6 @@ fn normalize_monospace_metadata(db: &mut fontdb::Database) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn invalid_font_file_is_not_remembered() {
-        let dir = std::env::temp_dir().join(format!("tether-font-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("bad.ttf");
-        std::fs::write(&path, b"not a font").unwrap();
-        let before = font_faces();
-        let generation = generation();
-        assert!(register_font_file(path.to_str().unwrap(), None).is_err());
-        assert_eq!(before, font_faces());
-        assert_eq!(generation, super::generation());
-        assert!(register_font_file(path.to_str().unwrap(), None).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     /// A real font's tables, as CoreText would hand them over.
     fn system_font_tables() -> Option<Vec<(u32, Vec<u8>)>> {

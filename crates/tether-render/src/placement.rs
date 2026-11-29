@@ -157,6 +157,12 @@ impl DrawList {
             run.x += dx;
             run.y += dy;
         }
+        for image in &mut self.images {
+            image.bounds[0] += dx;
+            image.bounds[1] += dy;
+            image.bounds[2] += dx;
+            image.bounds[3] += dy;
+        }
         if let Some(cursor) = &mut self.cursor {
             cursor.x += dx;
             cursor.y += dy;

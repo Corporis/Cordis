@@ -60,16 +60,35 @@ impl Core {
         match event {
             PanelEvent::Press(id) => self.press(&id),
             PanelEvent::Menu(id) => self.row_menu(&id),
+            PanelEvent::Edited { id, value } => {
+                let mut state = self.lock();
+                let Some((_, previous)) = state.editing.take_if(|(target, _)| target == &id) else {
+                    return;
+                };
+                drop(state);
+                if let Some(value) = value {
+                    let name = value.trim();
+                    if id == "shell" {
+                        self.surface.rename(name);
+                    } else if !name.is_empty() && name != previous {
+                        self.submit_name(id, name.to_owned());
+                    }
+                }
+            }
         }
     }
 
     fn press(self: &Arc<Self>, id: &str) {
-        if id == "refresh" {
+        if matches!(id, "refresh" | "refresh-tab") {
             self.refresh();
         } else if id == "shell" {
             self.show_shell();
         } else if id == "new" {
-            self.create();
+            if self.has_lease() {
+                self.lock().editing = Some(("new".into(), String::new()));
+            } else {
+                self.fail("Not connected.");
+            }
         } else if id == "new-shell" {
             self.new_shell();
         } else if id == "new-window" {
@@ -104,22 +123,47 @@ impl Core {
         }
     }
 
-    pub(crate) fn create(self: &Arc<Self>) {
-        if !self.has_lease() {
-            self.fail("Not connected.");
+    pub(crate) fn submit_name(self: &Arc<Self>, id: String, name: String) {
+        let mut state = self.lock();
+        if state.closed {
             return;
         }
-        if !self.begin() {
+        if state.busy {
+            state.queued_edits.push_back((id, name));
             return;
         }
+        state.busy = true;
+        state.error = None;
+        drop(state);
         let core = Arc::clone(self);
         self.host.spawn(Box::pin(async move {
-            let result = core.create_session().await;
+            let result = core.apply_name(&id, &name).await;
             core.finish(result);
+            core.host.refresh();
         }));
     }
 
-    pub(crate) async fn create_session(self: &Arc<Self>) -> Result<(), String> {
+    pub(crate) async fn apply_name(self: &Arc<Self>, id: &str, name: &str) -> Result<(), String> {
+        if id == "new" {
+            return self.create_session(name).await;
+        }
+        if let Some(session) = id.strip_prefix("session:") {
+            self.rename_on_server(commands::rename_session(session, name)).await?;
+            let mut state = self.lock();
+            if state.shell_session.as_deref() == Some(session) {
+                state.shell_name = name.to_owned();
+            }
+            return Ok(());
+        }
+        let window = id
+            .strip_prefix("window:")
+            .and_then(|target| target.split_once(':'))
+            .and_then(|(_, window)| window.parse().ok())
+            .ok_or(commands::REJECTED)?;
+        self.rename_on_server(commands::rename_window(window, name)).await
+    }
+
+    async fn create_session(self: &Arc<Self>, name: &str) -> Result<(), String> {
         let directory = self.surface.directory();
         let lease = self.lease().ok_or("Not connected.")?;
         let mut creation = {
@@ -129,7 +173,7 @@ impl Core {
         let core = Arc::clone(self);
         let result = creation
             .perform(
-                "",
+                name,
                 {
                     let lease = Arc::clone(&lease);
                     let directory = directory.clone();
@@ -224,6 +268,24 @@ mod tests {
 
     use super::*;
     use crate::fixtures::opened;
+
+    #[test]
+    fn the_plus_opens_a_field_and_only_a_submitted_name_creates_a_session() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let (_, mut tab) = opened("lab", &host, Some(lease.clone()), Blank::shared());
+        let spawned = host.spawned.load(Ordering::SeqCst);
+        for value in [None, Some("   "), Some("work")] {
+            tab.event(PanelEvent::Press("new".into()));
+            assert!(tab.core.panel().rows.iter().flatten().any(|item|
+                matches!(item, tether_plugin::ui::Item::Edit { id, initial } if id == "new" && initial.is_empty())));
+            assert_eq!(host.spawned.load(Ordering::SeqCst), spawned);
+            tab.event(PanelEvent::Edited { id: "new".into(), value: value.map(str::to_owned) });
+        }
+        assert_eq!(host.spawned.load(Ordering::SeqCst), spawned + 1);
+        let _ = block_on(tab.core.apply_name("new", "work"));
+        assert_eq!(lease.commands(), [sessions::new_session_command("work", None).unwrap()]);
+    }
 
     #[test]
     fn a_new_window_is_made_only_in_the_session_this_shell_is_attached_to() {

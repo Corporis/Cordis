@@ -21,17 +21,24 @@ static OPENING: Mutex<()> = Mutex::new(());
 pub struct WindowSize {
     pub columns: u16,
     pub rows: u16,
+    /// Width and height in pixels, which a program that draws images reads.
+    /// Zero is "not known".
+    pub pixels: [u16; 2],
 }
 
 impl WindowSize {
     pub fn new(columns: u16, rows: u16) -> Self {
-        Self { columns, rows }
+        Self { columns, rows, pixels: [0, 0] }
+    }
+
+    pub fn pixels(self, pixels: [u16; 2]) -> Self {
+        Self { pixels, ..self }
     }
 }
 
 impl Default for WindowSize {
     fn default() -> Self {
-        Self { columns: 80, rows: 24 }
+        Self::new(80, 24)
     }
 }
 
@@ -484,7 +491,10 @@ fn hold_size(
 
         let Some(master) = master.as_ref() else { return };
         match master.get_size() {
-            Ok(seen) if seen.rows == wanted.rows && seen.cols == wanted.cols => continue,
+            // Pixels too: a late write of the size the terminal opened with
+            // keeps the rows and columns and zeroes the cell size a program
+            // reads to draw images.
+            Ok(seen) if seen == *wanted => continue,
             // Something else set the size. Nothing else is entitled to: the
             // frontend is the only thing that knows how big its window is.
             Ok(_) => {
@@ -501,11 +511,8 @@ fn pty_size(size: WindowSize) -> PtySize {
     PtySize {
         rows: size.rows,
         cols: size.columns,
-        // The kernel keeps these and passes them on; nothing on this path
-        // reads them, and reporting a guess would be worse than reporting
-        // nothing.
-        pixel_width: 0,
-        pixel_height: 0,
+        pixel_width: size.pixels[0],
+        pixel_height: size.pixels[1],
     }
 }
 

@@ -9,6 +9,16 @@
 use glyphon::cosmic_text::Fallback;
 use unicode_script::Script;
 
+/// What double-width text is drawn in when no family was chosen for it, the
+/// first one installed. PingFang is a download on some Macs.
+#[cfg(target_os = "macos")]
+pub(crate) const WIDE_FAMILIES: &[&str] = &["PingFang SC", "Hiragino Sans GB", "Heiti SC"];
+#[cfg(windows)]
+pub(crate) const WIDE_FAMILIES: &[&str] = &["Microsoft YaHei UI", "Microsoft YaHei", "SimSun"];
+#[cfg(not(any(target_os = "macos", windows)))]
+pub(crate) const WIDE_FAMILIES: &[&str] =
+    &["Noto Sans CJK SC", "Noto Sans Mono CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei"];
+
 /// The fallback list for the platform this renderer runs on.
 #[cfg(target_os = "ios")]
 pub(crate) fn platform() -> impl Fallback {

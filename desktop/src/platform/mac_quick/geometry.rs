@@ -4,7 +4,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSFloatingWindowLevel, NSNormalWindowLevel, NSScreen, NSWindowLevel};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use tether_desktop::quick::{self, Frame};
+use tether_desktop_core::quick::{self, Frame};
 use tether_ui::Chrome;
 
 pub(super) fn mouse_screen(marker: MainThreadMarker) -> Option<Retained<NSScreen>> {

@@ -8,7 +8,7 @@ use objc2_app_kit::{
     NSSquareStatusItemLength, NSStatusBar,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use tether_desktop::quick;
+use tether_desktop_core::quick;
 
 use super::{ArmedMenu, Quick, reveal, try_with_mut, with_mut};
 use crate::platform::mac::later;

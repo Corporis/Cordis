@@ -29,7 +29,7 @@ use objc2_app_kit::{
     NSWindowTabbingMode,
 };
 use objc2_foundation::{NSRect, NSSize};
-use tether_desktop::quick::{self, Preferences};
+use tether_desktop_core::quick::{self, Preferences};
 
 use super::CloseDecision;
 use super::mac::later;
@@ -79,7 +79,7 @@ struct Quick {
     hotkeys: Vec<NonNull<c_void>>,
     /// The shortcut slots Carbon would not register.
     refused: [bool; 2],
-    bindings: [Option<tether_desktop::keys::KeyBinding>; 2],
+    bindings: [Option<tether_desktop_core::keys::KeyBinding>; 2],
     handler: Option<NonNull<c_void>>,
     holds_menu_bar: bool,
     summoning: bool,
@@ -224,11 +224,15 @@ pub(super) fn reveal_hidden() {
 pub(super) fn remembered_frame(marker: MainThreadMarker) -> Option<NSRect> {
     let frame =
         QUICK.try_with(|slot| slot.try_borrow().ok()?.as_ref()?.prefs.frame).ok().flatten()?;
-    quick::on_screen(frame, &screens(marker)).then(|| ns_rect(frame))
+    if quick::on_screen(frame, &screens(marker)) {
+        Some(ns_rect(frame))
+    } else {
+        super::mac::workspace_frame(marker, ns_rect(frame).size)
+    }
 }
 
 /// Before the process goes: where the ordinary window was left.
-pub(super) fn keep_frame() {
+pub(crate) fn keep_frame() {
     try_with_mut(Quick::keep_frame);
 }
 
@@ -240,7 +244,7 @@ pub fn toggle() {
 
 /// Registers the shortcut's chords. `true` for a slot that is set and could
 /// not be registered: another app owns it, or the key has no code here.
-pub fn shortcuts(bindings: [Option<tether_desktop::keys::KeyBinding>; 2]) -> [bool; 2] {
+pub fn shortcuts(bindings: [Option<tether_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
     let mut refused = [false, false];
     with_mut(|quick| {
         if quick.bindings != bindings {

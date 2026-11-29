@@ -10,7 +10,7 @@ description = "Terminal state → GPU draw: grid layout, cursor, damage, theming
 # Evaluation only; no SDK/binding API and no diagnostics in ordinary builds.
 diagnostics = []
 
-# NOTE: this crate must never depend on tether-ssh, russh, or alacritty_terminal
+# NOTE: this crate must never depend on tether-ssh, russh, or ghostty-vt
 # types in its public surface. It consumes the frontend contract (semantic
 # state), not a backend's grid (spec §8, §14). `cargo tree` is the test.
 #
@@ -30,4 +30,8 @@ unicode-segmentation = "1.12"
 unicode-script = "0.5"
 sha2 = "0.11"
 ttf-parser = "0.25"
+
+[dev-dependencies]
+tokio = { workspace = true }
+# Rebuilds a font from its tables in the face filter's test.
 write-fonts = { version = "0.50", default-features = false }

@@ -22,7 +22,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,
 };
-use tether_desktop::dialog::{Dialog, FieldKind, Reply, Role, Shortcut};
+use tether_desktop_core::dialog::{Dialog, FieldKind, Reply, Role, Shortcut};
 use tokio::sync::oneshot;
 
 use super::mac::content_view;

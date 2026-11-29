@@ -10,16 +10,17 @@ use gpui::{
     div, px, size,
 };
 
-use tether_desktop::library::Library;
-use tether_desktop::settings::{Page as Route_, Route, Section};
-use tether_ui::settings_metrics;
+use tether_desktop_core::library::Library;
+use tether_desktop_core::settings::{Page as Route_, Route, Section};
+use tether_ui_gpui::settings_metrics;
 
 use std::task::{Context, Waker};
 use std::time::Duration;
 
 use tether_plugin::testing::{Blank, FakeHost};
 use tether_plugin::{BoxFuture, Forwarded, Host, Lease, Output, Tab};
-use tether_ui::{Assets, Chrome, Page, PanelView};
+use tether_ui::{Chrome, Page};
+use tether_ui_gpui::{Assets, PanelView};
 
 use crate::platform;
 use crate::settings_extensions::{extension, extensions_page};
@@ -92,6 +93,7 @@ pub(crate) fn pages(out: PathBuf) {
         image.save(out.join(format!("{name}.png"))).expect("png");
     }
     picker(&mut cx, &out);
+    tab_strip(&mut cx, &out);
     inspector(&mut cx, &out);
 }
 
@@ -129,8 +131,8 @@ impl Host for Once {
         self.0.get(key)
     }
 
-    fn set(&self, key: &str, value: &str) {
-        self.0.set(key, value);
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.0.set(key, value)
     }
 
     fn confirm(&self, title: &str, verb: &str) -> BoxFuture<bool> {
@@ -170,7 +172,7 @@ struct Drawn(AnyView);
 
 impl Render for Drawn {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        let surface = tether_ui::Ink::for_appearance(gpui::WindowAppearance::Dark).surface;
+        let surface = tether_ui_gpui::Ink::for_appearance(gpui::WindowAppearance::Dark).surface;
         div().size_full().bg(gpui::rgb(surface)).child(self.0.clone())
     }
 }
@@ -181,7 +183,7 @@ impl Render for Drawn {
 fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     let registry = crate::builtins::registry();
     let host: Arc<dyn Host> = Arc::new(Once::default());
-    cx.update(|cx| cx.set_global(tether_ui::PanelSymbols(platform::symbols())));
+    cx.update(|cx| cx.set_global(tether_ui_gpui::PanelSymbols(platform::symbols())));
     for plugin in registry.plugins() {
         let tab = Tab {
             host_id: "sample".into(),
@@ -195,7 +197,7 @@ fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         let name = plugin.metadata().name.to_lowercase();
         let bounds = size(px(Chrome::INSPECTOR_IDEAL), px(INSPECTOR_HEIGHT));
         if let Some(any) = attachment.canvas()
-            && let Ok(canvas) = any.downcast::<tether_plugin::draw::Canvas>()
+            && let Ok(canvas) = any.downcast::<tether_plugin_draw::Canvas>()
         {
             let window = cx
                 .open_window(bounds, move |_, app| {
@@ -210,7 +212,7 @@ fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
                 .open_window(bounds, |_, cx| {
                     cx.new(|cx| {
                         let mut view = PanelView::new(
-                            tether_ui::Ink::for_appearance(gpui::WindowAppearance::Dark),
+                            tether_ui_gpui::Ink::for_appearance(gpui::WindowAppearance::Dark),
                             platform::symbols(),
                         );
                         view.show(panel, cx);
@@ -240,7 +242,8 @@ fn paint<V: 'static>(
 
 /// The workspace with the host picker open over it.
 fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
-    use tether_ui::{ChromeView, HostRow, Presence, Tab, Workspace};
+    use tether_ui::Tab;
+    use tether_ui_gpui::HostRow;
     let row = |name: &str, live: bool, current: bool, shortcut: u8, divider: bool| HostRow {
         name: name.into(),
         caption: name.into(),
@@ -249,24 +252,59 @@ fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         shortcut: Some(shortcut),
         divider_above: divider,
     };
-    let bounds = size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT));
+    let hosts = vec![
+        row("localhost", true, true, 1, false),
+        row("Arrhenius", false, false, 2, true),
+        row("dardel", false, false, 3, false),
+    ];
+    let tabs = vec![Tab::new("localhost").selected()];
+    let height = Chrome::WINDOW_HEIGHT;
+    chrome(cx, out, "picker", gpui::WindowAppearance::Dark, tabs, hosts, height);
+}
+
+/// The tab strip, a middle tab selected, in either appearance.
+fn tab_strip(cx: &mut HeadlessAppContext, out: &std::path::Path) {
+    use tether_ui::Tab;
+    let tabs = || {
+        vec![Tab::new("build"), Tab::new("logs"), Tab::new("Terminal").selected(), Tab::new("vim")]
+    };
+    for (name, appearance) in
+        [("tabs-dark", gpui::WindowAppearance::Dark), ("tabs-light", gpui::WindowAppearance::Light)]
+    {
+        chrome(cx, out, name, appearance, tabs(), Vec::new(), TAB_STRIP_HEIGHT);
+    }
+}
+
+/// Enough window under the strip to see the selected tab run into it.
+const TAB_STRIP_HEIGHT: f32 = 120.0;
+
+/// The workspace chrome alone, drawn to `<name>.png`; the host picker is
+/// open when there are hosts to pick.
+fn chrome(
+    cx: &mut HeadlessAppContext,
+    out: &std::path::Path,
+    name: &str,
+    appearance: gpui::WindowAppearance,
+    tabs: Vec<tether_ui::Tab>,
+    hosts: Vec<tether_ui_gpui::HostRow>,
+    height: f32,
+) {
+    use tether_ui::Workspace;
+    use tether_ui_gpui::{ChromeView, Presence};
+    let bounds = size(px(Chrome::WINDOW_WIDTH), px(height));
     let window = cx
         .open_window(bounds, |_, cx| {
             cx.new(|_| ChromeView {
                 status_ribbons: Default::default(),
-                workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
-                tabs: vec![Tab::new("localhost").selected()],
+                workspace: Workspace::mac(Chrome::WINDOW_WIDTH, height),
+                tabs,
                 tab_scroll: Default::default(),
                 host: "localhost".into(),
-                hosts: vec![
-                    row("localhost", true, true, 1, false),
-                    row("Arrhenius", false, false, 2, true),
-                    row("dardel", false, false, 3, false),
-                ],
+                host_open: !hosts.is_empty(),
+                hosts,
                 presence: Presence::Live,
-                host_open: true,
                 settings_open: false,
-                ink: tether_ui::Ink::for_appearance(gpui::WindowAppearance::Dark),
+                ink: tether_ui_gpui::Ink::for_appearance(appearance),
                 glass: false,
                 glass_opacity: 1.0,
                 symbols: platform::symbols(),
@@ -285,5 +323,5 @@ fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         cx.update_window(window.into(), |_, window, _| window.refresh()).expect("draw");
     }
     let image = cx.capture_screenshot(window.into()).expect("capture");
-    image.save(out.join("picker.png")).expect("png");
+    image.save(out.join(format!("{name}.png"))).expect("png");
 }

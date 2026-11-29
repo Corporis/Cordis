@@ -2,34 +2,36 @@
 //! chip per terminal, tabs that lay terminals out, and the chrome.
 //!
 //! The chrome reports clicks as [`ChromeEvent`]s; this view applies them to
-//! [`Workspaces`] and hands the chrome the chips. Each terminal's child
-//! surface is laid over its share of the terminal rect. Drawing is
-//! `canvas.rs`.
+//! [`Workspaces`] and hands the chrome the chips. Each terminal is a
+//! `TerminalView` laid out in its share of the terminal rect (`canvas.rs`);
+//! what it tells the workspace is `terminals.rs`.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, FocusHandle, Subscription, Window};
-use tether_desktop::labels::{self, Label};
-use tether_desktop::quick::{Preferences, TerminalAppearance};
-use tether_desktop::settings::{Page as SettingsPage, Route};
-use tether_desktop::split::{PaneId, Path};
-use tether_desktop::workspaces::{WorkspaceId, Workspaces};
-use tether_ui::{ChromeEvent, ChromeView, Ink};
+use tether_desktop_core::labels::{self, Label};
+use tether_desktop_core::quick::{Preferences, TerminalAppearance};
+use tether_desktop_core::settings::{Page as SettingsPage, Route};
+use tether_desktop_core::split::{PaneId, Path};
+use tether_desktop_core::workspaces::{WorkspaceId, Workspaces};
+use tether_ui_gpui::{ChromeEvent, ChromeView, Ink};
 use tokio::runtime::Runtime;
 
-use crate::hosting::Stage;
 use crate::palette::Palette;
-use crate::pane::Pane;
-use crate::platform;
 
+mod cache_sweep;
 mod chrome_input;
+mod clipboard;
+mod frames;
+mod handoff;
 mod input;
 mod panes;
 mod session_history;
+mod table;
+mod terminals;
 mod window;
 
-pub(crate) use session_history::Launch as HistoryLaunch;
+pub(crate) use table::Terminals;
 pub use window::run;
 
 /// A divider being dragged: whose tab, which branch.
@@ -49,45 +51,34 @@ pub(crate) enum Renaming {
 pub(crate) struct Desktop {
     pub(crate) chrome: Entity<ChromeView>,
     pub(crate) workspaces: Workspaces,
-    pub(crate) panes: HashMap<PaneId, Pane>,
-    /// Chip titles, worked out together so twins are numbered.
-    pub(crate) titles: HashMap<PaneId, String>,
-    /// Where each terminal is in its life. An ended one stays, as on a Mac, with the last screen.
-    pub(crate) stages: HashMap<PaneId, Stage>,
-    /// How each terminal's connection reached its host, when that was not
-    /// the host's own address (`connect::route_label`). A terminal on a
-    /// lease came the way the lease did.
-    pub(crate) routes: HashMap<PaneId, String>,
+    /// Every terminal and all that is kept about it: made with its id,
+    /// dropped in `forget`.
+    pub(crate) terminals: Terminals,
     /// The library, this machine first.
-    pub(crate) hosts: Vec<tether_desktop::hosts::Host>,
+    pub(crate) hosts: Vec<tether_desktop_core::hosts::Host>,
     /// The host library, written here; `None` when it could not be opened.
-    pub(crate) library: Option<tether_desktop::library::Library>,
+    pub(crate) library: Option<tether_desktop_core::library::Library>,
     /// The Settings window, once opened.
     pub(crate) settings: Option<crate::settings_window::Settings>,
     /// The host the window shows; the strip is its terminals.
     pub(crate) current: String,
-    pub(crate) host_of: HashMap<PaneId, String>,
-    /// Each host's terminal to return to (`lastByHost`).
-    pub(crate) last_by_host: HashMap<String, PaneId>,
     /// The host ids behind the picker's rows, in order.
     picker_ids: Vec<String>,
     /// Hosts whose keep-password question was answered Not Now this run.
     pub(crate) kept_declined: std::collections::HashSet<String>,
+    /// Saved passwords a host refused this run, not offered again.
+    pub(crate) refused: crate::connect::Refused,
+    /// Hosts whose lost-connection question is up: one at a time each.
+    pub(crate) lost_asking: std::collections::HashSet<String>,
     /// Where a login's questions go.
     pub(crate) questions: tokio::sync::mpsc::UnboundedSender<crate::connect::Question>,
     /// A close is being checked or asked; another waits for it.
     pub(crate) closing: bool,
-    /// `Terminal N`, numbered per host as terminals open.
-    serials: HashMap<PaneId, String>,
-    /// Names given with Rename Terminal. While set, activity does not change the chip.
-    pinned: HashMap<PaneId, String>,
+    /// A frame was asked for after input and is being waited on (`frames`).
+    frame_expected: bool,
     /// The chip that is a rename field: the name is its, wherever the chip is by then.
     renaming: Option<Renaming>,
     pub(crate) drag: Option<Drag>,
-    /// The terminal a press began on, which hears the drag and the release.
-    pub(crate) pointer_pane: Option<PaneId>,
-    /// What the input method is composing, drawn at the cursor and not sent.
-    pub(crate) marked: String,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     pub(crate) bindings: crate::commands::Bindings,
@@ -95,17 +86,19 @@ pub(crate) struct Desktop {
     /// register: Settings ▸ General says so.
     pub(crate) quick_unregistered: [bool; 2],
     appearance: TerminalAppearance,
+    /// Whether the window draws dark: the system's choice, unless Settings forces one.
+    window_dark: bool,
     pub(crate) runtime: Arc<Runtime>,
     /// Every plugin, the built-in ones included, and what each has on which terminal.
     pub(crate) plugins: crate::plugin_host::Plugins,
     pub(crate) history: session_history::History,
     pub(crate) apple: crate::apple::Apple,
-    pub(crate) handoff_plugins: HashMap<PaneId, Vec<(String, Vec<u8>)>>,
+    /// The handed-over workspace being opened, page by page.
+    handoff: handoff::Progress,
     /// The menu bar as installed, replaced when the window's state changes it.
     pub(crate) menu_bar: Option<crate::menu_bar::MenuBar>,
     /// `--open NAME`, until the host is listed or the wait for it is over.
     open_at_launch: Option<(String, std::time::Instant)>,
-    next_pane: u64,
     _chrome_events: Subscription,
 }
 
@@ -121,43 +114,37 @@ impl Desktop {
         let (library, unopened) = Self::open_library();
         let plugins = Self::load_plugins(&runtime, window, cx);
         let preferences = Preferences::load();
-        let bindings = Self::initial_bindings(preferences.key_bindings, library.as_ref());
+        let bindings = preferences.key_bindings.unwrap_or_default();
         let mut desktop = Self {
             chrome,
             workspaces: Workspaces::default(),
-            panes: HashMap::new(),
-            titles: HashMap::new(),
-            stages: HashMap::new(),
-            routes: HashMap::new(),
-            current: tether_desktop::hosts::LOCAL_ID.to_owned(),
+            terminals: Terminals::default(),
+            current: tether_desktop_core::hosts::LOCAL_ID.to_owned(),
             hosts: Vec::new(),
             library,
             settings: None,
-            host_of: HashMap::new(),
-            last_by_host: HashMap::new(),
             picker_ids: Vec::new(),
             kept_declined: std::collections::HashSet::new(),
+            refused: Default::default(),
+            lost_asking: std::collections::HashSet::new(),
             questions,
             closing: false,
-            serials: HashMap::new(),
-            pinned: HashMap::new(),
+            frame_expected: false,
             renaming: None,
             drag: None,
-            pointer_pane: None,
-            marked: String::new(),
             focus,
             palette: None,
             bindings: crate::commands::Bindings::new(bindings),
             quick_unregistered: [false; 2],
             appearance: preferences.terminal,
+            window_dark: tether_ui_gpui::is_dark(window.appearance()),
             runtime,
             plugins,
             history: session_history::History::open(preferences.history_lines),
             apple: Default::default(),
-            handoff_plugins: HashMap::new(),
+            handoff: Default::default(),
             menu_bar: None,
             open_at_launch: open.map(|name| (name, std::time::Instant::now())),
-            next_pane: 0,
             _chrome_events: events,
         };
         desktop.finish_launch(preferences.terminal, preferences.open_local, unopened, window, cx);
@@ -180,7 +167,7 @@ impl Desktop {
         (events, focus, questions)
     }
 
-    fn open_library() -> (Option<tether_desktop::library::Library>, Option<String>) {
+    fn open_library() -> (Option<tether_desktop_core::library::Library>, Option<String>) {
         match crate::host_library::open() {
             Ok(library) => (Some(library), None),
             Err(problem) => (None, Some(problem)),
@@ -193,17 +180,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> crate::plugin_host::Plugins {
         let mut registry = crate::builtins::registry();
-        tether_desktop::web_plugins::register_installed(&mut registry);
+        tether_desktop_core::web_plugins::register_installed(&mut registry);
         crate::plugin_host::Plugins::new(registry, runtime.handle().clone(), window, cx)
-    }
-
-    fn initial_bindings(
-        saved: Option<tether_desktop::keys::KeyBindings>,
-        library: Option<&tether_desktop::library::Library>,
-    ) -> tether_desktop::keys::KeyBindings {
-        saved.unwrap_or_else(|| {
-            platform::legacy_key_bindings(library.map_or("local", |library| library.scope()))
-        })
     }
 
     /// The hosts listed, the first terminal or the first sync, and what launch has to say.
@@ -227,10 +205,11 @@ impl Desktop {
         }
         if let Some(problem) = unopened {
             let dialog =
-                tether_desktop::dialog::Dialog::notice(crate::host_library::UNOPENED, problem);
+                tether_desktop_core::dialog::Dialog::notice(crate::host_library::UNOPENED, problem);
             self.tell(dialog, cx);
         }
         self.offer_import(cx);
+        self.sweep_cache_on_a_timer(window, cx);
     }
 
     fn chrome_event(&mut self, event: ChromeEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -293,27 +272,18 @@ impl Desktop {
 
     /// A terminal's own name, as Rename Terminal gives it; empty clears it.
     pub(crate) fn pin_name(&mut self, id: PaneId, name: &str) {
-        if !self.host_of.contains_key(&id) {
-            return;
-        }
+        let Some(terminal) = self.terminals.get_mut(id) else { return };
         let name = name.trim();
-        if name.is_empty() {
-            self.pinned.remove(&id);
-        } else {
-            self.pinned.insert(id, name.to_owned());
-        }
+        terminal.names.pinned = (!name.is_empty()).then(|| name.to_owned());
     }
 
     /// The one place the chips are worked out (`TerminalLabels`) and handed
     /// to the chrome, which is a separate view and draws from its own copy.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         // Every refresh of the list ends here, whoever read it.
-        self.leave_missing_host();
+        self.leave_missing_hosts();
         self.persist_history();
-        let home = std::env::var("HOME").ok();
-        let strip = self.strip();
-        let rows: Vec<Label> = strip.iter().map(|id| self.label(*id, home.as_deref())).collect();
-        self.titles = labels::titles(&rows);
+        self.name_terminals();
         let (mark, presence) = self.status();
         let route = self.route_shown();
         let (rows, ids) = self.host_rows();
@@ -366,7 +336,7 @@ impl Desktop {
                     title: mark
                         .as_ref()
                         .map(|mark| mark.title.clone())
-                        .unwrap_or_else(|| self.titles.get(&id).cloned().unwrap_or_default()),
+                        .unwrap_or_else(|| self.title_of(id).unwrap_or_default()),
                     selected: selected == Some(id),
                     symbol: mark.map(|mark| mark.symbol).unwrap_or_default(),
                     indicator,
@@ -384,18 +354,39 @@ impl Desktop {
         });
     }
 
+    /// Every host's chips, numbered among their own host's (`TerminalLabels`):
+    /// the strip shows the current host's, a Handoff names them all.
+    fn name_terminals(&mut self) {
+        let home = std::env::var("HOME").ok();
+        let rows: Vec<(String, Label)> = self
+            .workspaces
+            .strip()
+            .into_iter()
+            .filter_map(|id| {
+                Some((self.terminals.host(id)?.to_owned(), self.label(id, home.as_deref())))
+            })
+            .collect();
+        let titles = labels::titles_by_host(&rows);
+        for id in self.terminals.ids().collect::<Vec<_>>() {
+            if let Some(terminal) = self.terminals.get_mut(id) {
+                terminal.names.title = titles.get(&id).cloned();
+            }
+        }
+    }
+
     /// What a chip is named from (`TabSet.label(for:)`).
     fn label(&self, id: PaneId, home: Option<&str>) -> Label {
-        let pane = self.panes.get(&id);
+        let pane = self.terminals.live(id);
+        let names = self.terminals.get(id).map(|terminal| &terminal.names);
         Label {
             id: Some(id),
-            pinned: self.pinned.get(&id).cloned(),
+            pinned: names.and_then(|names| names.pinned.clone()),
             command: pane.and_then(|pane| pane.command.clone()),
             directory: labels::directory_name(
                 pane.and_then(|pane| pane.directory.as_deref()),
                 home,
             ),
-            serial: self.serials.get(&id).cloned().unwrap_or_default(),
+            serial: names.map(|names| names.serial.clone()).unwrap_or_default(),
             ..Label::default()
         }
     }
@@ -441,5 +432,59 @@ impl Desktop {
 
     pub(crate) fn ink(&self, cx: &App) -> Ink {
         self.chrome.read(cx).ink
+    }
+
+    /// The chrome's ink: light or dark as Settings chose or the window is,
+    /// on the theme's own background. Bars, menus, notices and the palette
+    /// are then the theme's colours, as the terminal is.
+    pub(crate) fn themed_ink(&self) -> Ink {
+        themed_ink(&self.appearance, self.window_dark)
+    }
+
+    /// Hands [`Self::themed_ink`] to everything the window draws with it.
+    pub(crate) fn apply_ink(&mut self, cx: &mut Context<Self>) {
+        let ink = self.themed_ink();
+        self.chrome.update(cx, |view, cx| {
+            view.ink = ink;
+            cx.notify();
+        });
+        self.plugins.panel.update(cx, |view, cx| {
+            view.ink = ink;
+            cx.notify();
+        });
+        self.plugins.menu.update(cx, |view, cx| {
+            view.ink = ink;
+            cx.notify();
+        });
+        // The terminals' selection and links take the accent, in the mode drawn.
+        self.restyle_terminals(cx);
+        cx.notify();
+    }
+}
+
+/// Light or dark as Settings chose or the window is, on that theme's background.
+fn themed_ink(appearance: &TerminalAppearance, window_dark: bool) -> Ink {
+    let dark = appearance.scheme.is_dark(window_dark);
+    let theme = tether_desktop_core::appearance::colors(appearance.theme, dark);
+    Ink::for_dark(dark).on(theme.background)
+}
+
+#[cfg(test)]
+mod ink_tests {
+    use tether_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Scheme, Theme};
+
+    use super::*;
+
+    #[test]
+    fn the_chrome_is_drawn_on_the_theme_in_the_mode_settings_chose() {
+        let soft = TerminalAppearance { theme: Theme::Soft, ..Default::default() };
+        let ink = themed_ink(&soft, true);
+        assert_eq!(ink.surface, SOFT_DARK.background);
+        assert_eq!(ink.text, Ink::for_dark(true).text);
+        // Settings' Light wins over a dark window.
+        let light = TerminalAppearance { scheme: Scheme::Light, ..soft };
+        let ink = themed_ink(&light, true);
+        assert_eq!(ink.surface, SOFT_LIGHT.background);
+        assert_eq!(ink.text, Ink::for_dark(false).text);
     }
 }

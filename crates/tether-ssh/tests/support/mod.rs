@@ -90,7 +90,10 @@ pub struct Policy {
 pub struct Observed {
     pub pty_term: Option<String>,
     pub pty_size: Option<(u32, u32)>,
+    pub pty_pixels: Option<(u32, u32)>,
+    pub environment: Vec<(String, String)>,
     pub resizes: Vec<(u32, u32)>,
+    pub resize_pixels: Vec<(u32, u32)>,
     pub password_attempts: u32,
     /// Keys named without a signature — the probe a client sends to ask
     /// whether a key would do, before it proves it holds one.
@@ -302,8 +305,8 @@ impl Handler for FakeHost {
         term: &str,
         columns: u32,
         rows: u32,
-        _: u32,
-        _: u32,
+        width: u32,
+        height: u32,
         _: &[(Pty, u32)],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
@@ -311,8 +314,22 @@ impl Handler for FakeHost {
             let mut observed = self.observed.lock().unwrap();
             observed.pty_term = Some(term.to_string());
             observed.pty_size = Some((columns, rows));
+            observed.pty_pixels = Some((width, height));
         }
         session.channel_success(channel)?;
+        Ok(())
+    }
+
+    async fn env_request(
+        &mut self,
+        channel: ChannelId,
+        name: &str,
+        value: &str,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        // As most servers do: not one `AcceptEnv` allows.
+        self.observed.lock().unwrap().environment.push((name.into(), value.into()));
+        session.channel_failure(channel)?;
         Ok(())
     }
 
@@ -458,11 +475,15 @@ impl Handler for FakeHost {
         channel: ChannelId,
         columns: u32,
         rows: u32,
-        _: u32,
-        _: u32,
+        width: u32,
+        height: u32,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.observed.lock().unwrap().resizes.push((columns, rows));
+        {
+            let mut observed = self.observed.lock().unwrap();
+            observed.resizes.push((columns, rows));
+            observed.resize_pixels.push((width, height));
+        }
         session.data(channel, bytes::Bytes::from(format!("resized {columns}x{rows}\r\n")))?;
         Ok(())
     }

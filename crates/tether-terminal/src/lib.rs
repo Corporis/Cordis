@@ -1,15 +1,16 @@
 //! Terminal engine boundary.
 //!
-//! Bytes arrive, screen state and incremental damage come out; semantic input
-//! goes the other way. The engine itself is [`alacritty_terminal`] — this crate
-//! exists to keep its types out of Tether's public surface and to own the
-//! damage contract, not to reimplement it (spec §6, §12).
+//! Terminal bytes produce screen state and incremental damage. Semantic input
+//! is encoded as bytes in the other direction. Ghostty owns the display and
+//! input modes, history, links and terminal replies. Its types stay behind this
+//! crate's boundary (§6, §12).
 //!
 //! This crate is headless and must stay that way: no network, no GPU, no
 //! windowing. See [`NO_SSH_DEPENDENCY`].
 
 mod damage;
 mod directory;
+mod ghostty;
 mod history;
 mod input;
 mod link;
@@ -20,9 +21,9 @@ mod shadow;
 mod size;
 mod style;
 mod terminal;
-mod wide;
 
 pub use damage::{Changes, RowSpan, ScreenDamage};
+pub use ghostty::{ImagePixels, TerminalImage};
 pub use history::{HistoryEvent, HistoryRow};
 pub use input::{Input, Key, Modifiers, PointerButton, PointerPhase};
 pub use link::{Link, LinkSpan, LinkTarget};
@@ -41,15 +42,9 @@ pub use terminal::{FrameDelta, Options, Terminal};
 /// so the reason travels with the code (spec §3, §8).
 pub const NO_SSH_DEPENDENCY: &str = "tether-terminal links no SSH symbol; producers feed it bytes";
 
-/// Which VT engine answers, for diagnostics and about screens.
-///
-/// Named for the same reason [`tether_ssh::backend_description`] names its
-/// own: a parsing bug is reported against an engine, not against "a terminal".
-/// `alacritty_terminal`'s types still stop at this crate (§8).
-///
-/// [`tether_ssh::backend_description`]: https://docs.rs/tether-ssh
+/// The VT engine used by this crate, for diagnostics and about screens.
 pub fn engine_description() -> &'static str {
     // The pin in the workspace `Cargo.toml` is the authority; the crate
     // publishes no version constant to read instead.
-    "alacritty_terminal 0.26"
+    "libghostty-vt 1.0.1"
 }

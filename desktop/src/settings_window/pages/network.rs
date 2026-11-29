@@ -1,11 +1,11 @@
 //! Settings ▸ Network: how a tunnel finds its proxy, and the one it would
 //! use now.
 
-use tether_desktop::cloudflare::admin::{Account, Device, Machine, shown_name};
-use tether_desktop::cloudflare::api::Health;
-use tether_desktop::hosts::Host;
-use tether_desktop::network::{Network, Proxy, Source};
-use tether_desktop::settings::Section;
+use tether_desktop_core::cloudflare::admin::{Account, Device, Machine, shown_name};
+use tether_desktop_core::cloudflare::api::Health;
+use tether_desktop_core::hosts::Host;
+use tether_desktop_core::network::{Network, Proxy, Source};
+use tether_desktop_core::settings::Section;
 use tether_tunnel::{ProxyRules, ProxyServer};
 use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
@@ -61,7 +61,7 @@ pub(in crate::settings_window) struct Known<'a> {
 /// Which SSH client logs in. `openssh` is the system's `ssh` when this
 /// machine has one that can share a connection.
 pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&str>) -> Group {
-    use tether_desktop::openssh::Engine;
+    use tether_desktop_core::openssh::Engine;
     let engine = Engine::chosen(network.ssh, openssh.is_some());
     let mut rows = vec![Row::Picker {
         id: "ssh-client".into(),
@@ -72,15 +72,13 @@ pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&
         Some(program) => {
             rows.push(Row::Value { label: "OpenSSH".into(), value: program.into() });
             rows.push(Row::Note {
-                text: "OpenSSH logs in as ssh does in Terminal, and shares one connection per \
-                       host with it. A host with a tunnel or a key in the keychain uses the \
-                       built-in client."
+                text: "Direct SSH can use OpenSSH. Jump hosts, tunnels and keys kept in the keychain use the built-in client."
                     .into(),
                 tone: Tone::Secondary,
             });
         }
         None => rows.push(Row::Note {
-            text: "OpenSSH was not found, so the built-in client logs in.".into(),
+            text: "OpenSSH is unavailable on this device.".into(),
             tone: Tone::Secondary,
         }),
     }
@@ -367,7 +365,7 @@ pub(in crate::settings_window) fn in_use(network: &Network) -> InUse {
     network.proxy_for(
         "tunnel.invalid",
         &ProxyRules::from_environment(),
-        &tether_desktop::network::system_rules,
+        &tether_desktop_core::network::system_rules,
     )
 }
 
@@ -434,7 +432,7 @@ mod tests {
         let fresh = Network::default();
         assert_eq!(value(&ssh_group(&fresh, Some("/usr/bin/ssh"))), "OpenSSH");
         assert_eq!(value(&ssh_group(&fresh, None)), "Built-in");
-        let chosen = Network { ssh: Some(tether_desktop::openssh::Engine::BuiltIn), ..fresh };
+        let chosen = Network { ssh: Some(tether_desktop_core::openssh::Engine::BuiltIn), ..fresh };
         assert_eq!(value(&ssh_group(&chosen, Some("/usr/bin/ssh"))), "Built-in");
     }
 

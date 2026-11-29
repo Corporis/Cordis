@@ -7,6 +7,9 @@
 
 /// What a control character is drawn as.
 const REPLACEMENT: char = '\u{FFFD}';
+/// What showing a file in the platform's file manager is called.
+pub const SHOW_IN_FILE_MANAGER: &str =
+    if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" };
 /// The name kept when nothing of the far side's is left to keep.
 pub const FALLBACK_FILE_NAME: &str = "file";
 

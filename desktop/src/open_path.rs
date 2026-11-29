@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Window};
-use tether_desktop::dialog::{Action, Dialog, Field, FieldKind};
+use tether_desktop_core::dialog::{Action, Dialog, Field, FieldKind};
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -72,8 +72,10 @@ pub(crate) fn suggestion(
 impl Desktop {
     /// Asks for a path and opens it. A missing one is said here.
     pub(crate) fn ask_open_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let directory =
-            self.shown().and_then(|id| self.panes.get(&id)).and_then(|pane| pane.directory.clone());
+        let directory = self
+            .shown()
+            .and_then(|id| self.terminals.live(id))
+            .and_then(|pane| pane.directory.clone());
         let home = dirs::home_dir();
         let pasted = cx.read_from_clipboard().and_then(|item| item.text());
         let field = Field {

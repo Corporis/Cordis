@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{Context, Window};
-use tether_desktop::plugins::POPUP_SIZE_KEY;
-use tether_desktop::split::PaneId;
-use tether_desktop::sync::lock;
-use tether_plugin::{PageCall, WebPage};
+use tether_desktop_core::plugins::POPUP_SIZE_KEY;
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::sync::lock;
+use tether_desktop_core::web_plugins::{PageCall, WebPage};
+use tether_plugin::PanelEvent;
 
 use super::Plugins;
 use super::popup::{POPUP_HEIGHTS, POPUP_WIDTHS, popup_height};
@@ -20,6 +21,31 @@ use crate::workspace::Desktop;
 /// or as this when the page has not said.
 const POPUP_WIDTH: f32 = 460.0;
 const POPUP_CONTENT_HEIGHT: f32 = 96.0;
+/// A plugin's list over its meter, drawn as a menu: this wide, and its rows
+/// shown up to this tall before they scroll.
+const MENU_WIDTH: f32 = 380.0;
+const MENU_LIST: f32 = 16.0 * tether_ui_gpui::menu::MENU_ROW;
+
+/// Where a plugin's menu opens: from the meter, as a menu opens from its
+/// title, its bottom as far above the status bar as the host picker's.
+fn menu_rect(
+    anchor: tether_ui::Rect,
+    status: tether_ui::Rect,
+    window_width: f32,
+    height: f32,
+) -> tether_ui::Rect {
+    use tether_ui::Chrome;
+    use tether_ui_gpui::menu::MENU_GAP;
+    let inset = Chrome::SPACE_INSET;
+    let width = MENU_WIDTH.min((window_width - inset * 2.0).max(0.0));
+    let height = height.min((status.y - MENU_GAP - Chrome::TITLEBAR).max(0.0));
+    tether_ui::Rect {
+        x: anchor.x.clamp(inset, (window_width - width - inset).max(inset)),
+        y: status.y - MENU_GAP - height,
+        width,
+        height,
+    }
+}
 
 /// The plugins' web views.
 pub(super) struct PageState {
@@ -131,12 +157,42 @@ impl Plugins {
 }
 
 impl Desktop {
+    pub(super) fn enabled(&self, id: &str) -> Option<Arc<dyn tether_plugin::Plugin>> {
+        self.plugins.enabled().into_iter().find(|plugin| plugin.metadata().id == id)
+    }
+
     pub(super) fn status_page(&self, id: &str) -> Option<WebPage> {
-        self.plugins
-            .enabled()
-            .into_iter()
-            .find(|plugin| plugin.metadata().id == id)?
-            .status_page(self.plugins.host(id))
+        self.enabled(id)?;
+        self.plugins.registry.package(id)?.status_page(self.plugins.host(id))
+    }
+
+    /// The list the plugin's status contribution hands the host to draw.
+    pub(super) fn status_panel(&self, id: &str) -> Option<tether_plugin::Panel> {
+        self.enabled(id)?.status_panel()
+    }
+
+    /// The popup over the status meter shows the open plugin's list, drawn
+    /// by the host. `false` when it has none, or no popup is up.
+    pub(super) fn present_status_panel(&mut self, open: bool, cx: &mut Context<Self>) -> bool {
+        let panel = (open && self.plugins.popup_anchor.is_some())
+            .then(|| self.plugins.inspector.as_deref().and_then(|id| self.status_panel(id)))
+            .flatten();
+        self.plugins.status_panel =
+            panel.as_ref().map(|panel| tether_ui_gpui::menu_view_height(panel, MENU_LIST));
+        let Some(panel) = panel else { return false };
+        self.plugins.clear_drawn();
+        self.plugins.pages.web_page = None;
+        self.plugins.menu.update(cx, |view, cx| view.show(panel, cx));
+        cx.notify();
+        true
+    }
+
+    /// A press in the status popup's menu, for the plugin whose list it is.
+    pub(super) fn status_menu_event(&mut self, event: PanelEvent, cx: &mut Context<Self>) {
+        if let Some(plugin) = self.plugins.inspector.as_deref().and_then(|id| self.enabled(id)) {
+            plugin.status_panel_event(event);
+        }
+        self.sync_plugins(cx);
     }
 
     pub(crate) fn activate_plugin_notification(
@@ -146,14 +202,18 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.plugins.is_enabled(id) || self.status_page(id).is_none() {
+        let Some(plugin) = self.enabled(id) else { return };
+        let listed = plugin.status_panel().is_some();
+        if !listed && self.status_page(id).is_none() {
             return;
         }
         // After Hide the window is ordered out and off the Dock: bring both back.
         platform::reveal();
         window.activate_window();
         self.show_plugin(id, cx);
-        if let Some(page) = &self.plugins.pages.web_page {
+        if listed {
+            plugin.notification_activated(token);
+        } else if let Some(page) = &self.plugins.pages.web_page {
             page.call.activate(token);
         }
         self.sync(cx);
@@ -171,12 +231,7 @@ impl Desktop {
             .then(|| self.plugins.inspector.as_deref().and_then(|id| self.status_page(id)))
             .flatten()
             .or_else(|| {
-                wanted.and_then(|(pane, plugin)| {
-                    self.plugins
-                        .attachments
-                        .get(*pane, plugin)
-                        .and_then(|attachment| attachment.web_page())
-                })
+                wanted.and_then(|(pane, plugin)| self.plugins.attachments.page(*pane, plugin))
             });
         let Some(page) = page.filter(|page| !self.plugins.pages.failed(page)) else {
             if self.plugins.pages.web_page.take().is_some() {
@@ -202,8 +257,13 @@ impl Desktop {
         width: f32,
     ) -> Option<(tether_ui::Rect, tether_ui::Rect)> {
         let mut anchor = self.plugins.popup_anchor?;
-        let page = self.plugins.pages.web_page.as_ref()?;
         anchor.y = status.y;
+        let Some(page) = self.plugins.pages.web_page.as_ref() else {
+            return self
+                .plugins
+                .status_panel
+                .map(|height| (anchor, menu_rect(anchor, status, width, height)));
+        };
         let plugin = self.plugins.inspector.as_ref()?;
         let (preferred_width, preferred_height) = self
             .plugins
@@ -282,7 +342,10 @@ impl Desktop {
                 if self.plugins.pages.background_pages.contains_key(&id) {
                     continue;
                 }
-                let view = plugin.background_page(self.plugins.host(&id)).and_then(|page| {
+                let package = self.plugins.registry.package(&id);
+                let page =
+                    package.and_then(|package| package.background_page(self.plugins.host(&id)));
+                let view = page.and_then(|page| {
                     PageView::open(window, &page, rect, true, false)
                         .map_err(|error| {
                             eprintln!("tether-desktop: plugin background page: {error}")

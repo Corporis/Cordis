@@ -2,14 +2,14 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop::split::PaneId;
-use tether_desktop::sync::lock;
-use tether_ffi::{
-    CancellationToken, KeyModifiers, KeyPress, MouseTracking, RemoteConnection, ScrollTo, Session,
-    TerminalInput,
-};
+use tether_core::terminal::{Input, Key, Modifiers, Scroll};
+use tether_core::{Connection, Forwards, MouseTracking, TerminalSession};
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::sync::lock;
+use tether_desktop_core::working_directory;
 use tether_plugin::{BoxFuture, Forwarded, Lease, Output, Surface};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, oneshot, watch};
@@ -22,7 +22,7 @@ use crate::workspace::Desktop;
 pub(super) enum Job {
     Send {
         pane: PaneId,
-        input: TerminalInput,
+        input: Input,
     },
     /// Not typed while a program is in front of the shell.
     Line {
@@ -85,7 +85,7 @@ impl InputSeq {
 pub(super) struct SessionSurface {
     pub(super) pane: PaneId,
     pub(super) plugin: String,
-    pub(super) session: watch::Receiver<Option<Arc<Session>>>,
+    pub(super) session: watch::Receiver<Option<Arc<TerminalSession>>>,
     pub(super) requests: UnboundedSender<Request>,
     pub(super) input: Arc<InputSeq>,
     /// Remote shells' ttys, shared by every plugin's surface.
@@ -106,13 +106,13 @@ impl Surface for SessionSurface {
     fn tty(&self) -> Option<String> {
         let session = self.session.borrow().clone()?;
         if let Some(name) = session.terminal_name() {
-            return Some(name);
+            return Some(name.to_owned());
         }
         if session.local_process_id().is_some() {
             return None;
         }
-        let connection = session.connection()?;
-        match self.ttys.ask(self.pane, connection.lease_id()) {
+        session.connection()?;
+        match self.ttys.ask(self.pane, session.id()) {
             super::shell_tty::Ask::Known(tty) => Some(tty),
             super::shell_tty::Ask::Look => {
                 if !self.request(Request::FindShellTty(self.pane)) {
@@ -126,6 +126,15 @@ impl Surface for SessionSurface {
 
     fn directory(&self) -> Option<String> {
         shell_directory(self.session.borrow().as_deref()?)
+    }
+
+    fn working_directory(&self) -> BoxFuture<Option<String>> {
+        let Some(session) = self.session.borrow().clone() else {
+            return Box::pin(async { None });
+        };
+        // Asks for a remote shell's tty when it is not known yet.
+        let _ = self.tty();
+        Box::pin(terminal_directory(session, Arc::clone(&self.ttys), self.pane))
     }
 
     fn mouse(&self) -> bool {
@@ -149,7 +158,7 @@ impl Surface for SessionSurface {
 
     fn paste(&self, text: &str) {
         if !lock(&self.tasks).stopped {
-            let input = TerminalInput::Paste { text: text.to_owned() };
+            let input = Input::Paste(text.to_owned());
             self.input.enqueue(Job::Send { pane: self.pane, input });
         }
     }
@@ -167,19 +176,24 @@ impl Surface for SessionSurface {
     }
 
     fn report_wheel(&self, lines: i32, column: u16, row: u16) {
-        if let Some(session) = self.session.borrow().as_ref() {
-            crate::pane::report_wheel(session, lines, column, row);
+        let Some(session) = self.session.borrow().clone() else { return };
+        if let Err(error) = tether_view::report_wheel(&session, lines, column, row) {
+            eprintln!("tether-desktop: wheel: {error}");
         }
     }
 
     fn scroll_history(&self, lines: i32) {
         if let Some(session) = self.session.borrow().as_ref() {
-            session.scroll(ScrollTo::Lines { count: lines });
+            session.scroll(Scroll::Lines(lines));
         }
     }
 
     fn focus(&self) {
         self.request(Request::Focus(self.pane));
+    }
+
+    fn link_note(&self, note: &str) {
+        self.request(Request::LinkNote { pane: self.pane, note: note.to_owned() });
     }
 
     fn show(&self) {
@@ -191,30 +205,31 @@ impl Surface for SessionSurface {
     }
 }
 
-/// A terminal's session, as a plugin may use it.
-struct SessionLease(Arc<RemoteConnection>);
+/// A terminal's session, as a plugin may use it: its lease, and the
+/// forwards this plugin keeps on it — a later lease of the same session
+/// is another table, so the plugin keeps the one it forwarded on.
+struct SessionLease {
+    connection: Connection,
+    forwards: Arc<Forwards>,
+}
 
 impl Lease for SessionLease {
     fn id(&self) -> u64 {
-        self.0.lease_id()
+        self.connection.lease_id()
     }
 
     fn execute(&self, command: String) -> BoxFuture<Result<Output, String>> {
-        let connection = Arc::clone(&self.0);
+        let connection = self.connection.clone();
         Box::pin(async move {
-            let output = connection
-                .execute(command, CancellationToken::new())
-                .await
-                .map_err(|error| error.to_string())?;
+            let output = connection.execute(&command).await.map_err(|error| error.to_string())?;
             Ok(Output { status: output.status, stdout: output.stdout, stderr: output.stderr })
         })
     }
 
     fn forward(&self, port: u16) -> BoxFuture<Result<Forwarded, String>> {
-        let connection = Arc::clone(&self.0);
+        let forwards = Arc::clone(&self.forwards);
         Box::pin(async move {
-            let forwarded =
-                connection.forward_port(port).await.map_err(|error| error.to_string())?;
+            let forwarded = forwards.forward(port).await.map_err(|error| error.to_string())?;
             Ok(Forwarded {
                 local_port: forwarded.local_port,
                 already_local: forwarded.already_local,
@@ -223,33 +238,67 @@ impl Lease for SessionLease {
     }
 
     fn stop(&self, port: u16) {
-        self.0.stop_forward(port);
+        self.forwards.stop(port);
     }
 }
 
-pub(super) fn shell_directory(session: &Session) -> Option<String> {
+pub(super) fn shell_directory(session: &TerminalSession) -> Option<String> {
     session.current_directory().or_else(|| session.working_directory())
 }
 
-pub(super) fn lease(session: &tether_ffi::Session) -> Option<Arc<dyn Lease>> {
-    session.connection().map(|connection| Arc::new(SessionLease(connection)) as Arc<dyn Lease>)
+/// How long a lookup waits for a remote shell's tty to be found.
+const TTY_WAIT: Duration = Duration::from_secs(2);
+/// How long the far side has to say where a terminal is working.
+const LOOKUP: Duration = Duration::from_secs(3);
+
+/// Where `session`'s terminal is working: the directory its shell reports,
+/// or — a remote shell that reports none — where the program in front of
+/// its tty is working, asked of the far side once the tty is found (the
+/// caller asks for it). Runs on the plugins' runtime.
+pub(super) async fn terminal_directory(
+    session: Arc<TerminalSession>,
+    ttys: Arc<super::shell_tty::ShellTtys>,
+    pane: PaneId,
+) -> Option<String> {
+    if let Some(reported) = shell_directory(&session) {
+        return Some(reported);
+    }
+    if session.local_process_id().is_some() {
+        return None;
+    }
+    let connection = session.connection()?;
+    let tty = match session.terminal_name() {
+        Some(name) => name.to_owned(),
+        None => {
+            let waited = tokio::time::timeout(TTY_WAIT, async {
+                loop {
+                    if let Some(tty) = ttys.known(pane, session.id()) {
+                        return tty;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            });
+            waited.await.ok()?
+        }
+    };
+    let command = working_directory::command(&tty)?;
+    let output = tokio::time::timeout(LOOKUP, connection.execute(&command)).await.ok()?.ok()?;
+    working_directory::parse(&String::from_utf8_lossy(&output.stdout))
+}
+
+pub(super) fn lease(session: &TerminalSession) -> Option<Arc<dyn Lease>> {
+    let connection = session.connection()?;
+    let forwards = Arc::new(Forwards::on(connection.clone()));
+    Some(Arc::new(SessionLease { connection, forwards }))
 }
 
 /// Clears the prompt's draft, types `line` and presses Return.
-pub(super) fn typed_line(line: &str) -> Vec<TerminalInput> {
-    vec![
-        control('e'),
-        control('u'),
-        TerminalInput::Paste { text: line.to_owned() },
-        TerminalInput::Key { key: KeyPress::Enter, modifiers: KeyModifiers::default() },
-    ]
+pub(super) fn typed_line(line: &str) -> Vec<Input> {
+    vec![control('e'), control('u'), Input::Paste(line.to_owned()), Input::key(Key::Enter)]
 }
 
-fn control(letter: char) -> TerminalInput {
-    TerminalInput::Key {
-        key: KeyPress::Char { text: letter.to_string() },
-        modifiers: KeyModifiers { control: true, ..KeyModifiers::default() },
-    }
+fn control(letter: char) -> Input {
+    Input::Key { key: Key::Char(letter), modifiers: Modifiers::control() }
 }
 
 /// Whether `pane`'s input waits on an attachment. `false` when the window is gone.
@@ -295,12 +344,12 @@ pub(super) fn answer_deliver(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
     pane: PaneId,
-    inputs: Vec<TerminalInput>,
+    inputs: Vec<Input>,
     guarded: bool,
     done: oneshot::Sender<()>,
 ) -> bool {
     let updated = this.update_in(cx, |this, _, _| {
-        if let Some(target) = this.panes.get(&pane) {
+        if let Some(target) = this.terminals.live(pane) {
             // Asked again as it is typed: a program started since the
             // plugin asked would take the line as its own input.
             if guarded
@@ -310,7 +359,7 @@ pub(super) fn answer_deliver(
                 return;
             }
             for input in inputs {
-                if let Err(error) = target.session.send(input) {
+                if let Err(error) = target.session.send(&input) {
                     eprintln!("tether-desktop: input: {error}");
                 }
             }

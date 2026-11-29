@@ -6,14 +6,16 @@ import Foundation
 import ObjectiveC
 
 /// Apple services owned by the application's main actor. Rust calls this
-/// through a JSON ABI and supplies the workspace and Settings UI.
+/// through a JSON ABI and supplies the workspace and Settings UI. The host
+/// library is Rust's to write (Decisions/0029): it hands the library over
+/// (`library`) and takes what arrived here (`takeLibraryChanges`).
 @MainActor
 private final class DesktopServices {
   static let shared = DesktopServices()
-  private let store = HostStore()
+  private let store = LibraryMirror()
   private let bindings = KeyBindingStore()
-  private var revision: UInt64 = 0
   private var started = false
+  private var syncStarted = false
   private var importing: UUID?
   private var pending: Pending?
   private var credentialProblem: String?
@@ -34,13 +36,21 @@ private final class DesktopServices {
     let choices: [CredentialExchange.Choice]
   }
 
+  /// iCloud waits for the first library the desktop hands over.
   func start() {
     guard !started else { return }
     started = true
-    store.desktopChanged = { [weak self] in self?.revision &+= 1 }
     store.useKeyBindings(bindings)
     installActivityReceiver()
+  }
+
+  private func adopt(_ request: [String: Any]) throws {
+    guard let raw = request["view"] else { throw IdentityError.invalidConfiguration }
+    let view = try JSONDecoder().decode(LibraryView.self, from: JSONSerialization.data(withJSONObject: raw))
+    store.adopt(view, credentialService: request["credentialService"] as? String)
     store.handoff.start(store)
+    guard !syncStarted else { return }
+    syncStarted = true
     Task { await store.startSync(); store.handoff.start(store) }
   }
 
@@ -78,7 +88,6 @@ private final class DesktopServices {
       do {
         let data = try await ASCredentialImportManager().importCredentials(token: token)
         guard importing == request, store.scope == scope else { return }
-        try store.adoptDesktopLibrary()
         let choices = CredentialExchange.choices(for: CredentialExchange.items(in: data), hosts: store.hosts)
         if choices.isEmpty { credentialProblem = "Nothing to import." }
         else { pending = Pending(id: request, scope: scope, exporter: data.exporterDisplayName, choices: choices) }
@@ -93,7 +102,9 @@ private final class DesktopServices {
 
   private func state() throws -> [String: Any] {
     var result: [String: Any] = [
-      "revision": revision,
+      "wantsLibrary": store.wantsLibrary,
+      "libraryChanges": store.changes.count,
+      "keyBindingChanges": bindings.delivered.count,
       "scope": store.scope,
       "localMachine": LocalMachine.name,
       "sync": store.syncStatus,
@@ -105,7 +116,6 @@ private final class DesktopServices {
           "fingerprint": SHA256.hash(data: card.signingKey + card.agreementKey).map { String(format: "%02X", $0) }.joined()]
       } ?? [],
       "deviceEnabled": store.continuity?.local != nil,
-      "shortcuts": try object(bindings.overrides),
     ]
     result["syncFailure"] = store.syncFailure
     result["syncing"] = store.syncing
@@ -157,9 +167,14 @@ private final class DesktopServices {
         let terminal = request["terminal"] as? String
       else { return false }
       return ExternalTerminal.focus(device: terminal)
-    case "libraryChanged":
-      try store.adoptDesktopLibrary()
-      store.scheduleSync()
+    case "library":
+      try adopt(request)
+    case "takeLibraryChanges":
+      return store.take()
+    case "takeKeyBindingChanges":
+      return try bindings.takeDelivered().map { id, change -> [String: Any] in
+        ["id": id, "bindings": try object(change) ]
+      }
     case "sync":
       Task { await store.syncEverything() }
     case "devices":
@@ -225,7 +240,6 @@ private final class DesktopServices {
   private func applyCredentials(_ request: [String: Any]) throws {
     guard let pending, pending.id == uuid(request["id"]), pending.scope == store.scope,
       let items = request["items"] as? [[String: Any]] else { throw IdentityError.invalidConfiguration }
-    try store.adoptDesktopLibrary()
     // Two items may go to one host: its password in one, its code in another.
     var taken: [UUID: CredentialExchange.Secrets] = [:]
     var choices: [CredentialExchange.Choice] = []
@@ -233,7 +247,7 @@ private final class DesktopServices {
       guard let id = item["id"] as? String,
         let original = pending.choices.first(where: { $0.id.base64EncodedString() == id }),
         let host = uuid(item["host"]),
-        store.hosts.contains(where: { $0.id == host && !$0.isLocal }) else { throw IdentityError.invalidConfiguration }
+        store.hosts.contains(where: { $0.id == host }) else { throw IdentityError.invalidConfiguration }
       var choice = original
       choice.host = host
       choice.password = item["password"] as? Bool == true && choice.item.secrets.password != nil
@@ -248,7 +262,9 @@ private final class DesktopServices {
       if choice.takesAnything { choices.append(choice) }
     }
     guard !choices.isEmpty else { return }
-    credentialProblem = store.adopt(choices)
+    // The desktop keeps them; what it cannot keep, it says.
+    store.queue(["kind": "credentials", "items": choices.compactMap(CredentialExchange.adoption)])
+    credentialProblem = nil
     self.pending = nil
   }
 
@@ -268,7 +284,7 @@ private final class DesktopServices {
   /// and the other devices' requests for a one-time code.
   private func deviceState() -> [String: Any] {
     var result: [String: Any] = ["deviceAvailable": store.continuity != nil,
-      "localRevoked": store.snapshot.trust.localRevoked]
+      "localRevoked": store.trust.localRevoked]
     result["deviceProblem"] = store.continuity?.problem
     guard let center = store.continuity, let device = center.local else { return result }
     result["deviceFingerprint"] = fingerprint(device)
@@ -299,7 +315,7 @@ private final class DesktopServices {
     default:
       guard let id = uuid(request["id"]), let approve = request["approve"] as? Bool,
         let pending = center.requests.first(where: { $0.id == id }) else { throw IdentityError.expired }
-      Task { await center.respond(pending, approve: approve, known: KnownHosts()) }
+      Task { await center.respond(pending, approve: approve, known: { try KnownHosts.load() }) }
     }
     return NSNull()
   }
@@ -311,7 +327,7 @@ private final class DesktopServices {
   private func requestCode(_ request: [String: Any]) throws -> Any {
     guard let id = uuid(request["host"]), let fingerprint = request["fingerprint"] as? String,
       !fingerprint.isEmpty, let host = store.hosts.first(where: { $0.id == id }),
-      let recipient = host.profile?.authentication.remoteApprovalDevice
+      let recipient = host.approvalDevice
     else { throw IdentityError.invalidConfiguration }
     guard let center = store.continuity, let local = center.local else { throw IdentityError.untrustedDevice }
     if recipient == local.id { return ["local": true] }

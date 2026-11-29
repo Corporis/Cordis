@@ -1,8 +1,8 @@
 //! The pages that show this app's own settings: General, Appearance and
 //! History.
 
-use tether_desktop::quick::{CloseWindow, Preferences};
-use tether_desktop::settings::Section;
+use tether_desktop_core::quick::{CloseWindow, Preferences};
+use tether_desktop_core::settings::Section;
 use tether_ui::{Group, Page, Row, Tone};
 
 /// `10,000 lines`, or Unlimited.
@@ -69,8 +69,8 @@ fn appearance_picker(id: &str, label: &str, value: String) -> Row {
 /// Appearance, Theme, the glass's opacity while it is Frosted Glass, and
 /// the tab layout.
 fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
-    use tether_desktop::appearance::Theme;
-    use tether_desktop::appearance_menu::{OPACITY, SCHEME, TAB_LAYOUT, THEME, percent_label};
+    use tether_desktop_core::appearance::Theme;
+    use tether_desktop_core::appearance_menu::{OPACITY, SCHEME, TAB_LAYOUT, THEME, percent_label};
     let terminal = prefs.terminal;
     let mut rows = vec![
         appearance_picker(SCHEME, "Appearance", terminal.scheme.label().into()),
@@ -100,7 +100,7 @@ fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
 
 /// Size, padding, and the faces the grid is drawn in.
 fn appearance_terminal_rows(prefs: &Preferences) -> Vec<Row> {
-    use tether_desktop::appearance_menu::{
+    use tether_desktop_core::appearance_menu::{
         FACE, FONT_SIZE, IMPORT_FONT, PADDING, WIDE_FACE, face_label, points,
     };
     let faces = crate::pane::font_faces();
@@ -124,7 +124,7 @@ fn appearance_terminal_rows(prefs: &Preferences) -> Vec<Row> {
 /// `unregistered` names the quick terminal's chords the system refused —
 /// ones another app owns — and is empty when there are none.
 pub(in crate::settings_window) fn general_page(shortcut: &str, unregistered: &str) -> Page {
-    let prefs = tether_desktop::quick::Preferences::load();
+    let prefs = tether_desktop_core::quick::Preferences::load();
     general_rows(shortcut, unregistered, &prefs)
 }
 

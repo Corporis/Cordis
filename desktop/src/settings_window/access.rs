@@ -5,12 +5,12 @@
 
 use gpui::Context;
 use serde_json::{Value, json};
-use tether_desktop::cloudflare::API_TOKEN_ITEM;
-use tether_desktop::cloudflare::admin::{Account, Machine, shown_name};
-use tether_desktop::cloudflare::api::{Client, Curl};
-use tether_desktop::dialog::{Dialog, Role};
-use tether_desktop::library::HostEdit;
-use tether_desktop::settings::{Page as Route_, Section};
+use tether_desktop_core::cloudflare::API_TOKEN_ITEM;
+use tether_desktop_core::cloudflare::admin::{Account, Machine, shown_name};
+use tether_desktop_core::cloudflare::api::{Client, Curl};
+use tether_desktop_core::dialog::{Dialog, Role};
+use tether_desktop_core::library::HostEdit;
+use tether_desktop_core::settings::{Page as Route_, Section};
 
 use super::Draft;
 use super::tunnel::{api_proxy, kept_devices, store_devices};
@@ -143,15 +143,19 @@ impl Desktop {
     }
 
     /// A machine found in the account and in no host: the new-host editor,
-    /// with its name and tunnel filled in. The address and user are the
+    /// with its name and tunnel filled in. The SSH user is the
     /// person's to give; the tunnel's identifiers are kept once it is saved.
     pub(super) fn adopt_machine(&mut self, target: &str) {
         let Some(machine) = self.machine(target) else { return };
         let Some(hostname) = machine.hostname.clone() else { return };
         let mut draft = Draft::blank();
         let label = shown_name(&machine.name);
-        draft.edit =
-            HostEdit { label: label.to_owned(), tunnel: Some(hostname.clone()), ..draft.edit };
+        draft.edit = HostEdit {
+            method: Some(tether_desktop_core::hosts::ConnectionMethod::Tunnel),
+            label: label.to_owned(),
+            tunnel: Some(hostname.clone()),
+            ..draft.edit
+        };
         let Some(settings) = &mut self.settings else { return };
         settings.route = settings.route.choosing(Section::Identities).pushed(Route_::NewHost);
         settings.draft = Some(draft);

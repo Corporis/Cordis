@@ -16,9 +16,9 @@ participate in identity/iCloud synchronization. Authentication secrets and raw
 input are not recorded; content displayed by a shell is terminal output and is
 saved as such.
 
-The terminal layer captures completed rows at the upstream VT Handler boundary,
-before the memory limit can evict them. It delegates all terminal semantics to
-Alacritty/vte. Resizing replaces the affected cached tail transactionally, so
+The terminal layer reads completed rows from the Ghostty grid before its
+scrollback limit can evict them. Resizing replaces the affected cached tail
+transactionally, so
 reflow and growing a screen do not duplicate historical rows. Core owns recording
 and file I/O. Capture starts before the session pump, for local, SSH and reused
 connections alike; frame publication and tab visibility do not control it.

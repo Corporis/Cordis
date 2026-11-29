@@ -10,8 +10,8 @@ description = "Terminal engine boundary: bytes in, screen state and damage out."
 # reaches a network. The byte-stream boundary (spec §8) is proved here, by the
 # dependency graph, not by good intentions. `cargo tree` is the test.
 [dependencies]
-alacritty_terminal = { workspace = true }
+ghostty-vt = "=0.9.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { version = "1", features = ["derive"] }
-cursor-icon = "1"

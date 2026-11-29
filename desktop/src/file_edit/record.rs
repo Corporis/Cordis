@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tether_ffi::FileEntry;
+use tether_core::files::Entry as FileEntry;
 use uuid::Uuid;
 
 use super::{RECORD, SET_ASIDE};
@@ -61,7 +61,6 @@ pub(super) struct Content {
 }
 
 impl Content {
-    #[cfg(test)]
     pub(super) fn read(path: &Path) -> io::Result<Self> {
         Self::of(&mut File::open(path)?)
     }
@@ -211,6 +210,13 @@ impl Record {
         self.hash.clone().map(|hash| Content { size: self.local.size, hash })
     }
 
+    /// The far side's file is no longer the one the copy last matched,
+    /// though its size and time are: a version no stat can equal, so the
+    /// next step pulls it, or asks when the copy holds an edit.
+    pub(super) fn far_side_replaced(&mut self) {
+        self.remote.modified = None;
+    }
+
     /// The copy and the far side's file are in step at `local`, holding `hash`.
     pub(super) fn synced(
         &mut self,
@@ -227,7 +233,7 @@ impl Record {
 
     pub(super) fn save(&self, directory: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec(self)?;
-        tether_desktop::storage::write_atomically(&directory.join(RECORD), &bytes)
+        tether_desktop_core::storage::write_atomically(&directory.join(RECORD), &bytes)
     }
 }
 

@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop::shell_tty;
-use tether_desktop::split::PaneId;
-use tether_desktop::sync::lock;
-use tether_ffi::{CancellationToken, RemoteConnection};
+use tether_core::Connection;
+use tether_desktop_core::shell_tty;
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::sync::lock;
 use tether_plugin::BoxFuture;
 
 use crate::workspace::Desktop;
@@ -35,8 +35,9 @@ pub(super) enum Ask {
 
 #[derive(Default)]
 struct Look {
-    /// The lease the answer is for: a redial is another shell.
-    lease: u64,
+    /// The session the answer is for: a redial is another shell, on another
+    /// tty, though its lease may have the name the last one had.
+    session: u64,
     tty: Option<String>,
     looking: bool,
     missed: Option<Instant>,
@@ -47,11 +48,11 @@ struct Look {
 pub(crate) struct ShellTtys(Mutex<HashMap<PaneId, Look>>);
 
 impl ShellTtys {
-    pub(super) fn ask(&self, pane: PaneId, lease: u64) -> Ask {
+    pub(super) fn ask(&self, pane: PaneId, session: u64) -> Ask {
         let mut looks = lock(&self.0);
         let look = looks.entry(pane).or_default();
-        if look.lease != lease {
-            *look = Look { lease, ..Look::default() };
+        if look.session != session {
+            *look = Look { session, ..Look::default() };
         }
         if let Some(tty) = &look.tty {
             return Ask::Known(tty.clone());
@@ -63,9 +64,11 @@ impl ShellTtys {
         Ask::Look
     }
 
-    fn found(&self, pane: PaneId, lease: u64, tty: Option<String>) {
+    fn found(&self, pane: PaneId, session: u64, tty: Option<String>) {
         let mut looks = lock(&self.0);
-        let Some(look) = looks.get_mut(&pane).filter(|look| look.lease == lease) else { return };
+        let Some(look) = looks.get_mut(&pane).filter(|look| look.session == session) else {
+            return;
+        };
         look.looking = false;
         match tty {
             Some(tty) => {
@@ -74,6 +77,11 @@ impl ShellTtys {
             }
             None => look.missed = Some(Instant::now()),
         }
+    }
+
+    /// The tty `session` is known by on `pane`.
+    pub(super) fn known(&self, pane: PaneId, session: u64) -> Option<String> {
+        lock(&self.0).get(&pane).filter(|look| look.session == session)?.tty.clone()
     }
 
     pub(crate) fn forget(&self, pane: PaneId) {
@@ -90,11 +98,22 @@ pub(super) fn answer_find(
 }
 
 impl Desktop {
+    /// Starts looking for `pane`'s remote shell tty unless it is known or
+    /// being looked for, as a surface asking for it does.
+    pub(super) fn ask_shell_tty(&mut self, pane: PaneId, session: &tether_core::TerminalSession) {
+        if session.terminal_name().is_some() || session.local_process_id().is_some() {
+            return;
+        }
+        if matches!(self.plugins.shell_ttys.ask(pane, session.id()), Ask::Look) {
+            self.find_shell_tty(pane);
+        }
+    }
+
     /// Looks for `pane`'s shell tty on its connection, with every enabled
     /// plugin naming the panes it shows there.
     fn find_shell_tty(&mut self, pane: PaneId) {
         let ttys = Arc::clone(&self.plugins.shell_ttys);
-        let Some(session) = self.panes.get(&pane).map(|pane| pane.session.clone()) else {
+        let Some(session) = self.terminals.live(pane).map(|pane| pane.session.clone()) else {
             ttys.forget(pane);
             return;
         };
@@ -102,7 +121,18 @@ impl Desktop {
             ttys.forget(pane);
             return;
         };
-        let lease = connection.lease_id();
+        let (id, lease) = (session.id(), connection.lease_id());
+        // Another terminal's shell on this connection is not this one's,
+        // whatever its size.
+        let taken: Vec<String> = self
+            .terminals
+            .lives()
+            .filter(|(other, _)| *other != pane)
+            .filter(|(_, live)| {
+                live.session.connection().is_some_and(|theirs| theirs.lease_id() == lease)
+            })
+            .filter_map(|(other, live)| ttys.known(other, live.session.id()))
+            .collect();
         let frame = session.frame();
         let size = (clamp(frame.columns), clamp(frame.rows));
         let reserved: Vec<BoxFuture<Option<Vec<String>>>> = match super::surface::lease(&session) {
@@ -116,8 +146,8 @@ impl Desktop {
         };
         self.runtime.spawn(async move {
             tokio::time::sleep(SETTLE).await;
-            let tty = find(&connection, size, reserved).await;
-            ttys.found(pane, lease, tty);
+            let tty = find(&connection, size, &taken, reserved).await;
+            ttys.found(pane, id, tty);
         });
     }
 }
@@ -126,30 +156,31 @@ fn clamp(value: u32) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
 
-/// `ShellTTY.find`: the sibling pty, by size when there are several, and
-/// without the plugins' panes when size cannot tell. `None` is "not
+/// `ShellTTY.find`: the sibling pty of this size that is no other
+/// terminal's, and without the plugins' panes when size cannot tell. `None` is "not
 /// known", never a guess.
 async fn find(
-    connection: &RemoteConnection,
+    connection: &Connection,
     (columns, rows): (u16, u16),
+    taken: &[String],
     reserved: Vec<BoxFuture<Option<Vec<String>>>>,
 ) -> Option<String> {
-    let listed = connection
-        .execute(shell_tty::LIST_COMMAND.to_owned(), CancellationToken::new())
-        .await
-        .ok()?;
+    let listed = connection.execute(shell_tty::LIST_COMMAND).await.ok()?;
     let found = shell_tty::candidates(&String::from_utf8_lossy(&listed.stdout));
-    if found.len() <= 1 {
-        return found.into_iter().next();
-    }
+    let found = shell_tty::excluding(&found, taken);
     let mut sizes = Vec::new();
     if let Some(command) = shell_tty::size_command(&found)
-        && let Ok(sized) = connection.execute(command, CancellationToken::new()).await
+        && let Ok(sized) = connection.execute(&command).await
     {
         sizes = shell_tty::parse_sizes(&String::from_utf8_lossy(&sized.stdout));
         if let Some(chosen) = shell_tty::choose(&found, &sizes, columns, rows) {
             return Some(chosen);
         }
+    }
+    // The only one is this shell's, unless it is another size: then this
+    // shell is not in the table yet, and that one is somebody else's.
+    if found.len() <= 1 {
+        return found.into_iter().next().filter(|_| sizes.is_empty());
     }
     // A pane is the size of the client showing it, so the two tie and this
     // shell's pty is never chosen. The pane is not this terminal. Nobody
@@ -177,7 +208,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tty_is_looked_for_once_kept_for_its_lease_and_a_miss_waits() {
+    fn a_tty_is_looked_for_once_kept_for_its_session_and_a_miss_waits() {
         let ttys = ShellTtys::default();
         let pane = PaneId(1);
         assert!(matches!(ttys.ask(pane, 7), Ask::Look));
@@ -186,9 +217,11 @@ mod tests {
         assert!(matches!(ttys.ask(pane, 7), Ask::Wait), "a miss is not asked again at once");
         ttys.found(pane, 7, Some("/dev/pts/5".into()));
         assert!(matches!(ttys.ask(pane, 7), Ask::Known(tty) if tty == "/dev/pts/5"));
+        assert_eq!(ttys.known(pane, 7).as_deref(), Some("/dev/pts/5"));
+        assert_eq!(ttys.known(pane, 8), None);
         // A redial is another shell: its tty is looked for again.
         assert!(matches!(ttys.ask(pane, 8), Ask::Look));
         ttys.found(pane, 7, Some("/dev/pts/9".into()));
-        assert!(matches!(ttys.ask(pane, 8), Ask::Wait), "an answer for the old lease is dropped");
+        assert!(matches!(ttys.ask(pane, 8), Ask::Wait), "an answer for the old session is dropped");
     }
 }

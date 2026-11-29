@@ -264,6 +264,46 @@ async fn remove_takes_a_file_or_an_empty_directory_and_nothing_more() {
 }
 
 #[tokio::test]
+async fn a_private_directory_is_made_or_closed_and_never_through_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(files) = files().await else { return };
+    let scratch = Scratch::new("private");
+    let mode = |relative: &str| {
+        std::fs::symlink_metadata(scratch.path(relative)).unwrap().permissions().mode() & 0o777
+    };
+    let open = std::fs::Permissions::from_mode(0o755);
+
+    files.make_private_directory(&scratch.remote("made")).await.unwrap();
+    assert_eq!(mode("made"), 0o700);
+
+    std::fs::create_dir(scratch.path("there")).unwrap();
+    std::fs::set_permissions(scratch.path("there"), open.clone()).unwrap();
+    files.make_private_directory(&scratch.remote("there")).await.unwrap();
+    assert_eq!(mode("there"), 0o700);
+
+    std::fs::create_dir(scratch.path("theirs")).unwrap();
+    std::fs::set_permissions(scratch.path("theirs"), open).unwrap();
+    std::os::unix::fs::symlink(scratch.path("theirs"), scratch.path("link")).unwrap();
+    assert!(files.make_private_directory(&scratch.remote("link")).await.is_err());
+    assert_eq!(mode("theirs"), 0o755);
+
+    std::fs::write(scratch.path("file"), b"x").unwrap();
+    assert!(files.make_private_directory(&scratch.remote("file")).await.is_err());
+
+    // A directory already there with things in it, as `~/.cache` is, exists:
+    // it is not "not empty", which only a removal can be.
+    std::fs::create_dir(scratch.path("full")).unwrap();
+    std::fs::write(scratch.path("full/inside"), b"x").unwrap();
+    let full = scratch.remote("full");
+    assert_eq!(
+        files.make_directory(&full).await.unwrap_err(),
+        Error::Exists { path: full.clone() }
+    );
+    files.make_private_directory(&full).await.unwrap();
+    assert_eq!(mode("full"), 0o700);
+}
+
+#[tokio::test]
 async fn removing_a_tree_never_follows_a_link_out_of_it() {
     let Some(files) = files().await else { return };
     let scratch = Scratch::new("tree");

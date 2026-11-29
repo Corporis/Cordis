@@ -1,19 +1,21 @@
 //! Keys, commands and the palette: what the person asks of the window.
 
 use gpui::{Context, KeyDownEvent, Keystroke, Window, prelude::*};
-use tether_desktop::keys::{self, Stroke};
-use tether_desktop::settings::Route;
-use tether_desktop::workspaces::WorkspaceId;
-use tether_ffi::TerminalInput;
+use tether_core::terminal::Input;
+use tether_desktop_core::hosts::ConnectionMethod;
+use tether_desktop_core::settings::Route;
+use tether_desktop_core::workspaces::WorkspaceId;
 
 use super::Desktop;
 use super::window::keep_open;
 use crate::commands::Command;
 use crate::palette::{self, Palette, Pick};
-use crate::pane::Pane;
 use crate::platform;
 
 impl Desktop {
+    /// Heard before the terminal in front does (the capture phase): a
+    /// plugin's chord, then the window's bindings. What neither takes is
+    /// the terminal's view's, which sends it to the shell.
     pub(crate) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -21,7 +23,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         // A field in the chrome has the keyboard: a chip being renamed.
-        if !self.focus.is_focused(window) {
+        if !self.has_keyboard(window, cx) {
             return;
         }
         let keystroke = &event.keystroke;
@@ -34,16 +36,12 @@ impl Desktop {
             self.sync(cx);
             return;
         }
-        if let Some(command) = self.bindings.lookup(keystroke) {
-            self.perform(command, window, cx);
+        if self.paste_on_control_v(keystroke, window, cx) {
             cx.stop_propagation();
             return;
         }
-        if keystroke.modifiers.platform {
-            return;
-        }
-        if let Some(input) = keys::input(stroke(keystroke)) {
-            self.send(input);
+        if let Some(command) = self.bindings.lookup(keystroke) {
+            self.perform(command, window, cx);
             cx.stop_propagation();
         }
     }
@@ -98,10 +96,15 @@ impl Desktop {
         match command {
             NewTab | ReopenTab | NewTerminal | CloseTerminal | CloseTab | Split(_) | JoinSplits
             | Rename | RenameTab | Reconnect => self.perform_terminal(command, window, cx),
-            PreviousTerminal | NextTerminal | PreviousTab | NextTab => self.perform_cycle(command),
-            Paste | Copy => self.perform_clipboard(command, cx),
-            Settings | ManageHosts | ChangeHost | Host(_) | Palette | QuickSwitch
-            | QuickTerminal | OpenPath | TakeOver => self.perform_chrome(command, window, cx),
+            PreviousTerminal | NextTerminal | PreviousTab | NextTab | Tab(_) => {
+                self.perform_cycle(command)
+            }
+            Paste => self.paste(window, cx),
+            Copy => self.copy(cx),
+            Settings | ManageHosts | ChangeHost | ConnectSsh | ConnectTunnel | Host(_)
+            | Palette | QuickSwitch | QuickTerminal | OpenPath | TakeOver => {
+                self.perform_chrome(command, window, cx)
+            }
             Zen | ToggleTabs | Inspector | KeepOnTop | CloseWindow | Quit | Minimize
             | FullScreen => self.perform_window(command, window, cx),
         }
@@ -186,25 +189,20 @@ impl Desktop {
             NextTerminal => self.workspaces = self.workspaces.cycling_terminal(true),
             PreviousTab => self.cycle_tab(false),
             NextTab => self.cycle_tab(true),
+            Tab(index) => {
+                if let Some(page) = self.host_pages().get(index) {
+                    self.workspaces = self.workspaces.selecting_page(*page);
+                }
+            }
             _ => {}
         }
     }
 
-    fn perform_clipboard(&mut self, command: Command, cx: &mut Context<Self>) {
-        match command {
-            Command::Paste => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.send(TerminalInput::Paste { text });
-                }
-            }
-            Command::Copy => {
-                if let Some(text) =
-                    self.shown().and_then(|id| self.panes.get(&id)).and_then(Pane::copy)
-                {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                }
-            }
-            _ => {}
+    /// ⌘C: the selection in the terminal in front.
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown().and_then(|id| self.terminals.live(id));
+        if let Some(text) = shown.and_then(|pane| pane.view.read(cx).copy()) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
     }
 
@@ -222,14 +220,16 @@ impl Desktop {
                 if let Some(host) = self.hosts.get(index).map(|host| host.id.clone()) {
                     self.chrome.update(cx, |view, cx| {
                         view.host_open = false;
-                        view.picker = tether_ui::Picker::default();
+                        view.picker = tether_ui_gpui::Picker::default();
                         cx.notify();
                     });
                     window.focus(&self.focus, cx);
                     self.choose_host(&host, window, cx);
                 }
             }
-            Palette | QuickSwitch => self.open_palette(command == QuickSwitch, window, cx),
+            Palette | QuickSwitch | ConnectSsh | ConnectTunnel => {
+                self.open_palette(command, window, cx)
+            }
             QuickTerminal => platform::toggle_quick_terminal(),
             OpenPath => self.ask_open_path(window, cx),
             // This workspace, sent to a nearby device (`offerTakeOver`).
@@ -273,8 +273,9 @@ impl Desktop {
         if chrome.workspace.zen {
             return;
         }
-        let docked =
-            |accessory: &&tether_ui::AccessoryButton| !accessory.status_meter && !accessory.hidden;
+        let docked = |accessory: &&tether_ui_gpui::AccessoryButton| {
+            !accessory.status_meter && !accessory.hidden
+        };
         let accessories = &chrome.accessories;
         let index = accessories.iter().position(|accessory| accessory.showing).or_else(|| {
             accessories.iter().enumerate().find(|(_, a)| docked(a)).map(|(index, _)| index)
@@ -286,7 +287,7 @@ impl Desktop {
 
     /// Keep Window on Top, as Settings ▸ General keeps it.
     fn toggle_on_top(&self, window: &mut Window) {
-        let mut prefs = tether_desktop::quick::Preferences::load();
+        let mut prefs = tether_desktop_core::quick::Preferences::load();
         prefs.always_on_top = !prefs.always_on_top;
         match prefs.try_save() {
             Ok(()) => platform::apply_preferences(),
@@ -294,14 +295,19 @@ impl Desktop {
         }
     }
 
-    fn open_palette(&mut self, switch: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_palette(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         self.chrome.update(cx, |view, cx| {
             view.host_open = false;
             cx.notify();
         });
-        let entries = if switch { self.switch_entries() } else { self.command_entries(cx) };
-        let placeholder = if switch { "Find a terminal or host…" } else { "Find a command…" };
-        let palette = cx.new(|cx| Palette::new(entries, placeholder, window, cx));
+        let (entries, placeholder) = match command {
+            Command::ConnectSsh => (self.connection_entries(false), "Choose an SSH route…"),
+            Command::ConnectTunnel => (self.connection_entries(true), "Choose a tunnel…"),
+            Command::QuickSwitch => (self.switch_entries(), "Find a terminal or host…"),
+            _ => (self.command_entries(cx), "Find a command…"),
+        };
+        let ink = self.ink(cx);
+        let palette = cx.new(|cx| Palette::new(entries, placeholder, ink, window, cx));
         let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             this.palette_event(event, window, cx);
         });
@@ -309,16 +315,90 @@ impl Desktop {
         cx.notify();
     }
 
+    /// Each row names the route it will save and open. A jump chain and the
+    /// direct address are distinct choices, even for the same host.
+    fn connection_entries(&self, tunnels: bool) -> Vec<palette::Entry> {
+        let mut entries = Vec::new();
+        for host in self.hosts.iter().filter(|h| !h.is_local() && h.problem.is_none()) {
+            let mut add = |method: ConnectionMethod, endpoint: String| {
+                entries.push(palette::Entry {
+                    title: host.display_name(),
+                    detail: format!("{} · {endpoint}", method.label()),
+                    pick: Pick::Connect(host.id.clone(), method),
+                });
+            };
+            if tunnels {
+                if let Some(name) = &host.tunnel {
+                    add(ConnectionMethod::Tunnel, name.clone());
+                }
+            } else if !host.hostname.is_empty() {
+                add(ConnectionMethod::Direct, host.address());
+                if !host.jumps.is_empty()
+                    && let Ok(chain) = host.chain(&self.hosts)
+                {
+                    let path =
+                        chain.iter().map(|hop| hop.display_name()).collect::<Vec<_>>().join(" → ");
+                    add(ConnectionMethod::JumpHosts, format!("{path} → {}", host.address()));
+                }
+            }
+        }
+        if tunnels {
+            entries.push(palette::Entry {
+                title: "Add Tunnel Host…".into(),
+                detail: "Published SSH hostname".into(),
+                pick: Pick::AddTunnel,
+            });
+        }
+        entries
+    }
+
+    fn connect_profile(
+        &mut self,
+        id: &str,
+        method: ConnectionMethod,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = self.hosts.iter().find(|host| host.id == id) else { return };
+        let selected = tether_desktop_core::hosts::Host { method: Some(method), ..host.clone() };
+        if let Some(problem) = selected.route_problem() {
+            self.notice("Could Not Connect", &problem, window);
+            return;
+        }
+        let Some(library) = self.library.as_mut() else { return };
+        let has_saved_method = library
+            .record(id)
+            .is_some_and(|record| record["profile"]["connectionMethod"].is_string());
+        if host.method != Some(method) || !has_saved_method {
+            let Some(mut edit) = library.edit_of(id) else { return };
+            edit.method = Some(method);
+            if let Err(problem) = library.save(&edit, &platform::DeviceKeychain) {
+                self.notice("Could Not Save Connection Method", &problem, window);
+                return;
+            }
+            self.refresh_hosts(cx);
+        }
+        // A library refresh may have applied a concurrent profile change.
+        if !self.hosts.contains(&selected) {
+            self.notice(
+                "Could Not Connect",
+                "The host configuration changed. Select the route again.",
+                window,
+            );
+            return;
+        }
+        self.move_to_host(id.to_owned());
+        self.open(None, window, cx);
+        self.sync(cx);
+    }
+
     /// Quick Switch: the terminals in the strip, then every host.
     fn switch_entries(&self) -> Vec<palette::Entry> {
         let terminals = self.workspaces.strip().into_iter().filter_map(|id| {
-            let host = self.host_of.get(&id)?;
-            let host = self.hosts.iter().find(|candidate| candidate.id == *host)?;
-            let title = self
-                .titles
-                .get(&id)
-                .or_else(|| self.pinned.get(&id))
-                .or_else(|| self.serials.get(&id))?;
+            let host = self.terminals.host(id)?;
+            let host = self.hosts.iter().find(|candidate| candidate.id == host)?;
+            let names = &self.terminals.get(id)?.names;
+            let title = names.title.as_ref().or(names.pinned.as_ref()).unwrap_or(&names.serial);
             Some(palette::Entry {
                 title: title.clone(),
                 detail: host.display_name(),
@@ -366,6 +446,13 @@ impl Desktop {
                 self.focus_terminal(*id);
                 self.sync(cx);
             }
+            palette::Event::Choose(Pick::AddTunnel) => self.open_settings(
+                Some(Route::showing(Some(tether_desktop_core::settings::Page::NewTunnelHost))),
+                cx,
+            ),
+            palette::Event::Choose(Pick::Connect(id, method)) => {
+                self.connect_profile(id, *method, window, cx)
+            }
             palette::Event::Choose(Pick::Host(id)) => self.choose_host(id, window, cx),
             palette::Event::Choose(Pick::Plugin { pane, plugin, command }) => {
                 self.run_plugin_command(*pane, plugin, command);
@@ -381,49 +468,29 @@ impl Desktop {
         cx.notify();
     }
 
-    /// Text an input method committed.
-    pub(crate) fn type_text(&self, text: &str) {
-        self.send(crate::ime::typed(text));
-    }
-
     /// `cycleTab`, among the current host's tabs.
     fn cycle_tab(&mut self, forward: bool) {
-        let visible: Vec<WorkspaceId> = self
-            .workspaces
+        self.workspaces = self.workspaces.cycling_tab_among(&self.host_pages(), forward);
+    }
+
+    /// The tabs the current host shows, in the tab bar's order.
+    fn host_pages(&self) -> Vec<WorkspaceId> {
+        self.workspaces
             .pages()
             .iter()
             .filter(|page| {
-                page.terminals.iter().any(|id| self.host_of.get(id) == Some(&self.current))
+                page.terminals
+                    .iter()
+                    .any(|id| self.terminals.host(*id) == Some(self.current.as_str()))
             })
             .map(|page| page.id)
-            .collect();
-        self.workspaces = self.workspaces.cycling_tab_among(&visible, forward);
+            .collect()
     }
 
-    fn send(&self, input: TerminalInput) {
-        let Some(id) = self.shown() else { return };
-        if !self.is_live(id) {
-            return;
+    /// Typed input for the terminal on screen.
+    pub(super) fn send(&self, input: Input) {
+        if let Some(id) = self.shown() {
+            self.send_to(id, input);
         }
-        let Some(session) = self.panes.get(&id).map(|pane| pane.session.clone()) else { return };
-        let waits = self.plugins.input_waits(id);
-        self.plugins.dispatch_key(id, input, waits, move |input| {
-            if let Err(error) = session.send(input) {
-                eprintln!("tether-desktop: input: {error}");
-            }
-        });
-    }
-}
-
-/// The key as the terminal encodes it.
-fn stroke(keystroke: &Keystroke) -> Stroke<'_> {
-    let modifiers = keystroke.modifiers;
-    Stroke {
-        key: &keystroke.key,
-        key_char: keystroke.key_char.as_deref(),
-        shift: modifiers.shift,
-        alt: modifiers.alt,
-        control: modifiers.control,
-        platform: modifiers.platform,
     }
 }

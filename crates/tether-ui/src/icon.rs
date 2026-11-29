@@ -1,8 +1,16 @@
 //! The chrome's marks, named as the Mac app names them. Pure data: the
-//! bundled SVGs are bytes, and drawing is `icons` behind the `gpui` feature.
+//! bundled SVGs are bytes, and drawing is `icons`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
+    Audio,
+    Video,
+    Archive,
+    Table,
+    Document,
+    Code,
+    Photo,
+
     Terminal,
     Close,
     Plus,
@@ -14,6 +22,8 @@ pub enum Icon {
     Key,
     /// A down terminal's way back.
     Reconnect,
+    /// An SSH session that has disconnected.
+    Disconnected,
     /// The current host in the picker.
     Check,
     /// Connecting. No SF Symbol: drawn from the bundle and turned.
@@ -65,7 +75,14 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 43] = [
+        Self::Audio,
+        Self::Video,
+        Self::Archive,
+        Self::Table,
+        Self::Document,
+        Self::Code,
+        Self::Photo,
         Self::Terminal,
         Self::Close,
         Self::Plus,
@@ -74,6 +91,7 @@ impl Icon {
         Self::Ended,
         Self::Key,
         Self::Reconnect,
+        Self::Disconnected,
         Self::Check,
         Self::Spinner,
         Self::General,
@@ -112,6 +130,13 @@ impl Icon {
     /// The SF Symbol the Mac app draws for this mark.
     pub fn system_name(self) -> &'static str {
         match self {
+            Self::Audio => "music.note",
+            Self::Video => "film",
+            Self::Archive => "archivebox",
+            Self::Table => "tablecells",
+            Self::Document => "doc",
+            Self::Code => "chevron.left.forwardslash.chevron.right",
+            Self::Photo => "photo",
             Self::Terminal => "terminal",
             Self::Close => "xmark",
             Self::Plus => "plus",
@@ -120,6 +145,7 @@ impl Icon {
             Self::Ended => "stop.circle",
             Self::Key => "key.fill",
             Self::Reconnect => "arrow.clockwise",
+            Self::Disconnected => "bolt.slash.fill",
             Self::Check => "checkmark",
             Self::Spinner => "",
             Self::General => "gearshape.fill",
@@ -152,6 +178,13 @@ impl Icon {
 
     pub fn path(self) -> &'static str {
         match self {
+            Self::Audio => "icons/audio.svg",
+            Self::Video => "icons/video.svg",
+            Self::Archive => "icons/archive.svg",
+            Self::Table => "icons/table.svg",
+            Self::Document => "icons/document.svg",
+            Self::Code => "icons/code.svg",
+            Self::Photo => "icons/photo.svg",
             Self::Terminal => "icons/terminal.svg",
             Self::Close => "icons/close.svg",
             Self::Plus => "icons/plus.svg",
@@ -160,6 +193,7 @@ impl Icon {
             Self::Ended => "icons/ended.svg",
             Self::Key => "icons/key.svg",
             Self::Reconnect => "icons/reconnect.svg",
+            Self::Disconnected => "icons/disconnected.svg",
             Self::Check => "icons/check.svg",
             Self::Spinner => "icons/spinner.svg",
             Self::General => "icons/general.svg",
@@ -193,6 +227,13 @@ impl Icon {
     /// The bundled SVG.
     pub fn bytes(self) -> &'static [u8] {
         match self {
+            Self::Audio => include_bytes!("../icons/audio.svg"),
+            Self::Video => include_bytes!("../icons/video.svg"),
+            Self::Archive => include_bytes!("../icons/archive.svg"),
+            Self::Table => include_bytes!("../icons/table.svg"),
+            Self::Document => include_bytes!("../icons/document.svg"),
+            Self::Code => include_bytes!("../icons/code.svg"),
+            Self::Photo => include_bytes!("../icons/photo.svg"),
             Self::Terminal => include_bytes!("../icons/terminal.svg"),
             Self::Close => include_bytes!("../icons/close.svg"),
             Self::Plus => include_bytes!("../icons/plus.svg"),
@@ -201,6 +242,7 @@ impl Icon {
             Self::Ended => include_bytes!("../icons/ended.svg"),
             Self::Key => include_bytes!("../icons/key.svg"),
             Self::Reconnect => include_bytes!("../icons/reconnect.svg"),
+            Self::Disconnected => include_bytes!("../icons/disconnected.svg"),
             Self::Check => include_bytes!("../icons/check.svg"),
             Self::Spinner => include_bytes!("../icons/spinner.svg"),
             Self::General => include_bytes!("../icons/general.svg"),

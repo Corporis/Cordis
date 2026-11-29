@@ -410,7 +410,14 @@ impl Session {
     /// `term` is what the far side will see in `$TERM`; it decides which
     /// escape sequences programs there will emit, so it must describe what
     /// the *consumer* can actually render, not what we wish it could.
-    pub async fn shell(&self, term: &str, size: WindowSize) -> Result<Shell, SshError> {
+    /// `environment` is asked for and no more: a server sets only the names
+    /// its `AcceptEnv` allows, and says nothing about the rest.
+    pub async fn shell(
+        &self,
+        term: &str,
+        environment: &[(String, String)],
+        size: WindowSize,
+    ) -> Result<Shell, SshError> {
         let mut channel = self
             .handle
             .channel_open_session()
@@ -420,10 +427,16 @@ impl Session {
         // Empty terminal modes leaves the server at its own defaults, which is
         // what OpenSSH sends when it has nothing to override.
         channel
-            .request_pty(true, term, size.columns, size.rows, 0, 0, &[])
+            .request_pty(true, term, size.columns, size.rows, size.pixels[0], size.pixels[1], &[])
             .await
             .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
         confirm(&mut channel, "the pseudo-terminal").await?;
+        for (name, value) in environment {
+            channel
+                .set_env(false, name.as_str(), value.as_str())
+                .await
+                .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
+        }
 
         channel
             .request_shell(true)

@@ -14,10 +14,11 @@ use gpui::{
     App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton, ParentElement,
     PathPromptOptions, Render, SharedString, Styled, Subscription, Window, div, prelude::*, px,
 };
-use tether_plugin::draw::Canvas;
-use tether_ui::{Chrome, Ink, TextField};
+use tether_plugin_draw::Canvas;
+use tether_ui::Chrome;
+use tether_ui_gpui::{Ink, TextField};
 
-use crate::model::{Ask, Inner};
+use tether_plugin_files_core::model::{Ask, Inner};
 
 pub(crate) fn color(rgb: u32, alpha: f32) -> gpui::Rgba {
     gpui::rgb(rgb).opacity(alpha)
@@ -59,7 +60,7 @@ impl Render for FilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ink = Ink::for_appearance(window.appearance());
         let face = self.inner.face();
-        let symbols = tether_ui::panel_symbols(cx);
+        let symbols = tether_ui_gpui::panel_symbols(cx);
         // A field takes the keyboard as it opens: not while this draws.
         if self.fields_stale(&face) {
             cx.defer_in(window, |this, window, cx| this.sync_fields(window, cx));

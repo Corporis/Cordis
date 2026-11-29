@@ -21,7 +21,7 @@ fallback.**
 
 - Settings ▸ Network ▸ SSH Client chooses *OpenSSH* or *Built-in*
   (`network.json`, `ssh`). Until someone chooses, it is OpenSSH when `ssh`
-  is on this machine and can share (`tether_desktop::openssh::Engine`);
+  is on this machine and can share (`tether_desktop_core::openssh::Engine`);
   Windows's OpenSSH has no ControlMaster, so there it is the built-in
   client. OpenSSH chosen on a machine that loses `ssh` is the built-in
   client, not a failing login.
@@ -39,7 +39,7 @@ fallback.**
 - Hosts whose way in only Tether knows stay with the built-in client: a
   Cloudflare tunnel, a key kept in the keychain, a jump host with one.
 - `ssh` asks its questions through `SSH_ASKPASS`, which is Tether's own
-  executable acting as a relay (`tether_desktop::askpass`). It hands each
+  executable acting as a relay (`tether_desktop_core::askpass`). It hands each
   question to the running app over a Unix socket only this account can
   open, under a token for that login. The app answers as it answers russh:
   the saved password, the code from this device's seed, a passphrase or

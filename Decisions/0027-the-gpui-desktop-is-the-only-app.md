@@ -53,10 +53,14 @@ bindings and a .NET build.
   `apple/Extensions/CredentialProvider` provides nothing. It exists
   because a password manager offers only an app with one as a Credential
   Exchange destination.
-- **`tether-ffi` stays, with no generated binding.** The desktop uses its
-  session, file and render types. The UniFFI scaffolding is still in the
-  crate; its `uniffi-bindgen` binary and `uniffi.toml` are gone, and its
-  crate type is a plain `lib`.
+- **`tether-ffi` stays, as a plain Rust facade.** The desktop uses its
+  session, file and render types. UniFFI is gone from it: no
+  scaffolding, derives or dependency, and its crate type is a plain
+  `lib`. Entry points only a binding called went with it.
+- **`tether-tmux` goes.** The tmux control-mode client was reached only
+  through the binding. The desktop's tmux plugin attaches a terminal to
+  tmux instead (`desktop/plugins/tmux`). The spec's native integration
+  (§17) will be designed fresh rather than restored.
 - **The gate follows.** `check.py` jobs are `linux`, `apple` (the pinned
   Xcode, then `swift test --package-path apple`), `desktop`,
   `gpui-release` and `fuzz`. A Windows machine runs `linux` and
@@ -68,10 +72,9 @@ bindings and a .NET build.
   once.
 - There is no phone or tablet app. The iCloud record format is unchanged,
   so a later one can join the same library.
-- The SDK has no Swift or C# consumer in this repository. `molab-apple`,
-  an external consumer, used the Swift facade.
-- `.claude/notes/remote-platform-spec.md` still describes that facade. It
-  is mirrored byte-for-byte in `molab-apple` and is not edited here.
+- The SDK has no Swift or C# consumer in this repository. (Amended by
+  0031: `tether-ffi` is dissolved into `tether-core`, and the spec, no longer
+  mirrored, describes the crates.)
 - Until the Windows platform module lands — the terminal's child HWND,
   dialogs, a secret store, a web view — there is no working Windows app.
   The WinUI app is not kept as a fallback in the meantime.
@@ -79,6 +82,7 @@ bindings and a .NET build.
 ## Not yet
 
 - The Windows platform module (`desktop/src/platform/`, 0022).
-- The Swift SDK facade for outside consumers. It will be designed again,
-  with `molab-apple`, rather than restored.
+- A non-Rust consumer of the SDK. It would choose its own binding over
+  `tether-core` (0031).
+- A tmux control-mode client that draws panes here (spec §17).
 - A phone or tablet app, and which UI stack it would use.

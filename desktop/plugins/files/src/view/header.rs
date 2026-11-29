@@ -10,13 +10,14 @@ use gpui::{
     Transformation, Window, div, prelude::*, px, radians, svg,
 };
 use tether_plugin::text;
-use tether_ui::{
-    Chrome, Icon, Ink, Symbols, TextField, panel_busy, panel_button, panel_mark, panel_toolbar,
+use tether_ui::{Chrome, Icon};
+use tether_ui_gpui::{
+    Ink, Symbols, TextField, panel_busy, panel_button, panel_mark, panel_toolbar,
 };
 
 use super::{FilesView, color};
-use crate::model::{Face, Inner};
-use crate::paths::{Base, Query};
+use tether_plugin_files_core::model::{Face, Inner};
+use tether_plugin_files_core::paths::{Base, Query};
 
 /// The panels' bar of controls, with the panels' buttons and marks: a
 /// plugin that paints itself still looks like the ones the host draws.
@@ -29,6 +30,7 @@ pub(super) fn toolbar(
 ) -> gpui::Div {
     let (back, up, home, add, refresh, hidden) =
         (inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone());
+    let terminal = Arc::clone(inner);
     let above = face.directory.as_deref().is_some_and(|directory| directory != "/");
     let (hidden_name, hidden_fallback) =
         if face.hidden { ("eye", Icon::Check) } else { ("eye.slash", Icon::Close) };
@@ -69,6 +71,15 @@ pub(super) fn toolbar(
             ink,
             cx,
             move |_, _, _| home.go_home(),
+        ))
+        .child(button(
+            "files-terminal-directory",
+            mark("scope", Some(Icon::Terminal), true),
+            "Go to Terminal Working Directory",
+            true,
+            ink,
+            cx,
+            move |_, _, _| terminal.go_to_terminal(),
         ))
         .child(button(
             "files-add",
@@ -162,29 +173,36 @@ fn find_glyph(query: Option<&str>, ink: Ink) -> gpui::Svg {
     glyph(icon).flex_none().text_color(color(ink.subtle, ink.subtle_alpha))
 }
 
-fn crumbs(inner: &Arc<Inner>, directory: Option<&str>, ink: Ink) -> gpui::Div {
+fn crumbs(inner: &Arc<Inner>, directory: Option<&str>, ink: Ink) -> gpui::Stateful<gpui::Div> {
     let mut bar = div()
+        .id("files-breadcrumbs")
+        .min_w(px(0.0))
+        .w_full()
+        .flex_none()
         .flex()
         .items_center()
         .h(px(22.0))
         .px(px(Chrome::SPACE_INLINE))
-        .overflow_hidden()
+        .overflow_x_scroll()
         .text_color(color(ink.subtle, ink.subtle_alpha));
     let Some(directory) = directory else {
         return bar;
     };
     for (index, (name, path)) in pieces(directory).into_iter().enumerate() {
         let inner = Arc::clone(inner);
-        bar = bar.child(
-            div()
-                .id(SharedString::from(format!("files-crumb-{index}")))
-                .cursor_pointer()
-                .child(name)
-                .on_click(move |_, _, _| inner.go(path.clone())),
-        );
-        bar = bar.child(
-            div().px(px(Chrome::SPACE_TIGHT)).text_color(color(ink.separator, 0.4)).child("/"),
-        );
+        if index > 0 {
+            bar = bar.child(div().flex_none().px(px(Chrome::SPACE_TIGHT)).child("/"));
+        }
+        let crumb = div()
+            .flex_none()
+            .whitespace_nowrap()
+            .id(SharedString::from(format!("files-crumb-{index}")))
+            .debug_selector(move || format!("files-crumb-{index}"))
+            .cursor_pointer()
+            .child(name);
+        // A crumb is a folder above: a row dropped there moves up to it.
+        let crumb = super::list::moves_into(crumb, &inner, &path, ink, false);
+        bar = bar.child(crumb.on_click(move |_, _, _| inner.go(path.clone())));
     }
     bar
 }
@@ -201,4 +219,47 @@ fn pieces(directory: &str) -> Vec<(String, String)> {
         pieces.push((text::display(part), path.clone()));
     }
     pieces
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, point, size};
+    use tether_plugin::testing::{FakeShelf, block_on};
+
+    #[gpui::test]
+    fn a_long_path_scrolls_both_ways_and_keeps_its_offset_on_redraw(cx: &mut TestAppContext) {
+        let path = "/a-long-component/another-long-component/a-third-component/last";
+        let shelf = FakeShelf::new(path);
+        let (tab, _, _) = crate::tests::browser(Some(path), Some(shelf));
+        block_on(tab.inner.open_browser());
+        let (view, cx) = cx.add_window_view(|_, cx| FilesView {
+            inner: tab.inner.clone(),
+            focus: cx.focus_handle(),
+            rename: None,
+            find: None,
+            find_ticket: 0,
+        });
+        cx.simulate_resize(size(px(200.0), px(280.0)));
+        cx.run_until_parked();
+        let first = cx.debug_bounds("files-crumb-0").unwrap();
+        let pointer = point(px(85.0), first.center().y);
+        let scroll = |x, y| gpui::ScrollEvent {
+            position: pointer,
+            delta: gpui::ScrollDelta::Pixels(point(px(x), px(y))),
+            modifiers: Default::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        };
+        cx.simulate_event(scroll(0.0, -80.0));
+        cx.run_until_parked();
+        let scrolled = cx.debug_bounds("files-crumb-0").unwrap();
+        assert!(scrolled.origin.x < first.origin.x);
+        cx.update(|_, cx| view.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("files-crumb-0").unwrap(), scrolled);
+        cx.simulate_event(scroll(80.0, 0.0));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("files-crumb-0").unwrap(), first);
+    }
 }

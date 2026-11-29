@@ -18,12 +18,13 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tether_desktop::dialog::{Dialog, Role};
-use tether_desktop::history::Target;
-use tether_desktop::hosts::LOCAL_ID;
-use tether_desktop::split::PaneId;
-use tether_desktop::sync::lock;
-use tether_ffi::{FileEntry, FileKind, RemoteFiles};
+use tether_core::RemoteFiles;
+use tether_core::files::{Entry as FileEntry, Kind as FileKind};
+use tether_desktop_core::dialog::{Dialog, Role};
+use tether_desktop_core::history::Target;
+use tether_desktop_core::hosts::LOCAL_ID;
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::sync::lock;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
@@ -32,7 +33,7 @@ use self::legacy::recover_legacy;
 use self::record::{
     Aside, Content, EditorApplication, LocalVersion, Record, RemoteVersion, private_dir,
 };
-use self::remote::{cleanup, download, publish, pull, version};
+use self::remote::{cleanup, download, holds_synced, publish, pull, version};
 use self::roots::{drop_aside, forget, holds_unsent, records_in, remove_copy, roots};
 pub(crate) use self::roots::{editing_bytes, editing_location, stranded_edits};
 use crate::files_shelf::{FileConnection, download_name};
@@ -148,7 +149,7 @@ impl Editor {
         ui: EditUi,
         runtime: Handle,
     ) -> Option<Arc<Self>> {
-        let support = tether_desktop::storage::support_dir()?;
+        let support = tether_desktop_core::storage::support_dir()?;
         let (root, older) = roots(&support, target)?;
         let mut editors = lock(&EDITORS);
         editors.retain(|_, editor| editor.strong_count() > 0);
@@ -206,8 +207,8 @@ impl Editor {
         path: String,
         ask_above: u64,
     ) -> Result<bool, String> {
-        let path = files.resolve(path).await.map_err(describe)?;
-        let entry = files.stat(path).await.map_err(describe)?;
+        let path = files.resolve(&path).await.map_err(describe)?;
+        let entry = files.stat(&path).await.map_err(describe)?;
         if entry.kind != FileKind::File || entry.permissions & 0o111 != 0 {
             return Ok(false);
         }
@@ -233,10 +234,15 @@ impl Editor {
             if let Some(problem) = self.recover_legacy().await {
                 self.set_problem(Some(problem));
             }
-            let Some((directory, mut record)) =
-                self.find_or_download(&files, entry, name, ask_above).await?
-            else {
-                return Ok(false);
+            let (directory, mut record) = match self.kept(&entry.path)? {
+                Some((directory, mut record)) => {
+                    self.refresh_kept(&files, &directory, &mut record).await?;
+                    (directory, record)
+                }
+                None => match self.download_copy(&files, entry, name, ask_above).await? {
+                    Some(downloaded) => downloaded,
+                    None => return Ok(false),
+                },
             };
             self.open_copy(&directory, &mut record).await?;
         }
@@ -245,19 +251,22 @@ impl Editor {
         Ok(true)
     }
 
-    /// The copy kept for `entry`, or a new one downloaded for it. `None`
-    /// when the person would not have a large file downloaded.
-    async fn find_or_download(
+    /// A kept copy, checked against the far side before it is shown again:
+    /// a file replaced there under the same name is pulled into a copy that
+    /// holds nothing unsent, and asked about in one that holds an edit.
+    async fn refresh_kept(
         &self,
         files: &RemoteFiles,
-        entry: FileEntry,
-        name: String,
-        ask_above: u64,
-    ) -> Result<Option<(PathBuf, Record)>, String> {
-        match self.kept(&entry.path)? {
-            Some(kept) => Ok(Some(kept)),
-            None => self.download_copy(files, entry, name, ask_above).await,
+        directory: &Path,
+        record: &mut Record,
+    ) -> Result<(), String> {
+        let stamp = LocalVersion::read(&record.copy(directory)).map_err(describe)?;
+        let Some(current) = version(files, &record.path).await? else { return Ok(()) };
+        if holds_synced(files, directory, record, current).await? {
+            return Ok(());
         }
+        record.far_side_replaced();
+        self.step(files, directory, record, &mut Deferred::new(), stamp, Some(current)).await
     }
 
     /// The copy already kept for the far side's `path`.

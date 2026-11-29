@@ -18,9 +18,9 @@ viewport offset 0 of 0 history · title ""
  5 │s     crates/tether-terminal/src
    │····bbbbbbbbbbbbbbbbbbbbbbbbbbbb
  6 │   crates/tether-ffi/src/lib.rs
- 7 │ther-ffi/src/lib.rs              app/Sources/TetherApp/SessionModel.swift
- 8 │                     5/7                                                   中文/
-   │···················ccccc
+ 7 │her-ffi/src/lib.rs               app/Sources/TetherApp/SessionModel.swift
+ 8 │                    5/7                                                    中文/
+   │··················ccccc
  9 │ledger.rs
 10 │           5/7
    │·········ccccc

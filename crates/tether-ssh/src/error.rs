@@ -16,9 +16,6 @@ pub enum SshError {
     #[error("host key for {endpoint} was not trusted")]
     HostRejected { endpoint: String },
 
-    #[error("authentication failed")]
-    AuthFailed,
-
     /// The person abandoned an interactive exchange. Not a failure to
     /// authenticate — nothing was attempted (spec §10).
     #[error("the person declined to answer")]

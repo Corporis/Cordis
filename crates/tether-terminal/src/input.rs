@@ -102,6 +102,12 @@ pub enum Input {
     },
     /// Text arriving all at once rather than typed.
     Paste(String),
+    /// Text the platform composed — an input method's output, a grapheme
+    /// built from several scalars — sent as itself.
+    ///
+    /// Not bracketed: bracketed paste tells a program text was *pasted*, and
+    /// this was typed.
+    Text(String),
     /// A pointer event, in cells of the visible grid, counted from the top left.
     ///
     /// Column and row are zero-based. Encoding adds one, which is what the
@@ -125,6 +131,23 @@ impl Input {
         Self::key(Key::Char(c))
     }
 
+    /// What a person typed as `text`, with `modifiers` held.
+    ///
+    /// One scalar is a key, encoded against the modes the remote program
+    /// set. More is composed text — no terminal defines an encoding for
+    /// "é as one keystroke with Control held" — so the modifiers are dropped
+    /// rather than used to invent bytes the far side never expects, and the
+    /// text is sent as itself. The platform keyboard layer resolved the
+    /// grapheme before it got here; splitting it back into a `char` would
+    /// break exactly the input methods people rely on.
+    pub fn typed(text: &str, modifiers: Modifiers) -> Self {
+        let mut scalars = text.chars();
+        match (scalars.next(), scalars.next()) {
+            (Some(c), None) => Self::Key { key: Key::Char(c), modifiers },
+            _ => Self::Text(text.to_owned()),
+        }
+    }
+
     /// The bytes this input is under `modes`.
     ///
     /// For a caller that keeps its own copy of the modes rather than asking
@@ -142,6 +165,7 @@ pub(crate) fn encode(input: &Input, modes: Modes) -> Vec<u8> {
     match input {
         Input::Key { key, modifiers } => encode_key(key, *modifiers, modes),
         Input::Paste(text) => encode_paste(text, modes),
+        Input::Text(text) => text.as_bytes().to_vec(),
         Input::Pointer { button, phase, column, row, modifiers } => {
             encode_pointer(*button, *phase, *column, *row, *modifiers, modes)
         }

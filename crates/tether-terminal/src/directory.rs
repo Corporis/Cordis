@@ -1,112 +1,14 @@
-//! Where the far side's shell says it is.
-//!
-//! A shell with integration reports its working directory after every
-//! command: `OSC 7 ; file://host/path`, or iTerm's `OSC 1337 ;
-//! CurrentDir=/path`. The engine ignores both — they draw nothing — so they
-//! are read here, from the same bytes, beside it.
-//!
-//! A scanner of its own rather than a hook in the engine's parser because
-//! the parser offers none for these, and because it is remote input with a
-//! small, fuzzable grammar (spec §18): bounded, byte-at-a-time, and resumed
-//! across any split a network makes.
+//! Normalize the working-directory report emitted by Ghostty.
 
-/// Longest report kept. A path is shorter than this; a sequence that is not
-/// finished by then is abandoned rather than buffered without end.
-const LIMIT: usize = 4096;
-
-#[derive(Debug, Default)]
-enum State {
-    #[default]
-    Ground,
-    /// Just saw `ESC`.
-    Escape,
-    /// Inside an OSC, collecting its body.
-    Command(Vec<u8>),
-    /// Inside an OSC, just saw `ESC` — the start of `ST`, or not.
-    CommandEscape(Vec<u8>),
-    /// An OSC too long to be one of ours, skipped to its end.
-    Skipping,
-    SkippingEscape,
-}
-
-/// Reads working-directory reports out of a byte stream.
-#[derive(Debug, Default)]
-pub(crate) struct DirectoryScanner {
-    state: State,
-    current: Option<String>,
-}
-
-impl DirectoryScanner {
-    pub fn current(&self) -> Option<&str> {
-        self.current.as_deref()
+/// Accept an absolute path, or the path from a shell's file URI.
+pub(crate) fn absolute(value: &str) -> Option<String> {
+    if value.len() > 4096 {
+        return None;
     }
-
-    pub fn feed(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.state = match std::mem::take(&mut self.state) {
-                State::Ground => match byte {
-                    0x1b => State::Escape,
-                    _ => State::Ground,
-                },
-                State::Escape => match byte {
-                    b']' => State::Command(Vec::new()),
-                    0x1b => State::Escape,
-                    _ => State::Ground,
-                },
-                State::Command(mut body) => match byte {
-                    0x07 => {
-                        self.finish(&body);
-                        State::Ground
-                    }
-                    0x1b => State::CommandEscape(body),
-                    // A C0 control other than BEL or ESC cancels the
-                    // sequence, as it does in the engine.
-                    0x18 | 0x1a => State::Ground,
-                    _ if body.len() >= LIMIT => State::Skipping,
-                    _ => {
-                        body.push(byte);
-                        State::Command(body)
-                    }
-                },
-                State::CommandEscape(body) => match byte {
-                    b'\\' => {
-                        self.finish(&body);
-                        State::Ground
-                    }
-                    b']' => State::Command(Vec::new()),
-                    _ => State::Ground,
-                },
-                State::Skipping => match byte {
-                    0x07 | 0x18 | 0x1a => State::Ground,
-                    0x1b => State::SkippingEscape,
-                    _ => State::Skipping,
-                },
-                State::SkippingEscape => match byte {
-                    b']' => State::Command(Vec::new()),
-                    _ => State::Ground,
-                },
-            };
-        }
-    }
-
-    fn finish(&mut self, body: &[u8]) {
-        if let Some(path) = parse(body) {
-            self.current = Some(path);
-        }
-    }
-}
-
-/// The absolute path a report names, if it is a report and names one.
-fn parse(body: &[u8]) -> Option<String> {
-    let body = std::str::from_utf8(body).ok()?;
-    let path = if let Some(url) = body.strip_prefix("7;") {
-        // `file://host/path`: the host is the far side's own name for
-        // itself, and the path is what matters here.
-        let rest = url.strip_prefix("file://")?;
-        let slash = rest.find('/')?;
-        decode(&rest[slash..])?
+    let path = if let Some(uri) = value.strip_prefix("file://") {
+        decode(&uri[uri.find('/')?..])?
     } else {
-        body.strip_prefix("1337;CurrentDir=")?.to_owned()
+        value.to_owned()
     };
     (path.starts_with('/') && !path.chars().any(char::is_control)).then_some(path)
 }
@@ -141,9 +43,9 @@ mod tests {
     }
 
     #[test]
-    fn a_cancelled_sequence_reports_nothing() {
-        let mut scanner = DirectoryScanner::default();
-        scanner.feed(b"\x1b]7;file://h/tmp\x18\x07");
-        assert_eq!(scanner.current(), None);
+    fn a_relative_or_malformed_working_directory_is_ignored() {
+        assert_eq!(absolute("file://lab/with%20space"), Some("/with space".to_owned()));
+        assert_eq!(absolute("file://lab/with%07control"), None);
+        assert_eq!(absolute("relative/path"), None);
     }
 }

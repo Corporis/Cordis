@@ -1,6 +1,6 @@
 //! How a cell looks.
 //!
-//! These are our own types. A consumer that matched on `alacritty_terminal`'s
+//! These are our own types. A consumer that matched on `libghostty-vt`'s
 //! colour enum would be pinned to the engine we happen to use (spec §8).
 
 /// One of the sixteen names a terminal palette gives its base colours, plus

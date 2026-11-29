@@ -9,7 +9,7 @@ Built-in plugins (Rust crates under `desktop/plugins/`, registered in
 the same contract, `tether-plugin` (`Decisions/0023`). This host does not name
 the built-in ones.
 
-The host is `desktop/src/web_plugins`. On a Mac the page is a `wry` web view
+The host is `desktop/core/src/web_plugins`. On a Mac the page is a `wry` web view
 (`desktop/src/platform/mac_page.rs`) kept off the network by
 `desktop/src/platform/mac_page_isolation.rs`. It is not part of the Rust SDK
 and not part of `remote-platform-spec.md`.
@@ -69,7 +69,7 @@ first. Uninstall also drops that plugin's stored keys and network grants.
 
 The page talks JSON through `tether.call`: `api`, `session`, `id`, `method`,
 `payload`. The web view is one transport. Its handler forwards bytes to the
-gateway (`desktop/src/web_plugins/gateway`) and calls nothing else.
+gateway (`desktop/core/src/web_plugins/gateway`) and calls nothing else.
 
 The session id in a page message is replaced with the session that owns
 the web view before the gateway sees it.
@@ -78,32 +78,63 @@ the web view before the gateway sees it.
 |---|---|---|
 | `storage.plugin.get` | `storage.plugin` | A string stored for this plugin id, or null |
 | `storage.plugin.set` | `storage.plugin` | Stores a string for this plugin id |
-| `host.notify` | none | Posts a notification the host shows. `{title, body}` |
+| `host.notice` | none | A note in the window only. `{title, body?, activation?}` |
+| `host.notify` | `statusBar` | The system's notification only. `{id, title, body?, sound?, activation?}`; answers `notificationResult` |
 | `host.ask` | none | A dialog the host shows. Returns `{action, value}` |
 | `host.context` | none | `{hostID, hostLabel, shellLabel, connected}` for this activation |
 | `host.reconnect` | none | Asks the host to reconnect this tab. Returns the context |
+| `host.notificationPermission` | `statusBar` | `{authorized}`: whether system notifications are allowed |
+| `host.requestNotifications` | `statusBar` | Asks for that permission; answers a `notificationPermission` event |
+| `host.panelHeight` | `panel` | `{height}`, 1…720 points: the popup's preferred height |
+| `host.dismissPanel` | `panel` or `statusBar` | Closes the plugin's popup or the list over its meter |
+| `host.panelState` | `standaloneStatusPanel` | Background page: publishes a JSON snapshot. Panel: reads the latest and hears `panelState` on each new one |
+| `host.retryPanel` | `standaloneStatusPanel` | Panel only: sends the background page a `retryPanel` event |
+| `host.openSettings` | `settingsURL` | Opens the declared settings address in the app that handles it |
+| `host.settingsSnapshot` | `companion` + consent | The settings the companion app publishes for this plugin, or null |
+| `host.ensureCompanion` | `companion` + consent | Starts the companion app's service. Not awaited |
+| `network.stream` / `network.closeStream` | `network` + consent | One GET SSE stream from a declared endpoint |
+| `network.post` / `network.put` | `network.write` + consent | A JSON object body to a declared endpoint |
+
+An undeclared call answers `permissionDenied`; a declared one the person
+revoked answers `consentDenied` (`Decisions/0030`).
 
 `network` requires an exact `networkURLs` list. `network.stream` opens one
 GET SSE subscription per activation after consent; `network.closeStream` closes
 it. HTTPS is allowed; HTTP only to literal loopback. Redirects, cookies, cached
 credentials and direct WebKit network requests are blocked. SSE events are
 bounded at 2 MiB and parsed off the UI thread. Events reach `tether.onEvent`;
-closing a session cancels its stream. Network consent is collected once during
-installation and kept outside the plugin package, in Application Support
-`Tether/plugins.json`, keyed by plugin identity and exact approved endpoint. Background pages and panels share the grant across activation,
+closing a session cancels its stream. `network.write` (which needs `network`)
+lets the page also POST and PUT a JSON object to those endpoints.
+
+`settingsURL` is an address with a custom scheme (`scheme://host…`), validated
+at install: no userinfo or whitespace, and none of the schemes the system,
+the network or Tether answer. Declared alone it is Open Settings. The
+`companion` permission (which needs it) lets the page start the service of
+the app that opens that address and read the settings it publishes; the app
+names the plugin's id in its `Info.plist` (`TetherCompanionPlugin`). The host
+names no package's scheme; `check.py` is the test.
+
+Installing, updating or reloading a package allows what it declares — the
+exact endpoints and the companion's address; that is kept outside the plugin
+package, in Application Support `Tether/plugins.json`, keyed by plugin identity
+and exact address. Background pages and panels share the grant across activation,
 disable/enable and app relaunch. Runtime requests never ask for consent. Uninstall
-removes the grant. On its first launch the host inherits an earlier host's
-`.network-grants.json`.
+removes the grant.
+
+`plugins.json` is also written by `--install-plugin`, `--update-plugin` and
+`--uninstall-plugin` while the app may be running, so every change is made to
+what the file holds at that moment. A file that does not read is left as it is
+until the next change, which moves it aside as `plugins.json.bak` (or a
+numbered `.bak`) first.
 
 There is no `document.read`: nothing hands a page a document, so a manifest
 that declares it is refused at install. A refusal stores nothing. Plugins do
 not inherit the app's files, SSH, or keychain.
 
-Consent goes through the one dialog path (`platform::ask`). `host.notify` is a notification the
-host posts, and returns without waiting. Network installation prompts name the
-plugin, distinguish local and external services, show approved endpoint
-addresses, and explain the saved decision. Their verbs are Allow and Install and
-Cancel.
+Questions go through the one dialog path (`platform::ask`). `host.notice` and
+`host.notify` are two interfaces and never stand in for each other: the first
+is a note the window draws, the second the system's notification. Network
+access is granted by installing; Settings' Revoke…/Allow… is the only prompt.
 
 ## Runtime
 
@@ -144,15 +175,26 @@ Native plugins and web pages call one contract. `Host` in `tether-plugin` is
 that contract for compiled plugins. The page reaches it through `tether.call`
 and the same names on `window.tether` (`notify`, `ask`, `storage`, `reconnect`).
 `tether.context` is the tab the page was opened against. The host posts
-notifications and shows dialogs; a plugin does not.
+notifications and shows dialogs; a plugin does not. What only a page needs —
+`PageCall`, `WebPage`, a package's background, status and attachment pages,
+and what its manifest declares — is not in the contract but in the web host
+(`tether_desktop_core::web_plugins::Package`); the registry keeps each installed
+package as one (`Decisions/0030`).
 
-Disable/uninstall closes workspaces, cancels in-flight activation and unloads
-background pages before dropping files. Activation revalidates both package
-contents and the manifest to prevent stale permissions being reused.
+Disable/uninstall cancels in-flight activation, unloads pages and their
+streams, and closes attachments before `deactivate`; uninstall drops files
+only after that, and attaches the plugin again if they would not go. An
+update saves the new grants before stopping the old activation, so a refusal
+leaves it running. Activation revalidates both package contents and the
+manifest to prevent stale permissions being reused.
 
-The Nerve example lives in Nerve's `surfaces/tether`, independently of the
-host, with SSE-driven jobs, structured status and ribbon contributions. Its hub
-is an independently running service, not code loaded or launched by the plugin.
+A terminal's attachments answer in registration order — built-in plugins,
+then packages as installed — however often one was turned off and on.
+
+Nerve is an example of a package that declares these: its `surfaces/tether`
+asks for `network`, `network.write` and `companion` with `settingsURL`
+`nerve://settings`, for SSE-driven jobs, structured status, ribbon
+contributions and the Nerve app's hub service. The host does not name it.
 
 ## Tab indicator contribution (2026-10-19)
 
@@ -178,8 +220,9 @@ the same way by the app and by every producer, and compared one way: tab
 marks, tab symbols, row landing and tmux's pane claim all use it
 (`desktop/src/plugin_host/routing.rs`).
 
-- A remote shell's machine is the `~/.ssh/config` Host it was opened with
-  (`connect::ssh_target`). That file is the single source: the stanza decides where
+- A remote shell's machine is the `~/.ssh/config` Host it was opened with:
+  the saved host's label, else its address (`Host::display_name`,
+  `machine_name` in `routing.rs`). That file is the single source: the stanza decides where
   `ssh` lands, and Nerve's hub reaches the same machine through the same stanza
   and names its jobs by it. The far side's own `hostname` is not used.
 - A local shell's machine is this Mac's Bonjour name, `<LocalHostName>.local`

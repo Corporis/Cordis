@@ -1,0 +1,230 @@
+use std::time::Duration;
+
+use tether_terminal::Key;
+
+use super::*;
+use crate::producer::{Output, ProducerError};
+
+/// What a producer was told of the window.
+type Size = (ScreenSize, Option<[u32; 2]>);
+
+/// A shell that prints what the test sends it and records what it is
+/// sent, in order.
+struct Probe {
+    output: tokio::sync::mpsc::UnboundedReceiver<Output>,
+    writes: Arc<Mutex<Vec<u8>>>,
+    sizes: Arc<Mutex<Vec<Size>>>,
+}
+
+impl Producer for Probe {
+    async fn write(&mut self, bytes: Vec<u8>) -> Result<(), ProducerError> {
+        self.writes.lock().unwrap().extend(bytes);
+        Ok(())
+    }
+    async fn resize(
+        &mut self,
+        size: ScreenSize,
+        cell: Option<[u32; 2]>,
+    ) -> Result<(), ProducerError> {
+        self.sizes.lock().unwrap().push((size, cell));
+        Ok(())
+    }
+    async fn next_output(&mut self) -> Option<Output> {
+        self.output.recv().await
+    }
+    async fn close(self) {}
+}
+
+fn probe() -> (TerminalSession, tokio::sync::mpsc::UnboundedSender<Output>, Arc<Mutex<Vec<u8>>>) {
+    let (sender, output) = tokio::sync::mpsc::unbounded_channel();
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let session = TerminalSession::start(
+        Probe { output, writes: Arc::clone(&writes), sizes: Arc::default() },
+        ScreenSize::new(20, 4),
+        Options::default(),
+    );
+    (session, sender, writes)
+}
+
+async fn printed(
+    session: &TerminalSession,
+    sender: &tokio::sync::mpsc::UnboundedSender<Output>,
+    bytes: &[u8],
+) {
+    let before = session.shared.generation.load(Ordering::Relaxed);
+    sender.send(Output::Bytes(bytes.to_vec())).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while session.shared.generation.load(Ordering::Relaxed) == before {
+            session.changed().await;
+        }
+    })
+    .await
+    .expect("the pump fed the bytes");
+}
+
+async fn received(writes: &Mutex<Vec<u8>>, expected: &[u8]) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while writes.lock().unwrap().as_slice() != expected {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("sent {:?}, wanted {:?}", writes.lock().unwrap(), expected));
+}
+
+/// The parser holding the terminal — a long feed during a `cat` — does
+/// not hold up typing, and the keys still go out in order, encoded
+/// against the modes the program set.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn typing_does_not_wait_for_the_parser() {
+    let (session, sender, writes) = probe();
+    // Application cursor keys, then enough lines to scroll back over.
+    printed(&session, &sender, b"\x1b[?1h1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8").await;
+    session.scroll(Scroll::PageUp);
+    assert!(session.viewport().offset > 0, "scrolled back before typing");
+
+    let busy = session.shared.terminal.lock().unwrap();
+    let (done, finished) = std::sync::mpsc::channel();
+    let sent = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            session.send(&Input::character('a')).unwrap();
+            session.send(&Input::key(Key::Up)).unwrap();
+            session.send(&Input::character('b')).unwrap();
+            done.send(()).unwrap();
+        });
+        let sent = finished.recv_timeout(Duration::from_secs(1));
+        // Released before asserting, so a regression fails rather than
+        // deadlocking the scope.
+        drop(busy);
+        sent
+    });
+    assert!(sent.is_ok(), "send waited for the terminal lock");
+
+    received(&writes, b"a\x1bOAb").await;
+    assert_eq!(session.viewport().offset, 0, "typing returned to the live screen");
+}
+
+/// A wheel that scrolls this side's history wakes the repaint loop, as
+/// `scroll` does. Without it the viewport moved and nothing redrew.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wheel_over_history_is_a_change() {
+    let (session, sender, _) = probe();
+    printed(&session, &sender, b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8").await;
+    let before = session.shared.generation.load(Ordering::Relaxed);
+    session.wheel(-2, 0, 0, false).unwrap();
+    assert_eq!(session.viewport().offset, 2, "two lines back into history");
+    assert!(session.shared.generation.load(Ordering::Relaxed) > before, "the loop was told");
+}
+
+/// Composed text is typing too: it returns to the live screen as a key
+/// does, and is sent as itself. It used to bypass `send`, so an emoji typed
+/// while reading history landed somewhere off screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn composed_text_returns_to_the_live_screen() {
+    let (session, sender, writes) = probe();
+    printed(&session, &sender, b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8").await;
+    session.scroll(Scroll::PageUp);
+    assert!(session.viewport().offset > 0, "scrolled back before typing");
+
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    session.send(&Input::typed(family, tether_terminal::Modifiers::control())).unwrap();
+
+    received(&writes, family.as_bytes()).await;
+    assert_eq!(session.viewport().offset, 0, "typing returned to the live screen");
+}
+
+/// A program part way through a synchronized redraw (DECSET 2026) is not a
+/// change; finishing is one, and one that never finishes is shown anyway.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_frame_is_not_a_change_until_it_is_whole_or_late() {
+    let (session, sender, _) = probe();
+    printed(&session, &sender, b"first").await;
+    let before = session.shared.generation.load(Ordering::Relaxed);
+
+    sender.send(Output::Bytes(b"\x1b[?2026h\r\x1b[2Ksec".to_vec())).unwrap();
+    received_by_terminal(&session).await;
+    // Beginning to hold is a frame finished: the one left on screen.
+    assert!(session.shared.generation.load(Ordering::Relaxed) <= before + 1);
+    assert!(session.screen().text().contains("first"));
+    printed(&session, &sender, b"ond\x1b[?2026l").await;
+    assert!(session.screen().text().contains("second"));
+
+    sender.send(Output::Bytes(b"\x1b[?2026h\r\x1b[2Kstuck".to_vec())).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !session.screen().text().contains("stuck") {
+            session.changed().await;
+        }
+    })
+    .await
+    .expect("a hold that never ends is ended");
+}
+
+async fn received_by_terminal(session: &TerminalSession) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !session.shared.lock().holding() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the pump fed the bytes");
+}
+
+/// What a frame asks of a session does not wait for the disk, however long
+/// the archive's transaction takes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn drawing_does_not_wait_for_the_archive() {
+    let directory =
+        std::env::temp_dir().join(format!("tether-busy-archive-{}", std::process::id()));
+    let archive = crate::history::HistoryArchive::create(&directory, None).unwrap();
+    let (sender, output) = tokio::sync::mpsc::unbounded_channel();
+    let session = TerminalSession::start_recorded(
+        Probe { output, writes: Arc::default(), sizes: Arc::default() },
+        ScreenSize::new(20, 4),
+        Options::default(),
+        Some(archive),
+    );
+    // Another writer holds the database: the archive's own waits for it.
+    let other = rusqlite::Connection::open(directory.join("history.sqlite")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    printed(&session, &sender, b"1\r\n2\r\n3\r\n4\r\n5\r\n6").await;
+    // Long enough for a checkpoint to begin and stay waiting.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let started = std::time::Instant::now();
+    session.update();
+    session.history_error();
+    printed(&session, &sender, b"\r\n7").await;
+    assert!(started.elapsed() < Duration::from_millis(500), "waited for the disk");
+    assert!(session.screen().text().contains('7'));
+
+    other.execute_batch("COMMIT").unwrap();
+    session.close().await.unwrap();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// The far side hears the cell's pixels with the size, once for both, and a
+/// program in mode 2048 hears it in band without printing anything first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fitting_tells_the_far_side_how_big_a_cell_is() {
+    let (_sender, output) = tokio::sync::mpsc::unbounded_channel();
+    let (writes, sizes) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let session = TerminalSession::start(
+        Probe { output, writes: Arc::clone(&writes), sizes: Arc::clone(&sizes) },
+        ScreenSize::new(20, 4),
+        Options::default(),
+    );
+    session.shared.lock().feed(b"\x1b[?2048h");
+    session.shared.lock().take_replies();
+    session.fit(ScreenSize::new(30, 5), Some([9, 18])).unwrap();
+    received(&writes, b"\x1b[48;5;30;90;270t").await;
+    session.resize(ScreenSize::new(40, 5)).unwrap();
+    received(&writes, b"\x1b[48;5;30;90;270t\x1b[48;5;40;90;360t").await;
+    assert_eq!(
+        *sizes.lock().unwrap(),
+        [
+            (ScreenSize::new(30, 5), Some([9, 18])),
+            // The cell stays what it was.
+            (ScreenSize::new(40, 5), Some([9, 18])),
+        ]
+    );
+}

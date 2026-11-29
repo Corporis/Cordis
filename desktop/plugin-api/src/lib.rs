@@ -18,12 +18,12 @@
 //!
 //! Two inspector paths run together. The data path returns a [`Panel`] or
 //! [`Row`]s and the host draws them; what was clicked comes back as an event.
-//! The drawn path ([`Attachment::canvas`], the `draw` feature) hands the host
-//! a view the plugin painted, and the host mounts it. A gui host may also
-//! show a page the attachment names ([`Attachment::web_page`]); naming it
-//! links no toolkit. The default build of this crate still links no UI
-//! toolkit, no async runtime and no SDK, so a data plugin links none of
-//! them. Extension points arrive with the plugin that needs them (spec §22).
+//! The drawn path ([`Attachment::canvas`], a `tether_plugin_draw::Canvas`) hands the host
+//! a view the plugin painted, and the host mounts it. A web package's page
+//! is the web host's own business (`desktop/core/src/web_plugins`), not this
+//! contract's. The default build of this crate still links no UI toolkit,
+//! no async runtime and no SDK, so a data plugin links none of them.
+//! Extension points arrive with the plugin that needs them (spec §22).
 
 use std::any::Any;
 use std::future::Future;
@@ -38,10 +38,6 @@ pub mod text;
 mod transfer;
 
 pub use transfer::{Transfer, TransferError};
-
-/// The drawn inspector. Off unless a plugin paints and the gui host mounts it.
-#[cfg(feature = "draw")]
-pub mod draw;
 
 /// What a panel and a settings row are made of.
 pub mod ui {
@@ -201,18 +197,18 @@ pub trait Plugin: Send + Sync + 'static {
         None
     }
 
-    fn background_page(&self, _host: Arc<dyn Host>) -> Option<WebPage> {
+    /// The panel the host draws in a popup over the status meter, as a
+    /// list it owns. `None` until the plugin has one.
+    fn status_panel(&self) -> Option<Panel> {
         None
     }
 
-    /// A status panel independent of terminal attachments.
-    fn status_page(&self, _host: Arc<dyn Host>) -> Option<WebPage> {
-        None
-    }
+    /// A press in the [`status_panel`](Plugin::status_panel).
+    fn status_panel_event(&self, _event: PanelEvent) {}
 
-    fn network_urls(&self) -> &[String] {
-        &[]
-    }
+    /// A notice or a notification the plugin posted with an `activation`
+    /// was clicked, while no page of its was on screen to hear it.
+    fn notification_activated(&self, _token: &str) {}
 
     /// Releases plugin-wide state on disable, replacement, uninstall or app exit.
     /// Terminal attachments are closed separately by the host.
@@ -246,42 +242,6 @@ pub trait Plugin: Send + Sync + 'static {
     }
 }
 
-/// A call from a page into the host. `payload` and the returned text are JSON.
-/// The host runs [`PageCall::call`] off the thread that draws the window:
-/// a question waits there.
-pub trait PageCall: Send + Sync {
-    fn call(&self, method: &str, payload: &str) -> String;
-
-    /// JSON values waiting for the page, oldest first. The host delivers
-    /// them and the list is empty afterwards.
-    fn take_events(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    /// Asks the host to draw again, so a reply reaches the page.
-    fn wake(&self) {}
-
-    /// The visible page may report its preferred popover height in points.
-    fn panel_height(&self) -> Option<f32> {
-        None
-    }
-
-    fn activate(&self, _token: &str) {}
-
-    fn reply_queued(&self) {}
-
-    fn page_closed(&self) {}
-}
-
-/// The page a gui host may show for an attachment. The files and the call
-/// are named here; this crate does not open a view.
-#[derive(Clone)]
-pub struct WebPage {
-    pub root: std::path::PathBuf,
-    pub entry: std::path::PathBuf,
-    pub call: Arc<dyn PageCall>,
-}
-
 /// A plugin on one terminal. Called on the host's UI thread.
 pub trait Attachment: Send {
     /// Other terminals displayed inside this surface, for status indicators.
@@ -308,15 +268,9 @@ pub trait Attachment: Send {
     }
 
     /// The inspector this attachment paints, when it paints one.
-    /// The gui host downcasts it to the canvas type from the `draw` feature.
+    /// The host downcasts it to `tether_plugin_draw::Canvas`.
     /// Empty means the data path: the host draws [`Self::inspector`].
     fn canvas(&self) -> Option<Arc<dyn Any + Send + Sync>> {
-        None
-    }
-
-    /// The page the gui host shows in the inspector, when this attachment
-    /// has one. Empty leaves the data path or the drawn path.
-    fn web_page(&self) -> Option<WebPage> {
         None
     }
 
@@ -436,6 +390,14 @@ pub trait Surface: Send + Sync {
     /// The directory the shell last reported.
     fn directory(&self) -> Option<String>;
 
+    /// Where the terminal is working: [`Surface::directory`], or — a shell
+    /// that reports none — asked of the machine it runs on. May run a
+    /// command there, so it is for a person's action, not for polling.
+    fn working_directory(&self) -> BoxFuture<Option<String>> {
+        let directory = self.directory();
+        Box::pin(async move { directory })
+    }
+
     /// The program in the terminal asked to hear the pointer.
     fn mouse(&self) -> bool;
 
@@ -477,6 +439,11 @@ pub trait Surface: Send + Sync {
     /// Brings this terminal to the front.
     fn focus(&self);
 
+    /// Says `note` briefly by the pointer, over the terminal: what came of
+    /// a link [`Attachment::open_link`] was given — a file not there. A few
+    /// words, as a tooltip has.
+    fn link_note(&self, _note: &str) {}
+
     /// Opens this plugin's inspector.
     fn show(&self);
 
@@ -486,9 +453,12 @@ pub trait Surface: Send + Sync {
 
 /// What a plugin may ask of the host. One per plugin: its storage is its own.
 pub trait Host: Send + Sync {
+    /// Whether the person allowed this plugin `url`: a network address or a
+    /// companion's settings address its package declared (Decisions/0030).
     fn network_allowed(&self, _url: &str) -> bool {
         false
     }
+
     /// Runs `task` to completion.
     fn spawn(&self, task: BoxFuture<()>);
 
@@ -513,7 +483,10 @@ pub trait Host: Send + Sync {
     /// A string the plugin kept, by key.
     fn get(&self, key: &str) -> Option<String>;
 
-    fn set(&self, key: &str, value: &str);
+    /// Keeps `value` under `key`. Refused, and nothing kept, when the plugin
+    /// already keeps all it may, when it could not be written, or when the
+    /// plugin is no longer running; the reason is a sentence for a person.
+    fn set(&self, key: &str, value: &str) -> Result<(), String>;
 
     /// A question with one verb. `false` is Cancel, or a window that is gone.
     fn confirm(&self, title: &str, verb: &str) -> BoxFuture<bool>;
@@ -554,29 +527,44 @@ pub trait Host: Send + Sync {
         Box::pin(async { false })
     }
 
-    /// A notice. The host shows it and the caller does not wait.
-    fn notify(&self, _title: &str, _body: &str) {}
+    /// An in-app notice: a note in this window's stack, over the terminal,
+    /// gone after a few seconds. It reaches no system and needs no
+    /// permission. A click opens the plugin and, with an `activation`, hands
+    /// it to [`Plugin::notification_activated`]. The caller does not wait.
+    fn notice(&self, _notice: Notice) {}
 
+    /// A system notification: the platform's own (Notification Center on a
+    /// Mac), shown while Tether is in the background too, and only there —
+    /// not also as a note. `true` when the system took it.
     fn deliver_notification(&self, _notice: Notification) -> BoxFuture<bool> {
         Box::pin(async { false })
     }
 
+    /// Whether system notifications are allowed; with `request`, asks.
     fn notification_permission(&self, _request: bool) -> BoxFuture<bool> {
         Box::pin(async { false })
     }
 
+    /// The settings the companion app that opens `url` publishes for this
+    /// plugin, as a JSON object. The caller has checked that the package
+    /// declared its companion and the person allowed it (Decisions/0030).
     fn companion_settings(&self, _url: &str) -> BoxFuture<Option<String>> {
         Box::pin(async { None })
     }
 
+    /// Starts the service of the companion app that opens `url`, when that
+    /// app names this plugin. Checked as [`Host::companion_settings`] is.
     fn ensure_companion(&self, _url: &str) -> BoxFuture<bool> {
         Box::pin(async { false })
     }
 
+    /// Closes the popup the plugin's status list or page is in.
     fn dismiss_panel(&self) {}
 
     fn copy_text(&self, _text: String) {}
 
+    /// Shows a file or folder on this machine selected in the platform's
+    /// file manager. False when it is not there, or there is none.
     fn reveal_file(&self, _path: String) -> BoxFuture<bool> {
         Box::pin(async { false })
     }
@@ -595,7 +583,16 @@ impl MenuItem {
     }
 }
 
-/// A native notice whose activation is scoped to the requesting plugin.
+/// What [`Host::notice`] shows in the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+    pub activation: Option<String>,
+}
+
+/// What [`Host::deliver_notification`] hands the system. Its activation is
+/// scoped to the requesting plugin.
 pub struct Notification {
     pub title: String,
     pub body: String,
@@ -675,8 +672,8 @@ pub trait FileShelf: Send + Sync {
         transfer: Arc<Transfer>,
     ) -> BoxFuture<Result<String, TransferError>>;
 
-    /// A copy of `path` that can be fetched again, in this account's own
-    /// temporary directory and under the file's name: what a preview shows.
+    /// A copy of `path` that can be fetched again, in the host's cache here
+    /// and under the file's name: what a preview shows.
     fn fetch(
         &self,
         path: String,
@@ -714,6 +711,13 @@ pub trait FileShelf: Send + Sync {
 
     fn editing_problem(&self) -> Option<String> {
         None
+    }
+
+    /// Whether these files are this machine's own and the platform has a
+    /// file manager to show one in ([`Host::reveal_file`]). A far side's
+    /// files are not.
+    fn on_this_machine(&self) -> bool {
+        false
     }
 
     /// The first `limit` bytes of a file, for a preview.

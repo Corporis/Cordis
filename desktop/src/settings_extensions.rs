@@ -5,21 +5,22 @@
 //! (`<plugin>/<row>`) so two plugins cannot answer for each other, and the
 //! scope comes off before the plugin hears the change.
 
+use std::sync::Arc;
+
 use gpui::Context;
-use tether_desktop::dialog::{Dialog, Role};
-use tether_desktop::settings::Section;
+use tether_desktop_core::dialog::{Dialog, Role};
+use tether_desktop_core::settings::Section;
+use tether_desktop_core::web_plugins::{Declared, Package};
 use tether_plugin::{Host, Metadata, Plugin, Row, SettingsEvent};
 use tether_ui::{Group, Page, Tone};
 
 use crate::platform;
 use crate::workspace::Desktop;
 
-fn install_picked(
-    path: &std::path::Path,
-) -> Result<std::sync::Arc<dyn tether_plugin::Plugin>, &'static str> {
-    let root = tether_desktop::web_plugins::directory().ok_or("unreadable")?;
+fn install_picked(path: &std::path::Path) -> Result<Arc<dyn Package>, &'static str> {
+    let root = tether_desktop_core::web_plugins::directory().ok_or("unreadable")?;
     std::fs::create_dir_all(&root).map_err(|_| "unreadable")?;
-    tether_desktop::web_plugins::install(path, &root)
+    tether_desktop_core::web_plugins::install(path, &root)
 }
 
 /// A switch's id: which plugin it turns on or off.
@@ -91,8 +92,8 @@ pub(crate) fn status_bar_groups(
 }
 
 /// The status bar move an action id asks for.
-fn status_move(id: &str) -> Option<(&str, tether_desktop::status_bar::Move)> {
-    use tether_desktop::status_bar::Move;
+fn status_move(id: &str) -> Option<(&str, tether_desktop_core::status_bar::Move)> {
+    use tether_desktop_core::status_bar::Move;
     [(MOVE_EARLIER, Move::Earlier), (MOVE_LATER, Move::Later), (MOVE_ACROSS, Move::Across)]
         .into_iter()
         .find_map(|(prefix, step)| id.strip_prefix(prefix).map(|plugin| (plugin, step)))
@@ -121,7 +122,7 @@ pub(crate) fn release_group(form: &ReleaseForm) -> Group {
         secure: false,
     }];
     rows.push(Row::Button {
-        id: tether_desktop::web_plugins::INSTALL.into(),
+        id: tether_desktop_core::web_plugins::INSTALL.into(),
         title: "Install from Folder…".into(),
         destructive: false,
     });
@@ -148,25 +149,31 @@ pub(crate) struct Extension {
 /// `plugin` as the page shows it, its rows read through `host`.
 pub(crate) fn extension(plugin: &dyn Plugin, on: bool, host: &dyn Host) -> Extension {
     let metadata = plugin.metadata();
-    let mut rows: Vec<_> = if on {
+    let rows: Vec<_> = if on {
         plugin.settings(host).into_iter().map(|row| scoped(row, &metadata.id)).collect()
     } else {
         Vec::new()
     };
-    if cfg!(target_os = "macos") && on && !plugin.network_urls().is_empty() {
-        let authorized = plugin.network_urls().iter().all(|url| host.network_allowed(url));
-        rows.insert(
-            0,
-            Row::Command {
-                label: "Network Access".into(),
-                value: if authorized { "Allowed" } else { "Not Allowed" }.into(),
-                id: format!("{}/network-access", metadata.id),
-                title: if authorized { "Revoke…" } else { "Allow…" }.into(),
-                destructive: false,
-            },
-        );
-    }
     Extension { metadata, on, rows }
+}
+
+/// A package's access row, first under its switch while it is on: whether
+/// the person allows what its manifest declared (Decisions/0030).
+fn with_access(mut extension: Extension, declared: &Declared, host: &dyn Host) -> Extension {
+    let addresses = declared.addresses();
+    if !extension.on || addresses.is_empty() {
+        return extension;
+    }
+    let authorized = addresses.iter().all(|url| host.network_allowed(url));
+    let row = Row::Command {
+        label: "Network Access".into(),
+        value: if authorized { "Allowed" } else { "Not Allowed" }.into(),
+        id: format!("{}/network-access", extension.metadata.id),
+        title: if authorized { "Revoke…" } else { "Allow…" }.into(),
+        destructive: false,
+    };
+    extension.rows.insert(0, row);
+    extension
 }
 
 pub(crate) fn extensions_page(extensions: &[Extension]) -> Page {
@@ -216,13 +223,15 @@ pub(crate) fn extensions_page(extensions: &[Extension]) -> Page {
     }
 }
 
-/// An installed package can be replaced: Update… stands with the
-/// package's other buttons, under its card.
+/// An installed package can be reloaded from its files on disk, or replaced:
+/// Reload and Update… stand with the package's other buttons, under its card.
 fn updatable(mut extension: Extension) -> Extension {
     let id = &extension.metadata.id;
+    let reload =
+        Row::Button { id: format!("{id}/reload"), title: "Reload".into(), destructive: false };
     let update =
         Row::Button { id: format!("{id}/update"), title: "Update…".into(), destructive: false };
-    extension.rows.push(update);
+    extension.rows.extend([reload, update]);
     extension
 }
 
@@ -288,10 +297,16 @@ impl Desktop {
             .iter()
             .map(|plugin| {
                 let id = plugin.metadata().id;
-                let extension =
-                    extension(&**plugin, self.plugins.is_enabled(&id), &*self.plugins.host(&id));
+                let host = self.plugins.host(&id);
+                let extension = extension(&**plugin, self.plugins.is_enabled(&id), &*host);
                 // The registry knows a package from a built-in; the disk is not asked.
-                if self.plugins.registry.is_package(&id) { updatable(extension) } else { extension }
+                match self.plugins.registry.package(&id) {
+                    Some(package) if cfg!(target_os = "macos") => {
+                        updatable(with_access(extension, &package.declared(), &*host))
+                    }
+                    Some(_) => updatable(extension),
+                    None => extension,
+                }
             })
             .collect()
     }
@@ -315,7 +330,7 @@ impl Desktop {
             return true;
         }
         if let SettingsEvent::Button(id) = event {
-            if id == tether_desktop::web_plugins::INSTALL {
+            if id == tether_desktop_core::web_plugins::INSTALL {
                 self.pick_installed_plugin(cx);
                 return true;
             }
@@ -329,6 +344,12 @@ impl Desktop {
                 && self.plugins.registry.is_package(plugin)
             {
                 self.pick_plugin_update(plugin, cx);
+                return true;
+            }
+            if let Some((plugin, "reload")) = id.split_once('/')
+                && self.plugins.registry.is_package(plugin)
+            {
+                self.reload_installed_plugin(plugin, cx);
                 return true;
             }
             if let Some((plugin, "network-access")) = id.split_once('/') {
@@ -375,15 +396,16 @@ impl Desktop {
     }
 
     pub(crate) fn plugin_network_access(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(plugin) = self.plugins.registry.find(id) else { return };
-        let urls = plugin.network_urls().to_vec();
+        let Some(package) = self.plugins.registry.package(id) else { return };
+        let declared = package.declared();
+        let urls = declared.addresses();
         if urls.is_empty() || !self.plugins.is_enabled(id) {
             return;
         }
         let host = self.plugins.host(id);
         let revoke = urls.iter().all(|url| host.network_allowed(url));
         let id = id.to_owned();
-        let name = plugin.metadata().name;
+        let name = package.metadata().name;
         let dialog = Dialog::confirm(
             if revoke {
                 format!("Revoke Network Access for {name}?")
@@ -395,7 +417,7 @@ impl Desktop {
             Role::Confirm,
             Vec::new(),
         )
-        .with_detail(urls.join("\n"));
+        .with_detail(declared.consent_lines().join("\n"));
         let Some(reply) = self.ask_settings(&dialog, cx) else { return };
         cx.spawn(async move |this, cx| {
             let Ok(Some(reply)) = reply.await else { return };
@@ -407,8 +429,8 @@ impl Desktop {
                     || !this
                         .plugins
                         .registry
-                        .find(&id)
-                        .is_some_and(|plugin| plugin.network_urls() == urls)
+                        .package(&id)
+                        .is_some_and(|package| package.declared().addresses() == urls)
                 {
                     return;
                 }
@@ -468,9 +490,9 @@ impl Desktop {
             let installed = cx
                 .background_executor()
                 .spawn(async move {
-                    let root = tether_desktop::web_plugins::directory().ok_or("unreadable")?;
+                    let root = tether_desktop_core::web_plugins::directory().ok_or("unreadable")?;
                     std::fs::create_dir_all(&root).map_err(|_| "unreadable")?;
-                    tether_desktop::web_plugins::install_latest_release(&address, &root)
+                    tether_desktop_core::web_plugins::install_latest_release(&address, &root)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -490,16 +512,23 @@ impl Desktop {
     /// A package installed: registered and attached, or said why not.
     fn adopt_installed(
         &mut self,
-        installed: Result<std::sync::Arc<dyn tether_plugin::Plugin>, &'static str>,
+        installed: Result<Arc<dyn Package>, &'static str>,
         cx: &mut Context<Self>,
     ) {
         match installed {
-            Ok(plugin) => {
-                let id = plugin.metadata().id;
-                if self.plugins.registry.register(plugin).is_ok() {
+            Ok(package) => {
+                let id = package.metadata().id;
+                // Registered first: a refused one must not change the grants of
+                // the plugin already registered under its id.
+                if self.plugins.registry.register_package(package.clone()).is_ok() {
+                    let allowed = self.plugins.allow_declared(&*package);
                     self.attach_plugins_everywhere();
+                    if let Err(error) = allowed {
+                        let reason = format!("its network access was not saved: {error}");
+                        self.report_package_error("Installed Without Network Access", &reason, cx);
+                    }
                 } else {
-                    let reason = match tether_desktop::web_plugins::remove_installed(&id) {
+                    let reason = match tether_desktop_core::web_plugins::remove_installed(&id) {
                         Ok(()) => "already installed".to_owned(),
                         Err(error) => {
                             format!("already installed; the copy was not removed: {error}")
@@ -520,12 +549,12 @@ impl Desktop {
         let start = dirs::home_dir().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_directory(&start) else { return };
-            let updated = match tether_desktop::web_plugins::directory() {
+            let updated = match tether_desktop_core::web_plugins::directory() {
                 Some(root) => {
                     cx.background_executor()
-                        .spawn(
-                            async move { tether_desktop::web_plugins::update(&id, &path, &root) },
-                        )
+                        .spawn(async move {
+                            tether_desktop_core::web_plugins::update(&id, &path, &root)
+                        })
                         .await
                 }
                 None => Err("unreadable"),
@@ -538,6 +567,35 @@ impl Desktop {
                         }
                     }
                     Err(error) => this.report_package_error("Could Not Update", error, cx),
+                }
+                this.show_settings(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Reload: read the installed package again and rebind it, as Update…
+    /// does, so files replaced outside the app (`--update-plugin`) take effect
+    /// without a restart. Its switch, strings and grants stay.
+    pub(crate) fn reload_installed_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let reopened = match tether_desktop_core::web_plugins::directory() {
+                Some(root) => {
+                    cx.background_executor()
+                        .spawn(async move { tether_desktop_core::web_plugins::reopen(&root, &id) })
+                        .await
+                }
+                None => Err("unreadable"),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match reopened {
+                    Ok(plugin) => {
+                        if let Err(error) = this.replace_plugin(plugin, cx) {
+                            this.report_package_error("Could Not Reload", &error, cx);
+                        }
+                    }
+                    Err(error) => this.report_package_error("Could Not Reload", error, cx),
                 }
                 this.show_settings(cx);
             });
@@ -589,9 +647,40 @@ mod tests {
         assert!(status_bar_groups(&[], &[]).is_empty());
         assert_eq!(
             status_move("status-bar:across:dev.example.b"),
-            Some(("dev.example.b", tether_desktop::status_bar::Move::Across))
+            Some(("dev.example.b", tether_desktop_core::status_bar::Move::Across))
         );
         assert_eq!(status_move("status-bar:sideways:x"), None);
+    }
+
+    #[test]
+    fn a_package_that_declares_access_shows_whether_it_is_allowed() {
+        use tether_desktop_core::web_plugins::Declared;
+        let host = tether_plugin::testing::FakeHost::default();
+        let bare = || Extension {
+            metadata: Metadata {
+                id: "dev.example".into(),
+                name: "Example".into(),
+                symbol: "".into(),
+                summary: "".into(),
+            },
+            on: true,
+            rows: Vec::new(),
+        };
+        assert!(with_access(bare(), &Declared::default(), &host).rows.is_empty());
+        let companion =
+            Declared { companion: Some("example://settings".into()), ..Declared::default() };
+        let row = |extension: Extension| match &extension.rows[..] {
+            [Row::Command { id, value, title, .. }] => (id.clone(), value.clone(), title.clone()),
+            other => panic!("one access row: {other:?}"),
+        };
+        let (id, value, title) = row(with_access(bare(), &companion, &host));
+        assert_eq!(id, "dev.example/network-access");
+        assert_eq!((value.as_str(), title.as_str()), ("Not Allowed", "Allow…"));
+        host.granted.lock().unwrap().push("example://settings".into());
+        let (_, value, title) = row(with_access(bare(), &companion, &host));
+        assert_eq!((value.as_str(), title.as_str()), ("Allowed", "Revoke…"));
+        let off = Extension { on: false, ..bare() };
+        assert!(with_access(off, &companion, &host).rows.is_empty());
     }
 
     #[test]
@@ -658,13 +747,21 @@ mod tests {
         };
         assert_eq!(
             ids(updatable(extension(vec![button("network-access"), button("uninstall")]))),
-            ["dev.example/network-access", "dev.example/uninstall", "dev.example/update"]
+            [
+                "dev.example/network-access",
+                "dev.example/uninstall",
+                "dev.example/reload",
+                "dev.example/update"
+            ]
         );
         assert_eq!(
             ids(updatable(extension(vec![button("uninstall")]))),
-            ["dev.example/uninstall", "dev.example/update"]
+            ["dev.example/uninstall", "dev.example/reload", "dev.example/update"]
         );
-        assert_eq!(ids(updatable(extension(Vec::new()))), ["dev.example/update"]);
+        assert_eq!(
+            ids(updatable(extension(Vec::new()))),
+            ["dev.example/reload", "dev.example/update"]
+        );
     }
 
     #[test]

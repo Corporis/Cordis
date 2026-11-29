@@ -67,10 +67,23 @@ async fn logs_in_interactively_holds_a_shell_resizes_it_and_disconnects() {
     assert!(asked[1].prompts[0].echo, "this server echoes its code prompt");
 
     // A shell, with a pty the far side actually received.
-    let mut shell = session.shell("xterm-256color", WindowSize::new(120, 40)).await.expect("shell");
+    let mut shell = session
+        .shell(
+            "xterm-256color",
+            &[("TERM_PROGRAM".into(), "probe".into())],
+            WindowSize::new(120, 40).pixels([1080, 720]),
+        )
+        .await
+        .expect("a shell, though the server refused the variable");
 
     assert_eq!(observed.lock().unwrap().pty_term.as_deref(), Some("xterm-256color"));
     assert_eq!(observed.lock().unwrap().pty_size, Some((120, 40)));
+
+    assert_eq!(observed.lock().unwrap().pty_pixels, Some((1080, 720)));
+    assert_eq!(
+        observed.lock().unwrap().environment,
+        vec![("TERM_PROGRAM".to_owned(), "probe".to_owned())]
+    );
 
     assert_eq!(read_text(&mut shell).await, BANNER);
 
@@ -78,10 +91,11 @@ async fn logs_in_interactively_holds_a_shell_resizes_it_and_disconnects() {
     assert_eq!(read_text(&mut shell).await, "echo hello\n");
 
     // Resize, and observe it from both ends.
-    shell.resize(WindowSize::new(80, 24)).await.expect("resize");
+    shell.resize(WindowSize::new(80, 24).pixels([720, 432])).await.expect("resize");
     assert_eq!(read_text(&mut shell).await, "resized 80x24\r\n");
     assert_eq!(observed.lock().unwrap().resizes, vec![(80, 24)]);
-    assert_eq!(shell.size(), WindowSize::new(80, 24));
+    assert_eq!(observed.lock().unwrap().resize_pixels, vec![(720, 432)]);
+    assert_eq!(shell.size(), WindowSize::new(80, 24).pixels([720, 432]));
 
     shell.close().await.expect("close");
     session.disconnect().await.expect("disconnect");
@@ -191,7 +205,7 @@ async fn command_channels_are_independent_of_shell_lifetime() {
         Step::Authenticated(session) => session,
         other => panic!("unexpected authentication: {other:?}"),
     };
-    let mut shell = session.shell("xterm-256color", WindowSize::default()).await.unwrap();
+    let mut shell = session.shell("xterm-256color", &[], WindowSize::default()).await.unwrap();
     assert_eq!(read_text(&mut shell).await, BANNER);
     let mut command = session.exec("fixture command").await.unwrap();
     assert_eq!(read_text(&mut command).await, "fixture command");
@@ -310,7 +324,8 @@ async fn a_jump_forwards_the_next_handshake_to_the_destination() {
     .expect("forwarded handshake");
 
     let session = login(connection).await;
-    let mut shell = session.shell("xterm-256color", WindowSize::default()).await.expect("shell");
+    let mut shell =
+        session.shell("xterm-256color", &[], WindowSize::default()).await.expect("shell");
     assert_eq!(read_text(&mut shell).await, BANNER);
     assert!(jump_seen.lock().unwrap().pty_term.is_none(), "the jump must not have opened a shell");
     assert_eq!(destination_seen.lock().unwrap().pty_term.as_deref(), Some("xterm-256color"));

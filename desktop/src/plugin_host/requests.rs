@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop::split::PaneId;
-use tether_ffi::TerminalInput;
-use tether_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notification};
+use tether_core::terminal::Input;
+use tether_desktop_core::split::PaneId;
+use tether_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
@@ -36,6 +36,11 @@ pub(super) enum Request {
         reply: oneshot::Sender<Option<serde_json::Value>>,
     },
     Focus(PaneId),
+    /// A word by the pointer over `pane`, on a link it opened.
+    LinkNote {
+        pane: PaneId,
+        note: String,
+    },
     Dismiss {
         plugin: String,
     },
@@ -79,6 +84,12 @@ pub(super) enum Request {
         paths: Vec<String>,
         reply: oneshot::Sender<bool>,
     },
+    /// A note in the window (`Host::notice`).
+    Notice {
+        plugin: String,
+        notice: Notice,
+    },
+    /// The system's notification (`Host::deliver_notification`).
     Notify {
         plugin: String,
         notice: Notification,
@@ -113,7 +124,7 @@ pub(super) enum Request {
     },
     Deliver {
         pane: PaneId,
-        inputs: Vec<TerminalInput>,
+        inputs: Vec<Input>,
         guarded: bool,
         done: oneshot::Sender<()>,
     },
@@ -168,6 +179,7 @@ pub(super) async fn answer(
             routing::answer_find_terminal(this, cx, request, reply)
         }
         Request::Focus(pane) => routing::answer_focus(this, cx, pane),
+        Request::LinkNote { pane, note } => routing::answer_link_note(this, cx, pane, note),
         Request::Reconnect { pane, plugin, reply } => {
             lifecycle::answer_reconnect(this, cx, pane, plugin, reply)
         }
@@ -193,11 +205,10 @@ pub(super) async fn answer(
             let _ = reply.send(platform::quick_look(&paths));
             true
         }
-        Request::Notify { plugin, notice, reply } => {
-            // The window's own stack, beside the system's banner (`PluginNoteStack`).
-            let _ = this.update(cx, |this, cx| this.post_note(&plugin, &notice, cx));
-            notify(this, cx, plugin, notice, reply)
+        Request::Notice { plugin, notice } => {
+            this.update(cx, |this, cx| this.post_note(&plugin, notice, cx)).is_ok()
         }
+        Request::Notify { plugin, notice, reply } => notify(plugin, notice, reply),
         Request::NotificationPermission { request, reply } => {
             notification_permission(request, reply)
         }
@@ -241,35 +252,16 @@ fn open_settings(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, url: S
 }
 
 #[cfg(target_os = "macos")]
-fn notify(
-    _: &WeakEntity<Desktop>,
-    _: &mut AsyncWindowContext,
-    plugin: String,
-    notice: Notification,
-    reply: oneshot::Sender<bool>,
-) -> bool {
+fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
     platform::mac_notifications::deliver(&plugin, notice, reply);
     true
 }
 
+/// No system notifications here yet: the plugin hears that it was not
+/// delivered, and may post a notice instead.
 #[cfg(not(target_os = "macos"))]
-fn notify(
-    this: &WeakEntity<Desktop>,
-    cx: &mut AsyncWindowContext,
-    plugin: String,
-    notice: Notification,
-    reply: oneshot::Sender<bool>,
-) -> bool {
-    let _ = plugin;
+fn notify(_: String, _: Notification, reply: oneshot::Sender<bool>) -> bool {
     let _ = reply.send(false);
-    if notice.activation.is_none() {
-        let _ = this.update_in(cx, |_, window, _| {
-            platform::ask(
-                window,
-                &tether_desktop::dialog::Dialog::notice(notice.title, notice.body),
-            )
-        });
-    }
     true
 }
 
@@ -315,7 +307,7 @@ fn menu(
     items: Vec<MenuItem>,
     reply: oneshot::Sender<Option<usize>>,
 ) -> bool {
-    use tether_desktop::tab_menu::Entry;
+    use tether_desktop_core::tab_menu::Entry;
     let entries: Vec<Entry> = items
         .into_iter()
         .enumerate()
@@ -343,13 +335,22 @@ fn choose_folder(
     cx.spawn(async move |cx| {
         let Some(path) = platform::choose_directory(&start) else { return };
         let _ = this.update(cx, |this, cx| {
-            let kept = tether_desktop::sync::lock(&this.plugins.store).set(
+            let kept = tether_desktop_core::sync::lock(&this.plugins.store).set(
                 &plugin,
                 &key,
                 &path.display().to_string(),
             );
-            if let Err(error) = kept {
-                eprintln!("tether-desktop: plugins: {plugin}: {error}");
+            match kept {
+                Ok(true) => {}
+                Ok(false) => this.settings_notice(
+                    "Folder Not Kept",
+                    &format!("{plugin} keeps all it may."),
+                    cx,
+                ),
+                Err(error) => {
+                    eprintln!("tether-desktop: plugins: {plugin}: {error}");
+                    this.settings_notice("Folder Not Kept", &error.to_string(), cx);
+                }
             }
             this.show_settings(cx);
         });
@@ -364,13 +365,6 @@ fn copy_text(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, text: Stri
 }
 
 fn reveal_file(path: String, reply: oneshot::Sender<bool>) -> bool {
-    #[cfg(target_os = "macos")]
-    let shown = platform::reveal_file(&path);
-    #[cfg(not(target_os = "macos"))]
-    let shown = {
-        let _ = path;
-        false
-    };
-    let _ = reply.send(shown);
+    let _ = reply.send(platform::reveal_file(&path));
     true
 }

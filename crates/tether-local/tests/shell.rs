@@ -321,3 +321,28 @@ fn shells_opened_at_the_same_moment_all_open() {
         assert!(opened.is_ok(), "a shell opened alongside others failed: {opened:?}");
     }
 }
+
+/// `TIOCGWINSZ`, which is where `icat` and its like learn how big a cell is.
+#[tokio::test]
+async fn a_program_can_read_the_size_in_pixels() {
+    use std::os::fd::AsRawFd;
+
+    let mut shell =
+        Shell::open(Command::new("/bin/sh"), WindowSize::new(80, 24)).expect("a pseudo-terminal");
+    wait_until_ready(&mut shell).await;
+    shell.resize(WindowSize::new(80, 24).pixels([720, 432])).expect("the terminal resizes");
+
+    let tty = std::fs::File::open(shell.tty_name().expect("a tty")).expect("the tty opens");
+    let read = || {
+        let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::ioctl(tty.as_raw_fd(), libc::TIOCGWINSZ, &mut size) }, 0);
+        (size.ws_col, size.ws_row, size.ws_xpixel, size.ws_ypixel)
+    };
+    // The size the terminal opened with can land after this one; the
+    // terminal puts the asked size back, cell size included, so it settles.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while read() != (80, 24, 720, 432) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(read(), (80, 24, 720, 432));
+}

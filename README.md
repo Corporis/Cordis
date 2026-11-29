@@ -8,10 +8,9 @@ embeddable, customisable SSH terminal with a stable API that an app developer
 drops in and wires to their own UI.
 
 That layer is Tether. Its value is composition, boundaries and API — not engine
-internals. SSH comes from `russh`, terminal emulation from
-`alacritty_terminal`, cryptography from `aws-lc-rs`; what Tether owns is the
-lifecycle that binds them, the errors a consumer sees, and an API that stays
-stable while the pieces underneath are replaced.
+internals. SSH comes from `russh`, terminal emulation from `libghostty-vt`,
+and cryptography from `aws-lc-rs`. Tether owns the lifecycle that binds
+them, the errors a consumer sees, and the stable SDK API.
 
 Two products live here: **the SDK**, which is the primary product, and **the
 app**, a standalone terminal client and the first consumer of that SDK. The
@@ -24,18 +23,21 @@ its terminal surface is still to come.
 crates/tether-terminal  bytes → screen state + damage; input encoding
 crates/tether-ssh       transport, authentication, host trust, channels, shell
 crates/tether-local     a shell on this machine, the other producer
-crates/tether-core      session orchestration + the public API
+crates/tether-core      session orchestration + the public API a consumer imports
 crates/tether-files     SFTP over any byte stream
-crates/tether-tmux      tmux workspaces over any transport
 crates/tether-render    terminal state → GPU draw
-crates/tether-ui        shared window chrome; the terminal and platform services stay out
-crates/tether-ffi       the session, file and render types the desktop uses
+crates/tether-tunnel    byte streams that are not a plain socket: proxy CONNECT, WebSocket
+crates/tether-view      the view an application embeds; with `gpui`, a TerminalView for any GPUI app
+crates/tether-ui        shared window chrome as data; the terminal and platform services stay out
+crates/tether-ui-gpui   that chrome, painted with GPUI
 desktop/                the app: the Windows and Mac host in GPUI (Decisions/0022)
 apple/                  the Apple services the desktop embeds on a Mac
 ```
 
-A Rust application depends on the crates. A Swift facade for outside
-consumers will be designed again (Decisions/0027).
+A Rust application imports `tether-core` — sessions, their leases and
+files, the error model and the frontend contract — and `tether-view` to
+draw them. A GPUI application turns on `tether-view`'s `gpui` feature and
+places a `TerminalView` in its own layout (Decisions/0031).
 
 `tether-terminal` links no SSH symbol. That is not a convention — it is how the
 byte-stream boundary is proved by the build graph rather than asserted in a
@@ -50,26 +52,37 @@ for platform coverage and required tools.
 The Rust toolchain is pinned in `rust-toolchain.toml` and Xcode in `.xcode-version`;
 `rustup` and the Apple gate hold a build to both.
 
+The build links Ghostty VT 1.0.1. macOS uses the upstream static library.
+Linux and Windows MSVC source builds need Zig 0.17 on `PATH`. The first
+build fetches and verifies the pinned Ghostty release files.
+
 ```bash
 cargo build
 cargo test
 cargo tree -p tether-terminal   # must show no russh
-cargo run -p tether-desktop --features gui   # the GPUI app
-./scripts/tether.sh --build-app # macOS GPUI app at build/Tether.app
+cargo run -p tether-desktop                  # the GPUI app
+./scripts/tether.sh --install   # install and open /Applications/Tether.app
 swift test --package-path apple # the Apple services
 ```
 
-To replace a signed macOS installation, build with its Apple development team
-using `--team`. The app keeps the same bundle identity, icon and Apple service
-profiles.
+On macOS, `--install` builds and verifies the app, closes running copies, then
+replaces and opens `/Applications/Tether.app`. Upgrades reuse its signing team.
+For a first team-signed installation, pass `--team <TEAMID>`.
 
 ## Where to start
 
-`.claude/notes/remote-platform-spec.md` is the defining specification, mirrored
-byte-for-byte in `molab-apple`, a consumer.
+`.claude/notes/remote-platform-spec.md` is the defining specification.
+`crates/tether-view/examples/embed.rs` is the smallest GPUI program that
+embeds a terminal: `cargo run -p tether-view --features gpui --example embed`.
 
 The workspace uses GPUI with built-in Files, Ports and tmux plugins and
 installable web extensions. See [frontend extensions and tmux](docs/plugins.md).
+
+### Connect to a private SSH server through Cloudflare
+
+1. Create a Cloudflare Tunnel for the server. Run the connector installation command from the Cloudflare dashboard **on the private server**. Wait for the connector to become healthy.
+2. Add a published application route for a hostname in your Cloudflare zone, such as `ssh.example.com`. Choose **SSH** and point it at `localhost:22` on the connector machine, or the port where its SSH server listens. [Cloudflare tunnel setup](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)
+3. On the **outside computer**, open **Host → Connect via Tunnel… → Add Tunnel Host…**. Enter the published hostname and SSH username, choose the SSH credentials and save. Select the saved entry under **Connect via Tunnel…**. When Cloudflare Access guards the hostname, complete its sign-in when prompted.
 
 ### Quick Terminal (macOS)
 

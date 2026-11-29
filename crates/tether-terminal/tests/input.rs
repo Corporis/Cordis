@@ -174,3 +174,33 @@ fn the_normal_protocol_clamps_a_wide_screen() {
     assert_eq!(encoded.len(), 6);
     assert_eq!(encoded[4], 255, "column 223, plus the 32 the protocol adds");
 }
+
+/// What a person typed: one scalar is a key, and its modifiers reach the
+/// engine rather than being dropped.
+#[test]
+fn a_typed_character_is_a_key_with_its_modifiers() {
+    assert_eq!(encoded(Input::typed("c", Modifiers::control())), b"\x03");
+    assert_eq!(encoded(Input::typed("b", Modifiers::alt())), b"\x1bb");
+}
+
+/// Composed text is not a key press. It still has to arrive, so it is sent as
+/// itself — and not bracketed, because bracketing would tell the far side it
+/// was pasted when it was typed.
+#[test]
+fn composed_text_is_sent_as_text_rather_than_encoded_as_a_key() {
+    // A family emoji is one grapheme built from five scalars; no terminal
+    // defines a keystroke for it.
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    assert_eq!(encoded(Input::typed(family, Modifiers::NONE)), family.as_bytes());
+
+    // Held modifiers have no encoding for such a thing, and must not change
+    // what is sent.
+    assert_eq!(encoded(Input::typed(family, Modifiers::control())), family.as_bytes());
+
+    // Bracketed paste on: typed text is still not a paste.
+    let mut term = terminal();
+    term.feed(b"\x1b[?2004h");
+    assert_eq!(term.encode(&Input::typed(family, Modifiers::NONE)), family.as_bytes());
+
+    assert_eq!(encoded(Input::typed("", Modifiers::NONE)), b"");
+}

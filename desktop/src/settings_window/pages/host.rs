@@ -3,10 +3,10 @@
 //! there, its two-factor secret — and New Host, the same form with Add.
 //! A host's keys for other devices are a page pushed over its own.
 
-use tether_desktop::hosts::Host;
-use tether_desktop::library::authorization::Authorization;
-use tether_desktop::library::{HostEdit, KeyChoice, Library};
-use tether_desktop::ssh_config::abbreviate;
+use tether_desktop_core::hosts::{ConnectionMethod, Host};
+use tether_desktop_core::library::authorization::Authorization;
+use tether_desktop_core::library::{HostEdit, KeyChoice, Library};
+use tether_desktop_core::ssh_config::abbreviate;
 use tether_ui::{Footer, Group, Icon, Page, Row, RowAction, Tone};
 
 use crate::settings_window::Draft;
@@ -30,7 +30,7 @@ pub(in crate::settings_window) fn host_page(
     let key = format!("host-{id}-{}-{}-{}", draft.serial, draft.revision, form.serial);
     let mut groups: Vec<Group> = conflict_group(library, &host).into_iter().collect();
     let mut connection = connection_rows(draft);
-    if let Some(issue) = host.problem.clone() {
+    if let Some(issue) = host.route_problem() {
         connection.push(Row::Note { text: issue, tone: Tone::Warning });
     }
     groups.push(Group { header: Some("Connection".into()), rows: connection });
@@ -52,14 +52,9 @@ pub(in crate::settings_window) fn host_page(
             help: None,
         }],
     });
-    let mut last = Vec::new();
-    if let Some(problem) = library.problem.clone() {
-        last.push(Row::Note { text: problem, tone: Tone::Danger });
-    }
-    last.push(Row::Button {
-        id: "delete".into(), title: "Delete Host…".into(), destructive: true
-    });
-    groups.push(Group { header: None, rows: last });
+    let delete =
+        Row::Button { id: "delete".into(), title: "Delete Host…".into(), destructive: true };
+    groups.push(Group { header: None, rows: vec![delete] });
     Page {
         key,
         title: host.label.clone(),
@@ -79,7 +74,12 @@ pub(in crate::settings_window) fn new_host_page(draft: Option<&Draft>, hosts: &[
     sign_in.extend(secret_rows(draft));
     Page {
         key: format!("new-{}", draft.serial),
-        title: "New Host".into(),
+        title: if draft.edit.method == Some(ConnectionMethod::Tunnel) {
+            "New Tunnel Host"
+        } else {
+            "New Host"
+        }
+        .into(),
         subtitle: String::new(),
         back: true,
         groups: vec![
@@ -124,9 +124,6 @@ pub(in crate::settings_window) fn authorize_page(
             .into(),
         tone: Tone::Secondary,
     });
-    if let Some(problem) = library.and_then(|l| l.problem.clone()) {
-        request.push(Row::Note { text: problem, tone: Tone::Danger });
-    }
     let mut groups = vec![Group { header: Some("New Device".into()), rows: request }];
     if !authorizations.is_empty() {
         let rows = authorizations.iter().map(|a| authorization_row(a, form.applying)).collect();
@@ -190,14 +187,23 @@ fn button(id: &str, title: &str) -> Row {
 /// them from being saved.
 fn connection_rows(draft: &Draft) -> Vec<Row> {
     let edit = &draft.edit;
-    let mut rows = vec![
-        field("label", "Name", &edit.label, &edit.hostname, false),
-        field("address", "Address", &edit.hostname, "server.example.org", false),
-        field("username", "User", &edit.username, "", false),
-        field("port", "Port", &draft.port, "22", false),
-    ];
-    // A new host says what is missing only once something is typed.
-    let started = !draft.new || !edit.hostname.is_empty() || !edit.username.is_empty();
+    let mut rows = vec![field("label", "Name", &edit.label, edit.default_name(), false)];
+    if edit.method == Some(ConnectionMethod::Tunnel) {
+        rows.push(field(
+            "tunnel",
+            "Tunnel Hostname",
+            edit.tunnel.as_deref().unwrap_or_default(),
+            "ssh.example.org",
+            false,
+        ));
+    } else {
+        rows.push(field("address", "Address", &edit.hostname, "server.example.org", false));
+    }
+    rows.push(field("username", "User", &edit.username, "", false));
+    if edit.method != Some(ConnectionMethod::Tunnel) {
+        rows.push(field("port", "Port", &draft.port, "22", false));
+    }
+    let started = !draft.new || !edit.default_name().is_empty() || !edit.username.is_empty();
     if let Some(missing) = draft.missing().filter(|_| started) {
         rows.push(Row::Note { text: missing.into(), tone: Tone::Warning });
     }
@@ -287,8 +293,7 @@ fn sign_in_rows(draft: &Draft, library: &Library) -> Vec<Row> {
     rows
 }
 
-/// How the host is reached besides its address: the jump host in front of
-/// it, and a tunnel tried when neither reaches it (Decisions/0024).
+/// The selected method and the endpoints available for this host.
 fn route_rows(edit: &HostEdit, hosts: &[Host]) -> Vec<Row> {
     let jumps = edit.jumps.as_deref().unwrap_or_default();
     let shown = if jumps.is_empty() {
@@ -305,7 +310,24 @@ fn route_rows(edit: &HostEdit, hosts: &[Host]) -> Vec<Row> {
             .collect::<Vec<_>>()
             .join(" → ")
     };
+    let picker = Row::Picker {
+        id: "connection-method".into(),
+        label: "Connection Method".into(),
+        value: edit.method.map_or("Choose…", |method| method.label()).into(),
+    };
+    if edit.method == Some(ConnectionMethod::Tunnel) {
+        return vec![
+            picker,
+            Row::Note {
+                text:
+                    "Run cloudflared on the SSH server and enter its published SSH hostname here."
+                        .into(),
+                tone: Tone::Secondary,
+            },
+        ];
+    }
     vec![
+        picker,
         Row::Picker { id: "jump".into(), label: "Jump Host".into(), value: shown },
         field(
             "tunnel",
@@ -319,7 +341,12 @@ fn route_rows(edit: &HostEdit, hosts: &[Host]) -> Vec<Row> {
 
 /// The hosts that can stand in front of `edit`: every remote host but it.
 pub(crate) fn jump_choices<'a>(edit: &HostEdit, hosts: &'a [Host]) -> Vec<&'a Host> {
-    hosts.iter().filter(|host| !host.is_local() && Some(&host.id) != edit.id.as_ref()).collect()
+    hosts
+        .iter()
+        .filter(|host| {
+            !host.is_local() && !host.hostname.is_empty() && Some(&host.id) != edit.id.as_ref()
+        })
+        .collect()
 }
 
 /// Whether the host's tunnel has Cloudflare Access in front of it.
@@ -332,6 +359,12 @@ fn protected(library: &Library, id: &str) -> bool {
 /// The tunnel's Set Up or Remove — or, while one runs, what it is doing.
 /// A tunnel with no Access in front of it says so, and offers it.
 fn tunnel_rows(host: &Host, working: Option<&str>, protected: bool) -> Vec<Row> {
+    if working.is_none()
+        && host.method == Some(ConnectionMethod::Tunnel)
+        && host.tunnel_account.is_none()
+    {
+        return Vec::new();
+    }
     match (working, &host.tunnel) {
         (Some(text), _) => vec![Row::Note { text: text.to_owned(), tone: Tone::Secondary }],
         (None, None) => vec![button("tunnel-setup", "Set Up Tunnel…")],
@@ -424,13 +457,16 @@ fn conflict_group(library: &Library, host: &Host) -> Option<Group> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use tether_desktop::library::{HostEdit, KeyChoice};
+    use tether_desktop_core::library::{HostEdit, KeyChoice};
 
     use super::*;
 
     struct NoKeychain;
-    impl tether_desktop::library::Keychain for NoKeychain {
+    impl tether_desktop_core::library::Keychain for NoKeychain {
         fn password(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn credential(&self, _: &str) -> Result<Option<String>, String> {
             Ok(None)
         }
         fn remember(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
@@ -464,6 +500,7 @@ mod tests {
             identity: None,
             confirmation: None,
             otp_prompt: None,
+            method: Some(tether_desktop_core::hosts::ConnectionMethod::Direct),
             jumps: None,
             tunnel: None,
         };
@@ -505,6 +542,7 @@ mod tests {
                 "password",
                 "identity",
                 "confirmation",
+                "connection-method",
                 "jump",
                 "tunnel",
                 "tunnel-setup",
@@ -548,9 +586,9 @@ mod tests {
         library
             .update(&NoKeychain, false, |state| {
                 let mut record =
-                    tether_desktop::library::pair(state, "records", &id).cloned().unwrap();
+                    tether_desktop_core::library::pair(state, "records", &id).cloned().unwrap();
                 record["conflicts"] = json!({"label": {"local": "Im15Ig==", "remote": null}});
-                tether_desktop::library::set_pair(state, "records", &id, Some(record));
+                tether_desktop_core::library::set_pair(state, "records", &id, Some(record));
                 Ok(())
             })
             .unwrap();
@@ -594,6 +632,38 @@ mod tests {
         guarded["accessAppID"] = "APP".into();
         library.set_tunnel(&id, Some(guarded), &NoKeychain).unwrap();
         assert_eq!(route(&library)[0], "tunnel-remove");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_published_tunnel_needs_only_its_hostname_and_ssh_user() {
+        let mut draft = Draft::blank();
+        draft.edit.method = Some(ConnectionMethod::Tunnel);
+        draft.edit.username = "ada".into();
+        draft.edit.tunnel = Some("https://ssh.example.org/path".into());
+        assert!(!draft.can_save());
+        draft.edit.tunnel = Some("ssh.example.org".into());
+        let form = new_host_page(Some(&draft), &[]);
+        assert!(form.buttons[1].enabled);
+        let fields = ids(&form);
+        assert!(fields.iter().any(|id| id == "tunnel"));
+        assert!(
+            !fields
+                .iter()
+                .any(|id| matches!(id.as_str(), "address" | "jump" | "port" | "tunnel-setup"))
+        );
+        let (mut library, _, dir) = library("published-tunnel");
+        let id = library.save(&draft.edit, &NoKeychain).unwrap();
+        let host = library.hosts().into_iter().find(|host| host.id == id).unwrap();
+        assert_eq!(host.display_name(), "ssh.example.org");
+        assert!(host.hostname.is_empty());
+        assert_eq!(host.address(), "ada@ssh.example.org");
+        assert!(host.route_problem().is_none());
+        assert!(!host.allows_master());
+        let saved = library.edit_of(&id).unwrap();
+        assert_eq!(saved.method, Some(ConnectionMethod::Tunnel));
+        let direct = Host { method: Some(ConnectionMethod::Direct), ..host };
+        assert!(direct.route_problem().is_some());
         let _ = std::fs::remove_dir_all(dir);
     }
 

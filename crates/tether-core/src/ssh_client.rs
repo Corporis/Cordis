@@ -10,14 +10,14 @@
 //! pseudo-terminal running `ssh -tt`. A second command is `ssh -T` on pipes.
 //! Both are [`tether_local`], which still links no SSH symbol.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
-use sha1::{Digest, Sha1};
 use tether_local::{Command, Shell, WindowSize};
 use tether_terminal::{Options, ScreenSize};
 
 use crate::connection::{Connection, ConnectionError};
+use crate::dial::{KEEPALIVE_INTERVAL, KEEPALIVE_MISSES};
 use crate::session::TerminalSession;
 
 /// How long `ssh -O check` is given to answer.
@@ -36,9 +36,6 @@ const CHECK_BUDGET: Duration = Duration::from_secs(2);
 pub struct SshClient {
     program: String,
     target: String,
-    /// Set when the default ControlPath missed a live master — usually
-    /// because `%C` was hashed with a different local hostname than today.
-    control_path: Option<String>,
     /// Options before the target (`-p 2222`, `-o ControlPath=…`), for a
     /// host the configuration does not name. Every invocation carries
     /// them, so the check, the master and each session agree on a socket.
@@ -59,7 +56,7 @@ pub struct OpenSshConfig {
 
 impl SshClient {
     pub fn new(target: impl Into<String>) -> Self {
-        Self { program: default_ssh(), target: target.into(), control_path: None, args: Vec::new() }
+        Self { program: Self::system_program(), target: target.into(), args: Vec::new() }
     }
 
     /// Which binary to exec. Tests inject a fake; production leaves the default.
@@ -106,7 +103,8 @@ impl SshClient {
     /// and this returns. Every question the login has goes to `SSH_ASKPASS`
     /// through `environment`; there is no terminal to ask on. A
     /// configuration that keeps no master after its last session gets
-    /// `idle`, so a master started here does not outlive its use by long.
+    /// `idle`, so a master started here does not outlive its use by long,
+    /// and one that probes no link gets the built-in client's keepalive.
     pub async fn start_master(
         &self,
         environment: &[(String, String)],
@@ -118,7 +116,7 @@ impl SshClient {
                 self.target
             ))
         })?;
-        if config.control_path.is_none() && self.control_path.is_none() {
+        if config.control_path.is_none() {
             return Err(ConnectionError::new(format!(
                 "the configuration for {} sets no ControlPath",
                 self.target
@@ -133,11 +131,8 @@ impl SshClient {
             .arg("LogLevel=ERROR")
             .arg("-E")
             .arg(log.to_string_lossy().into_owned());
-        if let Some(path) = &self.control_path {
-            command = command.arg("-o").arg(format!("ControlPath={path}"));
-        }
-        if !config.control_persist {
-            command = command.arg("-o").arg(format!("ControlPersist={}s", idle.as_secs().max(1)));
+        for option in config.master_options(idle) {
+            command = command.arg(option);
         }
         for arg in &self.args {
             command = command.arg(arg);
@@ -150,39 +145,15 @@ impl SshClient {
         let said = std::fs::read_to_string(&log).unwrap_or_default();
         let _ = std::fs::remove_file(&log);
         let status = status.map_err(ConnectionError::new)?;
-        if status == Some(0) && self.check(None).await {
+        if status == Some(0) && self.check().await {
             return Ok(());
         }
         Err(ConnectionError::new(master_failure(&said, status)))
     }
 
-    /// Whether a multiplexing master will accept another session.
-    ///
-    /// Tries `ssh -O check` first, which is what a person at a prompt would
-    /// get. If that misses because `%C` was hashed under another local
-    /// hostname, looks for a sibling socket OpenSSH would have used then.
+    /// Check only this target's configured control socket.
     pub async fn master_running(&self) -> bool {
-        if cfg!(target_os = "ios") || self.target.is_empty() {
-            return false;
-        }
-        if self.check(None).await {
-            return true;
-        }
-        self.discover_alternate_socket().await.is_some()
-    }
-
-    /// An interactive shell on the far side of this client.
-    ///
-    /// `-tt` forces a remote pseudo-terminal even if ssh is unsure it has a
-    /// local one. `BatchMode` is load-bearing: a master that died between
-    /// the check and this call must fail rather than prompt inside the
-    /// terminal for a password the person was not asked to give this process.
-    /// Picks an explicit ControlPath when the default `%C` missed a live master.
-    pub(crate) async fn with_resolved_path(mut self) -> Self {
-        if self.control_path.is_none() && !self.check(None).await {
-            self.control_path = self.discover_alternate_socket().await;
-        }
-        self
+        !cfg!(target_os = "ios") && !self.target.is_empty() && self.check().await
     }
 
     pub async fn connect(
@@ -191,26 +162,32 @@ impl SshClient {
         size: ScreenSize,
         options: Options,
     ) -> Result<TerminalSession, ConnectionError> {
-        self.connect_recorded(term, size, options, None).await
+        self.connect_recorded(term, &[], size, options, None).await
     }
 
     pub async fn connect_recorded(
         self,
         term: impl Into<String>,
+        environment: &[(String, String)],
         size: ScreenSize,
         options: Options,
         history: Option<crate::history::HistoryArchive>,
     ) -> Result<TerminalSession, ConnectionError> {
-        let this = self.with_resolved_path().await;
-        let term = term.into();
-        let command = this.ssh_command(true).term(term);
+        let mut command = self.options(true).term(term);
+        for (name, value) in environment {
+            // `SendEnv` adds to what the configuration sends; `SetEnv` here
+            // would replace what it sets. A server that accepts neither
+            // starts the same shell.
+            command = command.env(name, value).arg("-o").arg(format!("SendEnv={name}"));
+        }
+        let command = command.arg("--").arg(&self.target);
         let shell = Shell::open(command, WindowSize::new(size.columns, size.rows))
             .map_err(ConnectionError::new)?;
         Ok(TerminalSession::start_with(
             shell,
             size,
             options,
-            Connection::OpenSsh(this),
+            Connection::OpenSsh(self),
             None,
             None,
             history,
@@ -218,7 +195,7 @@ impl SshClient {
     }
 
     pub(crate) fn exec(&self, command: &str) -> Command {
-        self.ssh_command(false).arg(command)
+        self.options(false).arg("--").arg(&self.target).arg(command)
     }
 
     /// `ssh -s <alias> <name>`: a subsystem on the far side, which its
@@ -244,10 +221,6 @@ impl SshClient {
         hasher.finish()
     }
 
-    fn ssh_command(&self, tty: bool) -> Command {
-        self.options(tty).arg("--").arg(&self.target)
-    }
-
     /// Everything before the target: how to reach it, not what to run there.
     fn options(&self, tty: bool) -> Command {
         let mut command = Command::new(&self.program)
@@ -259,21 +232,15 @@ impl SshClient {
             // authenticated; a warning is not an answer.
             .arg("-o")
             .arg("LogLevel=ERROR");
-        if let Some(path) = &self.control_path {
-            command = command.arg("-o").arg(format!("ControlPath={path}"));
-        }
         for arg in &self.args {
             command = command.arg(arg);
         }
         command
     }
 
-    async fn check(&self, control_path: Option<&str>) -> bool {
+    async fn check(&self) -> bool {
         let mut command =
             Command::new(&self.program).arg("-O").arg("check").arg("-o").arg("ConnectTimeout=2");
-        if let Some(path) = control_path.or(self.control_path.as_deref()) {
-            command = command.arg("-o").arg(format!("ControlPath={path}"));
-        }
         for arg in &self.args {
             command = command.arg(arg);
         }
@@ -282,71 +249,6 @@ impl SshClient {
             Ok(Ok(captured)) => captured.succeeded(),
             _ => false,
         }
-    }
-
-    /// A ControlPath hashed with a local hostname this machine no longer
-    /// uses. `%C` is SHA1 of `%l%h%p%r`; a laptop that picked up a new
-    /// FQDN looks for a different socket than the master that is still
-    /// running from this morning.
-    async fn discover_alternate_socket(&self) -> Option<String> {
-        let config = self.ssh_g().await?;
-        let current = PathBuf::from(config.control_path.as_deref()?);
-        let dir = current.parent()?;
-        let name = current.file_name().and_then(|n| n.to_str())?;
-
-        for local in local_host_names() {
-            let hashed = percent_c(&local, &config.host, config.port, &config.user);
-            let Some(candidate_name) = replace_hash(name, &hashed) else {
-                continue;
-            };
-            let candidate = dir.join(candidate_name);
-            if candidate == current {
-                continue;
-            }
-            if !is_socket(&candidate) {
-                continue;
-            }
-            let path = candidate.to_string_lossy().into_owned();
-            if self.check(Some(&path)).await {
-                return Some(path);
-            }
-        }
-        self.scan_control_dir(&current, name).await
-    }
-
-    /// Every live socket next to the expected ControlPath. Hostname hashing
-    /// misses names this process cannot see (`scutil` absent from a GUI
-    /// PATH); `ssh -O check` on the socket itself is the authority.
-    async fn scan_control_dir(&self, current: &Path, name: &str) -> Option<String> {
-        let dir = current.parent()?;
-        let prefix = control_prefix(name);
-        let entries = std::fs::read_dir(dir).ok()?;
-        let mut tried = 0;
-        for entry in entries {
-            if tried >= 16 {
-                break;
-            }
-            let Ok(entry) = entry else { continue };
-            let path = entry.path();
-            if path == *current {
-                continue;
-            }
-            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if !file_name.starts_with(prefix) {
-                continue;
-            }
-            if !is_socket(&path) {
-                continue;
-            }
-            tried += 1;
-            let path = path.to_string_lossy().into_owned();
-            if self.check(Some(&path)).await {
-                return Some(path);
-            }
-        }
-        None
     }
 
     async fn ssh_g(&self) -> Option<SshG> {
@@ -367,15 +269,31 @@ struct SshG {
     user: String,
     control_path: Option<String>,
     control_persist: bool,
+    /// Whether the configuration probes the link (`ServerAliveInterval`).
+    keepalive: bool,
 }
 
 impl SshG {
+    /// What a master started here is told beside its configuration.
+    fn master_options(&self, idle: Duration) -> Vec<String> {
+        let mut settings = Vec::new();
+        if !self.control_persist {
+            settings.push(format!("ControlPersist={}s", idle.as_secs().max(1)));
+        }
+        if !self.keepalive {
+            settings.push(format!("ServerAliveInterval={}", KEEPALIVE_INTERVAL.as_secs()));
+            settings.push(format!("ServerAliveCountMax={KEEPALIVE_MISSES}"));
+        }
+        settings.into_iter().flat_map(|setting| ["-o".to_owned(), setting]).collect()
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let mut host = None;
         let mut port = None;
         let mut user = None;
         let mut control_path = None;
         let mut control_persist = false;
+        let mut keepalive = false;
         for line in text.lines() {
             let Some((key, value)) = line.split_once(' ') else { continue };
             match key {
@@ -384,63 +302,18 @@ impl SshG {
                 "user" => user = Some(value.to_owned()),
                 "controlpath" if value != "none" => control_path = Some(value.to_owned()),
                 "controlpersist" => control_persist = !matches!(value, "no" | "0" | "false"),
+                "serveraliveinterval" => keepalive = value != "0",
                 _ => {}
             }
         }
-        Some(Self { host: host?, port: port?, user: user?, control_path, control_persist })
-    }
-}
-
-/// SHA1 of `%l%h%p%r`, which is OpenSSH's `%C`.
-fn percent_c(local: &str, host: &str, port: u16, user: &str) -> String {
-    let mut hasher = Sha1::new();
-    hasher.update(local.as_bytes());
-    hasher.update(host.as_bytes());
-    hasher.update(port.to_string().as_bytes());
-    hasher.update(user.as_bytes());
-    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Replaces a 40-character hex run in the filename with another `%C`.
-///
-/// ControlPath is `~/.ssh/cm-%C` for the people this exists for. Anything
-/// without a hash in it is not a `%C` path, and guessing would attach to
-/// the wrong master.
-fn replace_hash(name: &str, hashed: &str) -> Option<String> {
-    let bytes = name.as_bytes();
-    if bytes.len() < 40 {
-        return None;
-    }
-    let start =
-        (0..=bytes.len() - 40).find(|&i| bytes[i..i + 40].iter().all(|b| b.is_ascii_hexdigit()))?;
-    let mut replaced = name.to_owned();
-    replaced.replace_range(start..start + 40, hashed);
-    Some(replaced)
-}
-
-/// The filename up to a `%C` hash, e.g. `cm-` from `cm-<40 hex>`.
-fn control_prefix(name: &str) -> &str {
-    let bytes = name.as_bytes();
-    if bytes.len() < 40 {
-        return name;
-    }
-    match (0..=bytes.len() - 40).find(|&i| bytes[i..i + 40].iter().all(|b| b.is_ascii_hexdigit())) {
-        Some(0) => "",
-        Some(start) => &name[..start],
-        None => name,
-    }
-}
-
-fn is_socket(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::FileTypeExt;
-        std::fs::metadata(path).map(|m| m.file_type().is_socket()).unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        false
+        Some(Self {
+            host: host?,
+            port: port?,
+            user: user?,
+            control_path,
+            control_persist,
+            keepalive,
+        })
     }
 }
 
@@ -466,58 +339,21 @@ fn master_failure(said: &str, status: Option<i32>) -> String {
     lines[lines.len().saturating_sub(3)..].join("\n")
 }
 
-fn local_host_names() -> Vec<String> {
-    let mut names = Vec::new();
-    fn push(names: &mut Vec<String>, value: String) {
-        let value = value.trim().to_owned();
-        if !value.is_empty() && !names.contains(&value) {
-            names.push(value);
+impl SshClient {
+    /// The `ssh` a client runs unless told otherwise, by path when the
+    /// platform has one.
+    pub fn system_program() -> String {
+        // The application sets this to the ssh.exe a person chose. The same
+        // binary has to do the master check and the attach: a socket one
+        // OpenSSH created is not readable by another.
+        if let Some(path) = chosen_ssh() {
+            return path;
         }
-    }
-    fn run(names: &mut Vec<String>, program: &str, args: &[&str]) {
-        let mut command = std::process::Command::new(program);
-        command.args(args);
-        if let Ok(output) = command.output()
-            && output.status.success()
-        {
-            push(names, String::from_utf8_lossy(&output.stdout).into_owned());
+        if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/ssh").exists() {
+            return "/usr/bin/ssh".to_owned();
         }
+        "ssh".to_owned()
     }
-
-    // Absolute paths: a GUI application often has a PATH that does not
-    // include `/usr/sbin`, and a missing `scutil` is how `%C` hashed under
-    // yesterday's local name is never tried.
-    run(&mut names, "/bin/hostname", &[]);
-    run(&mut names, "/bin/hostname", &["-s"]);
-    run(&mut names, "/bin/hostname", &["-f"]);
-
-    if cfg!(target_os = "macos") {
-        for key in ["LocalHostName", "ComputerName", "HostName"] {
-            run(&mut names, "/usr/sbin/scutil", &["--get", key]);
-        }
-    }
-
-    let extras: Vec<String> = names
-        .iter()
-        .filter_map(|name| name.split('.').next().map(|short| format!("{short}.local")))
-        .collect();
-    for extra in extras {
-        push(&mut names, extra);
-    }
-    names
-}
-
-fn default_ssh() -> String {
-    // The application sets this to the ssh.exe a person chose. The same
-    // binary has to do the master check and the attach: a socket one OpenSSH
-    // created is not readable by another.
-    if let Some(path) = chosen_ssh() {
-        return path;
-    }
-    if cfg!(target_os = "macos") && std::path::Path::new("/usr/bin/ssh").exists() {
-        return "/usr/bin/ssh".to_owned();
-    }
-    "ssh".to_owned()
 }
 
 /// `TETHER_SSH`, when it names a program. Blank is the platform default.
@@ -535,14 +371,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn percent_c_matches_openssh() {
-        assert_eq!(
-            percent_c("RoydeMacBook-Air.local", "login.hpc.arrhenius.naiss.se", 22, "jicli594"),
-            "262eb38b5e7150890591c6caa5b44dc96d090b52"
-        );
-    }
-
-    #[test]
     fn ssh_g_reads_how_a_target_shares() {
         let shared = SshG::parse(
             "user ada\nhostname lab.example.org\nport 22\ncontrolmaster auto\n\
@@ -555,6 +383,35 @@ mod tests {
         assert_eq!((alone.control_path, alone.control_persist, alone.port), (None, false, 2222));
         let none = SshG::parse("user a\nhostname h\nport 22\ncontrolpath none\n").unwrap();
         assert_eq!(none.control_path, None);
+    }
+
+    /// A master whose link died quietly still says it is there, and holds
+    /// every shell and command given to it.
+    #[test]
+    fn a_master_notices_a_dead_link() {
+        let target = "user ada\nhostname lab\nport 22\ncontrolpersist no\n";
+        let options = |tuning: &str| {
+            SshG::parse(&format!("{target}{tuning}")).unwrap().master_options(Duration::ZERO)
+        };
+        let silent = options("serveraliveinterval 0\nserveralivecountmax 3\n");
+        assert!(silent.contains(&"ServerAliveInterval=30".to_owned()), "{silent:?}");
+        assert!(silent.contains(&"ServerAliveCountMax=3".to_owned()), "{silent:?}");
+        // A configuration that says how often is not overruled.
+        let chosen = options("serveraliveinterval 5\nserveralivecountmax 9\n");
+        assert!(!chosen.iter().any(|it| it.starts_with("ServerAlive")), "{chosen:?}");
+    }
+
+    #[test]
+    fn a_master_outlives_its_last_session_only_as_long_as_it_is_told() {
+        let target = "user ada\nhostname lab\nport 22\nserveraliveinterval 5\n";
+        let options = |persist: &str, idle| {
+            SshG::parse(&format!("{target}controlpersist {persist}\n"))
+                .unwrap()
+                .master_options(Duration::from_secs(idle))
+        };
+        assert_eq!(options("no", 600), ["-o", "ControlPersist=600s"]);
+        assert_eq!(options("no", 0), ["-o", "ControlPersist=1s"]);
+        assert!(options("28800", 600).is_empty());
     }
 
     #[test]
@@ -575,6 +432,40 @@ mod tests {
         let ported = SshClient::new("lab").args(["-p", "2222"]);
         assert_ne!(plain.lease_id(), ported.lease_id());
         assert_eq!(ported.clone().lease_id(), ported.lease_id());
+    }
+
+    /// What the consumer asks of the far side's shell is offered beside what
+    /// the configuration already sends.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shell_carries_its_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        let fake = std::env::temp_dir().join(format!("tether-fake-ssh-{}", std::process::id()));
+        std::fs::write(&fake, "#!/bin/sh\necho \"$TERM_PROGRAM: $*\"\nsleep 5\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let session = SshClient::new("lab")
+            .program(fake.to_string_lossy())
+            .connect_recorded(
+                "xterm-256color",
+                &[("TERM_PROGRAM".into(), "probe".into())],
+                ScreenSize::new(160, 4),
+                Options::default(),
+                None,
+            )
+            .await
+            .unwrap();
+        let seen = tokio::time::timeout(Duration::from_secs(5), async {
+            while !session.screen().text().contains("lab") {
+                session.changed().await;
+            }
+        })
+        .await;
+        let text = session.screen().text();
+        std::fs::remove_file(&fake).unwrap();
+        session.close().await.unwrap();
+        seen.unwrap_or_else(|_| panic!("ssh ran with {text:?}"));
+        assert!(text.contains("probe: -tt"), "{text}");
+        assert!(text.contains("-o SendEnv=TERM_PROGRAM -- lab"), "{text}");
     }
 
     /// Against a real host a key logs in to: `TETHER_LIVE_SSH=<alias>
@@ -600,16 +491,5 @@ mod tests {
             exit = exit.arg(arg);
         }
         let _ = exit.arg("--").arg(&target).capture(1024).await;
-    }
-
-    #[test]
-    fn a_hash_in_the_filename_is_replaced() {
-        let name = "cm-0093acfd828fe3b9300414f1e65cfe23aba737bb";
-        let hashed = "262eb38b5e7150890591c6caa5b44dc96d090b52";
-        assert_eq!(
-            replace_hash(name, hashed).as_deref(),
-            Some("cm-262eb38b5e7150890591c6caa5b44dc96d090b52")
-        );
-        assert_eq!(replace_hash("mux-%r@%h:%p", hashed), None);
     }
 }

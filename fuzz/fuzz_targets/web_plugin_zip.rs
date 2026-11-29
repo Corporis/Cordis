@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use libfuzzer_sys::fuzz_target;
-use tether_desktop::web_plugins::fuzzing;
+use tether_desktop_core::web_plugins::fuzzing;
 
 fuzz_target!(|data: &[u8]| {
     let Ok(entries) = fuzzing::zip(data) else { return };

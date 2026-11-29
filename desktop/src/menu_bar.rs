@@ -12,9 +12,9 @@
 use std::rc::Rc;
 
 use gpui::{Action, App, KeyBindingContextPredicate, Menu, MenuItem, OsAction};
-use tether_desktop::keys::KeyBinding;
-use tether_desktop::split::Direction;
-use tether_ui::edit;
+use tether_desktop_core::keys::KeyBinding;
+use tether_desktop_core::split::Direction;
+use tether_ui_gpui::edit;
 
 use crate::commands::{self, Command, HideApp, HideOthers, KeyboardShortcuts, PluginItem, ShowAll};
 use crate::workspace::Desktop;
@@ -191,7 +191,12 @@ fn edit_menu(chord: &dyn Fn(Command) -> Option<KeyBinding>) -> Vec<Spec> {
 
 /// Change and Manage, then a switch per listed host, under its name.
 fn host_menu(state: &State, items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec> {
-    let mut menu = items(&[Command::ChangeHost, Command::ManageHosts]);
+    let mut menu = items(&[
+        Command::ChangeHost,
+        Command::ConnectSsh,
+        Command::ConnectTunnel,
+        Command::ManageHosts,
+    ]);
     let switches: Vec<Command> = (0..state.hosts.len().min(9)).map(Command::Host).collect();
     if !switches.is_empty() {
         menu.push(Spec::Separator);
@@ -356,16 +361,14 @@ impl Desktop {
     /// What the menus depend on, from where things stand.
     pub(crate) fn menu_state(&self, cx: &App) -> State {
         let workspace = &self.chrome.read(cx).workspace;
-        let local = self
-            .shown()
-            .and_then(|id| self.host_of.get(&id))
-            .is_some_and(|host| host == tether_desktop::hosts::LOCAL_ID);
+        let local = self.shown().and_then(|id| self.terminals.host(id))
+            == Some(tether_desktop_core::hosts::LOCAL_ID);
         State {
             zen: workspace.zen,
             tab_bar: workspace.tab_bar && !workspace.zen,
-            on_top: tether_desktop::quick::Preferences::load().always_on_top,
+            on_top: tether_desktop_core::quick::Preferences::load().always_on_top,
             local,
-            hosts: self.hosts.iter().map(tether_desktop::hosts::Host::display_name).collect(),
+            hosts: self.hosts.iter().map(tether_desktop_core::hosts::Host::display_name).collect(),
             plugins: self.plugin_menus(),
         }
     }
@@ -493,7 +496,16 @@ mod tests {
                 "Select All Cmd+a"
             ]
         );
-        assert_eq!(titles(&bar, "Host")[3], "localhost Cmd+1");
+        assert_eq!(
+            &titles(&bar, "Host")[1..],
+            [
+                "Connect via SSH…",
+                "Connect via Tunnel…",
+                "Manage Hosts…",
+                "—",
+                "localhost Ctrl+Cmd+1"
+            ]
+        );
         assert!(titles(&bar, "Terminal").contains(&"Restart".to_owned()));
         assert!(titles(&bar, "Terminal").contains(&"Take Over".to_owned()));
         assert!(titles(&bar, "View").contains(&"Hide Tab Bar".to_owned()));

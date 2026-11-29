@@ -1,15 +1,16 @@
 //! `tether-desktop`: the Windows and Mac host (Decisions/0022).
 //!
-//! GPUI owns the window. `tether-ui` paints the chrome; each tab's terminal
-//! is `tether-render` drawing into a child surface laid over the terminal
-//! rect. Sessions run on a tokio runtime and are `tether-ffi` objects, so
-//! input encoding and frame deltas are the SDK's. What only a platform has
+//! GPUI owns the window. `tether-ui` paints the chrome; each terminal is a
+//! `tether_view::TerminalView`, which draws into a child surface of its own
+//! where the workspace lays it out. Sessions run on a tokio runtime and are `tether-core`'s, so input
+//! encoding and frame deltas are the SDK's. What only a platform has
 //! is `platform/`; the Apple services are `apple/`, reached from there.
 
 mod access_sign_in;
 mod apple;
 mod askpass_server;
 mod builtins;
+mod cache;
 mod canvas;
 mod close;
 mod commands;
@@ -19,7 +20,6 @@ mod file_edit;
 mod files_shelf;
 mod host_library;
 mod hosting;
-mod ime;
 mod menu_bar;
 mod menus;
 mod open_path;
@@ -27,7 +27,6 @@ mod palette;
 mod pane;
 mod platform;
 mod plugin_host;
-mod pointer;
 mod settings_extensions;
 mod settings_window;
 #[cfg(feature = "snapshot")]
@@ -37,10 +36,10 @@ mod workspace;
 fn main() {
     // First, before anything is opened: `ssh` asking a question through
     // this executable is a relay, not the app (`askpass`).
-    if let Some(status) = tether_desktop::askpass::from_environment() {
+    if let Some(status) = tether_desktop_core::askpass::from_environment() {
         std::process::exit(status);
     }
-    match tether_desktop::web_plugins::from_command_line() {
+    match tether_desktop_core::web_plugins::from_command_line() {
         Ok(true) => return,
         Ok(false) => {}
         Err(error) => {

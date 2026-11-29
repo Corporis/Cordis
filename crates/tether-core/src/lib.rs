@@ -1,7 +1,7 @@
 //! Tether's public API: the component a consuming application imports.
 //!
 //! It binds a remote byte stream to a terminal engine and owns their shared
-//! lifecycle. Everything below it — `russh`, `alacritty_terminal`, the async
+//! lifecycle. Everything below it — `russh`, `libghostty-vt`, the async
 //! runtime — is an implementation detail a consumer never names (spec §3, §16).
 //!
 //! The shape a consumer uses:
@@ -23,29 +23,39 @@
 //! session.send(&Input::key(Key::Enter))?;
 //!
 //! while session.changed().await {
-//!     render(&session.screen());
+//!     render(&session.frame());
 //! }
 //! # Ok(()) }
-//! # fn render(_: &tether_core::terminal::Screen) {}
+//! # fn render(_: &tether_core::ScreenFrame) {}
 //! ```
 
 mod connection;
 mod dial;
+mod error;
 mod forward;
+mod frame;
 pub mod history;
 mod local;
 mod producer;
+mod remote_files;
 mod session;
 mod ssh_client;
 
 pub use connection::{Capture, Channel, Connection, ConnectionError};
 pub use dial::{Credential, Dial, DialError, Jump, Route, SkippedKey};
-pub use forward::Listener;
+pub use error::TetherError;
+pub use forward::{ForwardedPort, Forwards, Listener};
+pub use frame::{FrameUpdate, MouseTracking, ScreenFrame, ScreenRow, StyledRun, UpdatedRow};
 pub use local::Local;
 pub use producer::{Output, Producer, ProducerError};
+pub use remote_files::RemoteFiles;
 pub use session::{Ending, SessionError, TerminalSession};
 pub use ssh_client::{OpenSshConfig, SshClient};
+/// What a long call takes so a consumer can stop it from elsewhere; a file
+/// transfer checks it between chunks and undoes what it started.
+pub use tokio_util::sync::CancellationToken;
 
+pub use tether_files as files;
 pub use tether_local as local_shell;
 pub use tether_ssh as ssh;
 pub use tether_terminal as terminal;

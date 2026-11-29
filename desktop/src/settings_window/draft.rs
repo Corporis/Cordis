@@ -3,10 +3,10 @@
 //! confirmations around it.
 
 use gpui::Context;
-use tether_desktop::dialog::{Dialog, Role};
-use tether_desktop::known_hosts;
-use tether_desktop::library::{HostEdit, KeyChoice};
-use tether_desktop::settings::{Page as Route_, Route};
+use tether_desktop_core::dialog::{Dialog, Role};
+use tether_desktop_core::known_hosts;
+use tether_desktop_core::library::{HostEdit, KeyChoice};
+use tether_desktop_core::settings::{Page as Route_, Route};
 
 use crate::platform::{self, DeviceKeychain, secrets};
 use crate::workspace::Desktop;
@@ -93,6 +93,7 @@ fn shown(edit: &HostEdit) -> impl PartialEq + use<> {
         edit.identity.clone(),
         edit.otp_prompt.clone(),
         edit.jumps.clone(),
+        edit.method,
         format!("{:?}", edit.key),
     )
 }
@@ -112,6 +113,7 @@ impl Draft {
                 identity: None,
                 confirmation: None,
                 otp_prompt: None,
+                method: Some(tether_desktop_core::hosts::ConnectionMethod::Direct),
                 jumps: None,
                 tunnel: None,
             },
@@ -175,7 +177,14 @@ impl Draft {
     /// What keeps the connection from being saved, said as what to do.
     pub(super) fn missing(&self) -> Option<&'static str> {
         let blank = |text: &str| text.trim_matches([' ', '\t']).is_empty();
-        if blank(&self.edit.hostname) {
+        let tunnel = self.edit.method == Some(tether_desktop_core::hosts::ConnectionMethod::Tunnel);
+        if tunnel
+            && !super::tunnel::valid_hostname(
+                self.edit.tunnel.as_deref().unwrap_or_default().trim(),
+            )
+        {
+            Some("Enter the published SSH tunnel hostname.")
+        } else if !tunnel && blank(&self.edit.hostname) {
             Some("Enter the host’s address.")
         } else if blank(&self.edit.username) {
             Some("Enter the user to sign in as.")
@@ -210,6 +219,11 @@ impl Desktop {
     pub(super) fn draft_for(&self, route: &Route) -> Option<Draft> {
         match route.top()? {
             Route_::NewHost => Some(Draft::blank()),
+            Route_::NewTunnelHost => {
+                let mut draft = Draft::blank();
+                draft.edit.method = Some(tether_desktop_core::hosts::ConnectionMethod::Tunnel);
+                Some(draft)
+            }
             Route_::Host(id) => {
                 let library = self.library.as_ref()?;
                 let saved = library
@@ -346,6 +360,22 @@ impl Desktop {
         .detach();
     }
 
+    pub(super) fn pick_connection_method(&mut self, cx: &mut Context<Self>) {
+        use tether_desktop_core::hosts::ConnectionMethod;
+        let current = self.draft_mut().and_then(|draft| draft.edit.method);
+        let entries = ConnectionMethod::ALL
+            .iter()
+            .map(|method| (method.label().to_owned(), current == Some(*method)))
+            .collect();
+        self.pick_from_menu(entries, cx, |this, chosen, cx| {
+            if let Some(draft) = this.draft_mut() {
+                draft.edit.method = Some(ConnectionMethod::ALL[chosen]);
+            }
+            this.draft_changed(cx);
+            this.show_settings(cx);
+        });
+    }
+
     pub(super) fn pick_confirmation(&mut self, cx: &mut Context<Self>) {
         let current = self.draft_mut().and_then(|d| d.edit.confirmation.clone());
         let entries = CONFIRMATIONS
@@ -414,12 +444,12 @@ impl Desktop {
             edit.key = if default_keys { KeyChoice::Default } else { KeyChoice::None };
         }
         if edit.label.trim_matches([' ', '\t']).is_empty() {
-            edit.label = edit.hostname.clone();
+            edit.label = edit.default_name().to_owned();
         }
         edit.password = draft.password_to_save();
         let mut written = None;
         if let (true, Some(pem)) = (draft.key, draft.picked.clone()) {
-            let id = tether_desktop::library::new_id();
+            let id = tether_desktop_core::library::new_id();
             let label = format!("Tether — credential@{}", edit.label);
             if let Err(error) = secrets::write(secrets::CREDENTIALS, &id, &label, &pem) {
                 draft.problem = Some(error);
@@ -492,10 +522,12 @@ impl Desktop {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if let Some(library) = this.library.as_mut()
-                    && let Err(error) = library.delete(&id, &DeviceKeychain)
-                {
-                    library.problem = Some(error);
+                let deleted = match this.library.as_mut() {
+                    Some(library) => library.delete(&id, &DeviceKeychain),
+                    None => Err(crate::host_library::UNAVAILABLE.into()),
+                };
+                if let Err(error) = deleted {
+                    this.settings_notice(&format!("Could Not Delete {name}"), &error, cx);
                 }
                 this.refresh_hosts(cx);
                 if let Some(draft) = this.draft_mut() {

@@ -4,8 +4,9 @@ use gpui::{
     Context, Entity, EventEmitter, IntoElement, KeyDownEvent, Render, Role, ScrollHandle, Window,
     div, prelude::*, px, rgb,
 };
-use tether_desktop::split::PaneId;
-use tether_ui::{Chrome, FieldEvent, FormStyle, Ink, Rect, TextField};
+use tether_desktop_core::split::PaneId;
+use tether_ui::{Chrome, Rect};
+use tether_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
 
 use crate::commands::Command;
 
@@ -14,6 +15,8 @@ pub(crate) enum Pick {
     Command(Command),
     Terminal(PaneId),
     Host(String),
+    AddTunnel,
+    Connect(String, tether_desktop_core::hosts::ConnectionMethod),
     Plugin { pane: PaneId, plugin: String, command: String },
 }
 
@@ -34,6 +37,8 @@ pub(crate) struct Palette {
     matching: Vec<usize>,
     selected: usize,
     scroll: ScrollHandle,
+    /// The workspace's, so the palette is the theme's colours as its menus are.
+    ink: Ink,
 }
 
 impl EventEmitter<Event> for Palette {}
@@ -53,10 +58,10 @@ impl Palette {
     pub(crate) fn new(
         entries: Vec<Entry>,
         placeholder: &str,
+        ink: Ink,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let ink = Ink::for_appearance(window.appearance());
         let style = FormStyle {
             placeholder: placeholder.into(),
             secure: false,
@@ -84,6 +89,7 @@ impl Palette {
             entries,
             selected: 0,
             scroll: ScrollHandle::new(),
+            ink,
         }
     }
 
@@ -108,8 +114,8 @@ fn matching(entries: &[Entry], query: &str) -> Vec<usize> {
 }
 
 impl Render for Palette {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ink = Ink::for_appearance(window.appearance());
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ink = self.ink;
         let rows = self.matching.iter().enumerate().map(|(row, &index)| {
             let entry = &self.entries[index];
             let selected = row == self.selected;

@@ -12,7 +12,7 @@ use objc2_app_kit::{
     NSWorkspace,
 };
 use objc2_foundation::{NSObjectProtocol, NSRect, NSString};
-use tether_desktop::quick;
+use tether_desktop_core::quick;
 use tether_ui::Chrome;
 
 use super::geometry::{frame_of, level_of, minimum_size, mouse_screen, ns_rect, screens};
@@ -97,7 +97,7 @@ impl Quick {
         if quick::on_screen(frame_of(saved), &screens(marker)) {
             return saved;
         }
-        crate::platform::mac::workspace_frame(marker).unwrap_or(saved)
+        crate::platform::mac::workspace_frame(marker, saved.size).unwrap_or(saved)
     }
 
     /// The ordinary frame, kept apart from the summoned size. Not a full

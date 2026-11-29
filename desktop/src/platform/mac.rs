@@ -1,12 +1,7 @@
-//! The terminal's child surface on a Mac, and the window frame fix.
-//!
-//! The surface is a `CAMetalLayer` added as a sublayer of GPUI's own layer.
-//! A layer takes no events, so keys and the pointer still reach GPUI, and
-//! the layer sits above GPUI's drawing only inside the terminal rect, which
-//! the chrome leaves empty. The host picker is the exception: it is drawn
-//! over that rect, so the layer leaves a hole there.
+//! The Mac's own services for the workspace window: its frame fix, the
+//! process table, and the files and links it opens. The terminal's child
+//! surface is `tether_view::ChildSurface`.
 
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -18,15 +13,12 @@ use objc2_app_kit::{
     NSApplication, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
     NSWorkspace,
 };
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::{CGMutablePath, CGPath};
 use objc2_foundation::{
     NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLIsExcludedFromBackupKey,
 };
-use objc2_quartz_core::{CALayer, CAMetalLayer, CAShapeLayer, CATransaction, kCAFillRuleEvenOdd};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use tether_desktop::quick::Terminate;
-use tether_ui::{Chrome, Rect};
+use tether_desktop_core::quick::Terminate;
+use tether_ui::Chrome;
 
 pub(crate) fn open_external(url: &str) -> bool {
     NSURL::URLWithString(&NSString::from_str(url))
@@ -89,22 +81,6 @@ pub(crate) fn companion_service(plugin: &str, raw: &str) -> Option<std::path::Pa
     Some(std::path::PathBuf::from(executable.path()?.to_string()))
 }
 
-/// Shows a folder in Finder.
-/// This account's own temporary directory (`_CS_DARWIN_USER_TEMP_DIR`),
-/// closed to other accounts, unlike the shared `/tmp`.
-pub(crate) fn account_temporary() -> std::io::Result<std::path::PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut buffer = [0u8; libc::PATH_MAX as usize];
-    // SAFETY: `confstr` writes at most `buffer.len()` bytes, the NUL included.
-    let length = unsafe {
-        libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buffer.as_mut_ptr().cast(), buffer.len())
-    };
-    if length == 0 || length > buffer.len() {
-        return Err(std::io::Error::other("This account has no temporary directory."));
-    }
-    Ok(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&buffer[..length - 1])))
-}
-
 /// Opens `path` as `options` say, refusing a symbolic link in its last
 /// component rather than following it (`O_NOFOLLOW`).
 pub(crate) fn open_no_follow(
@@ -120,8 +96,9 @@ pub(crate) fn open_folder(path: &std::path::Path) -> bool {
     path.is_dir() && NSWorkspace::sharedWorkspace().openURL(&url)
 }
 
+/// Shows `path`, a file or a folder, selected in Finder.
 pub(crate) fn reveal_file(path: &str) -> bool {
-    if !std::path::Path::new(path).is_file() {
+    if !std::path::Path::new(path).exists() {
         return false;
     }
     let url = NSURL::fileURLWithPath(&NSString::from_str(path));
@@ -153,164 +130,6 @@ pub fn opaque_required() -> bool {
     reduce || contrast
 }
 
-pub struct TerminalLayer {
-    layer: Retained<CAMetalLayer>,
-    parent: Retained<CALayer>,
-    preedit: super::mac_preedit::Preedit,
-    placement: Cell<Option<Placement>>,
-    mask: Cell<Option<(CGRect, CGRect)>>,
-    /// Drawn over glass: the window shows through the grid's background.
-    translucent: Cell<bool>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct Placement {
-    frame: CGRect,
-    scale: f64,
-    hidden: bool,
-}
-
-impl TerminalLayer {
-    /// Main thread only, which is where GPUI calls render.
-    pub fn attach(window: &gpui::Window) -> Result<Self, String> {
-        MainThreadMarker::new().ok_or("terminal layer off the main thread")?;
-        let view = content_view(window)?;
-        let parent = view.layer().ok_or("GPUI view has no layer")?;
-        let layer = CAMetalLayer::new();
-        layer.setOpaque(true);
-        layer.setHidden(true);
-        parent.addSublayer(&layer);
-        let preedit = super::mac_preedit::Preedit::new(&layer);
-        Ok(Self {
-            layer,
-            parent,
-            preedit,
-            placement: Cell::new(None),
-            mask: Cell::new(None),
-            translucent: Cell::new(false),
-        })
-    }
-
-    /// Glass shows through the grid's background, or the layer is opaque.
-    pub fn set_translucent(&self, translucent: bool) {
-        if self.translucent.replace(translucent) == translucent {
-            return;
-        }
-        self.layer.setOpaque(!translucent && self.mask.get().is_none());
-    }
-
-    /// The `CAMetalLayer` pointer `RenderSurface::from_metal_layer` takes.
-    /// Retained here until this value drops, after the surface is closed.
-    pub fn handle(&self) -> u64 {
-        Retained::as_ptr(&self.layer) as u64
-    }
-
-    pub fn prepare_draw(&self) {
-        // Surface configuration can disable this. Acquiring a drawable must
-        // be allowed to return when the compositor has none.
-        self.layer.setAllowsNextDrawableTimeout(true);
-        if self.mask.get().is_some() && self.layer.isOpaque() {
-            self.layer.setOpaque(false);
-        }
-    }
-
-    /// `rect` is in points from the top left of the content view.
-    pub fn place(&self, rect: Rect, scale: f32, visible: bool) {
-        let bounds = self.parent.bounds();
-        let y = if self.parent.isGeometryFlipped() {
-            rect.y as f64
-        } else {
-            bounds.size.height - (rect.y + rect.height) as f64
-        };
-        let frame = CGRect::new(
-            CGPoint::new(rect.x as f64, y),
-            CGSize::new(rect.width as f64, rect.height as f64),
-        );
-        let next = Placement {
-            frame,
-            scale: f64::from(scale),
-            hidden: !visible || rect.width <= 0.0 || rect.height <= 0.0,
-        };
-        let previous = self.placement.get();
-        if previous == Some(next) {
-            return;
-        }
-        CATransaction::begin();
-        // A layer animates every property change by default; the terminal should not slide.
-        CATransaction::setDisableActions(true);
-        if previous.is_none_or(|old| old.frame != next.frame) {
-            self.layer.setFrame(next.frame);
-        }
-        if previous.is_none_or(|old| old.scale != next.scale) {
-            self.layer.setContentsScale(next.scale);
-        }
-        if previous.is_none_or(|old| old.hidden != next.hidden) {
-            self.layer.setHidden(next.hidden);
-        }
-        CATransaction::commit();
-        self.placement.set(Some(next));
-    }
-
-    /// `hole` is in the same top-left points as [`Self::place`]. `None` lets
-    /// the surface cover its whole frame again.
-    pub fn reveal(&self, terminal: Rect, hole: Option<Rect>) {
-        let next = hole.and_then(|hole| {
-            let bounds = self.layer.bounds();
-            local_hole(terminal, hole, bounds.size.height, self.layer.isGeometryFlipped())
-                .map(|local| (bounds, local))
-        });
-        if self.mask.get() == next {
-            return;
-        }
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        self.mask.set(next);
-        let Some((bounds, local)) = next else {
-            // SAFETY: clearing the mask leaves no layer cycle.
-            unsafe { self.layer.setMask(None) };
-            self.layer.setOpaque(!self.translucent.get());
-            CATransaction::commit();
-            return;
-        };
-        let path = CGMutablePath::new();
-        // SAFETY: both rects are finite, the path is the one just created, and a
-        // mutable path is a path.
-        let drawn = unsafe {
-            CGMutablePath::add_rect(Some(&path), std::ptr::null(), bounds);
-            CGMutablePath::add_rect(Some(&path), std::ptr::null(), local);
-            &*std::ptr::from_ref(&*path).cast::<CGPath>()
-        };
-        let mask = CAShapeLayer::new();
-        mask.setFrame(bounds);
-        // SAFETY: the fill-rule constant is a process-lifetime string.
-        mask.setFillRule(unsafe { kCAFillRuleEvenOdd });
-        mask.setPath(Some(drawn));
-        self.layer.setOpaque(false);
-        // SAFETY: `mask` is a fresh layer, not already in this tree.
-        unsafe { self.layer.setMask(Some(&mask)) };
-        CATransaction::commit();
-    }
-    /// The input method's composing text at `caret`, in this terminal's
-    /// points from its top left. Empty hides it.
-    pub fn preedit(&self, marked: &str, caret: Rect, row: f32, scale: f32) {
-        self.preedit.show(&self.layer, marked, caret, row, scale);
-    }
-
-    pub fn hide(&self) {
-        if let Some(mut placement) = self.placement.get() {
-            if placement.hidden {
-                return;
-            }
-            placement.hidden = true;
-            self.placement.set(Some(placement));
-        }
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        self.layer.setHidden(true);
-        CATransaction::commit();
-    }
-}
-
 /// GPUI's content view of `window`.
 pub(super) fn content_view(window: &gpui::Window) -> Result<&NSView, String> {
     let handle = HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
@@ -321,9 +140,24 @@ pub(super) fn content_view(window: &gpui::Window) -> Result<&NSView, String> {
     Ok(unsafe { appkit.ns_view.cast().as_ref() })
 }
 
-impl Drop for TerminalLayer {
-    fn drop(&mut self) {
-        self.layer.removeFromSuperlayer();
+/// Gives `window` a new display link, as GPUI does when the window changes
+/// screen: the old link is stopped and one is attached to the layer again.
+/// GPUI draws only on its link's updates, so a link that stopped calling
+/// leaves the window on its last frame while it keeps hearing input; only a
+/// screen or occlusion change would replace it. Main thread only.
+pub fn restart_frames(window: &gpui::Window) {
+    let Some(native) = content_view(window).ok().and_then(|view| view.window()) else { return };
+    let Some(delegate) = native.delegate() else { return };
+    let selector = sel!(windowDidChangeScreen:);
+    if !objc2_foundation::NSObjectProtocol::respondsToSelector(&*delegate, selector) {
+        return;
+    }
+    eprintln!("tether-desktop: no frame came after input; restarting the display link");
+    // SAFETY: GPUI's window delegate implements `windowDidChangeScreen:` (checked
+    // above) and ignores the notification it is passed; this is the main thread.
+    unsafe {
+        let _: () =
+            objc2::msg_send![&*delegate, windowDidChangeScreen: std::ptr::null::<AnyObject>()];
     }
 }
 
@@ -511,7 +345,7 @@ unsafe extern "C-unwind" fn application_should_terminate(
     const NOW: usize = 1;
     const LATER: usize = 2;
     let asking = TERMINATE.load(Ordering::SeqCst) != IDLE;
-    match tether_desktop::quick::terminate(super::close_allowed(), workspace_open(), asking) {
+    match tether_desktop_core::quick::terminate(super::close_allowed(), workspace_open(), asking) {
         Terminate::Now => {
             super::mac_quick::keep_frame();
             NOW
@@ -537,9 +371,6 @@ fn post_quit() {
 pub fn answer_terminate(quit: bool) -> bool {
     if TERMINATE.compare_exchange(HELD, ANSWERING, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return false;
-    }
-    if quit {
-        super::mac_quick::keep_frame();
     }
     later(if quit { reply_quit } else { reply_stay });
     true
@@ -598,18 +429,23 @@ fn workspace_open() -> bool {
 }
 
 fn launch_frame(marker: MainThreadMarker) -> Option<NSRect> {
-    super::mac_quick::remembered_frame(marker).or_else(|| workspace_frame(marker))
+    super::mac_quick::remembered_frame(marker).or_else(|| {
+        workspace_frame(
+            marker,
+            NSSize::new(Chrome::WINDOW_WIDTH.into(), Chrome::WINDOW_HEIGHT.into()),
+        )
+    })
 }
 
-pub(super) fn workspace_frame(marker: MainThreadMarker) -> Option<NSRect> {
+pub(super) fn workspace_frame(marker: MainThreadMarker, wanted: NSSize) -> Option<NSRect> {
     let screens = NSScreen::screens(marker);
     if screens.count() == 0 {
         return None;
     }
     // `NSScreen.screens` starts with the menu-bar display.
     let visible = screens.objectAtIndex(0).visibleFrame();
-    let width = f64::from(Chrome::WINDOW_WIDTH);
-    let height = f64::from(Chrome::WINDOW_HEIGHT);
+    let width = wanted.width.min(visible.size.width);
+    let height = wanted.height.min(visible.size.height);
     Some(NSRect::new(
         NSPoint::new(
             visible.origin.x + (visible.size.width - width).max(0.0) / 2.0,
@@ -617,32 +453,6 @@ pub(super) fn workspace_frame(marker: MainThreadMarker) -> Option<NSRect> {
         ),
         NSSize::new(width, height),
     ))
-}
-
-/// The part of `hole` that lies on `terminal`, in the layer's own points.
-/// A point of slack, so a device-pixel border does not leave a sliver of
-/// terminal over the picker's edge.
-fn local_hole(terminal: Rect, hole: Rect, layer_height: f64, flipped: bool) -> Option<CGRect> {
-    const PAD: f32 = 1.0;
-    let hole = Rect {
-        x: hole.x - PAD,
-        y: hole.y - PAD,
-        width: hole.width + PAD * 2.0,
-        height: hole.height + PAD * 2.0,
-    };
-    let x0 = terminal.x.max(hole.x);
-    let y0 = terminal.y.max(hole.y);
-    let x1 = (terminal.x + terminal.width).min(hole.x + hole.width);
-    let y1 = (terminal.y + terminal.height).min(hole.y + hole.height);
-    let width = x1 - x0;
-    let height = y1 - y0;
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let from_top = f64::from(y0 - terminal.y);
-    let h = f64::from(height);
-    let y = if flipped { from_top } else { layer_height - (from_top + h) };
-    Some(CGRect::new(CGPoint::new(f64::from(x0 - terminal.x), y), CGSize::new(f64::from(width), h)))
 }
 
 /// Runs `work` on the main thread's next turn: after the AppKit callback
@@ -658,7 +468,7 @@ pub fn foreground_command(shell: Option<u32>) -> Option<String> {
     let info = process(shell_pid)?;
     let group = if info.pbi_pgid == 0 { shell_pid } else { info.pbi_pgid };
     let leader = process(info.e_tpgid).map(|leader| name(&leader));
-    tether_desktop::foreground::picked(group, info.e_tpgid, leader.as_deref())
+    tether_desktop_core::foreground::picked(group, info.e_tpgid, leader.as_deref())
 }
 
 /// Whether a local shell waits at its prompt with nothing in front of it.
@@ -667,7 +477,7 @@ pub fn shell_waits(shell: Option<u32>) -> Option<bool> {
     let shell_pid = shell?;
     let info = process(shell_pid)?;
     let group = if info.pbi_pgid == 0 { shell_pid } else { info.pbi_pgid };
-    Some(tether_desktop::foreground::shell_in_front(group, info.e_tpgid))
+    Some(tether_desktop_core::foreground::shell_in_front(group, info.e_tpgid))
 }
 
 fn process(pid: u32) -> Option<libc::proc_bsdinfo> {
@@ -702,17 +512,9 @@ mod tests {
     fn a_shell_with_a_program_in_front_does_not_wait() {
         use std::time::{Duration, Instant};
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-        let session = runtime
-            .block_on(tether_ffi::open_local(tether_ffi::LocalShell {
-                directory: None,
-                term: "xterm-256color".into(),
-                columns: 80,
-                rows: 24,
-                scrollback_lines: 100,
-                shell: Some("/bin/zsh".into()),
-                history: None,
-            }))
-            .unwrap();
+        let shell =
+            tether_core::Local::running(tether_core::local_shell::Command::shell("/bin/zsh"));
+        let session = runtime.block_on(shell.open()).unwrap();
         let pid = session.local_process_id();
         let until = |want: Option<bool>| {
             let started = Instant::now();
@@ -725,21 +527,10 @@ mod tests {
             false
         };
         assert!(until(Some(true)), "the shell at rest");
-        session.send(tether_ffi::TerminalInput::Paste { text: "sleep 5\r".into() }).unwrap();
+        session.send(&tether_core::terminal::Input::Paste("sleep 5\r".into())).unwrap();
         assert!(until(Some(false)), "sleep in front");
-        session.close();
+        session.close_in_place();
         assert_eq!(super::shell_waits(None), None);
-    }
-
-    #[test]
-    fn previews_are_under_this_accounts_own_temporary_directory() {
-        use std::os::unix::fs::MetadataExt;
-        let temporary = super::account_temporary().unwrap();
-        assert!(temporary.starts_with("/var/folders") || temporary.starts_with("/private/var"));
-        let info = std::fs::metadata(&temporary).unwrap();
-        // SAFETY: `getuid` has no preconditions.
-        assert_eq!(info.uid(), unsafe { libc::getuid() });
-        assert_eq!(info.mode() & 0o077, 0);
     }
 
     #[test]

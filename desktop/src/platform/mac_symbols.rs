@@ -13,8 +13,8 @@ use objc2_app_kit::{
     NSRectFillUsingOperation,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
-use tether_desktop::sync::lock;
-use tether_ui::{Drawn, Style, Symbols};
+use tether_desktop_core::sync::lock;
+use tether_ui_gpui::{Drawn, Style, Symbols};
 
 /// Pixels per point in the PNG. GPUI scales it down to the display.
 const SCALE: f64 = 3.0;

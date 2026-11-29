@@ -108,16 +108,6 @@ pub enum DialError {
     Ssh(#[from] SshError),
 }
 
-impl DialError {
-    /// Whether the next route is worth trying. Only a far side that could
-    /// not be reached qualifies: a host key that failed its check, a login
-    /// that was refused, or a sign-in that is needed is the person's to see,
-    /// not a reason to go round it.
-    fn falls_through(&self) -> bool {
-        matches!(self, Self::Ssh(SshError::Unreachable { .. }))
-    }
-}
-
 /// One way to reach the destination.
 ///
 /// The first machine in the route — the first jump, or the destination when
@@ -173,6 +163,11 @@ impl Route {
 /// may wait on a person deciding whether to trust a host key.
 const REACH_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How often a login's link is probed, and how many probes may go
+/// unanswered before it is dead: what both SSH clients are told.
+pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+pub(crate) const KEEPALIVE_MISSES: usize = 3;
+
 /// How to reach a host and what to become once there.
 ///
 /// A builder because the required parts (where, who) and the tuning (what
@@ -200,9 +195,10 @@ pub struct Dial {
     verifier: Arc<dyn HostVerifier>,
     config: Arc<tether_ssh::Config>,
     term: String,
+    environment: Vec<(String, String)>,
     size: ScreenSize,
     options: Options,
-    routes: Vec<Route>,
+    route: Route,
     reach_timeout: Duration,
     history: Option<crate::history::HistoryArchive>,
 }
@@ -223,10 +219,11 @@ impl Dial {
             // talking to. It must describe what a consumer can actually
             // render; a frontend that cannot do 256 colours should say so.
             term: "xterm-256color".to_owned(),
+            environment: Vec::new(),
             size: ScreenSize::new(80, 24),
             options: Options::default(),
             history: None,
-            routes: vec![Route::direct()],
+            route: Route::direct(),
             reach_timeout: REACH_TIMEOUT,
         }
     }
@@ -239,31 +236,24 @@ impl Dial {
     /// (`ServerAliveInterval`); a consumer passes its own to [`config`](Self::config).
     fn transport() -> tether_ssh::Config {
         tether_ssh::Config {
-            keepalive_interval: Some(std::time::Duration::from_secs(30)),
-            keepalive_max: 3,
+            keepalive_interval: Some(KEEPALIVE_INTERVAL),
+            keepalive_max: KEEPALIVE_MISSES,
             ..tether_ssh::Config::default()
         }
     }
 
-    /// One route, through these jump hosts. Shorthand for
-    /// `routes(vec![Route::through(jumps)])`.
+    /// Reach the destination through these jump hosts in order.
     pub fn through(self, jumps: Vec<Jump>) -> Self {
-        self.routes(vec![Route::through(jumps)])
+        self.route(Route::through(jumps))
     }
 
-    /// The ways to reach the destination, most preferred first.
-    ///
-    /// Each is tried only if every one before it could not reach the far
-    /// side; a refused host key, a refused login or a sign-in the far side
-    /// asks for ends the dial where it stands. Which one carried the session
-    /// is [`TerminalSession::route`]. No routes is one direct route.
-    pub fn routes(mut self, routes: Vec<Route>) -> Self {
-        self.routes = if routes.is_empty() { vec![Route::direct()] } else { routes };
+    /// The route selected for this connection.
+    pub fn route(mut self, route: Route) -> Self {
+        self.route = route;
         self
     }
 
-    /// How long a route's first stream may take to open before the next
-    /// route is tried.
+    /// How long the selected route's first stream may take to open.
     pub fn reach_timeout(mut self, timeout: Duration) -> Self {
         self.reach_timeout = timeout;
         self
@@ -282,6 +272,13 @@ impl Dial {
     /// What the far side will see in `$TERM`.
     pub fn term(mut self, term: impl Into<String>) -> Self {
         self.term = term.into();
+        self
+    }
+
+    /// Variables asked of the far side for the shell, which sets the ones
+    /// its server accepts.
+    pub fn environment(mut self, environment: Vec<(String, String)>) -> Self {
+        self.environment = environment;
         self
     }
 
@@ -311,9 +308,11 @@ impl Dial {
         let options = self.options;
         let history = self.history.clone();
         let term = self.term.clone();
-        let (connection, route) = self.authenticate_routed(credentials).await?;
-        let shell =
-            connection.shell(&term, WindowSize::new(size.columns as u32, size.rows as u32)).await?;
+        let environment = self.environment.clone();
+        let connection = self.authenticate(credentials).await?;
+        let shell = connection
+            .shell(&term, &environment, WindowSize::new(size.columns as u32, size.rows as u32))
+            .await?;
         Ok(TerminalSession::start_with(
             shell,
             size,
@@ -322,8 +321,7 @@ impl Dial {
             None,
             None,
             history,
-        )
-        .with_route(route))
+        ))
     }
 
     /// Authenticate once, then open independent channels on this connection.
@@ -332,22 +330,9 @@ impl Dial {
     /// left out — logged, never printed — and reported with the outcome if
     /// the login fails; it does not take the credentials after it down too.
     pub async fn authenticate(
-        self,
-        credentials: Vec<Credential>,
-    ) -> Result<Arc<tether_ssh::Session>, DialError> {
-        self.authenticate_routed(credentials).await.map(|(session, _)| session)
-    }
-
-    /// [`authenticate`](Self::authenticate), and which route reached the
-    /// far side, counting from zero.
-    ///
-    /// When every route was unreachable the error is
-    /// [`SshError::Unreachable`] naming each route and why, in the order
-    /// they were tried.
-    pub async fn authenticate_routed(
         mut self,
         credentials: Vec<Credential>,
-    ) -> Result<(Arc<tether_ssh::Session>, usize), DialError> {
+    ) -> Result<Arc<tether_ssh::Session>, DialError> {
         if credentials.is_empty() {
             return Err(DialError::NothingToOffer);
         }
@@ -355,37 +340,9 @@ impl Dial {
         if offers.is_empty() {
             return Err(DialError::Unusable { skipped });
         }
-        let mut routes = std::mem::take(&mut self.routes);
-        if routes.is_empty() {
-            routes.push(Route::direct());
-        }
-        let last = routes.len() - 1;
-        let mut failures = Vec::new();
-        for (index, route) in routes.into_iter().enumerate() {
-            let described = route.describe(&self.endpoint);
-            match self.reach(route).await {
-                Ok(connection) => {
-                    let session = login_prepared(connection, &self.user, offers, skipped).await?;
-                    return Ok((Arc::new(session), index));
-                }
-                Err(error) if error.falls_through() => {
-                    tracing::info!(route = %described, %error, "a route did not reach the far side");
-                    failures.push(format!("{described}: {error}"));
-                    if index == last && failures.len() > 1 {
-                        return Err(SshError::Unreachable {
-                            endpoint: self.endpoint.to_string(),
-                            cause: failures.join("; "),
-                        }
-                        .into());
-                    }
-                    if index == last {
-                        return Err(error);
-                    }
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        unreachable!("the last route returns")
+        let route = std::mem::take(&mut self.route);
+        let connection = self.reach(route).await?;
+        Ok(Arc::new(login_prepared(connection, &self.user, offers, skipped).await?))
     }
 
     /// The destination, unauthenticated, by one route.

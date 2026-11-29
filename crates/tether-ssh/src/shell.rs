@@ -10,17 +10,24 @@ use crate::error::SshError;
 pub struct WindowSize {
     pub columns: u32,
     pub rows: u32,
+    /// Width and height in pixels, which a program that draws images reads.
+    /// Zero is "not known" (RFC 4254 §6.2).
+    pub pixels: [u32; 2],
 }
 
 impl WindowSize {
     pub fn new(columns: u32, rows: u32) -> Self {
-        Self { columns, rows }
+        Self { columns, rows, pixels: [0, 0] }
+    }
+
+    pub fn pixels(self, pixels: [u32; 2]) -> Self {
+        Self { pixels, ..self }
     }
 }
 
 impl Default for WindowSize {
     fn default() -> Self {
-        Self { columns: 80, rows: 24 }
+        Self::new(80, 24)
     }
 }
 
@@ -61,7 +68,8 @@ impl Shell {
     /// Tells the far side the terminal changed size, so full-screen programs
     /// redraw and line editing wraps in the right place.
     pub async fn resize(&mut self, size: WindowSize) -> Result<(), SshError> {
-        self.channel.window_change(size.columns, size.rows, 0, 0).await?;
+        let [width, height] = size.pixels;
+        self.channel.window_change(size.columns, size.rows, width, height).await?;
         self.size = size;
         Ok(())
     }

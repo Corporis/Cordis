@@ -1,56 +1,33 @@
 //! Adapts the desktop's tab lifecycle to the SDK's history writer.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gpui::{Context, Window};
-use tether_desktop::history::{Archive, Layout, Store, Tab, Target, Terminal};
-use tether_desktop::hosts::Host;
-use tether_desktop::split::PaneId;
-use tether_desktop::workspaces::{Workspace, WorkspaceId};
-use tether_ffi::SessionHistory;
+use tether_desktop_core::history::{Archive, Layout, Store, Tab, Target, Terminal};
+use tether_desktop_core::hosts::Host;
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::workspaces::{Workspace, WorkspaceId};
 
 use super::Desktop;
+use crate::connect::Launch;
 
 pub(crate) struct History {
     store: Option<Store>,
-    pub(super) panes: HashMap<PaneId, Record>,
     problem: Arc<Mutex<Option<String>>>,
     pub(crate) lines: Option<u64>,
 }
 
-pub(super) struct Record {
+/// A terminal's entry in its tab's history.
+pub(crate) struct HistoryRecord {
     target: Target,
     terminal: Terminal,
+    /// Reopened from history: closing it again remembers it, screen or not.
     restored: bool,
-}
-
-#[derive(Clone)]
-pub(crate) struct Launch {
-    pub(crate) directory: Option<String>,
-    archive: Option<(PathBuf, bool)>,
-    lines: Option<u64>,
-    problem: Arc<Mutex<Option<String>>>,
-}
-
-impl Launch {
-    pub(crate) fn archive(self) -> Option<Arc<SessionHistory>> {
-        let (path, legacy) = self.archive?;
-        let reopening = legacy || path.join("history.sqlite").is_file();
-        match SessionHistory::open(path.to_string_lossy().into_owned(), self.lines, reopening) {
-            Ok(archive) => Some(archive),
-            Err(error) => {
-                *self.problem.lock().unwrap() = Some(error.to_string());
-                None
-            }
-        }
-    }
 }
 
 impl History {
     pub(super) fn open(lines: Option<u64>) -> Self {
-        let opened = tether_desktop::storage::support_dir().map(|dir| {
+        let opened = tether_desktop_core::storage::support_dir().map(|dir| {
             let root = dir.join("SessionHistory");
             let store = Store::open(&root).map_err(|error| error.to_string())?;
             crate::platform::exclude_from_backup(&root.join("GPUI"))?;
@@ -61,15 +38,17 @@ impl History {
             Some(Err(error)) => (None, Some(error)),
             None => (None, Some("Application support directory is unavailable.".into())),
         };
-        Self { store, panes: HashMap::new(), problem: Arc::new(Mutex::new(problem)), lines }
+        Self { store, problem: Arc::new(Mutex::new(problem)), lines }
     }
 
     pub(crate) fn problem(&self) -> Option<String> {
-        self.problem.lock().unwrap().clone()
+        self.problem.lock().ok().and_then(|problem| problem.clone())
     }
 
     pub(crate) fn report_problem(&self, problem: String) {
-        *self.problem.lock().unwrap() = Some(problem);
+        if let Ok(mut slot) = self.problem.lock() {
+            *slot = Some(problem);
+        }
     }
 
     pub(crate) fn closed(&self) -> &[Tab] {
@@ -79,43 +58,47 @@ impl History {
 
 impl Desktop {
     pub(crate) fn history_launch(&mut self, id: PaneId) -> Option<Launch> {
+        let host_id = self.terminals.host(id);
+        let host = self.hosts.iter().find(|host| Some(host.id.as_str()) == host_id)?;
+        let target = Target::of(host, self.library.as_ref());
         let store = self.history.store.as_ref();
-        let host = self.hosts.iter().find(|host| Some(&host.id) == self.host_of.get(&id))?;
-        let record = match self.history.panes.entry(id) {
-            std::collections::hash_map::Entry::Occupied(record) => record.into_mut(),
-            std::collections::hash_map::Entry::Vacant(slot) => slot.insert(Record {
-                target: Target::of(host, self.library.as_ref())?,
+        let record = self.terminals.get_mut(id)?;
+        if record.history.is_none() {
+            record.history = Some(HistoryRecord {
+                target: target?,
                 terminal: Terminal {
                     archive: store.map(|_| Archive::new()),
                     pinned: None,
                     directory: None,
+                    attachments: Vec::new(),
                 },
                 restored: false,
-            }),
-        };
+            });
+        }
+        let history = record.history.as_ref()?;
         let store = store?;
-        let launch = Launch {
-            directory: record.terminal.directory.clone(),
-            archive: record.terminal.archive.map(|archive| (store.path(archive), archive.legacy)),
-            lines: self.history.lines,
-            problem: self.history.problem.clone(),
-        };
+        let launch = Launch::new(
+            history.terminal.directory.clone(),
+            history.terminal.archive.map(|archive| (store.path(archive), archive.legacy)),
+            self.history.lines,
+            self.history.problem.clone(),
+        );
         self.persist_history();
         Some(launch)
     }
 
-    pub(crate) fn session_target_matches(&self, id: PaneId, host: &Host) -> bool {
-        self.history.panes.get(&id).is_some_and(|record| {
-            Target::of(host, self.library.as_ref()).as_ref() == Some(&record.target)
-        })
-    }
-
     #[cfg(target_os = "macos")]
     pub(crate) fn edit_target(&self, id: PaneId) -> Option<&Target> {
-        self.history.panes.get(&id).map(|record| &record.target)
+        self.history_of(id).map(|history| &history.target)
     }
 
     pub(crate) fn persist_history(&mut self) {
+        self.save_history(false);
+    }
+
+    /// The open tabs, written for the next launch; with each plugin's
+    /// state when `with_plugins`, which only a quit asks for.
+    fn save_history(&mut self, with_plugins: bool) {
         if self.history.store.is_none() {
             return;
         }
@@ -125,13 +108,13 @@ impl Desktop {
             .iter()
             .enumerate()
             .filter_map(|(index, workspace)| {
-                self.tab_snapshot(workspace, index, &workspace.terminals)
+                self.tab_snapshot(workspace, index, &workspace.terminals, with_plugins)
             })
             .collect();
         if let Some(store) = &mut self.history.store
             && let Err(error) = store.save(open)
         {
-            *self.history.problem.lock().unwrap() = Some(error.to_string());
+            self.history.report_problem(error.to_string());
         }
     }
 
@@ -139,37 +122,34 @@ impl Desktop {
         if self.plugins.shutting_down {
             return;
         }
-        self.persist_history();
+        #[cfg(target_os = "macos")]
+        crate::platform::keep_frame();
+        self.save_history(true);
         self.plugins.shutdown();
-        for pane in self.panes.values_mut() {
+        for (_, pane) in self.terminals.lives() {
             pane.close();
         }
     }
 
-    fn tab_snapshot(&self, workspace: &Workspace, index: usize, ids: &[PaneId]) -> Option<Tab> {
-        let target = &self.history.panes.get(ids.first()?)?.target;
+    pub(super) fn tab_snapshot(
+        &self,
+        workspace: &Workspace,
+        index: usize,
+        ids: &[PaneId],
+        with_plugins: bool,
+    ) -> Option<Tab> {
+        let target = &self.history_of(*ids.first()?)?.target;
         let terminals = ids
             .iter()
             .map(|id| {
-                let record = self.history.panes.get(id)?;
-                if &record.target != target {
-                    return None;
-                }
-                Some(Terminal {
-                    archive: record.terminal.archive,
-                    pinned: self.pinned.get(id).cloned(),
-                    directory: self
-                        .panes
-                        .get(id)
-                        .and_then(|pane| pane.directory.clone())
-                        .or_else(|| record.terminal.directory.clone()),
-                })
+                let history = self.history_of(*id).filter(|history| &history.target == target)?;
+                Some(self.terminal_snapshot(*id, history, with_plugins))
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Tab {
             target: target.clone(),
             name: if ids.len() == 1 && workspace.terminals.len() > 1 {
-                self.titles.get(&ids[0]).cloned().unwrap_or_else(|| workspace.name.clone())
+                self.title_of(ids[0]).unwrap_or_else(|| workspace.name.clone())
             } else {
                 workspace.name.clone()
             },
@@ -180,9 +160,31 @@ impl Desktop {
         })
     }
 
+    fn terminal_snapshot(&self, id: PaneId, history: &HistoryRecord, plugins: bool) -> Terminal {
+        Terminal {
+            archive: history.terminal.archive,
+            pinned: self.terminals.get(id).and_then(|terminal| terminal.names.pinned.clone()),
+            directory: self
+                .terminals
+                .live(id)
+                .and_then(|pane| pane.directory.clone())
+                .or_else(|| history.terminal.directory.clone()),
+            attachments: if plugins { self.plugin_handoff(id) } else { Vec::new() },
+        }
+    }
+
+    fn history_of(&self, id: PaneId) -> Option<&HistoryRecord> {
+        self.terminals.get(id)?.history.as_ref()
+    }
+
+    /// The chip's title, for any host's terminal.
+    pub(crate) fn title_of(&self, id: PaneId) -> Option<String> {
+        self.terminals.get(id)?.names.title.clone()
+    }
+
     pub(super) fn remember_terminal(&mut self, id: PaneId) {
-        if !self.panes.contains_key(&id)
-            && !self.history.panes.get(&id).is_some_and(|record| record.restored)
+        if self.terminals.live(id).is_none()
+            && !self.history_of(id).is_some_and(|history| history.restored)
         {
             return;
         }
@@ -194,6 +196,8 @@ impl Desktop {
         self.remember(Some(page), None);
     }
 
+    /// A closed tab, kept with its plugins' states so Restore Tab gives
+    /// them back.
     fn remember(&mut self, page: Option<WorkspaceId>, only: Option<PaneId>) {
         let Some((index, workspace)) = self
             .workspaces
@@ -206,7 +210,7 @@ impl Desktop {
         };
         let single = only.map(|id| [id]);
         let ids = single.as_ref().map(|ids| ids.as_slice()).unwrap_or(&workspace.terminals);
-        if let Some(tab) = self.tab_snapshot(workspace, index, ids)
+        if let Some(tab) = self.tab_snapshot(workspace, index, ids, true)
             && let Some(store) = &mut self.history.store
         {
             store.remember(tab);
@@ -234,39 +238,23 @@ impl Desktop {
         };
         let Some(store) = &mut self.history.store else { return };
         let tab = store.take(index);
-        self.open_tab_record(tab, host, None, window, cx);
+        self.open_tab_record(tab, host, false, window, cx);
     }
 
-    fn open_tab_record(
+    /// A tab from history or from another device, its terminals connecting.
+    /// One `handed` over starts new archives: another device's are not here.
+    pub(super) fn open_tab_record(
         &mut self,
         tab: Tab,
         host: Host,
-        handoff: Option<&serde_json::Value>,
+        handed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PaneId {
         let ids: Vec<_> = tab
             .terminals
             .into_iter()
-            .enumerate()
-            .map(|(index, mut terminal)| {
-                let id = self.new_terminal_id();
-                self.host_of.insert(id, host.id.clone());
-                if let Some(page) = handoff {
-                    terminal.archive = self.history.store.as_ref().map(|_| Archive::new());
-                    let states = plugin_states(&page["terminals"][index]["attachments"]);
-                    if !states.is_empty() {
-                        self.handoff_plugins.insert(id, states);
-                    }
-                }
-                if let Some(pinned) = &terminal.pinned {
-                    self.pinned.insert(id, pinned.clone());
-                }
-                self.history
-                    .panes
-                    .insert(id, Record { target: tab.target.clone(), terminal, restored: true });
-                id
-            })
+            .map(|terminal| self.restored_terminal(&host, &tab.target, terminal, handed))
             .collect();
         let focused = ids.get(tab.focused).copied().unwrap_or(ids[0]);
         let layout = tab
@@ -274,115 +262,63 @@ impl Desktop {
             .and_then(|layout| layout.restore(&ids))
             .filter(|layout| layout.contains(focused));
         self.current = host.id.clone();
-        self.workspaces.reopening(tab.index, tab.name, ids.clone(), focused, layout);
+        self.workspaces =
+            self.workspaces.reopening(tab.index, tab.name, ids.clone(), focused, layout);
         self.persist_history();
-        if host.is_local() {
-            for id in ids {
-                self.start_shell(id, window, cx);
-            }
-        } else {
-            self.restore_remote(ids, host, window, cx);
-        }
+        self.connect_terminals(ids, host, window, cx);
         focused
     }
 
-    pub(crate) fn handoff_snapshot(&self) -> serde_json::Value {
-        let mut pages = Vec::new();
-        let mut selected = 0;
-        for (index, workspace) in self.workspaces.pages().iter().enumerate() {
-            let Some(tab) = self.tab_snapshot(workspace, index, &workspace.terminals) else {
-                continue;
-            };
-            if self.workspaces.selected().is_some_and(|id| workspace.terminals.contains(&id)) {
-                selected = pages.len();
-            }
-            let names: Vec<_> = workspace
-                .terminals
-                .iter()
-                .map(|id| self.titles.get(id).cloned().unwrap_or_else(|| "Terminal".into()))
-                .collect();
-            let mut page = tab.handoff(&names);
-            for (index, id) in workspace.terminals.iter().enumerate() {
-                page["terminals"][index]["attachments"] =
-                    serde_json::Value::Array(self.plugin_handoff(*id));
-            }
-            pages.push(page);
-        }
-        serde_json::json!({"pages":pages,"selected":selected})
-    }
-
-    /// The pages of a workspace handed over, each on a host this library
-    /// has. `quiet` says nothing when none could open: a saved workspace
-    /// whose hosts have not arrived yet waits for them unannounced.
-    pub(crate) fn open_handoff(
+    /// A terminal of a tab reopened: its name, its history, and the plugin
+    /// states it is given once its session is up.
+    fn restored_terminal(
         &mut self,
-        snapshot: &serde_json::Value,
-        quiet: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(pages) = snapshot["pages"].as_array() else { return false };
-        let wanted = snapshot["selected"].as_u64();
-        let mut focus = None;
-        let mut opened = false;
-        let mut remaining = 64;
-        for (index, page) in pages.iter().take(64).enumerate() {
-            let Some(id) = page["hostID"].as_str() else { continue };
-            let Some(host) = self
-                .hosts
-                .iter()
-                .find(|host| host.id.eq_ignore_ascii_case(id) && host.route_problem().is_none())
-                .cloned()
-            else {
-                continue;
-            };
-            let Some(target) = Target::of(&host, self.library.as_ref()) else { continue };
-            let Some(tab) = Tab::from_handoff(page, target, self.workspaces.pages().len()) else {
-                continue;
-            };
-            if tab.terminals.len() > remaining {
-                continue;
-            }
-            remaining -= tab.terminals.len();
-            let pane = self.open_tab_record(tab, host, Some(page), window, cx);
-            if Some(index as u64) == wanted {
-                focus = Some(pane);
-            }
-            opened = true;
+        host: &Host,
+        target: &Target,
+        mut terminal: Terminal,
+        handed: bool,
+    ) -> PaneId {
+        let id = self.terminals.create(&host.id);
+        if handed {
+            terminal.archive = self.history.store.as_ref().map(|_| Archive::new());
         }
-        if let Some(focus) = focus {
-            self.focus_terminal(focus);
+        let states = super::handoff::plugin_states(&std::mem::take(&mut terminal.attachments));
+        let pinned = terminal.pinned.clone();
+        let history = HistoryRecord { target: target.clone(), terminal, restored: true };
+        if let Some(record) = self.terminals.get_mut(id) {
+            record.names.pinned = pinned;
+            record.history = Some(history);
+            record.handoff = states;
         }
-        if opened {
-            window.activate_window();
-            window.focus(&self.focus, cx);
-            self.sync(cx);
-        } else if !quiet {
-            self.notice(
-                "Could Not Open Workspace",
-                "None of its hosts are available in this library.",
-                window,
-            );
-        }
-        opened
+        id
     }
-}
 
-fn plugin_states(value: &serde_json::Value) -> Vec<(String, Vec<u8>)> {
-    use base64::Engine;
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(32)
-        .filter_map(|item| {
-            let id = item["pluginID"].as_str()?.to_owned();
-            let text = item["state"].as_str()?;
-            if id.len() > 128 || text.len() > 22_000 {
-                return None;
-            }
-            let data = base64::engine::general_purpose::STANDARD.decode(text).ok()?;
-            (data.len() <= 16 * 1024).then_some((id, data))
-        })
-        .collect()
+    /// Says once, for each terminal, that its history archive stopped being
+    /// written, naming the host. Settings ▸ History shows it too.
+    pub(crate) fn check_history(&mut self, id: PaneId, cx: &mut Context<Self>) {
+        let Some(problem) = self.terminals.live(id).and_then(|pane| pane.session.history_error())
+        else {
+            return;
+        };
+        let Some(record) = self.terminals.get_mut(id).filter(|record| !record.told.history) else {
+            return;
+        };
+        record.told.history = true;
+        self.history.report_problem(problem.clone());
+        let host = self.host_name(id);
+        let dialog = tether_desktop_core::dialog::Dialog::notice(
+            format!("History Stopped for {host}"),
+            format!("This terminal's history is no longer being saved. {problem}"),
+        );
+        self.tell(dialog, cx);
+    }
+
+    /// The name a terminal's host is shown by.
+    pub(crate) fn host_name(&self, id: PaneId) -> String {
+        let host = self.terminals.host(id);
+        self.hosts
+            .iter()
+            .find(|candidate| Some(candidate.id.as_str()) == host)
+            .map_or_else(|| host.unwrap_or_default().to_owned(), Host::display_name)
+    }
 }

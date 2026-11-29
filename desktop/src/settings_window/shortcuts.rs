@@ -4,7 +4,7 @@
 //! list is searched and grouped.
 
 use gpui::{Context, Keystroke};
-use tether_desktop::keys::KeyBinding;
+use tether_desktop_core::keys::KeyBinding;
 use tether_ui::SettingsEvent;
 
 use super::pages::{KeyEntry, KeysForm, key_bindings_page, keys};

@@ -13,7 +13,7 @@ use objc2_user_notifications::{
     UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use tether_desktop::sync::lock;
+use tether_desktop_core::sync::lock;
 use tether_plugin::Notification;
 use tokio::sync::oneshot;
 

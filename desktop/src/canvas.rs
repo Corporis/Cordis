@@ -1,27 +1,23 @@
-//! What the workspace draws around the terminals: the dividers of a split
-//! tab, and the clear hit areas that take the pointer for a terminal. The
-//! cells are the terminals' own child surfaces. A split terminal has no row
-//! of its own; the strip's chip is its name, and the selected one carries
-//! the accent rule along its top edge (`SplitCanvas`).
+//! What the workspace draws around the terminals: each terminal's view in
+//! its share of the terminal rect, the dividers of a split tab, and what is
+//! drawn over them. A split terminal has no row of its own; the strip's chip
+//! is its name, and the selected one carries the accent rule along its top
+//! edge (`SplitCanvas`). The views place their own surfaces.
 
 use gpui::{
-    ClipboardItem, Context, CursorStyle, ElementInputHandler, ExternalPaths, IntoElement,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MousePressureEvent, MouseUpEvent,
-    PressureStage, Render, Rgba, ScrollDelta, ScrollEvent, Window, WindowAppearance, canvas, div,
-    prelude::*, px, rgb,
+    Bounds, Context, CursorStyle, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Rgba, Window, div, point,
+    prelude::*, px, rgb, size,
 };
-use tether_desktop::split::{Direction, Divider, PaneId};
-use tether_desktop::workspaces::drop_side;
-use tether_ffi::{PointerButton, TerminalInput, TerminalLink};
-use tether_plugin::draw::DraggedPaths;
-use tether_plugin::{Wheel, WheelClaim};
-use tether_ui::{Chrome, Ink, Kind, Rect, layout};
+use tether_desktop_core::split::{Direction, Divider, PaneId};
+use tether_desktop_core::workspaces::drop_side;
+use tether_plugin_draw::DraggedPaths;
+use tether_ui::{Chrome, Kind, Rect, layout};
+use tether_ui_gpui::Ink;
 
-use crate::pane::Pane;
-use crate::pointer::{Cursor, Press};
 use crate::workspace::{Desktop, Drag};
 
-/// The buttons a terminal hears, as AppKit's three mouse handlers do.
+/// The buttons a terminal not yet showing hears, as AppKit's three mouse handlers do.
 const BUTTONS: [MouseButton; 3] = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
 
 /// The half a carried chip would take, in the accent (`TabDrag.mark`).
@@ -38,15 +34,8 @@ struct Placed {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
-        // A resize redraws the whole window, so the size needs no notify. Chips do: `sync`.
-        let shape = self.chrome.update(cx, |view, _| {
-            view.workspace.width = width;
-            view.workspace.height = height;
-            view.workspace.clone()
-        });
-        let frame = layout(&shape, &self.chrome.read(cx).tabs);
+        let (width, height) = self.size_chrome(window, cx);
+        let frame = layout(&self.chrome.read(cx).workspace, &self.chrome.read(cx).tabs);
         let hole = frame.region(Kind::Terminal);
         let (placed, dividers) = self.arrange(hole);
         let palette = self
@@ -58,114 +47,31 @@ impl Render for Desktop {
         #[cfg(not(target_os = "macos"))]
         let popup: Option<(Rect, Rect)> = None;
         let preview = self.split_preview(&placed, cx);
-        let cover = palette
-            .as_ref()
-            .map(|(_, rect)| *rect)
-            .or(popup.map(|(_, rect)| rect))
-            .or_else(|| {
-                let chrome = self.chrome.read(cx);
-                chrome
-                    .host_open
-                    .then(|| tether_ui::host_picker_frame(height, &chrome.hosts))
-                    .flatten()
-                    .or_else(|| tether_ui::notes_frame(width, &chrome.notes))
-            })
-            .or(preview);
-        self.place_surfaces(&placed, cover, window, cx);
+        let over = palette.as_ref().map(|(_, rect)| *rect).or(popup.map(|(_, rect)| rect));
+        let cover = over.or_else(|| self.chrome_cover(width, height, cx)).or(preview);
+        self.cover_terminals(cover, cx);
+        self.follow_focus(window, cx);
         let ink = self.ink(cx);
         let plugin_rect = frame.region(Kind::Plugin);
         // The page, when the open plugin names one, is a child of the window
         // over this rect. The column under it stays empty.
         #[cfg(target_os = "macos")]
         self.place_plugin_page(
-            popup
-                .map(|(_, rect)| Rect {
-                    x: rect.x + 1.0,
-                    y: rect.y + 16.0,
-                    width: (rect.width - 2.0).max(0.0),
-                    height: (rect.height - 17.0).max(0.0),
-                })
-                .or(plugin_rect),
+            popup.map(|(_, rect)| page_in(rect)).or(plugin_rect),
             palette.is_some(),
             window,
         );
-        let show_page = self.plugins.page_is_up();
-        // The inspector column: the plugin's own view when it painted one,
-        // otherwise the panel the host draws.
-        let inspector = plugin_rect.map(|rect| {
-            // Over glass the column leaves the backdrop showing, as the bars do.
-            let column = at(rect).overflow_hidden();
-            let column =
-                if self.chrome.read(cx).glass { column } else { column.bg(rgb(ink.surface)) };
-            if show_page {
-                column
-            } else if let Some(drawn) = self.plugins.drawn.clone() {
-                column.child(drawn)
-            } else {
-                column.child(self.plugins.panel.clone())
-            }
-        });
-        let selected = self.workspaces.selected();
-        let rules: Vec<gpui::Div> = placed
-            .iter()
-            .filter(|placed| Some(placed.pane) == selected)
-            .filter_map(|placed| placed.rule)
-            .map(|rect| at(rect).bg(rgb(ink.accent)))
-            .collect();
+        let inspector = plugin_rect.map(|rect| self.inspector(rect, ink, cx));
         let areas: Vec<gpui::Div> =
             placed.iter().map(|placed| self.pane_area(placed, cx)).collect();
         let lines: Vec<gpui::Div> =
             dividers.iter().map(|divider| self.divider(divider, ink, cx)).collect();
-        let targets: Vec<_> = placed.iter().map(|placed| (placed.pane, placed.terminal)).collect();
-        let move_targets = targets.clone();
+        let popup = popup.map(|(anchor, rect)| self.popup(anchor, rect, ink, cx));
+        let palette = palette.map(|(view, rect)| palette_over(view, rect, cx));
         let (backdrop, under_grid) = self.fills(ink);
-        let root = div()
-            .relative()
-            .size_full()
-            .bg(backdrop)
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if !this.resize_plugin_popup(event.position, false, cx) {
-                    this.drag_to(event, cx);
-                }
-                this.link_hover(
-                    event.position,
-                    &move_targets,
-                    cover,
-                    event.pressed_button.is_none() && event.modifiers.secondary(cx),
-                    cx,
-                );
-            }))
-            .on_modifiers_changed(cx.listener(
-                move |this, event: &gpui::ModifiersChangedEvent, window, cx| {
-                    this.link_hover(
-                        window.mouse_position(),
-                        &targets,
-                        cover,
-                        event.modifiers.secondary(cx),
-                        cx,
-                    );
-                },
-            ));
-        // Ups are heard anywhere in the window: a drag that leaves its terminal still ends.
-        BUTTONS
-            .into_iter()
-            .fold(root, |root, button| {
-                root.on_mouse_up(
-                    button,
-                    cx.listener(move |this, event: &MouseUpEvent, _, cx| {
-                        if button != MouseButton::Left
-                            || !this.resize_plugin_popup(event.position, true, cx)
-                        {
-                            this.pointer_up(button, event, cx);
-                        }
-                    }),
-                )
-            })
+        self.root(backdrop, cx)
             .children(hole.zip(under_grid).map(|(rect, fill)| at(rect).bg(fill)))
-            .child(self.input_target(cx))
-            .children(rules)
+            .children(self.rules(&placed, ink))
             .children(areas)
             .children(lines)
             .children(
@@ -173,66 +79,130 @@ impl Render for Desktop {
             )
             .children(inspector)
             .child(self.chrome.clone())
-            .children(popup.map(|(anchor, rect)| {
-                at(rect)
-                    .id("status-plugin-popup")
-                    .occlude()
-                    .bg(rgb(ink.surface))
-                    .border_1()
-                    .border_color(rgb(ink.separator).opacity(ink.separator_alpha))
-                    .rounded(px(6.0))
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(2.0))
-                            .top_0()
-                            .w(px(22.0))
-                            .h(px(16.0))
-                            .id("resize-status-plugin")
-                            .aria_label("Resize plugin panel")
-                            .cursor(CursorStyle::ResizeUpRightDownLeft)
-                            .text_size(px(11.0))
-                            .text_color(rgb(ink.subtle).opacity(ink.subtle_alpha))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child("↗")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                    this.begin_plugin_popup_resize(event, rect, cx);
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        if !anchor
-                            .contains(f32::from(event.position.x), f32::from(event.position.y))
-                        {
-                            this.dismiss_plugin_popup(cx);
-                        }
-                    }))
-            }))
-            .children(palette.map(|(view, rect)| {
-                div()
-                    .absolute()
-                    .size_full()
-                    .child(
-                        div()
-                            .id("dismiss-workspace-search")
-                            .absolute()
-                            .size_full()
-                            .occlude()
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.close_palette(window, cx)),
-                            ),
-                    )
-                    .child(at(rect).child(view))
-            }))
+            .children(popup)
+            .children(palette)
     }
 }
 
 impl Desktop {
+    /// The window's size, handed to the chrome. A resize redraws the whole
+    /// window, so the size needs no notify. Chips do: `sync`.
+    fn size_chrome(&self, window: &Window, cx: &mut Context<Self>) -> (f32, f32) {
+        let viewport = window.viewport_size();
+        let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        self.chrome.update(cx, |view, _| {
+            view.workspace.width = width;
+            view.workspace.height = height;
+        });
+        (width, height)
+    }
+
+    /// What the chrome draws over the terminal rect: the host picker, or a note.
+    fn chrome_cover(&self, width: f32, height: f32, cx: &gpui::App) -> Option<Rect> {
+        let chrome = self.chrome.read(cx);
+        chrome
+            .host_open
+            .then(|| tether_ui_gpui::host_picker_frame(height, &chrome.hosts))
+            .flatten()
+            .or_else(|| tether_ui_gpui::notes_frame(width, &chrome.notes))
+    }
+
+    /// The window's root: the backdrop, the keyboard ahead of the terminal
+    /// in front, and a divider or a popup's grip being dragged. Every key
+    /// and press is followed by a frame (`expect_frame`).
+    fn root(&self, backdrop: Rgba, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .relative()
+            .size_full()
+            .bg(backdrop)
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, _: &KeyDownEvent, window, cx| {
+                this.expect_frame(window, cx);
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.expect_frame(window, cx);
+            }))
+            .capture_key_down(cx.listener(Self::key_down))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if !this.resize_plugin_popup(event.position, false, cx) {
+                    this.drag_to(event, cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
+                this.pass_modifiers(event, window, cx);
+            }))
+            // Ups are heard anywhere in the window: a drag that leaves its divider still ends.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    if !this.resize_plugin_popup(event.position, true, cx) {
+                        this.end_divider_drag();
+                    }
+                }),
+            )
+    }
+
+    /// The accent rule over the selected terminal of a split tab.
+    fn rules(&self, placed: &[Placed], ink: Ink) -> Vec<gpui::Div> {
+        let selected = self.workspaces.selected();
+        placed
+            .iter()
+            .filter(|placed| Some(placed.pane) == selected)
+            .filter_map(|placed| placed.rule)
+            .map(|rect| at(rect).bg(rgb(ink.accent)))
+            .collect()
+    }
+
+    /// The inspector column: the plugin's own view when it painted one,
+    /// otherwise the panel the host draws.
+    fn inspector(&self, rect: Rect, ink: Ink, cx: &gpui::App) -> gpui::Div {
+        // Over glass the column leaves the backdrop showing, as the bars do.
+        let column = at(rect).overflow_hidden();
+        let column = if self.chrome.read(cx).glass { column } else { column.bg(rgb(ink.surface)) };
+        if self.plugins.page_is_up() {
+            column
+        } else if let Some(drawn) = self.plugins.drawn.clone() {
+            column.child(drawn)
+        } else {
+            column.child(self.plugins.panel.clone())
+        }
+    }
+
+    /// The status plugin's popup at `rect`, dismissed by a press outside it
+    /// and `anchor`: a menu the host draws, or a page under a grip.
+    fn popup(
+        &self,
+        anchor: Rect,
+        rect: Rect,
+        ink: Ink,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let dismiss = cx.listener(move |this: &mut Self, event: &MouseDownEvent, _, cx| {
+            if !anchor.contains(f32::from(event.position.x), f32::from(event.position.y)) {
+                this.dismiss_plugin_popup(cx);
+            }
+        });
+        // A list the host draws is a menu, as the host picker is.
+        if let Some(menu) = self.plugins.popup_menu() {
+            let fill = self.chrome.read(cx).popover_fill();
+            return tether_ui_gpui::menu::menu_at(rect, ink, fill)
+                .id("status-plugin-popup")
+                .child(menu)
+                .on_mouse_down_out(dismiss)
+                .into_any_element();
+        }
+        // A page sits under a band that holds the grip.
+        at(rect)
+            .id("status-plugin-popup")
+            .occlude()
+            .bg(rgb(ink.surface))
+            .border_1()
+            .border_color(rgb(ink.separator).opacity(ink.separator_alpha))
+            .rounded(px(6.0))
+            .child(popup_grip(rect, ink, cx))
+            .on_mouse_down_out(dismiss)
+            .into_any_element()
+    }
     /// The selected tab's terminals, each filling its share of the terminal rect.
     fn arrange(&self, hole: Option<Rect>) -> (Vec<Placed>, Vec<Divider>) {
         // Nothing of another host's: a host with no terminal shows an empty canvas.
@@ -258,132 +228,16 @@ impl Desktop {
         (placed, arranged.dividers)
     }
 
-    /// Lays each visible terminal's surface over its rect and hides the rest.
-    /// Starts a surface the first time a terminal has a size.
-    fn place_surfaces(
-        &mut self,
-        placed: &[Placed],
-        cover: Option<Rect>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let scale = window.scale_factor();
-        let visible = window.is_visible();
-        let dark =
-            matches!(window.appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
-        for (id, pane) in &mut self.panes {
-            pane.set_window_dark(dark);
-            let Some(rect) = placed.iter().find(|p| p.pane == *id).map(|p| p.terminal) else {
-                pane.hide();
-                continue;
-            };
-            let surface = pane.place(rect, scale, visible);
-            pane.reveal(cover);
-            let Some(surface) = surface else { continue };
-            let (width, height) = pane.pixels();
-            let session = pane.session.clone();
-            let id = *id;
-            cx.spawn_in(window, async move |this, cx| {
-                let started = surface.initialize(width, height).await;
-                let _ = this.update(cx, |this, _| {
-                    let Some(pane) = this
-                        .panes
-                        .get_mut(&id)
-                        .filter(|pane| std::sync::Arc::ptr_eq(&session, &pane.session))
-                    else {
-                        surface.close();
-                        return;
-                    };
-                    match started {
-                        Ok(()) => {
-                            pane.ready(surface);
-                            pane.draw();
-                        }
-                        Err(error) => {
-                            eprintln!("tether-desktop: surface: {error}");
-                            surface.close();
-                            pane.failed();
-                        }
-                    }
-                });
-            })
-            .detach();
-        }
-    }
-
     /// The root's fill, and the terminal rect's under a starting surface,
     /// from the terminal on screen. Over glass the root is that palette's
     /// background at the window's opacity and the rect stays clear.
     fn fills(&self, ink: Ink) -> (Rgba, Option<Rgba>) {
-        let shown = self.shown().and_then(|id| self.panes.get(&id));
-        match shown.map(Pane::backdrop) {
+        let shown = self.shown().filter(|id| self.terminals.live(*id).is_some());
+        match shown.map(|_| self.backdrop()) {
             Some((color, opacity)) if opacity < 1.0 => (rgb(color).opacity(opacity), None),
             Some((color, _)) => (rgb(ink.surface), Some(rgb(color))),
             None => (rgb(ink.surface), Some(rgb(ink.surface))),
         }
-    }
-
-    /// What a terminal takes besides presses: a force click opens the link
-    /// under it; a row dragged out of a plugin types its paths; files from
-    /// this machine type theirs on a shell here, and elsewhere go to the
-    /// tab's plugins (`TerminalDrop`).
-    fn links_and_drops(&self, area: gpui::Div, pane: PaneId, cx: &mut Context<Self>) -> gpui::Div {
-        let local =
-            self.host_of.get(&pane).is_some_and(|host| host == tether_desktop::hosts::LOCAL_ID);
-        area.on_mouse_pressure(cx.listener(move |this, event: &MousePressureEvent, _, cx| {
-            let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-            let forced = event.stage == PressureStage::Force;
-            let Some(link) =
-                this.panes.get_mut(&pane).and_then(|target| target.force(forced, x, y))
-            else {
-                return;
-            };
-            this.open_link(pane, &link, cx);
-        }))
-        .can_drop(|dragged, _, _| dragged.is::<ExternalPaths>() || dragged.is::<DraggedPaths>())
-        .on_drop(cx.listener(move |this, dragged: &DraggedPaths, window, cx| {
-            this.paste_paths(pane, &dragged.0);
-            this.select(pane, cx);
-            window.focus(&this.focus, cx);
-        }))
-        .on_drop(cx.listener(move |this, dropped: &ExternalPaths, window, cx| {
-            this.drop_files(pane, local, dropped);
-            this.select(pane, cx);
-            window.focus(&this.focus, cx);
-        }))
-    }
-
-    /// Paths on the shell's machine, typed at its prompt as words, with no
-    /// Return, behind any key still waiting for it.
-    fn paste_paths(&self, pane: PaneId, paths: &[String]) {
-        let text = tether_plugin::text::shell_words(paths);
-        if text.is_empty() {
-            return;
-        }
-        let Some(session) = self.panes.get(&pane).map(|target| target.session.clone()) else {
-            return;
-        };
-        let waits = self.plugins.input_waits(pane);
-        self.plugins.dispatch_key(pane, TerminalInput::Paste { text }, waits, move |input| {
-            if let Err(error) = session.send(input) {
-                eprintln!("tether-desktop: drop: {error}");
-            }
-        });
-    }
-
-    /// Files from this machine: a local shell types their paths; elsewhere a
-    /// path here means nothing there, so the first plugin to take them decides.
-    fn drop_files(&mut self, pane: PaneId, local: bool, dropped: &ExternalPaths) {
-        if local {
-            let paths: Vec<_> = dropped.paths().iter().map(|path| path.as_path()).collect();
-            if let Some(target) = self.panes.get(&pane) {
-                target.type_paths(&paths);
-            }
-            return;
-        }
-        let paths: Vec<String> =
-            dropped.paths().iter().map(|path| path.display().to_string()).collect();
-        self.plugins.offer_files(pane, &paths);
     }
 
     /// The half of a terminal a chip carried over it would take. Drawn
@@ -396,87 +250,35 @@ impl Desktop {
             .iter()
             .map(|placed| (placed.pane, placed.whole()))
             .find(|(_, rect)| rect.contains(carried.x, carried.y))?;
-        if target == dragged || self.host_of.get(&target) != self.host_of.get(&dragged) {
+        if target == dragged || self.terminals.host(target) != self.terminals.host(dragged) {
             return None;
         }
         let side = drop_side(carried.x - whole.x, carried.y - whole.y, whole.width, whole.height)?;
         Some(half(whole, side))
     }
 
-    /// A web page opens in the browser; a path, with the tab's plugins.
-    fn open_link(&mut self, pane: PaneId, link: &TerminalLink, cx: &mut Context<Self>) {
-        if let Some(address) = tether_desktop::links::web_address(link) {
-            cx.open_url(address);
-        } else if let Some(file) = self.file_link(pane, link) {
-            self.open_printed_path(pane, file, None);
-        }
-    }
-
-    /// A clear area over the grid. Pressing it selects the terminal; the
-    /// wheel over it scrolls it.
+    /// A terminal's share of the rect: its view, which takes the pointer,
+    /// the wheel and files from this machine. A row dragged out of a plugin
+    /// types its paths. A terminal still connecting has no view yet; a
+    /// press on its share selects it.
     fn pane_area(&self, placed: &Placed, cx: &mut Context<Self>) -> gpui::Div {
         let pane = placed.pane;
-        let area = BUTTONS.into_iter().fold(at(placed.terminal), |area, button| {
+        let area = at(placed.terminal)
+            .can_drop(|dragged, _, _| dragged.is::<DraggedPaths>())
+            .on_drop(cx.listener(move |this, dragged: &DraggedPaths, window, cx| {
+                this.paste_paths(pane, &dragged.0);
+                this.select(pane, cx);
+                window.focus(&this.focus, cx);
+            }));
+        if let Some(view) = self.terminals.live(pane).map(|target| target.view.clone()) {
+            return area.child(view);
+        }
+        BUTTONS.into_iter().fold(area.cursor(CursorStyle::IBeam), |area, button| {
             area.on_mouse_down(
                 button,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.pointer_down(pane, button, event, window, cx);
-                }),
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| this.select(pane, cx)),
             )
-        });
-        let cursor = match self.panes.get(&pane).map(|target| target.cursor()) {
-            Some(Cursor::Arrow) => CursorStyle::Arrow,
-            Some(Cursor::Hand) => CursorStyle::PointingHand,
-            _ => CursorStyle::IBeam,
-        };
-        self.links_and_drops(area, pane, cx)
-            .cursor(cursor)
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, _| {
-                // A program that wants every move hears it.
-                if this.pointer_pane.is_none()
-                    && event.pressed_button.is_none()
-                    && let Some(target) = this.panes.get_mut(&pane)
-                {
-                    let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                    target.moved(x, y, false, press(event.modifiers, 0));
-                }
-            }))
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
-                let shift = event.modifiers.shift;
-                let rows = {
-                    let Some(target) = this.panes.get(&pane) else { return };
-                    // A trackpad's travel is points, divided by the row; a wheel's is rows.
-                    match event.delta {
-                        ScrollDelta::Pixels(delta) => match target.line_points() {
-                            Some(line) => f32::from(delta.y) / line,
-                            None => return,
-                        },
-                        ScrollDelta::Lines(delta) => delta.y,
-                    }
-                };
-                let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                let Some((lines, row, column)) = this.panes.get_mut(&pane).and_then(|target| {
-                    let lines = target.take_lines(rows)?;
-                    let (row, column) = target.cell_at(x, y);
-                    Some((lines, row, column))
-                }) else {
-                    return;
-                };
-                // Shift is this terminal's history. Anything else is offered to a plugin.
-                let claim = if shift {
-                    WheelClaim::Pass
-                } else {
-                    this.plugins.claim_wheel(pane, Wheel { lines, column, row })
-                };
-                if let Some(target) = this.panes.get(&pane) {
-                    match claim {
-                        WheelClaim::Pass => target.apply_wheel(lines, row, column, shift),
-                        WheelClaim::Taken => {}
-                        WheelClaim::Report => target.report_wheel(lines, column, row),
-                    }
-                }
-                cx.stop_propagation();
-            }))
+        })
     }
 
     fn divider(&self, divider: &Divider, ink: Ink, cx: &mut Context<Self>) -> gpui::Div {
@@ -496,104 +298,36 @@ impl Desktop {
         div().child(line).child(handle)
     }
 
-    /// Where the input method's text arrives: the whole window while it has
-    /// the keyboard, as the terminal's capture view is on a Mac.
-    fn input_target(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus = self.focus.clone();
-        let entity = cx.entity();
-        canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-            },
-        )
-        .absolute()
-        .size_full()
-    }
-
-    /// Changes the link under the stationary pointer as well as during motion.
-    fn link_hover(
-        &mut self,
-        point: gpui::Point<gpui::Pixels>,
-        targets: &[(PaneId, Rect)],
-        cover: Option<Rect>,
-        active: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let (x, y) = (f32::from(point.x), f32::from(point.y));
-        let pointed = if active
-            && self.pointer_pane.is_none()
-            && !cover.is_some_and(|rect| rect.contains(x, y))
-        {
-            targets.iter().find(|(_, rect)| rect.contains(x, y)).map(|(pane, _)| *pane)
-        } else {
-            None
-        };
-        for (&id, pane) in &mut self.panes {
-            let active = Some(id) == pointed;
-            if active || pane.hover_cell.is_some() {
-                let cursor = pane.cursor();
-                pane.hover(x, y, active);
-                if pane.cursor() != cursor {
-                    cx.notify();
-                }
-            }
+    /// What the surfaces leave a hole for: whatever is drawn over the
+    /// terminal rect. A link under it is not hovered either.
+    fn cover_terminals(&self, cover: Option<Rect>, cx: &mut Context<Self>) {
+        let covered = cover.map(bounds);
+        for (_, pane) in self.terminals.lives() {
+            pane.view.update(cx, |view, _| view.set_covered(covered));
         }
     }
 
-    /// A press on a terminal selects it, and the terminal takes the press.
-    fn pointer_down(
-        &mut self,
-        pane: PaneId,
-        button: MouseButton,
-        event: &MouseDownEvent,
+    /// ⌘ held or let go, for every terminal: one hovered in a split that
+    /// does not have the keyboard shows its link's hand as well.
+    fn pass_modifiers(
+        &self,
+        event: &ModifiersChangedEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select(pane, cx);
-        let Some(target) = self.panes.get_mut(&pane) else { return };
-        let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-        let modifiers = event.modifiers;
-        if button == MouseButton::Left
-            && modifiers.secondary(cx)
-            && let Some(link) = target.link_at(x, y).filter(tether_desktop::links::can_open)
-        {
-            self.open_link(pane, &link, cx);
-            return;
+        for (_, pane) in self.terminals.lives() {
+            pane.view.update(cx, |view, cx| view.modifiers_changed(event.modifiers, window, cx));
         }
-        // A right click is the menu, unless a program has the mouse and Shift is up.
-        let program = target.tracking() != tether_ffi::MouseTracking::Off && !modifiers.shift;
-        if button == MouseButton::Right && !program {
-            let link = target.link_at(x, y);
-            self.open_terminal_menu(pane, link, window, cx);
-            return;
-        }
-        target.press(pointer_button(button), x, y, press(modifiers, event.click_count));
-        self.pointer_pane = Some(pane);
     }
 
-    /// The press ends wherever the pointer is; a drag that selected copies.
-    fn pointer_up(&mut self, button: MouseButton, event: &MouseUpEvent, cx: &mut Context<Self>) {
-        if button == MouseButton::Left && self.drag.take().is_some() {
+    /// A divider let go: the split's fractions are kept.
+    fn end_divider_drag(&mut self) {
+        if self.drag.take().is_some() {
             self.persist_history();
-        }
-        let Some(pane) = self.pointer_pane.take() else { return };
-        let Some(target) = self.panes.get_mut(&pane) else { return };
-        let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-        let modifiers = press(event.modifiers, event.click_count);
-        if let Some(text) = target.release(pointer_button(button), x, y, modifiers) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if self.drag.is_none() {
-            if let Some(target) = self.pointer_pane.and_then(|pane| self.panes.get_mut(&pane)) {
-                let (x, y) = (f32::from(event.position.x), f32::from(event.position.y));
-                target.moved(x, y, event.pressed_button.is_some(), press(event.modifiers, 0));
-            }
-            return;
-        }
         let Some(drag) = &self.drag else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
@@ -609,18 +343,6 @@ impl Desktop {
             divider.fraction_at(f32::from(event.position.x), f32::from(event.position.y));
         self.resize_split(fraction, cx);
     }
-}
-
-fn pointer_button(button: MouseButton) -> PointerButton {
-    match button {
-        MouseButton::Right => PointerButton::Right,
-        MouseButton::Middle => PointerButton::Middle,
-        _ => PointerButton::Left,
-    }
-}
-
-fn press(modifiers: Modifiers, clicks: usize) -> Press {
-    Press { clicks, shift: modifiers.shift, alt: modifiers.alt, control: modifiers.control }
 }
 
 impl Placed {
@@ -642,6 +364,67 @@ fn half(rect: Rect, side: Direction) -> Rect {
         Direction::Up => Rect { height, ..rect },
         Direction::Down => Rect { y: rect.y + height, height, ..rect },
     }
+}
+
+/// The grip a page popup is resized by.
+fn popup_grip(rect: Rect, ink: Ink, cx: &mut Context<Desktop>) -> impl IntoElement {
+    div()
+        .absolute()
+        .right(px(2.0))
+        .top_0()
+        .w(px(22.0))
+        .h(px(16.0))
+        .id("resize-status-plugin")
+        .aria_label("Resize plugin panel")
+        .cursor(CursorStyle::ResizeUpRightDownLeft)
+        .text_size(px(11.0))
+        .text_color(rgb(ink.subtle).opacity(ink.subtle_alpha))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child("↗")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.begin_plugin_popup_resize(event, rect, cx);
+                cx.stop_propagation();
+            }),
+        )
+}
+
+/// The page inside a popup at `rect`, under the band that holds its grip.
+#[cfg(target_os = "macos")]
+fn page_in(rect: Rect) -> Rect {
+    Rect {
+        x: rect.x + 1.0,
+        y: rect.y + 16.0,
+        width: (rect.width - 2.0).max(0.0),
+        height: (rect.height - 17.0).max(0.0),
+    }
+}
+
+/// The palette at `rect`, over a layer that closes it when pressed.
+fn palette_over(
+    view: gpui::Entity<crate::palette::Palette>,
+    rect: Rect,
+    cx: &mut Context<Desktop>,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .size_full()
+        .child(
+            div()
+                .id("dismiss-workspace-search")
+                .absolute()
+                .size_full()
+                .occlude()
+                .on_click(cx.listener(|this, _, window, cx| this.close_palette(window, cx))),
+        )
+        .child(at(rect).child(view))
+}
+
+fn bounds(rect: Rect) -> Bounds<Pixels> {
+    Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)))
 }
 
 fn at(rect: Rect) -> gpui::Div {

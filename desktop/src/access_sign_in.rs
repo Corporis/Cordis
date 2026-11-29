@@ -3,7 +3,7 @@
 //! is coming. The browser signs in; the token it leaves is kept in this
 //! device's keychain for that hostname, and the login is tried again.
 
-use tether_desktop::cloudflare::access;
+use tether_desktop_core::cloudflare::access;
 
 use crate::connect::{self, Asker};
 use crate::platform::{self, secrets};
@@ -21,7 +21,7 @@ pub(crate) enum SignedIn {
 /// Asks, then signs in through the browser. Runs on the window's thread,
 /// which is where the browser is opened from; the waiting is done off it.
 pub(crate) async fn sign_in(asker: &Asker, display: &str, hostname: &str) -> SignedIn {
-    if asker.ask(tether_desktop::login::sign_in(display)).await.is_none() {
+    if asker.ask(tether_desktop_core::login::sign_in(display)).await.is_none() {
         return SignedIn::Declined;
     }
     let proxy = connect::tunnel_proxy(hostname);

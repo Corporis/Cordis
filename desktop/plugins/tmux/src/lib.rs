@@ -95,11 +95,14 @@ impl Plugin for Tmux {
 }
 
 impl Tmux {
+    /// A tab that arrives connected starts reading its list now, in the
+    /// background, so the panel has it when it is first shown.
     pub(crate) fn open(&self, tab: Tab) -> TmuxTab {
         let core = Arc::new(Core::new(tab, Arc::clone(&self.shared)));
         self.shared.register(&core);
         if core.has_lease() {
             self.shared.ensure_watch(Arc::clone(&core));
+            core.refresh();
         }
         TmuxTab { core }
     }
@@ -129,35 +132,23 @@ impl Attachment for TmuxTab {
     }
 
     fn handoff_state(&self) -> Option<Vec<u8>> {
-        let state = self.core.lock();
-        let id = state.shell_session.as_deref()?;
-        let name = if state.shell_name.is_empty() {
-            &state.sessions.iter().find(|session| session.id == id)?.name
-        } else {
-            &state.shell_name
-        };
-        serde_json::to_vec(&serde_json::json!({"sessionID":id,"sessionName":name})).ok()
+        let attached = self.core.attached()?;
+        serde_json::to_vec(
+            &serde_json::json!({"sessionID":attached.id,"sessionName":attached.name}),
+        )
+        .ok()
     }
 
+    /// The session comes back as after a dropped connection: on the first
+    /// list read, if it is still there and no other tab shows it.
     fn accept_handoff(&mut self, data: &[u8]) {
         let Ok(saved) = serde_json::from_slice::<serde_json::Value>(data) else { return };
         let (Some(id), Some(name)) = (saved["sessionID"].as_str(), saved["sessionName"].as_str())
         else {
             return;
         };
-        let (id, name) = (id.to_owned(), name.to_owned());
-        let core = self.core.clone();
-        self.core.host.spawn(Box::pin(async move {
-            let Some(lease) = core.lease() else { return };
-            let Ok(sessions) = sessions::load(&*lease).await else { return };
-            if let Some(session) =
-                sessions.into_iter().find(|session| session.id == id && session.name == name)
-                && core.shared.owner(&core.host_id, &id).is_none()
-                && !core.is_closed()
-            {
-                core.choose(session, None);
-            }
-        }));
+        self.core.lock().resume = Some(state::Resume { id: id.to_owned(), name: name.to_owned() });
+        self.core.refresh();
     }
 
     fn inspector(&self) -> Panel {
@@ -256,6 +247,9 @@ mod fixtures {
             surface,
             files: None,
         });
+        // A FakeHost never runs the read `open` starts: it is taken as
+        // answered, so each test starts from an idle tab.
+        tab.core.finish(Ok(()));
         (plugin, tab)
     }
 

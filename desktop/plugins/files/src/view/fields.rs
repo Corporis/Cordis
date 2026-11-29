@@ -2,10 +2,10 @@
 
 use gpui::{AppContext as _, Context, Window};
 use tether_plugin::text;
-use tether_ui::{FieldEvent, FormStyle, Ink, TextField};
+use tether_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
 
 use super::{Editing, FilesView};
-use crate::model::{Face, lock};
+use tether_plugin_files_core::model::{Face, lock};
 
 impl FilesView {
     /// Whether the fields on screen are not the ones the browser asks for.

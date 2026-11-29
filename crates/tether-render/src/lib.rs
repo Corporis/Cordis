@@ -17,6 +17,7 @@ mod draw;
 mod fallback;
 mod fonts;
 mod frame;
+mod images;
 mod layout;
 mod metrics;
 mod palette;
@@ -28,26 +29,22 @@ mod renderer;
 #[doc(hidden)]
 pub mod diagnostics;
 
-pub use draw::{
-    BgRect, Cell, CellSpan, CursorQuad, DrawList, LinkUnderline, Overlay, Rgba, TextRun,
-};
-pub use fonts::{
-    FontFace, font_faces, measure_fonts, register_font, register_font_file, register_font_tables,
-};
-pub use frame::{Caret, Frame, Name, Paint, Row, Run, RunStyle, Underline};
+pub use draw::{BgRect, Cell, CellSpan, CursorQuad, DrawList, ImageQuad, Overlay, Rgba, TextRun};
+pub use fonts::{FontFace, font_faces, register_font};
+pub use frame::{Caret, Frame, Image, Name, Paint, Row, Run, RunStyle, Underline};
 pub use layout::{prepare, prepare_with_overlay};
 pub use metrics::FontMetrics;
 pub use palette::Palette;
 pub use placement::Placement;
 pub use platform::NativeAttachment;
-pub use renderer::{RenderError, SurfaceSize, TerminalRenderer, font_families};
+pub use renderer::{RenderError, SurfaceSize, TerminalRenderer};
 
 /// The byte-stream boundary in executable form, restated for the
 /// presentation layer.
 ///
 /// `tether-render` must never reach a network and must never see an SSH
 /// type. It draws what a frontend contract describes — which is also why
-/// `alacritty_terminal`'s types stop inside `tether-terminal` and never
+/// `libghostty-vt`'s types stop inside `tether-terminal` and never
 /// arrive here (spec §3, §8).
 pub const NO_SSH_DEPENDENCY: &str =
     "tether-render links no SSH symbol and no UI toolkit type; it draws a frontend contract";

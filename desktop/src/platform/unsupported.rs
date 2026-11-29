@@ -1,32 +1,13 @@
-//! A platform this host does not attach a terminal on yet. Windows takes a
-//! child HWND; until it lands the chrome runs and the terminal rect stays
-//! empty.
-
-pub struct TerminalLayer;
-
-impl TerminalLayer {
-    pub fn attach(_window: &gpui::Window) -> Result<Self, String> {
-        Err("no terminal surface on this platform yet".to_owned())
-    }
-
-    pub fn handle(&self) -> u64 {
-        0
-    }
-
-    pub fn prepare_draw(&self) {}
-
-    pub fn set_translucent(&self, _translucent: bool) {}
-
-    pub fn place(&self, _rect: tether_ui::Rect, _scale: f32, _visible: bool) {}
-    pub fn reveal(&self, _terminal: tether_ui::Rect, _hole: Option<tether_ui::Rect>) {}
-    pub fn hide(&self) {}
-
-    pub fn preedit(&self, _marked: &str, _caret: tether_ui::Rect, _row: f32, _scale: f32) {}
-}
+//! A platform this host has no services on yet. Its terminals' child
+//! surface is `tether_view::ChildSurface`; until Windows' child HWND lands
+//! the chrome runs and the terminal rect stays empty.
 
 pub fn place_window(_title: &str) {}
 
 pub fn repair_window(_title: &str) {}
+
+/// GPUI's Windows frames are not paced by a link that can stop.
+pub fn restart_frames(_window: &gpui::Window) {}
 
 pub fn install_quit_guard(_title: &str) {}
 
@@ -51,15 +32,15 @@ pub fn dismiss(_window: &gpui::Window) {}
 
 pub fn ask(
     _window: &gpui::Window,
-    _dialog: &tether_desktop::dialog::Dialog,
-) -> tokio::sync::oneshot::Receiver<Option<tether_desktop::dialog::Reply>> {
+    _dialog: &tether_desktop_core::dialog::Dialog,
+) -> tokio::sync::oneshot::Receiver<Option<tether_desktop_core::dialog::Reply>> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let _ = sender.send(None);
     receiver
 }
 
 /// No native menu here yet; nothing is chosen.
-pub fn menu(_entries: &[tether_desktop::tab_menu::Entry]) -> Option<usize> {
+pub fn menu(_entries: &[tether_desktop_core::tab_menu::Entry]) -> Option<usize> {
     None
 }
 

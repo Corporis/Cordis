@@ -7,7 +7,8 @@ use gpui::{
     WindowOptions, point, prelude::*, px, size,
 };
 use gpui_platform::application;
-use tether_ui::{Assets, Chrome, ChromeView, Ink, Workspace};
+use tether_ui::{Chrome, Workspace};
+use tether_ui_gpui::{Assets, ChromeView, Ink};
 
 use super::Desktop;
 use crate::platform;
@@ -32,11 +33,12 @@ pub fn run(open: Option<String>) -> Result<(), String> {
         // Before the window exists, so Dock Quit during launch still lands here.
         platform::install_quit_guard(TITLE);
         let _ = platform::apple_service(&serde_json::json!({"action":"state"}));
-        // The Mac app's preferences come over before anything reads them.
-        platform::adopt_legacy_preferences();
-        crate::pane::apply_window_look(tether_desktop::quick::Preferences::load().terminal, cx);
+        crate::pane::apply_window_look(
+            tether_desktop_core::quick::Preferences::load().terminal,
+            cx,
+        );
         // A plugin that paints its own inspector draws the panels' symbols.
-        cx.set_global(tether_ui::PanelSymbols(platform::symbols()));
+        cx.set_global(tether_ui_gpui::PanelSymbols(platform::symbols()));
         let opened = cx.open_window(options(cx), |window, cx| {
             let chrome = cx.new(|_| chrome_view(window));
             cx.new(|cx| Desktop::new(chrome, runtime.clone(), open.clone(), window, cx))
@@ -57,7 +59,7 @@ pub fn run(open: Option<String>) -> Result<(), String> {
 /// The chrome as a new window first draws it.
 fn chrome_view(window: &Window) -> ChromeView {
     let ink = Ink::for_appearance(window.appearance());
-    let glass = crate::pane::glass(tether_desktop::quick::Preferences::load().terminal);
+    let glass = crate::pane::glass(tether_desktop_core::quick::Preferences::load().terminal);
     ChromeView {
         status_ribbons: Default::default(),
         workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
@@ -65,7 +67,7 @@ fn chrome_view(window: &Window) -> ChromeView {
         tab_scroll: Default::default(),
         host: LOCALHOST.to_owned(),
         hosts: Vec::new(),
-        presence: tether_ui::Presence::Idle,
+        presence: tether_ui_gpui::Presence::Idle,
         host_open: false,
         settings_open: false,
         ink,
@@ -112,6 +114,35 @@ fn opened_window(handle: WindowHandle<Desktop>, cx: &mut App) {
 /// The red button and a terminate both ask here. Hide orders the window out,
 /// so closing it does not quit the process. Quit asks before `cx.quit()`.
 fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Keep the restore bounds even if the platform removes the window before quit.
+        let bounds = std::rc::Rc::new(std::cell::Cell::new(window.window_bounds().get_bounds()));
+        let observed = bounds.clone();
+        cx.observe_window_bounds(window, move |_, window, _| {
+            observed.set(window.window_bounds().get_bounds());
+        })
+        .detach();
+        let app: &mut App = cx;
+        app.on_app_quit(move |_| {
+            let bounds = bounds.get();
+            let frame = tether_desktop_core::quick::Frame {
+                x: f32::from(bounds.origin.x).into(),
+                y: f32::from(bounds.origin.y).into(),
+                width: f32::from(bounds.size.width).into(),
+                height: f32::from(bounds.size.height).into(),
+            };
+            if frame.width > 0.0 && frame.height > 0.0 {
+                let mut prefs = tether_desktop_core::quick::Preferences::load();
+                prefs.frame = Some(frame);
+                if let Err(error) = prefs.try_save() {
+                    eprintln!("tether-desktop: the window frame was not remembered: {error}");
+                }
+            }
+            std::future::ready(())
+        })
+        .detach();
+    }
     cx.on_app_quit(|this, _| {
         this.checkpoint_for_quit();
         std::future::ready(())
@@ -121,17 +152,9 @@ fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
     window.on_window_should_close(cx, move |window, cx| keep_open(desktop.clone(), window, cx));
     cx.observe_window_visibility(window, |_, _, _, cx| cx.notify()).detach();
     cx.observe_window_appearance(window, |this, window, cx| {
-        let ink = Ink::for_appearance(window.appearance());
-        this.chrome.update(cx, |view, cx| {
-            view.ink = ink;
-            cx.notify();
-        });
-        this.plugins.panel.update(cx, |panel, cx| {
-            panel.ink = ink;
-            cx.notify();
-        });
+        this.window_dark = tether_ui_gpui::is_dark(window.appearance());
+        this.apply_ink(cx);
         this.sync_plugins(cx);
-        cx.notify();
     })
     .detach();
     listen_for_commands(window, cx);
@@ -206,10 +229,19 @@ pub(super) fn keep_open(
 }
 
 fn options(cx: &App) -> WindowOptions {
-    let wanted = size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT));
+    let prefs = tether_desktop_core::quick::Preferences::load();
+    let wanted =
+        prefs.frame.map_or(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)), |frame| {
+            size(px(frame.width as f32), px(frame.height as f32))
+        });
     let bounds = cx
         .primary_display()
-        .map(|display| Bounds::centered_at(display.visible_bounds().center(), wanted))
+        .map(|display| {
+            let visible = display.visible_bounds();
+            let fitted =
+                size(wanted.width.min(visible.size.width), wanted.height.min(visible.size.height));
+            Bounds::centered_at(visible.center(), fitted)
+        })
         .unwrap_or_else(|| Bounds::new(point(px(80.0), px(80.0)), wanted));
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -221,9 +253,7 @@ fn options(cx: &App) -> WindowOptions {
         }),
         app_id: Some("tether-desktop".to_owned()),
         // Frosted Glass is blurred; every other theme is opaque.
-        window_background: crate::pane::window_background(
-            tether_desktop::quick::Preferences::load().terminal,
-        ),
+        window_background: crate::pane::window_background(prefs.terminal),
         // The strip is ours. Without this macOS delays clicks there while it decides about a drag.
         app_owns_titlebar_drag: true,
         // A panel, so the shortcut can take keys without activating the app.

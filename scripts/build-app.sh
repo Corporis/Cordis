@@ -8,11 +8,12 @@ source scripts/credential-provider.sh
 
 usage() {
   cat <<'USAGE'
-Usage: ./scripts/build-app.sh [--config debug|release] [--team <TEAMID>]
+Usage: ./scripts/build-app.sh [--config debug|release] [--team <TEAMID>] [--output-dir <dir>]
 
 Assemble the GPUI macOS app into build/Tether.app.
 
 Options:
+  --output-dir <dir>       directory for the assembled Tether.app (default: build)
   --config debug|release   cargo profile (default: debug)
   --team <TEAMID>          sign as Tether with this team's development profile,
                            so the keychain items the Mac app saved are readable
@@ -22,9 +23,11 @@ USAGE
 }
 
 CONFIG=debug
+output_dir=build
 TEAM="${TETHER_TEAM:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --output-dir) output_dir="${2:?--output-dir needs a directory}"; shift 2; continue ;;
     --config) CONFIG="${2:?--config needs a value}"; shift 2; continue ;;
     --team) TEAM="${2:?--team needs a value}"; shift 2; continue ;;
     -h|--help) usage; exit 0 ;;
@@ -33,8 +36,9 @@ while [[ $# -gt 0 ]]; do
 done
 [[ "$CONFIG" == debug || "$CONFIG" == release ]] || { echo "--config must be debug or release" >&2; exit 2; }
 
-destination="build/Tether.app"
-flags=(--locked -p tether-desktop --features gui)
+mkdir -p "$output_dir"
+destination="$output_dir/Tether.app"
+flags=(--locked -p tether-desktop)
 [[ "$CONFIG" == release ]] && flags+=(--release)
 cargo build "${flags[@]}"
 binary="${CARGO_TARGET_DIR:-target}/$CONFIG/tether-desktop"
@@ -51,7 +55,7 @@ swift build "${swift_args[@]}" --product TetherDesktopServices
 services="$(swift build "${swift_args[@]}" --show-bin-path)/libTetherDesktopServices.dylib"
 
 # Assemble and verify before replacing an existing build.
-stage=$(mktemp -d build/.tether-app.XXXXXX)
+stage=$(mktemp -d "$output_dir/.tether-app.XXXXXX")
 APP="$stage/Tether.app"
 previous="$stage/Previous.app"
 cleanup() {

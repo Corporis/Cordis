@@ -1,7 +1,7 @@
 //! A Settings form as data: the sections, the page, its groups and rows.
 //!
 //! No toolkit type: the host builds these, a plugin builds its own rows
-//! with them, and `settings` draws them behind the `gpui` feature.
+//! with them, and `settings` draws them.
 
 use crate::icon::Icon;
 

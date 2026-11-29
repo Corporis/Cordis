@@ -1,5 +1,5 @@
 //! A plugin's panel as data: what a plugin hands the host for the
-//! inspector, and the host draws (`PanelView`, behind the `gpui` feature).
+//! inspector, and the host draws (`PanelView`).
 //!
 //! The vocabulary is the one the Mac's plugin panels are made of: a bar of
 //! controls over a list of rows, and a quiet mark when the list is empty.
@@ -40,8 +40,13 @@ pub enum TextStyle {
 pub enum Item {
     /// Text; with `press`, a plain button that reports it.
     Text { text: String, style: TextStyle, press: Option<String>, help: Option<String> },
+    /// A single-line editor, focused with the initial value selected.
+    Edit { id: String, initial: String },
     /// A mark that is not a control: a problem, named on hover.
     Symbol { name: String, tone: Tone, help: Option<String> },
+    /// A round mark in a colour of the plugin's own (`0xRRGGBB`): a state
+    /// the plugin names, as the status meter's segments do. Named on hover.
+    Dot { color: u32, help: Option<String> },
     /// An icon-only button, named on hover.
     Button { id: String, symbol: String, help: String, enabled: bool },
     /// Work in progress where a control would be (`ProgressView`, mini).
@@ -73,6 +78,11 @@ impl Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelEvent {
     Press(String),
+    /// Return or blur commits a value. Escape cancels.
+    Edited {
+        id: String,
+        value: Option<String>,
+    },
     /// A secondary click on a row, by the id its pressable text carried:
     /// the plugin may show that row's menu.
     Menu(String),

@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop::dialog::{Action, Dialog, Field, FieldKind, Reply, Role};
-use tether_desktop::plugins::Store;
-use tether_desktop::sync::lock;
-use tether_plugin::{BoxFuture, FocusRequest, Focused, Host, MenuItem, Notification};
+use tether_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Reply, Role};
+use tether_desktop_core::plugins::Store;
+use tether_desktop_core::sync::lock;
+use tether_plugin::{BoxFuture, FocusRequest, Focused, Host, MenuItem, Notice, Notification};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -245,14 +245,18 @@ impl Host for DesktopHost {
         self.store().get(&self.plugin, key)
     }
 
-    fn set(&self, key: &str, value: &str) {
+    fn set(&self, key: &str, value: &str) -> Result<(), String> {
         let tasks = lock(&self.tasks);
-        // A string that could not be written is not kept: a page asking
-        // reads it back and is refused (`storage_set`).
-        if !tasks.stopped
-            && let Err(error) = self.store().set(&self.plugin, key, value)
-        {
-            eprintln!("tether-desktop: plugins: {}: {error}", self.plugin);
+        if tasks.stopped {
+            return Err(format!("{} is no longer running.", self.plugin));
+        }
+        match self.store().set(&self.plugin, key, value) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(format!("{} keeps all it may.", self.plugin)),
+            Err(error) => {
+                eprintln!("tether-desktop: plugins: {}: {error}", self.plugin);
+                Err(error.to_string())
+            }
         }
     }
 
@@ -320,13 +324,8 @@ impl Host for DesktopHost {
         Box::pin(async move { answer.await.unwrap_or(false) })
     }
 
-    fn notify(&self, title: &str, body: &str) {
-        drop(self.deliver_notification(Notification {
-            title: title.to_owned(),
-            body: body.to_owned(),
-            sound: true,
-            activation: None,
-        }));
+    fn notice(&self, notice: Notice) {
+        self.request(Request::Notice { plugin: self.plugin.clone(), notice });
     }
 
     fn deliver_notification(&self, notice: Notification) -> BoxFuture<bool> {
@@ -414,7 +413,7 @@ impl Host for DesktopHost {
 mod lifecycle_tests {
     use super::*;
     use crate::plugin_host::surface::{InputSeq, SessionSurface};
-    use tether_desktop::split::PaneId;
+    use tether_desktop_core::split::PaneId;
     use tether_plugin::Surface;
     use tokio::sync::watch;
 
@@ -479,7 +478,7 @@ mod lifecycle_tests {
         assert!(matches!(receiver.try_recv(), Ok(Request::Show { .. })));
         let url = "https://example.com/events";
         old.store().grant_network(&old.plugin, &[url.into()]).unwrap();
-        old.set("group", "status");
+        old.set("group", "status").unwrap();
         assert!(old.network_allowed(url));
         assert!(old.open_settings("test://settings"));
         assert!(matches!(receiver.try_recv(), Ok(Request::OpenSettings(_))));
@@ -492,8 +491,8 @@ mod lifecycle_tests {
             tasks: Arc::default(),
         };
         assert_eq!(fresh.get("group").as_deref(), Some("status"));
-        fresh.set("group", "machine");
-        old.set("group", "priority");
+        fresh.set("group", "machine").unwrap();
+        assert!(old.set("group", "priority").is_err(), "a retired host is told, not ignored");
         assert_eq!(fresh.get("group").as_deref(), Some("machine"));
         assert!(!old.network_allowed(url));
         assert!(fresh.network_allowed(url));
@@ -594,13 +593,10 @@ mod lifecycle_tests {
             tasks: Arc::default(),
         };
         let mut kept = 0;
-        while kept < 1000 {
-            host.set(&format!("key-{kept}"), "v");
-            if host.get(&format!("key-{kept}")).is_none() {
-                break;
-            }
+        while kept < 1000 && host.set(&format!("key-{kept}"), "v").is_ok() {
             kept += 1;
         }
         assert_eq!(kept, 256);
+        assert_eq!(host.get("key-256"), None);
     }
 }

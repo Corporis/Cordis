@@ -11,9 +11,12 @@ let syncLog = Logger(subsystem: "Tether", category: "sync")
 /// key, password and one-time-code seed that log into it. Keychain
 /// identifiers stay out of the record. The password and seed are encrypted
 /// fields; none of the three is ever logged.
+///
+/// What arrives is handed to the desktop, the library's one writer
+/// (Decisions/0029); what goes up is the desktop's outbox, sent as it is.
 @MainActor
 final class HostCloudSync: CKSyncEngineDelegate {
-  private weak var store: HostStore?
+  private weak var store: LibraryMirror?
   private var engine: CKSyncEngine?
   private var container: CKContainer?
   private var starting = false
@@ -21,10 +24,16 @@ final class HostCloudSync: CKSyncEngineDelegate {
   private var restartRequested = false
   private let zone = CKRecordZone.ID(zoneName: "TetherHosts")
   private var account: String?
+  /// The account whose library the desktop is switching to; the engine
+  /// starts once it has been handed over.
+  private var activating: (scope: String, container: CKContainer)?
+  /// Records iCloud has confirmed since the desktop last handed the
+  /// library over: still in that outbox, but not to be sent again.
+  private var confirmed: Set<UUID> = []
   private var failureGeneration = 0
   var continuityDatabase: CKDatabase? { engine == nil ? nil : container?.privateCloudDatabase }
 
-  init(store: HostStore) { self.store = store }
+  init(mirror: LibraryMirror) { store = mirror }
 
   func start() async {
     guard !starting else { return }
@@ -66,7 +75,7 @@ final class HostCloudSync: CKSyncEngineDelegate {
     do {
       let status = try await container.accountStatus()
       if status == .noAccount {
-        try store?.switchAccount("local")
+        store?.requestAccount("local")
         store?.setSyncStatus("Sign in to iCloud to sync", failure: "Sign in to iCloud in Settings to sync hosts.")
         return
       }
@@ -76,20 +85,36 @@ final class HostCloudSync: CKSyncEngineDelegate {
         return
       }
       let user = try await container.userRecordID()
-      try activate(user.recordName, container: container)
-      await synchronize()
+      let scope = "icloud:" + user.recordName
+      activating = (scope, container)
+      // The hosts kept while signed out join this account.
+      store?.requestAccount(scope, importLocal: true)
+      store?.wantLibrary()
     } catch { store?.setSyncStatus("Sync failed", failure: error.localizedDescription) }
   }
 
-  private func activate(_ user: String, container: CKContainer) throws {
+  /// The desktop handed the library over: the account being switched to
+  /// starts its engine, and what is waiting is queued to go up.
+  func libraryArrived() {
     guard let store else { return }
-    let scope = "icloud:" + user
-    try store.switchAccount(scope)
-    store.importLocalLibrary()
+    confirmed = []
+    if let activating, engine == nil, store.scope == activating.scope {
+      self.activating = nil
+      do {
+        try activate(activating.scope, container: activating.container)
+        Task { await synchronize() }
+      } catch { failed(error) }
+      return
+    }
+    enqueue()
+  }
+
+  private func activate(_ scope: String, container: CKContainer) throws {
+    guard let store else { return }
     account = scope
     // An older app may have advanced past records it did not understand.
     // Read the account in full once when enabling key binding sync.
-    let savedState = store.keyBindings?.needsInitialCloudFetch == true ? nil : store.snapshot.syncState
+    let savedState = store.keyBindings?.needsInitialCloudFetch == true ? nil : store.view?.syncState
     let state = try savedState.map { try JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0) }
     var configuration = CKSyncEngine.Configuration(database: container.privateCloudDatabase,
       stateSerialization: state, delegate: self)
@@ -100,14 +125,15 @@ final class HostCloudSync: CKSyncEngineDelegate {
     // Existing installations already have a host sync token. The preferences
     // zone must also be created when upgrading those installations.
     engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: KeyBindingCloudRecords.zone))])
+    store.attachContinuity()
+    store.handoff.start(store)
     enqueue()
   }
 
   func enqueue() {
     guard let store, let engine, account == store.scope else { return }
-    store.noteKeysAwaitingSync()
-    var pending = store.snapshot.records.values.filter { $0.dirty && $0.conflicts.isEmpty }.map {
-      CKSyncEngine.PendingRecordZoneChange.saveRecord(CKRecord.ID(recordName: $0.profile.id.uuidString, zoneID: zone))
+    var pending = outbox.map {
+      CKSyncEngine.PendingRecordZoneChange.saveRecord(CKRecord.ID(recordName: $0.id.uuidString, zoneID: zone))
     }
     let bindingIDs = Set(store.keyBindings?.pending ?? [])
     pending += bindingIDs.map {
@@ -137,10 +163,7 @@ final class HostCloudSync: CKSyncEngineDelegate {
     syncLog.info("reading the whole library again")
     engine = nil
     account = nil
-    do { try store.update { $0.syncState = nil } } catch {
-      store.setSyncStatus("Sync failed", failure: error.localizedDescription)
-      return
-    }
+    store.queue(["kind": "syncState", "data": NSNull()])
     await start()
   }
 
@@ -152,13 +175,15 @@ final class HostCloudSync: CKSyncEngineDelegate {
       try await engine.fetchChanges()
       guard self.engine === engine else { return }
       if failures == failureGeneration { store?.keyBindings?.didFetchCloud() }
+      // What was fetched is the desktop's to apply; the library it hands
+      // back is what goes up next.
+      store?.wantLibrary()
       enqueue()
       try await engine.sendChanges()
       guard self.engine === engine else { return }
       guard failures == failureGeneration else { return }
-      let conflicts = store?.snapshot.records.values.contains { !$0.conflicts.isEmpty } ?? false
-      let pending = (store?.snapshot.records.values.contains { $0.dirty } ?? false)
-        || !(store?.keyBindings?.pending.isEmpty ?? true)
+      let conflicts = (store?.view?.conflicts ?? 0) > 0
+      let pending = !outbox.isEmpty || !(store?.keyBindings?.pending.isEmpty ?? true)
       store?.setSyncStatus(conflicts ? "Configuration conflict" : pending ? "Changes waiting to sync" : "Synced")
       store?.didSync()
     } catch { if self.engine === engine { failed(error) } }
@@ -175,7 +200,7 @@ final class HostCloudSync: CKSyncEngineDelegate {
       switch event {
       case .stateUpdate(let update):
         let data = try JSONEncoder().encode(update.stateSerialization)
-        try store.update { $0.syncState = data }
+        store.queue(["kind": "syncState", "data": data.base64EncodedString()])
       case .accountChange(let change):
         try accountChanged(change)
       case .fetchedRecordZoneChanges(let changes):
@@ -185,12 +210,12 @@ final class HostCloudSync: CKSyncEngineDelegate {
         // a record that is simply gone went with something iCloud did.
         let gone = changes.deletions.filter { $0.recordID.zoneID == zone }
           .compactMap { UUID(uuidString: $0.recordID.recordName) }
-        if !gone.isEmpty { try store.vanish(gone) }
+        if !gone.isEmpty { store.queue(["kind": "vanish", "ids": gone.map(\.uuidString)]) }
         let removed = changes.deletions.filter { $0.recordID.zoneID == KeyBindingCloudRecords.zone }
           .map { $0.recordID.recordName }
         store.keyBindings?.removeCloudRecords(removed)
         engine.state.remove(pendingRecordZoneChanges: removed.map { .saveRecord(KeyBindingCloudRecords.id($0)) })
-        enqueue()
+        store.wantLibrary()
       case .sentRecordZoneChanges(let changes):
         for record in changes.savedRecords {
           if record.recordID.zoneID == KeyBindingCloudRecords.zone {
@@ -199,28 +224,9 @@ final class HostCloudSync: CKSyncEngineDelegate {
               systemFields: KeyBindingCloudRecords.systemFields(record))
             continue
           }
-          guard let id = UUID(uuidString: record.recordID.recordName),
-            let payload = record["profile"] as? Data else { continue }
-          let sent = try JSONDecoder().decode(HostProfile.self, from: payload)
-          let deleted = (record["deleted"] as? Int64 ?? 0) != 0
-          let fields = archive(record)
-          let digest = store.sharedPrivateKey(for: sent).map(HostStore.keyDigest)
-          let password = Self.secret("password", in: record)
-          let code = Self.secret("code", in: record)
-          try store.update { state in
-            guard var current = state.records[id] else { return }
-            current.base = sent
-            current.systemFields = fields
-            current.dirty = current.profile != sent || current.deleted != deleted
-            if current.forgetSharedKey == true {
-              current.forgetSharedKey = nil
-              current.syncedKeyDigest = HostStore.clearedKey
-            } else if let digest {
-              current.syncedKeyDigest = digest
-            }
-            HostStore.didSendSecrets(&current, password: password, code: code)
-            state.records[id] = current
-          }
+          guard let change = carried(record, kind: "sent") else { continue }
+          if let id = UUID(uuidString: record.recordID.recordName) { confirmed.insert(id) }
+          store.queue(change)
         }
         for failure in changes.failedRecordSaves {
           if failure.error.code == .serverRecordChanged, let server = failure.error.serverRecord {
@@ -237,6 +243,7 @@ final class HostCloudSync: CKSyncEngineDelegate {
             failed(failure.error)
           }
         }
+        store.wantLibrary()
         enqueue()
       case .fetchedDatabaseChanges(let changes):
         syncLog.info("fetched \(changes.modifications.count) changed and \(changes.deletions.count) removed zones")
@@ -244,13 +251,13 @@ final class HostCloudSync: CKSyncEngineDelegate {
           if deletion.reason == .encryptedDataReset {
             // Nothing was meant to be deleted; the zone's encryption was
             // reset. Put this device's copy back.
-            try store.prepareReupload()
+            store.queue(["kind": "reupload"])
+            store.wantLibrary()
             engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: zone))])
-            enqueue()
           } else {
             // Deleted or purged on purpose: do not recreate the library from
             // stale offline data.
-            try store.vanish()
+            store.queue(["kind": "vanish", "ids": NSNull()])
           }
         }
         for deletion in changes.deletions where deletion.zoneID == KeyBindingCloudRecords.zone {
@@ -282,8 +289,9 @@ final class HostCloudSync: CKSyncEngineDelegate {
     if case .signIn(let user) = change.changeType, "icloud:" + user.recordName == account { return }
     engine = nil
     account = nil
+    activating = nil
     // Invalidate visible sessions before exposing another account's objects.
-    try store.switchAccount("local")
+    store.requestAccount("local")
     if case .signOut = change.changeType {
       store.setSyncStatus("Sign in to iCloud to sync", failure: "Sign in to iCloud in Settings to sync hosts.")
     } else if starting {
@@ -299,17 +307,24 @@ final class HostCloudSync: CKSyncEngineDelegate {
         for: record.recordID.recordName, systemFields: KeyBindingCloudRecords.systemFields(record))
       return
     }
-    guard record.recordType == "TetherHost", let payload = record["profile"] as? Data else { return }
-    let profile = try JSONDecoder().decode(HostProfile.self, from: payload)
-    guard record.recordID.recordName == profile.id.uuidString else { throw IdentityError.invalidConfiguration }
-    let privateKey: String?
-    if let data = record["privateKey"] as? Data {
-      privateKey = String(data: data, encoding: .utf8) ?? ""
-    } else {
-      privateKey = nil
-    }
-    try store?.receive(profile, deleted: (record["deleted"] as? Int64 ?? 0) != 0, systemFields: archive(record),
-      privateKey: privateKey, password: Self.secret("password", in: record), code: Self.secret("code", in: record))
+    guard record.recordType == "TetherHost", let change = carried(record, kind: "receive") else { return }
+    store?.queue(change)
+  }
+
+  /// A host record as the desktop takes it: the profile as the text it
+  /// carried, never decoded here, and each secret as it was in the record.
+  private func carried(_ record: CKRecord, kind: String) -> [String: Any]? {
+    guard record.recordID.zoneID == zone, let payload = record["profile"] as? Data,
+      let profile = String(data: payload, encoding: .utf8) else { return nil }
+    var change: [String: Any] = [
+      "kind": kind, "id": record.recordID.recordName, "profile": profile,
+      "deleted": (record["deleted"] as? Int64 ?? 0) != 0,
+      "systemFields": Self.systemFields(record).base64EncodedString(),
+    ]
+    if let key = record["privateKey"] as? Data { change["privateKey"] = String(data: key, encoding: .utf8) ?? "" }
+    change["password"] = Self.secret("password", in: record)
+    change["code"] = Self.secret("code", in: record)
+    return change
   }
 
   /// An encrypted field as text: `nil` when the record does not carry it,
@@ -327,8 +342,8 @@ final class HostCloudSync: CKSyncEngineDelegate {
   private func batch(_ context: CKSyncEngine.SendChangesContext, engine: CKSyncEngine) -> CKSyncEngine.RecordZoneChangeBatch? {
     guard self.engine === engine, let store, store.scope == account else { return nil }
     do {
-      var records = try store.snapshot.records.values.filter { $0.dirty && $0.conflicts.isEmpty }.prefix(100).compactMap { entry -> CKRecord? in
-        let id = CKRecord.ID(recordName: entry.profile.id.uuidString, zoneID: zone)
+      var records = try outbox.prefix(100).compactMap { entry -> CKRecord? in
+        let id = CKRecord.ID(recordName: entry.id.uuidString, zoneID: zone)
         guard context.options.scope.contains(id) else { return nil }
         let record: CKRecord
         if let data = entry.systemFields {
@@ -338,23 +353,11 @@ final class HostCloudSync: CKSyncEngineDelegate {
           guard let restored = CKRecord(coder: decoder) else { throw IdentityError.invalidConfiguration }
           record = restored
         } else { record = CKRecord(recordType: "TetherHost", recordID: id) }
-        record["profile"] = try JSONEncoder().encode(entry.profile)
+        record["profile"] = Data(entry.profile.utf8)
         record["deleted"] = Int64(entry.deleted ? 1 : 0)
-        if entry.forgetSharedKey == true {
-          record["privateKey"] = Data()
-        } else if let pem = store.sharedPrivateKey(for: entry.profile) {
-          record["privateKey"] = Data(pem.utf8)
-        }
-        if entry.forgetSharedPassword == true {
-          record.encryptedValues["password"] = Data()
-        } else if let password = store.sharedPassword(for: entry.profile) {
-          record.encryptedValues["password"] = Data(password.utf8)
-        }
-        if entry.forgetSharedCode == true {
-          record.encryptedValues["code"] = Data()
-        } else if let code = store.sharedCode(for: entry.profile) {
-          record.encryptedValues["code"] = Data(code.utf8)
-        }
+        if let key = entry.privateKey { record["privateKey"] = Data(key.utf8) }
+        if let password = entry.password { record.encryptedValues["password"] = Data(password.utf8) }
+        if let code = entry.code { record.encryptedValues["code"] = Data(code.utf8) }
         return record
       }
       if let bindings = store.keyBindings {
@@ -367,12 +370,17 @@ final class HostCloudSync: CKSyncEngineDelegate {
     } catch { failed(error); return nil }
   }
 
+  /// The desktop's outbox, without what iCloud confirmed since.
+  private var outbox: [OutgoingRecord] {
+    (store?.outbox ?? []).filter { !confirmed.contains($0.id) }
+  }
+
   private func failed(_ error: Error) {
     failureGeneration += 1
     store?.setSyncStatus("Sync failed", failure: error.localizedDescription)
   }
 
-  private func archive(_ record: CKRecord) -> Data {
+  private static func systemFields(_ record: CKRecord) -> Data {
     let archiver = NSKeyedArchiver(requiringSecureCoding: true)
     record.encodeSystemFields(with: archiver)
     archiver.finishEncoding()

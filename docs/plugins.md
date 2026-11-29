@@ -14,7 +14,7 @@ contract names:
 1. An `Accessory`: a symbol, and the name its tooltip and menu item use.
 2. `attach(tab)`, called for a terminal tab, which returns an `Attachment`.
    The attachment supplies the inspector — a `Panel` the host draws, or,
-   behind the `draw` feature, a canvas the plugin paints — its commands, a
+   a canvas the plugin paints with GPUI (`tether_plugin_draw::Canvas`) — its commands, a
    mark on the tab, and what it does with the wheel, links and dropped files.
    It releases everything in `close()`.
 3. Rows in Settings ▸ Extensions (`settings`), and `commands` that appear in
@@ -22,7 +22,8 @@ contract names:
    by plugin and dispatches against the selected tab's current attachment.
 
 A plugin calls the host only through `Host` (run work, keep strings, ask a
-question, post a notice) and what the tab hands it: a `Lease`, a `Surface`
+question, post a notice in the window or a notification to the system) and
+what the tab hands it: a `Lease`, a `Surface`
 and a `FileShelf`. It does not store credentials. The contract links no UI
 toolkit, async runtime or SDK by default; `cargo tree` is the test.
 
@@ -121,10 +122,18 @@ keeps the entry available. The action is disabled when history is empty.
 Local shells reopen in their previous directory when it still exists. SSH uses
 the usual authentication flow and opens a fresh shell. Closed processes and shell
 scrollback cannot be recovered. tmux attachments reconnect to the previous session
-if it still exists, and Files restores its browser directory. Active transfers
-are not restarted. Quitting or switching accounts clears this history.
+if it still exists. Active transfers are not restarted. Quitting or switching
+accounts clears this history.
 Rename Terminal defaults to Cmd+R and renames the selected terminal
 in its tab. Return or keypad Enter saves the name; Escape cancels.
+Cmd+1 through Cmd+9 select tab N among the current host's tabs, as in every Mac
+terminal. Ctrl+Cmd+1 through Ctrl+Cmd+9 switch to host N in the Host menu.
+Alt+1 through Alt+4 choose tmux session N in the selected terminal; N counts one
+list per host, so the same key names the same session in every tab. A session
+another tab already shows is brought forward in that tab instead.
+A terminal that reconnects, or arrives by Handoff, attaches again to the tmux
+session it showed, if that session still exists under the same name and no other
+tab shows it. A terminal detached before the drop stays a shell.
 Common Unix Control keys, including Ctrl+N/T, and Alt+B/F/D remain available to the terminal.
 Unassigned Control letters are sent unchanged as control input;
 the shell or editor decides what they do, including when cursor-key mode changes.
@@ -175,14 +184,34 @@ configures workspace commands; context-specific editing/list keys are defaults.
 
 # Web plugin host
 
-`desktop/src/web_plugins` installs web software beside the built-in
+`desktop/core/src/web_plugins` installs web software beside the built-in
 plugins. A package is a manifest plus HTML, CSS, and JavaScript. Install
 registers contributions and does not run the page. Activation loads the
 page in an isolated web view composed from `wry`; today that view is shown on
 a Mac. The page reaches the
-app through the capability API (`storage.plugin`, `host.notify`, `host.ask`,
-`host.context`, `host.reconnect`). A compiled plugin calls the same host
-through `Host`. The host posts the notification and shows the dialog.
+app through the capability API (`storage.plugin`, `host.notice`,
+`host.notify`, `host.ask`, `host.context`, `host.reconnect`, and the rest of
+the table in `.claude/notes/web-plugin-host.md`). A compiled
+plugin calls the same host through `Host`. The host shows the notice, posts
+the notification and shows the dialog.
+
+Tether has two ways to tell the person something, and a plugin picks one:
+
+- **In the app** — `host.notice {title, body?, activation?}` (`Host::notice`).
+  A note at the top right of the window, drawn as the host's menus are and in
+  the window's theme; it goes after six seconds or when dismissed. It needs
+  no permission and is seen only while Tether is on screen.
+- **In the system** — `host.notify {id, title, body?, sound?, activation?}`
+  (`Host::deliver_notification`). The platform's notification (Notification
+  Center on a Mac), seen while Tether is in the background too. It is for a
+  `statusBar` plugin, needs the person's notification permission
+  (`host.requestNotifications`), and answers with a
+  `{type: "notificationResult", id, delivered}` event. Where there is no
+  system notification yet (not a Mac), it answers `delivered: false`.
+
+Neither is also the other: a notification is not doubled as a note. Clicking
+either one opens the plugin and, when it carried an `activation`, sends the
+plugin's background page `{type: "notificationActivation", token}`.
 The host rejects native binaries, dynamic libraries, and install scripts. The
 canonical note is `.claude/notes/web-plugin-host.md`.
 
@@ -202,9 +231,9 @@ The host also provides **Update…** on an installed extension,
 including one that is disabled. Pick the replacement package directory. Its
 manifest must name the same plugin id. The host validates a complete staged
 copy before replacing the installed files, then reloads its pages and terminal
-attachments without changing its position, enabled state, stored preferences
-or existing network grants. New network URLs require authorization through
-**Allow Network Access…**.
+attachments without changing its position, enabled state or stored
+preferences. Its network access becomes the addresses the new manifest
+declares.
 
 For development, the executable exposes the same package updater without
 opening a window:
@@ -213,8 +242,12 @@ opening a window:
 build/Tether.app/Contents/MacOS/tether-desktop --update-plugin publisher.plugin /absolute/package/directory
 ```
 
-The command requires an existing installation. Restart a running app after a
-command-line update; updates from Settings reload it immediately. An invalid
+The command requires an existing installation. After a command-line update,
+press **Reload** on the extension in Settings: it reads the installed package
+from disk again and rebinds it the way **Update…** does, keeping its position,
+enabled state and stored preferences, and allowing the addresses it declares.
+Updates from Settings
+reload it immediately. An invalid
 replacement leaves the installed package intact. A failed publication restores
 the old package; an interrupted publication is recovered during the next package
 discovery. Package mutation and discovery share a filesystem lock. Updates
@@ -253,7 +286,8 @@ WebRTC through it, and a worker loaded from the package keeps `WebTransport`.
 `host.copyText {text}`, `host.revealFile {path}` and `host.focus` act for the
 person at the pointer. The desktop host accepts them from a panel that is on
 screen, or within two seconds of a panel or command press it delivered to the
-page; a background page, a hidden panel and a panel nobody pressed get
+page, including a press on the list it draws for a background page. A
+background page nobody pressed, a hidden panel and a panel nobody pressed get
 `permissionDenied`. Copied text loses control characters other than newline
 and tab. `host.revealFile` takes an absolute path with no `..` and answers null
 whether or not a file is there.
@@ -268,6 +302,24 @@ such as a background page, has no `hostID`. When `tether.reconnect()` resolves,
 `tether.context` becomes the context it resolved with; a refused reconnect
 leaves it as it was.
 
+A page hands the host a panel to draw with `panel.set`
+`{toolbar?, rows?, empty?}`: `toolbar` and each row are lists of items, leading
+to trailing, and `empty` is `{title, symbol}`. Items are
+`{type:"text", text, style?: "body"|"mono"|"subtle", press?, help?}`,
+`{type:"symbol", name, tone?: "secondary"|"success"|"warning"|"danger", help?}`,
+`{type:"dot", color, help?}` (a round mark in a `0xRRGGBB` colour of the
+plugin's), `{type:"button", id, symbol, help?, enabled?}`,
+`{type:"header", text}`, `{type:"divider"}`, `{type:"busy"}` and
+`{type:"spacer"}`. Symbols are SF Symbol names. A row with pressable text is
+pressed anywhere on it. At most 12 toolbar items, 256 rows and 16 items a row;
+text is at most 1024 characters with no control characters, ids at most 128.
+Anything else refuses the whole panel as `malformed`. A press arrives as
+`{type: "panel", id}`.
+
+This is how a plugin should show a list: the host draws it as it draws its
+own panels, so it looks like the rest of Tether and follows it when that
+changes. A page that draws its own view is for what the list cannot say.
+
 A `statusBar` contribution starts one background page while the plugin is enabled.
 That page can call `host.status` with `{label, segments: [{color, weight}]}`.
 Colours are `0xRRGGBB` integers; weights are finite nonnegative numbers. Tether
@@ -275,6 +327,18 @@ paints the ribbon and opens the plugin panel when it is clicked. A saturated
 colour breathes, and the tab mark of that same colour breathes on the same
 clock. Gray stays still. Background pages have `tether.background === true`;
 visible panels have it false.
+
+When the background page has sent `panel.set` and the manifest has no
+`standaloneStatusPanel`, clicking the ribbon opens that panel as a menu above
+the status bar, its left edge on the ribbon. It is the host picker's menu
+(`tether_ui_gpui::menu`, drawn by `MenuView`): the same frame, rows, dots, labels,
+hairlines and footer, with the panel's rows as the menu's rows and its toolbar
+as the footer of icon buttons. It is as tall as its rows, up to sixteen, and
+then scrolls. Its presses go to the background page and count as the person at the pointer for
+the next two seconds (`host.focus`, `host.copyText`, `host.revealFile`). The
+page may close it with `host.dismissPanel`. A notification it posted that is
+clicked opens the popup and reaches the background page as
+`notificationActivation`.
 
 A panel can call `host.focus` with
 `{target?: {host, terminal}, directory?: string, url?: string}`. When `target`
@@ -285,7 +349,7 @@ scheme (`vscode`, `vscode-insiders`, `cursor`, `windsurf`, `zed`, `jetbrains`). 
 not opened. The result is `{focused: "tab" | "url" | "none"}`.
 
 A plugin declaring `network` can also declare `networkURLs`: an exact list of
-GET endpoints. `network.stream` takes `{url}` and returns `{stream}` after consent.
+endpoints it reads. `network.stream` takes `{url}` and returns `{stream}` after consent.
 `tether.onEvent` receives `{stream, type: "data", payload: {event, data}}`, or
 `type: "end" | "error"`. `network.closeStream` takes `{stream}`. There is one
 stream per activation, bounded to 2 MiB per event; HTTP redirects, cookies,
@@ -294,20 +358,43 @@ plain HTTP is limited to literal loopback. Disabling the plugin, closing its
 panel, or uninstalling cancels its subscriptions. Network parsing runs off the
 main actor. Plugins own reconnection policy.
 
-Network access is confirmed once during installation, with the exact endpoint
-addresses and a distinction between services on this device and external services.
-Approved endpoints are persisted in the managed plugin library and shared by all
-background pages and panels. Reconnection, disabling and re-enabling, and app
-relaunch never prompt. Runtime requests outside the approved declared scope are
-rejected without opening a dialog. Uninstall removes the grant; reinstalling asks
-again. Existing installations migrate their declared scope once on upgrade.
-Cancellation leaves the plugin uninstalled.
+Two more permissions widen what a page may do, and are declared the same way:
 
-Nerve is a complete example in its repository at `surfaces/tether-web`: a jobs
-panel plus a persistent ribbon. Install that directory, then allow its network
-permission. It reads `http://127.0.0.1:17890/v1/stream?surface=tether`. Run
-`nerve-hub` separately; the web host neither installs nor launches executables.
-Reinstalling a changed package requires uninstalling the previous copy first.
+- `network.write` (with `network`): `network.post` and `network.put` send a
+  JSON object `body` to one of the `networkURLs`.
+- `companion` (with `settingsURL`): `host.ensureCompanion` starts the service
+  of the app that opens `settingsURL`, and `host.settingsSnapshot` reads the
+  settings that app publishes. The app names the plugin's id in its
+  `Info.plist` (`TetherCompanionPlugin`).
+
+`settingsURL` is an address with the package's own scheme
+(`example-app://settings`); `http`, `file` and other system schemes are
+refused at install. Alone it is **Open Settings** in Settings and
+`host.openSettings`. A call the manifest did not declare answers
+`permissionDenied`; one the person revoked answers `consentDenied`.
+
+Installing a package is consent to what its manifest declares — the exact
+addresses, writing to them when it asks, and its companion app:
+Install, Install Latest Release, Update…, Reload, `--install-plugin` and
+`--update-plugin` all allow them, and drop any the package no longer
+declares. **Network Access** under the extension lists each address with
+what it allows. Nothing else is allowed, and nothing asks again. The allowed
+addresses are kept in the plugin library and shared by all background pages
+and panels. Reconnection, disabling and re-enabling, and app relaunch never
+prompt and never re-allow: **Revoke…** under Network Access withdraws them
+until **Allow…** or the next install, update or reload. A request outside the
+allowed addresses is rejected without opening a dialog. Uninstall removes them.
+A window already open keeps its own copy of what is allowed, so after a
+command-line install or update, Reload the extension there.
+
+Nerve is a complete example in its repository at `surfaces/tether`: a ribbon,
+tab marks and a list over the ribbon, all drawn by Tether from a background
+page. Its manifest declares `network` and `network.write` for
+`http://127.0.0.1:17890/v1/stream?surface=tether`, and `companion` with
+`settingsURL` `nerve://settings`, so it can start the Nerve app's hub and read
+the settings that app publishes. Installing that directory allows all of it.
+The web host names no package; it installs no executable, and starts a
+companion's only for a package that declared it.
 
 # Using tmux
 
@@ -347,8 +434,11 @@ with a complete replacement array:
   color: 0x0A84FF, label: 'Building'}]
 ```
 
-`host` is the machine's lowercase name, not a saved-host label. `terminal` is
-the shell's controlling TTY device path. The app reuses its local producer's TTY
+`host` is the machine as Tether names it, lowercased: this Mac's
+`<LocalHostName>.local` for a local shell, and for a remote one the
+`~/.ssh/config` Host it was opened with — the saved host's label, else its
+address — never the far side's own `hostname`. `terminal` is the shell's
+controlling TTY device path. The app reuses its local producer's TTY
 or its existing remote TTY discovery. If identity cannot be established, no mark
 is shown; task titles and working directories are never used for matching.
 

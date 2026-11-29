@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Context, Window};
-use tether_desktop::activity::{self, Activity};
-use tether_desktop::dialog::{Dialog, Role, Shortcut};
-use tether_desktop::split::PaneId;
-use tether_desktop::workspaces::WorkspaceId;
-use tether_ffi::{CancellationToken, Session};
+use tether_core::TerminalSession;
+use tether_desktop_core::activity::{self, Activity};
+use tether_desktop_core::dialog::{Dialog, Role, Shortcut};
+use tether_desktop_core::split::PaneId;
+use tether_desktop_core::workspaces::WorkspaceId;
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -51,7 +51,7 @@ impl Desktop {
                     this.quit_if_emptied(cx);
                     return;
                 };
-                let name = this.titles.get(&id).cloned().unwrap_or_default();
+                let name = this.title_of(id).unwrap_or_default();
                 let title =
                     if name.is_empty() { "Close?".to_owned() } else { format!("Close {name}?") };
                 let dialog = Dialog::confirm(
@@ -85,14 +85,12 @@ impl Desktop {
             return;
         }
         self.closing = true;
-        let live: Vec<(PaneId, Arc<Session>)> = workspace
+        let listings: Vec<_> = workspace
             .terminals
             .iter()
-            .filter_map(|id| self.live(*id).map(|session| (*id, session)))
-            .collect();
-        let listings: Vec<_> = live
-            .into_iter()
-            .map(|(id, session)| (id, self.runtime.spawn(check(session))))
+            .filter_map(|id| {
+                self.live(*id).map(|session| (*id, self.runtime.spawn(check(session))))
+            })
             .collect();
         cx.spawn_in(window, async move |this, cx| {
             let mut found = Vec::new();
@@ -100,35 +98,47 @@ impl Desktop {
                 found.push((id, listing.await.unwrap_or(Activity::Unknown)));
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                let notes: Vec<String> = found
-                    .iter()
-                    .filter_map(|(id, activity)| {
-                        let name = this.titles.get(id).cloned().unwrap_or_default();
-                        activity.close_message().map(|message| format!("{name}: {message}"))
-                    })
-                    .collect();
-                if notes.is_empty() {
-                    this.closing = false;
-                    this.close_page(page);
-                    this.sync(cx);
-                    this.quit_if_emptied(cx);
-                    return;
-                }
-                let dialog = Dialog::confirm(
-                    format!("Close {}?", workspace.name),
-                    Some(notes.join("\n\n")),
-                    "Close Tab",
-                    Role::Destructive,
-                    vec![Shortcut::CommandOption('w')],
-                );
-                this.confirm(dialog, window, cx, move |this, cx| {
-                    this.close_page(page);
-                    this.sync(cx);
-                    this.quit_if_emptied(cx);
-                });
+                this.close_tab_listed(page, &workspace.name, &found, window, cx)
             });
         })
         .detach();
+    }
+
+    /// The tab closes at once when nothing in it is working; otherwise the
+    /// question names what may stop.
+    fn close_tab_listed(
+        &mut self,
+        page: WorkspaceId,
+        name: &str,
+        found: &[(PaneId, Activity)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let notes: Vec<String> = found
+            .iter()
+            .filter_map(|(id, activity)| {
+                let name = self.title_of(*id).unwrap_or_default();
+                activity.close_message().map(|message| format!("{name}: {message}"))
+            })
+            .collect();
+        let close = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.close_page(page);
+            this.sync(cx);
+            this.quit_if_emptied(cx);
+        };
+        if notes.is_empty() {
+            self.closing = false;
+            close(self, cx);
+            return;
+        }
+        let dialog = Dialog::confirm(
+            format!("Close {name}?"),
+            Some(notes.join("\n\n")),
+            "Close Tab",
+            Role::Destructive,
+            vec![Shortcut::CommandOption('w')],
+        );
+        self.confirm(dialog, window, cx, close);
     }
 
     /// Asks, and runs `close` only on the destructive verb.
@@ -163,8 +173,8 @@ impl Desktop {
             platform::answer_terminate(false);
             return;
         }
-        let live = self.panes.keys().filter(|id| self.is_live(**id)).count();
-        let Some(message) = tether_desktop::quick::quit_message(live) else {
+        let live = self.terminals.lives().filter(|(id, _)| self.is_live(*id)).count();
+        let Some(message) = tether_desktop_core::quick::quit_message(live) else {
             self.quit_now(cx);
             return;
         };
@@ -199,7 +209,7 @@ impl Desktop {
     /// Nothing live is left to ask about.
     pub(crate) fn quit_if_emptied(&mut self, cx: &mut Context<Self>) {
         if self.workspaces.pages().is_empty()
-            && tether_desktop::quick::Preferences::load().quit_after_last_tab
+            && tether_desktop_core::quick::Preferences::load().quit_after_last_tab
         {
             self.quit_now(cx);
         }
@@ -215,22 +225,22 @@ impl Desktop {
     }
 
     /// The session of a terminal whose shell is still running.
-    fn live(&self, id: PaneId) -> Option<Arc<Session>> {
+    fn live(&self, id: PaneId) -> Option<Arc<TerminalSession>> {
         if !self.is_live(id) {
             return None;
         }
-        self.panes.get(&id).map(|pane| pane.session.clone())
+        self.terminals.live(id).map(|pane| pane.session.clone())
     }
 }
 
 /// `ShellActivity.check`: the process table, read over the terminal's own
 /// lease, for the terminal's tty.
-async fn check(session: Arc<Session>) -> Activity {
+async fn check(session: Arc<TerminalSession>) -> Activity {
     let (Some(connection), Some(tty)) = (session.connection(), session.terminal_name()) else {
         return Activity::Unknown;
     };
-    let terminal = activity::device(&tty).unwrap_or(tty);
-    let listing = connection.execute(activity::LIST_COMMAND.to_owned(), CancellationToken::new());
+    let terminal = activity::device(tty).unwrap_or_else(|| tty.to_owned());
+    let listing = connection.execute(activity::LIST_COMMAND);
     match tokio::time::timeout(CHECK, listing).await {
         Ok(Ok(output)) if output.status == Some(0) => {
             activity::parse(&String::from_utf8_lossy(&output.stdout), &terminal)

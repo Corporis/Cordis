@@ -65,29 +65,45 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "fonts-noto-cjk"):
                 gate.common()
 
-    def test_chrome_feature_has_to_reach_gpui_and_nothing_below_it(self):
-        def tree(featured):
-            def command(*args, **kwargs):
-                return featured if "--features" in args else "plain"
-            return command
-        with patch.object(gate, "run", side_effect=tree("gpui v0.2.2 (https://github.com/zed-industries/zed?tag=v1.27.0)")):
+    @staticmethod
+    def trees(painted="gpui v0.2.2", core="plain", view=None, crate=None, tree=None):
+        """`cargo tree` as the gate sees it: what paints reaches `painted`,
+        the featured view `view` (`painted` by default), the rest `core`;
+        `crate`, when named, answers `tree` instead."""
+        def command(*args, **kwargs):
+            if crate is not None and crate in args:
+                return tree
+            if "--features" in args:
+                return painted if view is None else view
+            return painted if any(name in args for name in gate.GPUI_CRATES) else core
+        return command
+
+    def test_what_paints_has_to_reach_gpui_and_open_no_window(self):
+        with patch.object(gate, "run", side_effect=self.trees("gpui v0.2.2 (https://github.com/zed-industries/zed?tag=v1.27.0)")):
             gate.dependency_boundaries()
-        with patch.object(gate, "run", side_effect=tree("nothing")):
+        with patch.object(gate, "run", side_effect=self.trees("nothing")):
             with self.assertRaisesRegex(RuntimeError, "does not reach"):
                 gate.dependency_boundaries()
-        with patch.object(gate, "run", side_effect=tree("gpui v0.2.2\nwgpu v30")):
-            with self.assertRaisesRegex(RuntimeError, "reaches wgpu"):
+        with patch.object(gate, "run", side_effect=self.trees("gpui v0.2.2\nwgpu v30")):
+            with self.assertRaisesRegex(RuntimeError, "tether-ui-gpui reaches wgpu"):
                 gate.dependency_boundaries()
-        with patch.object(gate, "run", side_effect=tree("gpui v0.2.2\ngpui_macos v0.1.0")):
+        with patch.object(gate, "run", side_effect=self.trees("gpui v0.2.2\ngpui_macos v0.1.0")):
             with self.assertRaisesRegex(RuntimeError, "reaches gpui_macos"):
                 gate.dependency_boundaries()
 
+    def test_the_core_links_no_toolkit(self):
+        for crate in ("tether-ui", "tether-desktop-core", "tether-plugin-files-core"):
+            with patch.object(gate, "run", side_effect=self.trees(crate=crate, tree="gpui v0.2.2")):
+                with self.assertRaisesRegex(RuntimeError, f"{crate} reaches forbidden backend gpui"):
+                    gate.dependency_boundaries()
+
+    def test_the_embeddable_terminal_reaches_no_plugin_contract(self):
+        with patch.object(gate, "run", side_effect=self.trees(view="gpui v0.2.2\ntether-plugin v0.1.0")):
+            with self.assertRaisesRegex(RuntimeError, "tether-view gpui feature reaches tether-plugin"):
+                gate.dependency_boundaries()
+
     def test_a_layer_reaching_a_forbidden_backend_blocks(self):
-        def command(*args, **kwargs):
-            if "--features" in args:
-                return "gpui v0.2.2"
-            return "russh v0.63" if "tether-local" in args else ""
-        with patch.object(gate, "run", side_effect=command):
+        with patch.object(gate, "run", side_effect=self.trees(crate="tether-local", tree="russh v0.63")):
             with self.assertRaisesRegex(RuntimeError, "tether-local reaches forbidden backend russh"):
                 gate.dependency_boundaries()
 

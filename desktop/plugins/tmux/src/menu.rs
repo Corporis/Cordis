@@ -1,8 +1,7 @@
 //! A row's menu (`TmuxPicker`'s context menus), renaming, and New shell.
 //!
 //! The menu is words — a menu is not window chrome — and the host draws it.
-//! A rename is a question with one field; tmux does the renaming, through
-//! the same quoting and checks as every other line here.
+//! A rename opens an editor on the chosen row.
 
 use std::sync::Arc;
 
@@ -17,7 +16,7 @@ use crate::state::Core;
 pub(crate) enum RowAction {
     RenameShell,
     RenameSession { id: String, name: String },
-    RenameWindow { id: u32, name: String },
+    RenameWindow { session: String, id: u32, name: String },
     Detach,
     EndSession(String),
     EndWindow(u32),
@@ -70,7 +69,11 @@ impl Core {
             return Vec::new();
         };
         let Some(found) = windows.iter().find(|item| item.id == window) else { return Vec::new() };
-        let mut actions = vec![RowAction::RenameWindow { id: window, name: found.name.clone() }];
+        let mut actions = vec![RowAction::RenameWindow {
+            session: session.into(),
+            id: window,
+            name: found.name.clone(),
+        }];
         // The last window is the session; that one ends from the level above.
         if windows.len() > 1 {
             actions.push(RowAction::EndWindow(window));
@@ -96,9 +99,11 @@ impl Core {
 
     pub(crate) async fn act(self: &Arc<Self>, action: RowAction) {
         match action {
-            RowAction::RenameShell => self.rename_shell().await,
-            RowAction::RenameSession { id, name } => self.rename_session(id, name).await,
-            RowAction::RenameWindow { id, name } => self.rename_window(id, name).await,
+            RowAction::RenameShell => self.edit_row("shell".into(), String::new()),
+            RowAction::RenameSession { id, name } => self.edit_row(format!("session:{id}"), name),
+            RowAction::RenameWindow { session, id, name } => {
+                self.edit_row(format!("window:{session}:{id}"), name)
+            }
             RowAction::Detach => {
                 self.show_shell();
                 self.surface.dismiss();
@@ -114,43 +119,13 @@ impl Core {
         self.surface.dismiss();
     }
 
-    /// The tab's own name. Empty gives the name back to the host.
-    async fn rename_shell(&self) {
-        if let Some(name) = self.host.ask_text("Rename Shell", "Rename", "").await {
-            self.surface.rename(name.trim());
-        }
-    }
-
-    pub(crate) async fn rename_session(self: &Arc<Self>, id: String, previous: String) {
-        let Some(name) = self.host.ask_text("Rename Session", "Rename", &previous).await else {
-            return;
-        };
-        let name = name.trim().to_owned();
-        // Clearing the field is not a rename: tmux refuses an empty name.
-        if name.is_empty() || name == previous || !self.begin() {
-            return;
-        }
-        let result = self.rename_on_server(commands::rename_session(&id, &name)).await;
-        if result.is_ok() && self.shell_is(&id) {
-            self.lock().shell_name = name;
-        }
-        self.finish(result);
-    }
-
-    pub(crate) async fn rename_window(self: &Arc<Self>, id: u32, previous: String) {
-        let Some(name) = self.host.ask_text("Rename Window", "Rename", &previous).await else {
-            return;
-        };
-        let name = name.trim().to_owned();
-        if name == previous || !self.begin() {
-            return;
-        }
-        let result = self.rename_on_server(commands::rename_window(id, &name)).await;
-        self.finish(result);
+    fn edit_row(&self, id: String, name: String) {
+        self.lock().editing = Some((id, name));
+        self.host.refresh();
     }
 
     /// Runs a rename line, then lists again so every terminal shows the name.
-    async fn rename_on_server(&self, command: Option<String>) -> Result<(), String> {
+    pub(crate) async fn rename_on_server(&self, command: Option<String>) -> Result<(), String> {
         let command = command.ok_or(commands::REJECTED)?;
         let lease = self.lease().ok_or("Not connected.")?;
         sessions::capture(lease.as_ref(), &command).await?;
@@ -209,39 +184,42 @@ mod tests {
     }
 
     #[test]
-    fn a_session_rename_is_asked_then_sent_quoted_and_a_cancel_or_blank_sends_nothing() {
+    fn a_session_edit_is_inline_and_only_a_changed_name_is_sent() {
         let host = Arc::new(FakeHost::default());
         let lease = FakeLease::new();
-        let (_, tab) = opened("lab", &host, Some(Arc::clone(&lease)), Blank::shared());
-        tab.core.set_shell("$1");
-        block_on(tab.core.rename_session("$1".into(), "dev".into()));
-        assert_eq!(
-            host.texts.lock().unwrap()[0],
-            ("Rename Session".into(), "Rename".into(), "dev".into())
-        );
-        for blank in ["  ", "dev"] {
-            *host.typed.lock().unwrap() = Some(blank.into());
-            block_on(tab.core.rename_session("$1".into(), "dev".into()));
+        let (_, mut tab) = opened("lab", &host, Some(Arc::clone(&lease)), Blank::shared());
+        tab.core.set_sessions(vec![info("$1", "dev")]);
+        let spawned = host.spawned.load(Ordering::SeqCst);
+        for value in [None, Some("  "), Some("dev")] {
+            block_on(
+                tab.core.act(RowAction::RenameSession { id: "$1".into(), name: "dev".into() }),
+            );
+            assert!(tab.core.panel().rows.iter().flatten().any(|item|
+                matches!(item, tether_plugin::ui::Item::Edit { id, initial } if id == "session:$1" && initial == "dev")));
+            tab.event(PanelEvent::Edited {
+                id: "session:$1".into(),
+                value: value.map(str::to_owned),
+            });
         }
-        assert!(lease.commands().is_empty());
-        *host.typed.lock().unwrap() = Some(" it's ".into());
-        block_on(tab.core.rename_session("$1".into(), "dev".into()));
-        assert_eq!(lease.commands()[0], r"tmux rename-session -t '$1' 'it'\''s'");
+        assert_eq!(host.spawned.load(Ordering::SeqCst), spawned);
+        assert!(host.texts.lock().unwrap().is_empty());
+        tab.core.set_shell("$1");
+        block_on(tab.core.apply_name("session:$1", "it's")).unwrap();
+        assert_eq!(lease.commands()[0], commands::rename_session("$1", "it's").unwrap());
         assert_eq!(tab.mark().unwrap().title, "it's");
-        assert!(!tab.core.busy());
     }
 
     #[test]
-    fn a_window_rename_refuses_a_control_character_and_says_so() {
+    fn a_window_rename_refuses_control_characters() {
         let host = Arc::new(FakeHost::default());
         let lease = FakeLease::new();
         let (_, tab) = opened("lab", &host, Some(Arc::clone(&lease)), Blank::shared());
-        *host.typed.lock().unwrap() = Some("bad\u{7}".into());
-        block_on(tab.core.rename_window(4, "zsh".into()));
+        assert_eq!(
+            block_on(tab.core.apply_name("window:$1:4", "bad\u{7}")),
+            Err(commands::REJECTED.into())
+        );
         assert!(lease.commands().is_empty());
-        assert_eq!(tab.core.lock().error.as_deref(), Some(commands::REJECTED));
-        *host.typed.lock().unwrap() = Some("logs".into());
-        block_on(tab.core.rename_window(4, "zsh".into()));
+        block_on(tab.core.apply_name("window:$1:4", "logs")).unwrap();
         assert_eq!(lease.commands()[0], "tmux rename-window -t @4 'logs'");
     }
 
@@ -250,8 +228,8 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let surface = Blank::shared();
         let (_, mut tab) = opened("lab", &host, None, Arc::clone(&surface));
-        *host.typed.lock().unwrap() = Some(" build ".into());
         block_on(tab.core.act(RowAction::RenameShell));
+        tab.event(PanelEvent::Edited { id: "shell".into(), value: Some(" build ".into()) });
         assert_eq!(surface.renamed.lock().unwrap().as_slice(), ["build"]);
         tab.event(PanelEvent::Press("new-shell".into()));
         assert_eq!(surface.new_shells.load(Ordering::SeqCst), 1);

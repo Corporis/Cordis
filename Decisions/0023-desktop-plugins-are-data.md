@@ -3,6 +3,9 @@
 Status: accepted
 Date: 2026-11-09
 Settles: the plugin contract 0022 left open
+Amended 2026-11-29: there are no toolkit features. The contract
+(`tether-plugin`) is data and links no toolkit; what was its `draw` feature
+is `tether-plugin-draw`, which a painting plugin and the host use.
 
 ## Context
 

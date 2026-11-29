@@ -1,6 +1,6 @@
 //! The rows of the directory, and under them the copies in flight.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
@@ -8,13 +8,14 @@ use gpui::{
     MouseButton, ParentElement, Render, Role, SharedString, Styled, Window, div, prelude::*, px,
     svg, uniform_list,
 };
-use tether_plugin::draw::DraggedPaths;
-use tether_ui::{Chrome, Icon, Ink, TextField, tip};
+use tether_plugin_draw::DraggedPaths;
+use tether_ui::{Chrome, Icon};
+use tether_ui_gpui::{Ink, TextField, tip};
 
 use super::{color, hairline};
-use crate::actions::Click;
-use crate::model::{Face, Inner, Row};
-use crate::transfers::{Direction, TransferRow};
+use tether_plugin_files_core::actions::Click;
+use tether_plugin_files_core::model::{Face, Inner, Row};
+use tether_plugin_files_core::transfers::{Direction, TransferRow};
 
 const ROW_HEIGHT: f32 = 22.0;
 
@@ -28,7 +29,8 @@ pub(super) fn body(
 ) -> gpui::UniformList {
     let inner = Arc::clone(inner);
     let focus = focus.clone();
-    uniform_list("files-list", face.count, move |range, _, _| {
+    uniform_list("files-list", face.count, move |range, _, cx| {
+        let symbols = tether_ui_gpui::panel_symbols(cx);
         let first = range.start;
         inner
             .rows(range)
@@ -39,7 +41,7 @@ pub(super) fn body(
                     .as_ref()
                     .filter(|(path, _)| *path == row.path)
                     .map(|(_, field)| field.clone());
-                row_view(&inner, row, first + offset, field, &focus, ink)
+                row_view(&inner, row, first + offset, field, &focus, ink, symbols.as_deref())
             })
             .collect()
     })
@@ -53,11 +55,47 @@ fn row_view(
     field: Option<Entity<TextField>>,
     focus: &FocusHandle,
     ink: Ink,
+    symbols: Option<&dyn tether_ui_gpui::Symbols>,
 ) -> gpui::Stateful<gpui::Div> {
     let (open, menu) = (Arc::clone(inner), Arc::clone(inner));
     let (path, menu_path) = (row.path.clone(), row.path.clone());
     let focus = focus.clone();
-    let mark = if row.directory { Icon::ChevronRight } else { Icon::List };
+    let icon = if row.directory {
+        let mark = if row.expanded { Icon::ChevronDown } else { Icon::ChevronRight };
+        let glyph = svg()
+            .path(mark.path())
+            .size(px(Chrome::DETAIL))
+            .text_color(color(ink.subtle, ink.subtle_alpha));
+        let inner = Arc::clone(inner);
+        let folder = row.path.clone();
+        div()
+            .id("disclosure")
+            .flex_none()
+            .size(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .role(Role::Button)
+            .aria_label(if row.expanded { "Collapse folder" } else { "Expand folder" })
+            .child(glyph)
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let folder = folder.clone();
+                inner.spawn(|this| Box::pin(async move { this.toggle_folder(folder).await }));
+            })
+            .into_any_element()
+    } else {
+        let (symbol, portable) = file_mark(Path::new(&row.path));
+        let glyph = tether_ui_gpui::panel_mark(symbols, symbol, Some(portable), true, ink);
+        div()
+            .flex_none()
+            .size(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph)
+            .into_any_element()
+    };
     let name: gpui::AnyElement = match field {
         Some(field) => div().flex_1().min_w(px(0.0)).child(field).into_any_element(),
         None => div().min_w(px(0.0)).overflow_hidden().child(row.name.clone()).into_any_element(),
@@ -68,18 +106,14 @@ fn row_view(
         .aria_label(row.name.clone())
         .aria_selected(row.selected)
         .h(px(ROW_HEIGHT))
-        .px(px(Chrome::SPACE_INLINE))
+        .pl(px(Chrome::SPACE_INLINE + row.depth as f32 * Chrome::ICON))
+        .pr(px(Chrome::SPACE_INLINE))
         .flex()
         .items_center()
         .gap(px(Chrome::SPACE_INLINE))
         .cursor_pointer()
         .when(row.selected, |row| row.bg(color(ink.accent, Chrome::SELECTION_OPACITY)))
-        .child(
-            svg()
-                .path(mark.path())
-                .size(px(Chrome::DETAIL))
-                .text_color(color(ink.subtle, ink.subtle_alpha)),
-        )
+        .child(icon)
         .child(name)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
@@ -99,8 +133,44 @@ fn row_view(
     draggable(row_element, inner, row, ink)
 }
 
+/// Choose from the name alone, including for entries on an SSH host.
+fn file_mark(path: &Path) -> (&'static str, Icon) {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    match extension.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "avif" | "bmp" | "ico" | "heic"
+        | "tif" | "tiff" => ("photo", Icon::Photo),
+        "mp3" | "flac" | "m4a" | "wav" | "aac" | "ogg" | "opus" => ("music.note", Icon::Audio),
+        "mp4" | "mkv" | "mov" | "avi" | "webm" | "m4v" => ("film", Icon::Video),
+        "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" | "zst" => ("archivebox", Icon::Archive),
+        "csv" | "tsv" | "xls" | "xlsx" | "ods" | "numbers" => ("tablecells", Icon::Table),
+        "pdf" => ("doc.richtext", Icon::Document),
+        "md" | "mdx" | "rst" | "txt" | "log" | "doc" | "docx" | "rtf" | "odt" | "pages" => {
+            ("doc.text", Icon::List)
+        }
+        "ppt" | "pptx" | "odp" | "keynote" => ("play.rectangle", Icon::Video),
+        "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "xml" | "lock" => {
+            ("slider.horizontal.3", Icon::Settings)
+        }
+        "sh" | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" => ("terminal", Icon::Terminal),
+        "c" | "h" | "cpp" | "hpp" | "rs" | "go" | "py" | "js" | "jsx" | "ts" | "tsx" | "css"
+        | "html" | "java" | "kt" | "rb" | "swift" | "lua" | "r" | "dart" | "sql" => {
+            ("chevron.left.forwardslash.chevron.right", Icon::Code)
+        }
+        _ => match name {
+            "Makefile" | "Dockerfile" | "Containerfile" => ("terminal", Icon::Terminal),
+            ".gitignore" | ".gitattributes" | ".editorconfig" | ".env" => {
+                ("slider.horizontal.3", Icon::Settings)
+            }
+            "README" | "LICENSE" => ("doc.text", Icon::List),
+            _ => ("doc", Icon::Document),
+        },
+    }
+}
+
 /// A folder row takes files dropped on it from this machine (`FolderDrop`),
-/// and shows it will while they are over it.
+/// and this browser's own rows, which move into it; it shows it will while
+/// they are over it.
 fn folder_drop(
     element: gpui::Stateful<gpui::Div>,
     inner: &Arc<Inner>,
@@ -111,15 +181,43 @@ fn folder_drop(
         return element;
     }
     let (receiving, folder) = (Arc::clone(inner), row.path.clone());
-    element
+    let element = element
         .drag_over::<ExternalPaths>(move |style, _, _, _| {
             style.bg(color(ink.accent, Chrome::SELECTION_OPACITY))
         })
-        .can_drop(|dragged, _, _| dragged.is::<ExternalPaths>())
         .on_drop(move |paths: &ExternalPaths, _, _| {
             let sources = paths.paths().iter().map(|path| path.display().to_string()).collect();
             receiving.receive_into(sources, folder.clone());
+        });
+    moves_into(element, inner, &row.path, ink, true)
+}
+
+/// `folder` takes this browser's own dragged rows, which move into it, and
+/// files from this machine when `files` says it does. A row is not dropped
+/// on itself.
+pub(super) fn moves_into<E>(
+    element: E,
+    inner: &Arc<Inner>,
+    folder: &str,
+    ink: Ink,
+    files: bool,
+) -> E
+where
+    E: gpui::InteractiveElement + gpui::StatefulInteractiveElement,
+{
+    let (asked, moving) = (Arc::clone(inner), Arc::clone(inner));
+    let (target, into) = (folder.to_owned(), folder.to_owned());
+    element
+        .drag_over::<DraggedPaths>(move |style, _, _, _| {
+            style.bg(color(ink.accent, Chrome::SELECTION_OPACITY))
         })
+        .can_drop(move |dragged, _, _| {
+            if let Some(paths) = dragged.downcast_ref::<DraggedPaths>() {
+                return asked.drag_is_ours() && !paths.0.contains(&target);
+            }
+            files && dragged.is::<ExternalPaths>()
+        })
+        .on_drop(move |paths: &DraggedPaths, _, _| moving.move_into(paths.0.clone(), into.clone()))
 }
 
 /// Into a terminal the row is its path; out of the window, its file once
@@ -139,6 +237,7 @@ fn draggable(
     // One file can leave the window, once its copy is here; several stay inside.
     element
         .on_drag(DraggedPaths(carried), move |paths, _, _, cx| {
+            started.owns_drag();
             if let [path] = paths.0.as_slice() {
                 started.drag_started(path);
             }
@@ -243,4 +342,26 @@ fn progress(fraction: f32, ink: Ink) -> gpui::Div {
                 .rounded(px(1.5))
                 .bg(color(ink.accent, 1.0)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filenames_select_icons_even_on_remote_paths() {
+        for (name, symbol) in [
+            ("image.PNG", "photo"),
+            ("movie.mp4", "film"),
+            ("audio.flac", "music.note"),
+            ("book.pdf", "doc.richtext"),
+            ("data.csv", "tablecells"),
+            ("main.rs", "chevron.left.forwardslash.chevron.right"),
+            ("logs.tar.gz", "archivebox"),
+            (".gitignore", "slider.horizontal.3"),
+            ("unknown", "doc"),
+        ] {
+            assert_eq!(file_mark(&Path::new("/remote").join(name)).0, symbol);
+        }
+    }
 }

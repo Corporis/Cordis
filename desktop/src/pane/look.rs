@@ -1,83 +1,38 @@
 //! What a terminal is drawn in and what the far side is told it is drawn
-//! in — one choice (`Palette.chosen`) — and the window around it: light or
-//! dark, and Frosted Glass.
+//! in — one choice (`Palette.chosen`), handed to every terminal view as its
+//! style — and the window around it: light or dark, and Frosted Glass.
 
 use gpui::{App, WindowAppearance, WindowBackgroundAppearance};
-use tether_desktop::appearance::{self, Colors, Scheme};
-use tether_desktop::quick::TerminalAppearance;
-use tether_ffi::{PaletteDto, RgbaDto};
+use tether_core::terminal::Rgb;
+use tether_desktop_core::appearance::{self, Colors, Scheme};
+use tether_desktop_core::quick::TerminalAppearance;
+use tether_view::TerminalStyle;
 
-use super::Pane;
 use crate::platform;
 use crate::workspace::Desktop;
 
-impl Pane {
-    /// Whether the window is dark, as GPUI last drew it. A change is told
-    /// to the far side and drawn.
-    pub fn set_window_dark(&mut self, dark: bool) {
-        if self.window_dark == Some(dark) {
-            return;
-        }
-        self.window_dark = Some(dark);
-        if self.tell_palette() {
-            self.full_redraw = true;
-            self.draw();
-        }
-    }
+/// The colours Settings chose, for a window that is dark or not. Settings'
+/// light or dark wins over the window's.
+fn colors(terminal: TerminalAppearance, window_dark: bool) -> &'static Colors {
+    appearance::colors(terminal.theme, terminal.scheme.is_dark(window_dark))
+}
 
-    /// Settings' light or dark, or the window's. `None` until it is known.
-    fn dark(&self) -> Option<bool> {
-        self.appearance.scheme.forced().or(self.window_dark)
+/// How every terminal is drawn: Settings ▸ Appearance, the faces Settings
+/// chose, and the chrome's accent for the selection and a hovered link.
+pub(crate) fn style(terminal: TerminalAppearance, window_dark: bool, accent: u32) -> TerminalStyle {
+    TerminalStyle {
+        colors: colors(terminal, window_dark).remote(),
+        accent: rgb(accent),
+        font_points: f32::from(terminal.font_points),
+        fonts: super::fonts::chosen(),
+        padding: f32::from(terminal.padding),
+        glass: glass(terminal),
     }
+}
 
-    fn colors(&self) -> &'static Colors {
-        appearance::colors(self.appearance.theme, self.dark().unwrap_or(true))
-    }
-
-    /// Tells the far side what this terminal draws with, when that changed.
-    /// Nothing before light or dark is known: a program paints itself once,
-    /// for the answer it got. `true` when the colours changed.
-    pub(super) fn tell_palette(&mut self) -> bool {
-        if self.dark().is_none() {
-            return false;
-        }
-        let colors = *self.colors();
-        if self.told == Some(colors) {
-            return false;
-        }
-        self.told = Some(colors);
-        if let Err(error) = self.session.set_palette(Some(colors.remote())) {
-            eprintln!("tether-desktop: palette: {error}");
-        }
-        true
-    }
-
-    /// Over glass the window's tint is the background, so the grid's own is
-    /// clear (`renderPalette(backgroundOpacity: 0)`).
-    pub(super) fn render_palette(&self) -> PaletteDto {
-        let colors = self.colors();
-        let alpha = if self.glass.is_some() { 0.0 } else { 1.0 };
-        PaletteDto {
-            background: RgbaDto { alpha, ..srgb(colors.background) },
-            foreground: srgb(colors.foreground),
-            cursor: srgb(colors.cursor),
-            ansi: colors.ansi.iter().map(|&hex| srgb(hex)).collect(),
-        }
-    }
-
-    /// See-through over glass, with a program's own backgrounds drawn at
-    /// the window's opacity; opaque otherwise.
-    pub(super) fn apply_glass(&self) {
-        self.layer.set_translucent(self.glass.is_some());
-        if let Some(surface) = &self.surface {
-            surface.set_cell_background_opacity(self.glass.unwrap_or(1.0));
-        }
-    }
-
-    /// What is under the grid: the palette's background, and how opaque.
-    pub(crate) fn backdrop(&self) -> (u32, f32) {
-        (self.colors().background, self.glass.unwrap_or(1.0))
-    }
+/// What is under the grid: the palette's background, and how opaque.
+pub(crate) fn backdrop(terminal: TerminalAppearance, window_dark: bool) -> (u32, f32) {
+    (colors(terminal, window_dark).background, glass(terminal).unwrap_or(1.0))
 }
 
 /// Frosted Glass's opacity, unless the system asks for an opaque window.
@@ -85,9 +40,8 @@ pub(crate) fn glass(terminal: TerminalAppearance) -> Option<f32> {
     appearance::glass(terminal.theme, terminal.opacity, platform::opaque_required())
 }
 
-pub(super) fn srgb(hex: u32) -> RgbaDto {
-    let channel = |shift: u32| ((hex >> shift) & 0xFF) as f32 / 255.0;
-    RgbaDto { red: channel(16), green: channel(8), blue: channel(0), alpha: 1.0 }
+fn rgb(hex: u32) -> Rgb {
+    Rgb::new((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 
 /// The workspace window's background: blurred under glass, else opaque.
@@ -117,5 +71,24 @@ pub(crate) fn apply_window_look(terminal: TerminalAppearance, cx: &mut App) {
         if let Err(error) = applied {
             eprintln!("tether-desktop: window background: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tether_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Theme};
+
+    use super::*;
+
+    #[test]
+    fn a_terminal_is_drawn_in_the_colours_settings_chose_for_the_window() {
+        let soft = TerminalAppearance { theme: Theme::Soft, ..Default::default() };
+        assert_eq!(style(soft, true, 0x0A84FF).colors, SOFT_DARK.remote());
+        assert_eq!(style(soft, false, 0x0A84FF).colors, SOFT_LIGHT.remote());
+        // Settings' Light wins over a dark window.
+        let light = TerminalAppearance { scheme: Scheme::Light, ..soft };
+        assert_eq!(style(light, true, 0x0A84FF).colors, SOFT_LIGHT.remote());
+        assert_eq!(style(soft, true, 0x0A84FF).accent, Rgb::new(0x0A, 0x84, 0xFF));
+        assert_eq!(backdrop(soft, true).0, SOFT_DARK.background);
     }
 }

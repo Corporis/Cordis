@@ -1,13 +1,13 @@
 //! The screen, in the shape a renderer draws.
 //!
-//! Not a cell grid and not `alacritty_terminal`'s types (spec §8). Rows are
+//! Not a cell grid and not `libghostty-vt`'s types (spec §8). Rows are
 //! long stretches of identical style and identical width, so a run is one
 //! attributed string — which is also what a text renderer wants (spec §14).
 //!
-//! These types mirror the FFI contract (`tether-ffi`'s `ScreenFrame`) without
-//! depending on it: `tether-ffi` reaches `tether-ssh` through `tether-core`,
-//! and this crate must not (spec §3). The conversion is a field map at the
-//! binding seam, not a rename of a dependency.
+//! These types mirror the frontend contract (`tether-core`'s `ScreenFrame`)
+//! without depending on it: `tether-core` reaches `tether-ssh`, and this
+//! crate must not (spec §3). The conversion is a field map in `tether-view`,
+//! not a rename of a dependency.
 
 /// One of the palette entries a terminal names rather than resolves.
 ///
@@ -134,6 +134,18 @@ pub struct Row {
     pub runs: Vec<Run>,
 }
 
+/// A raster and its placement relative to the cell grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub rgba: std::sync::Arc<[u8]>,
+    pub pixel_size: [u32; 2],
+    pub cell: [i32; 2],
+    pub cell_offset: [u32; 2],
+    pub size: [u32; 2],
+    pub source: [u32; 4],
+    pub z: i32,
+}
+
 /// One frame: everything a renderer needs to draw the screen once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
@@ -152,6 +164,7 @@ pub struct Frame {
     pub history_lines: u32,
     pub title: String,
     pub lines: Vec<Row>,
+    pub images: Vec<Image>,
 }
 
 impl Frame {
@@ -168,6 +181,7 @@ impl Frame {
             viewport_offset: 0,
             history_lines: 0,
             title: String::new(),
+            images: Vec::new(),
             lines: (0..rows)
                 .map(|_| Row {
                     runs: vec![Run {

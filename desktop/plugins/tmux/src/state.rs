@@ -1,6 +1,6 @@
 //! A tab's state and the accessors every other part reads it through.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -36,11 +36,24 @@ pub(crate) struct State {
     pub(crate) refresh_pending: bool,
     pub(crate) epoch: u64,
     pub(crate) follow_after: Instant,
+    pub(crate) editing: Option<(String, String)>,
+    pub(crate) queued_edits: VecDeque<(String, String)>,
     pub(crate) creation: sessions::Creation,
     pub(crate) opened: Option<String>,
+    /// The session this terminal showed when its connection went, attached
+    /// again by the first list read on the next one.
+    pub(crate) resume: Option<Resume>,
     pub(crate) shell_checked: Instant,
     pub(crate) lookup: bool,
     pub(crate) scroll: ScrollState,
+}
+
+/// A session as a terminal showed it: tmux reuses `$1` after a server
+/// restarts, so the name has to match too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Resume {
+    pub(crate) id: String,
+    pub(crate) name: String,
 }
 
 /// The wheel's side of a tab: the panes it hit-tests against, the lines
@@ -90,8 +103,11 @@ impl State {
             epoch: 0,
             // Already past, so a list taken as the tab appears is not dropped.
             follow_after: earlier(),
+            editing: None,
+            queued_edits: VecDeque::new(),
             creation: sessions::Creation::default(),
             opened: None,
+            resume: None,
             shell_checked: earlier(),
             lookup: false,
             scroll: ScrollState::new(),
@@ -136,6 +152,9 @@ impl Core {
             return false;
         }
         state.showing = on;
+        if !on {
+            state.editing = None;
+        }
         true
     }
 
@@ -157,6 +176,18 @@ impl Core {
 
     pub(crate) fn shell_session(&self) -> Option<String> {
         self.lock().shell_session.clone()
+    }
+
+    /// The session this terminal shows, by id and name.
+    pub(crate) fn attached(&self) -> Option<Resume> {
+        let state = self.lock();
+        let id = state.shell_session.clone()?;
+        let name = if state.shell_name.is_empty() {
+            state.sessions.iter().find(|session| session.id == id)?.name.clone()
+        } else {
+            state.shell_name.clone()
+        };
+        Some(Resume { id, name })
     }
 
     pub(crate) fn shell_is(&self, id: &str) -> bool {
@@ -192,14 +223,17 @@ impl Core {
     }
 
     pub(crate) fn finish(self: &Arc<Self>, result: Result<(), String>) {
-        let pending = {
+        let (pending, edit) = {
             let mut state = self.lock();
             state.busy = false;
             if let Err(error) = result {
                 state.error = Some(error);
             }
-            std::mem::take(&mut state.refresh_pending)
+            (std::mem::take(&mut state.refresh_pending), state.queued_edits.pop_front())
         };
+        if let Some((id, value)) = edit {
+            self.submit_name(id, value);
+        }
         if pending {
             self.refresh();
         }
@@ -217,13 +251,15 @@ impl Core {
         state.epoch
     }
 
+    /// The host's list, in the one order every tab on it shows, so ⌥N is
+    /// the same session wherever it is pressed. This tab's own read stands
+    /// in only while the host has none.
     pub(crate) fn listed(&self) -> Vec<Session> {
-        let state = self.lock();
-        if state.loaded || !state.sessions.is_empty() {
-            return state.sessions.clone();
+        let shared = self.shared.remembered(&self.host_id);
+        if !shared.is_empty() {
+            return shared;
         }
-        drop(state);
-        self.shared.remembered(&self.host_id)
+        self.lock().sessions.clone()
     }
 
     #[cfg(test)]
@@ -240,9 +276,10 @@ impl Core {
     }
 
     pub(crate) fn store(&self, listed: Vec<Session>) {
+        let shown = self.listed();
         let merged = {
             let mut state = self.lock();
-            let merged = sessions::merge(&state.sessions, listed);
+            let merged = sessions::merge(&shown, listed);
             state.sessions = merged.clone();
             state.loaded = true;
             state.missing = false;
@@ -281,18 +318,19 @@ impl Core {
     }
 
     pub(crate) fn adopt(&self, session: &Session) {
-        let sessions = {
+        let mut sessions = self.listed();
+        if let Some(existing) = sessions.iter_mut().find(|item| item.id == session.id) {
+            *existing = session.clone();
+        } else {
+            sessions.push(session.clone());
+        }
+        {
             let mut state = self.lock();
-            if let Some(existing) = state.sessions.iter_mut().find(|item| item.id == session.id) {
-                *existing = session.clone();
-            } else {
-                state.sessions.push(session.clone());
-            }
             if state.shell_session.as_deref() == Some(session.id.as_str()) {
                 state.shell_name = session.name.clone();
             }
-            state.sessions.clone()
-        };
+            state.sessions = sessions.clone();
+        }
         self.shared.remember(&self.host_id, sessions);
     }
 }
@@ -340,5 +378,36 @@ mod tests {
         assert_eq!(names(&shell.core.listed()), ["dev", "ops"]);
         assert_eq!(shell.core.lock().error.as_deref(), Some("Not connected."));
         assert!(!shell.core.lock().loaded);
+    }
+
+    /// Two tabs that read the list in different orders still number it
+    /// alike: ⌥2 is one session wherever it is pressed.
+    #[test]
+    fn every_tab_on_a_host_numbers_the_sessions_alike() {
+        let host = Arc::new(FakeHost::default());
+        let plugin = Tmux::default();
+        let tab = || {
+            plugin.open(Tab {
+                host_id: "lab".into(),
+                host_label: "lab".into(),
+                lease: None,
+                host: host.clone(),
+                surface: Blank::shared(),
+                files: None,
+            })
+        };
+        let (first, second) = (tab(), tab());
+        first.core.store(vec![info("$1", "dev"), info("$2", "ops")]);
+        second.core.store(vec![info("$2", "ops"), info("$1", "dev"), info("$3", "web")]);
+        first.core.adopt(&info("$4", "new"));
+        assert_eq!(names(&first.core.listed()), ["dev", "ops", "web", "new"]);
+        assert_eq!(names(&second.core.listed()), ["dev", "ops", "web", "new"]);
+        let offered = |tab: &crate::TmuxTab| {
+            tether_plugin::Attachment::commands(tab)
+                .into_iter()
+                .map(|offer| (offer.id, offer.title))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offered(&first), offered(&second));
     }
 }

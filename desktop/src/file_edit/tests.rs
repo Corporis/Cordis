@@ -5,7 +5,7 @@ use std::fs::DirBuilder;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 use sha2::{Digest, Sha256};
-use tether_ffi::{CancellationToken, LocalShell, open_local};
+use tether_core::{Local, TerminalSession};
 
 use super::*;
 use crate::file_edit::remote::save_copy;
@@ -43,20 +43,10 @@ pub(super) fn editor(root: &Path) -> Editor {
 }
 
 /// The file connection of a shell on this machine, where one can be had.
-async fn local_files() -> Option<(Arc<tether_ffi::Session>, Arc<RemoteFiles>)> {
-    let session = open_local(LocalShell {
-        directory: None,
-        term: "xterm-256color".into(),
-        columns: 80,
-        rows: 24,
-        scrollback_lines: 100,
-        history: None,
-        shell: None,
-    })
-    .await
-    .unwrap();
-    match session.connection().unwrap().files(CancellationToken::new()).await {
-        Ok(files) => Some((session, files)),
+async fn local_files() -> Option<(Arc<TerminalSession>, Arc<RemoteFiles>)> {
+    let session = Arc::new(Local::new().open().await.unwrap());
+    match session.connection().unwrap().files().await {
+        Ok(files) => Some((session, Arc::new(files))),
         Err(error) => {
             assert!(std::env::var_os("TETHER_REQUIRE_SFTP").is_none(), "{error}");
             eprintln!("skipping: {error}");
@@ -152,7 +142,7 @@ async fn a_clean_pull_leaves_nothing_set_aside_after_the_next_sync() {
     assert_eq!(editor.sync(&files, &directory, &mut record, &mut held).await, Ok(true));
     assert!(!directory.join(SET_ASIDE).exists());
     assert_eq!(saved(&directory).aside, None);
-    session.close();
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -182,7 +172,51 @@ async fn a_copy_changed_under_the_same_stamp_is_asked_about() {
         .unwrap();
     assert_eq!(fs::read(&reread.path).unwrap(), b"ORIGINAL");
     assert!(!saved(&directory).edited);
-    session.close();
+    session.close_in_place();
+}
+
+/// The far side's file replaced under the same name, size and time, as
+/// `cp -p`, `rsync -t` or a write in the same second leave it.
+fn replace_keeping_stamp(path: &Path, bytes: &[u8]) {
+    let modified = fs::metadata(path).unwrap().modified().unwrap();
+    assert_eq!(fs::metadata(path).unwrap().len(), bytes.len() as u64);
+    let staged = path.with_extension("new");
+    fs::write(&staged, bytes).unwrap();
+    File::options().write(true).open(&staged).unwrap().set_modified(modified).unwrap();
+    fs::rename(&staged, path).unwrap();
+}
+
+#[tokio::test]
+async fn a_kept_copy_opened_again_shows_a_file_replaced_under_the_same_stamp() {
+    let root = TestDirectory::new();
+    let Some((session, files)) = local_files().await else { return };
+    let Opened { original, directory, local, mut record } = opened(&root.0, &files).await;
+    let before = version(&files, &record.path).await.unwrap();
+    replace_keeping_stamp(&original, b"REPLACED");
+    assert_eq!(version(&files, &record.path).await.unwrap(), before, "the stamp says nothing");
+    let editor = editor(&root.0);
+    assert_eq!(editor.refresh_kept(&files, &directory, &mut record).await, Ok(()));
+    assert_eq!(fs::read(&local).unwrap(), b"REPLACED");
+    assert_eq!(saved(&directory).hash, Some(Content::read(&local).unwrap().hash));
+    // In step again: opening once more changes nothing.
+    assert_eq!(editor.refresh_kept(&files, &directory, &mut record).await, Ok(()));
+    assert_eq!(fs::read(&local).unwrap(), b"REPLACED");
+    session.close_in_place();
+}
+
+#[tokio::test]
+async fn an_edit_is_not_sent_over_a_file_replaced_under_the_same_stamp() {
+    let root = TestDirectory::new();
+    let Some((session, files)) = local_files().await else { return };
+    let Opened { original, directory, local, mut record } = opened(&root.0, &files).await;
+    replace_keeping_stamp(&original, b"REPLACED");
+    fs::write(&local, b"an edit").unwrap();
+    let editor = editor(&root.0);
+    let asked = Err("The question could not be asked.".to_owned());
+    assert_eq!(editor.refresh_kept(&files, &directory, &mut record).await, asked);
+    assert_eq!(fs::read(&original).unwrap(), b"REPLACED");
+    assert_eq!(fs::read(&local).unwrap(), b"an edit");
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -224,7 +258,7 @@ async fn bytes_set_aside_survive_a_restart_and_are_offered() {
     held.retries.clear();
     assert_eq!(restarted.sync(&files, &directory, &mut record, &mut held).await, Ok(true));
     assert_eq!(fs::read(&local).unwrap(), b"original");
-    session.close();
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -330,7 +364,7 @@ async fn a_failing_save_is_waited_out_and_tried_at_once_when_the_copy_changes() 
     assert_eq!(editor.sync(&files, &directory, &mut record, &mut held).await, Ok(true));
     assert_eq!(fs::read(&original).unwrap(), b"edited again");
     assert!(held.retries.is_empty());
-    session.close();
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -366,7 +400,7 @@ async fn only_later_puts_a_conflict_off() {
     // Replace, which works.
     settle(&files, &directory, &mut record, &mut held.deferred, conflict, Some(1)).await.unwrap();
     assert_eq!(fs::read(&original).unwrap(), b"changed here");
-    session.close();
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -393,7 +427,7 @@ async fn a_record_whose_copy_is_gone_is_let_go() {
     assert!(!directory.join(RECORD).exists());
     assert!(directory.join("kept by the editor").is_file());
     assert!(editor.records().is_empty());
-    session.close();
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -415,7 +449,7 @@ async fn a_copy_whose_file_was_removed_goes_once_its_editor_quits() {
 
     cleanup(&files, &directory, &mut record, &[]).await.unwrap();
     assert!(!directory.exists());
-    session.close();
+    session.close_in_place();
 }
 
 #[tokio::test]
@@ -459,5 +493,5 @@ async fn editor_saves_use_sftp_versions_and_a_conflict_can_be_saved_beside_the_o
         serde_json::from_slice(&fs::read(root.0.join(RECORD)).unwrap()).unwrap();
     assert_eq!(recovered.path, record.path);
     assert_eq!(recovered.local, stamp);
-    session.close();
+    session.close_in_place();
 }

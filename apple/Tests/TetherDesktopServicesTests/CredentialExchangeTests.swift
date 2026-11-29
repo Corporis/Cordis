@@ -2,7 +2,6 @@ import AuthenticationServices
 import Foundation
 import Testing
 @testable import TetherDesktopServices
-import struct TetherDesktopServices.Host
 
 /// What a password manager's export becomes: the secrets a host can use,
 /// paired with the host they name, and nothing else.
@@ -32,8 +31,9 @@ struct CredentialExchangeTests {
       timestamp: Date())
   }
 
-  static func host(_ label: String, _ hostname: String, _ user: String) -> Host {
-    Host(label: label, hostname: hostname, port: 22, username: user)
+  static func host(_ label: String, _ hostname: String, _ user: String) -> LibraryHost {
+    LibraryHost(id: UUID(), label: label, hostname: hostname, port: 22, username: user, securityDigest: "",
+      approved: true, password: false, key: false, code: false)
   }
 
   /// The shape Passwords exported in the field: a code under the stanza's
@@ -91,8 +91,8 @@ struct CredentialExchangeTests {
   /// What a host already has is not replaced unless the person says so.
   @Test func whatAHostHasIsNotChosenForIt() throws {
     var lab = Self.host("lab", "lab.example.org", "ada")
-    lab.remembersPassword = true
-    lab.otpSecretID = UUID()
+    lab.password = true
+    lab.code = true
     let items = CredentialExchange.items(in: Self.export([Self.item("lab", [Self.login("ada", "pw"), Self.code("ada")])]))
     let choice = try #require(CredentialExchange.choices(for: items, hosts: [lab]).first)
     #expect(choice.host == lab.id)
@@ -103,13 +103,30 @@ struct CredentialExchangeTests {
   /// A host picked by hand is chosen for the same way: what it has stays.
   @Test func aHostPickedByHandKeepsWhatItHas() {
     var lab = Self.host("lab", "lab.example.org", "ada")
-    lab.credentialSecretID = UUID()
+    lab.key = true
     let pem = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
     let item = CredentialExchange.Item(id: Data([1]), title: "elsewhere", userName: nil, names: ["elsewhere"],
       secrets: .init(password: "pw", privateKey: pem))
     let picked = CredentialExchange.choice(item, for: lab)
     #expect(picked.host == lab.id)
     #expect(picked.password && !picked.privateKey)
+  }
+
+  /// The desktop is handed what was chosen, and nothing left unchosen.
+  @Test func onlyWhatWasChosenIsHandedOver() throws {
+    let lab = Self.host("lab", "lab.example.org", "ada")
+    let seed = try TOTP(secret: Self.seed)
+    let item = CredentialExchange.Item(id: Data([1]), title: "lab", userName: "ada", names: ["lab"],
+      secrets: .init(password: "pw", code: seed, privateKey: "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n"))
+    var choice = CredentialExchange.choice(item, for: lab)
+    choice.privateKey = false
+    let handed = try #require(CredentialExchange.adoption(choice))
+    #expect(handed["host"] as? String == lab.id.uuidString)
+    #expect(handed["password"] as? String == "pw")
+    #expect(handed["code"] as? String == seed.stored)
+    #expect(handed["privateKey"] == nil)
+    choice.host = nil
+    #expect(CredentialExchange.adoption(choice) == nil)
   }
 
 }

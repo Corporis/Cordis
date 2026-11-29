@@ -8,17 +8,22 @@ use crate::error::LocalError;
 pub struct WindowSize {
     pub columns: u16,
     pub rows: u16,
+    pub pixels: [u16; 2],
 }
 
 impl WindowSize {
     pub fn new(columns: u16, rows: u16) -> Self {
-        Self { columns, rows }
+        Self { columns, rows, pixels: [0, 0] }
+    }
+
+    pub fn pixels(self, pixels: [u16; 2]) -> Self {
+        Self { pixels, ..self }
     }
 }
 
 impl Default for WindowSize {
     fn default() -> Self {
-        Self { columns: 80, rows: 24 }
+        Self::new(80, 24)
     }
 }
 

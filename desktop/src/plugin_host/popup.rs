@@ -1,8 +1,8 @@
 //! A plugin's popup over the status bar: dragged to a size, kept, and dismissed.
 
 use gpui::Context;
-use tether_desktop::plugins::POPUP_SIZE_KEY;
-use tether_desktop::sync::lock;
+use tether_desktop_core::plugins::POPUP_SIZE_KEY;
+use tether_desktop_core::sync::lock;
 
 use super::Plugins;
 use crate::workspace::Desktop;

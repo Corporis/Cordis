@@ -49,28 +49,55 @@ fn family(name: &str) -> Family<'_> {
     if name.is_empty() { Family::Monospace } else { Family::Name(name) }
 }
 
-/// A stored face id names one face. cosmic-text keeps a named face only when
-/// its weight matches exactly (or its `wght` axis covers the request); any
-/// other weight falls through to a different face. Pin that one face for both
-/// a normal and a bold run. A shared family such as "Consolas" keeps the CSS
-/// weight so its bold sibling is still chosen.
+/// The weight to ask of a named family. cosmic-text keeps a named face only
+/// when its weight matches exactly (or its `wght` axis covers the request);
+/// any other weight falls through to whatever face has it. So the weight of
+/// the face CSS would pick in that family is asked for: its bold where it has
+/// one, PingFang's semibold, and the one face a stored face id names.
 fn requested_weight(fonts: &FontSystem, name: &str, bold: bool) -> Weight {
     let css = if bold { Weight::BOLD } else { Weight::NORMAL };
     if name.is_empty() {
         return css;
     }
-    let matched = fonts
-        .db()
-        .faces()
-        .filter(|face| face.families.iter().any(|(family, _)| family == name))
-        .take(2)
-        .map(|face| (face.id, face.weight))
-        .collect::<Vec<_>>();
-    let [(id, face_weight)] = matched.as_slice() else {
+    let query =
+        fontdb::Query { families: &[Family::Name(name)], weight: css, ..Default::default() };
+    let Some(face) = fonts.db().query(&query).and_then(|id| fonts.db().face(id)) else {
         return css;
     };
-    let target = if bold { Weight::BOLD.0 } else { Weight::NORMAL.0 };
-    if variable_covers(fonts.db(), *id, target) { css } else { *face_weight }
+    if variable_covers(fonts.db(), face.id, css.0) { css } else { face.weight }
+}
+
+/// The family double-width text is drawn in: the chosen one, the primary when
+/// it has such glyphs, or the platform's. Always one family where there is
+/// one — left to fallback, every character is looked for on its own, and a
+/// line of Chinese comes out in a Japanese face with the odd Songti glyph.
+fn wide_face(fonts: &FontSystem, primary: &str, wide: &str) -> String {
+    if !wide.is_empty() {
+        return wide.to_owned();
+    }
+    if !primary.is_empty() && covers(fonts.db(), primary, WIDE_SAMPLE) {
+        return primary.to_owned();
+    }
+    crate::fallback::WIDE_FAMILIES
+        .iter()
+        .find(|family| covers(fonts.db(), family, WIDE_SAMPLE))
+        .map_or_else(|| primary.to_owned(), |family| (*family).to_owned())
+}
+
+/// What a double-width cell is measured from.
+const WIDE_SAMPLE: char = '中';
+
+/// Whether `family` is installed and has `character`.
+fn covers(db: &fontdb::Database, family: &str, character: char) -> bool {
+    let query = fontdb::Query { families: &[Family::Name(family)], ..Default::default() };
+    db.query(&query)
+        .and_then(|id| {
+            db.with_face_data(id, |data, index| {
+                ttf_parser::Face::parse(data, index)
+                    .is_ok_and(|face| face.glyph_index(character).is_some())
+            })
+        })
+        .unwrap_or(false)
 }
 
 fn variable_covers(db: &fontdb::Database, id: fontdb::ID, weight: u16) -> bool {
@@ -125,8 +152,8 @@ pub(crate) fn measure_font(
     };
 
     let narrow = measure(fonts, "M", primary)?;
-    let wide_name = if wide_family.is_empty() { primary } else { wide_family };
-    let wide = measure(fonts, "中", wide_name)?;
+    let wide_name = wide_face(fonts, primary, wide_family);
+    let wide = measure(fonts, &WIDE_SAMPLE.to_string(), &wide_name)?;
     Ok(FontMetrics::from_advances(size, narrow, wide, size * 1.2))
 }
 
@@ -328,12 +355,15 @@ pub struct TerminalRenderer {
     text: TextRenderer,
     viewport: Viewport,
     quads: QuadPipeline,
+    images: Option<crate::images::Images>,
     buffers: Vec<Buffer>,
     /// What each cached buffer was shaped from. A keystroke changes one run;
     /// reshaping the rest of the screen on the UI thread is how typing stalls.
     buffer_keys: Vec<BufferKey>,
     font_family: String,
     wide_font_family: String,
+    /// [`wide_face`] of the two, until either or the catalogue changes.
+    wide_face: Option<String>,
     size: SurfaceSize,
     baseline_cache: Option<(u32, u32, f32)>,
     metrics_cache: Option<(u32, FontMetrics)>,
@@ -539,6 +569,7 @@ impl TerminalRenderer {
             readback: None,
             font_family: String::new(),
             wide_font_family: String::new(),
+            wide_face: None,
             baseline_cache: None,
             metrics_cache: None,
             padding: None,
@@ -548,6 +579,7 @@ impl TerminalRenderer {
             text,
             viewport,
             quads,
+            images: None,
             buffers: Vec::new(),
             buffer_keys: Vec::new(),
             size,
@@ -705,6 +737,13 @@ impl TerminalRenderer {
             &self.queue,
             Resolution { width: self.config.width, height: self.config.height },
         );
+        if !list.images.is_empty() {
+            self.images
+                .get_or_insert_with(|| crate::images::Images::new(&self.device, self.config.format))
+                .prepare(&self.device, &self.queue, &list.images, screen);
+        } else if let Some(images) = &mut self.images {
+            images.prepare(&self.device, &self.queue, &[], screen);
+        }
 
         self.quads.clear();
         for rect in &list.rects {
@@ -765,6 +804,7 @@ impl TerminalRenderer {
             )
             .map_err(|error| RenderError::Surface(error.to_string()))?;
 
+        let backgrounds_end = self.quads.instances.len() as u32;
         // Decorations use the same geometry on every platform.
         for run in &list.texts {
             if run.underline {
@@ -900,10 +940,20 @@ impl TerminalRenderer {
                 multiview_mask: None,
             });
 
-            self.quads.draw_range(&mut pass, 0..caret_start);
+            if let Some(images) = &self.images {
+                images.draw(&mut pass, i32::MIN..=i32::MIN / 2 - 1);
+            }
+            self.quads.draw_range(&mut pass, 0..backgrounds_end);
+            if let Some(images) = &self.images {
+                images.draw(&mut pass, i32::MIN / 2..=-1);
+            }
+            self.quads.draw_range(&mut pass, backgrounds_end..caret_start);
             self.text
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .map_err(|error| RenderError::Surface(error.to_string()))?;
+            if let Some(images) = &self.images {
+                images.draw(&mut pass, 0..=i32::MAX);
+            }
             self.quads.draw_range(&mut pass, caret_start..self.quads.instances.len() as u32);
         }
 
@@ -959,6 +1009,7 @@ impl TerminalRenderer {
         self.metrics_cache = None;
         self.font_family = primary;
         self.wide_font_family = wide;
+        self.wide_face = None;
         self.buffers.clear();
         self.buffer_keys.clear();
     }
@@ -966,6 +1017,7 @@ impl TerminalRenderer {
     pub fn measure(&mut self, size: f32) -> Result<FontMetrics, RenderError> {
         if self.font_generation != crate::fonts::generation() {
             (self.fonts, self.font_generation) = crate::fonts::snapshot();
+            self.wide_face = None;
             self.layout.invalidate();
             self.baseline_cache = None;
             self.metrics_cache = None;
@@ -999,11 +1051,15 @@ impl TerminalRenderer {
         {
             old.entry(key).or_default().push(buffer);
         }
+        let wide = self.wide_face.get_or_insert_with(|| {
+            wide_face(&self.fonts, &self.font_family, &self.wide_font_family)
+        });
         for run in runs {
             let key = BufferKey::of(run);
-            let buffer = old.get_mut(&key).and_then(Vec::pop).unwrap_or_else(|| {
-                build_buffer(&mut self.fonts, run, &self.font_family, &self.wide_font_family)
-            });
+            let buffer = old
+                .get_mut(&key)
+                .and_then(Vec::pop)
+                .unwrap_or_else(|| build_buffer(&mut self.fonts, run, &self.font_family, wide));
             self.buffer_keys.push(key);
             self.buffers.push(buffer);
         }
@@ -1064,7 +1120,8 @@ fn text_top(run: &TextRun, buffer: &Buffer, baseline: f32) -> f32 {
     run.y + baseline - buffer.layout_runs().next().map_or(baseline, |line| line.line_y)
 }
 
-/// One run shaped into a buffer, spaced to the grid.
+/// One run shaped into a buffer, spaced to the grid. `wide` is the family
+/// double-width runs are drawn in ([`wide_face`]).
 fn build_buffer(fonts: &mut FontSystem, run: &TextRun, primary: &str, wide: &str) -> Buffer {
     // Draw at exactly the size used to measure the cell grid.
     let font_size = run.font_size;
@@ -1195,14 +1252,6 @@ fn shaped_glyphs_stay_on_the_cell_pitch() {
     }
 }
 
-/// Families available to the shaping engine, including user-installed fonts.
-pub fn font_families() -> Vec<String> {
-    let mut names: Vec<String> = crate::font_faces().into_iter().map(|face| face.family).collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
 #[test]
 #[cfg(windows)]
 fn mixed_font_fragments_share_the_row_baseline() {
@@ -1239,4 +1288,60 @@ fn mixed_font_fragments_share_the_row_baseline() {
             }
         }
     }
+}
+
+#[cfg(test)]
+fn wide_run(text: &str, bold: bool) -> TextRun {
+    TextRun {
+        font_size: 26.0,
+        cell_width: 15.65,
+        x: 0.0,
+        y: 0.0,
+        width: 31.3 * text.chars().count() as f32,
+        height: 31.2,
+        text: text.into(),
+        color: Rgba::new(1.0, 1.0, 1.0, 1.0),
+        bold,
+        italic: false,
+        underline: false,
+        underline_color: None,
+        strikethrough: false,
+    }
+}
+
+/// With no font chosen, a line of Chinese was drawn character by character in
+/// whichever monospaced face had each one: BIZ UDGothic, and Songti for the
+/// simplified forms it lacks.
+#[test]
+#[cfg(target_os = "macos")]
+fn chinese_is_one_face_at_one_size_whatever_the_primary() {
+    let (mut fonts, _) = crate::fonts::snapshot();
+    for primary in ["", "Menlo", "Menlo-Regular"] {
+        let wide = wide_face(&fonts, primary, "");
+        for bold in [false, true] {
+            let run = wide_run("审稿人如果想控制玻璃化对输运的影响，。「」", bold);
+            let buffer = build_buffer(&mut fonts, &run, primary, &wide);
+            let line = buffer.layout_runs().next().expect("shaped line");
+            for glyph in line.glyphs {
+                assert!(
+                    face_matches(&fonts, glyph.font_id, &wide),
+                    "{primary:?} bold {bold}: {:?} is not in {wide}",
+                    &line.text[glyph.start..glyph.end]
+                );
+                assert_eq!(glyph.font_id, line.glyphs[0].font_id, "one weight");
+                assert_eq!(glyph.font_size, run.font_size);
+            }
+        }
+    }
+}
+
+/// A Latin face with no wide one chosen is still measured, and drawn with the
+/// platform's wide family.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_latin_face_is_measured_beside_the_platforms_wide_one() {
+    let (mut fonts, _) = crate::fonts::snapshot();
+    let chosen = measure_font(&mut fonts, 13.0, "Courier New", "").expect("measured");
+    assert!(chosen.cell_width > 0.0);
+    assert_eq!(wide_face(&fonts, "Courier New", "Songti SC"), "Songti SC");
 }

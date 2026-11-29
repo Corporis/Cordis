@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use tether_desktop::quick;
+use tether_desktop_core::quick;
 
 use super::Quick;
 use super::observers::on_main_toggle;
@@ -139,7 +139,9 @@ impl Quick {
     }
 }
 
-pub(in crate::platform) fn key_code(binding: &tether_desktop::keys::KeyBinding) -> Option<u32> {
+pub(in crate::platform) fn key_code(
+    binding: &tether_desktop_core::keys::KeyBinding,
+) -> Option<u32> {
     let key = match binding.key.as_str() {
         "enter" => "return",
         "plus" => "+",

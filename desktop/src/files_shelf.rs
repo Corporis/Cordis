@@ -6,13 +6,11 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex};
 
-use tether_desktop::sync::lock;
-use tether_ffi::{
-    CancellationToken, FileEntry as RemoteEntry, FileError, FileKind as RemoteKind, RemoteFiles,
-    Session, TransferProgress,
-};
+use tether_core::files::{Entry as RemoteEntry, Error as FileError, Kind as RemoteKind};
+use tether_core::{CancellationToken, RemoteFiles, TerminalSession};
+use tether_desktop_core::sync::lock;
 use tether_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Transfer, TransferError};
 
 /// A preview asks for this many bytes at most. The plugin passes its own limit too.
@@ -26,18 +24,14 @@ type OpenFiles = Arc<Mutex<Option<(u64, Arc<RemoteFiles>)>>>;
 /// The shelf for `session`, following a redial of the same session.
 #[derive(Clone)]
 pub(crate) struct FileConnection {
-    session: tokio::sync::watch::Receiver<Option<Arc<Session>>>,
+    session: tokio::sync::watch::Receiver<Option<Arc<TerminalSession>>>,
     open: OpenFiles,
     /// The preview being read. The next one ends it.
-    preview: Arc<Mutex<Option<Arc<CancellationToken>>>>,
+    preview: Arc<Mutex<Option<CancellationToken>>>,
 }
 
 impl FileConnection {
-    pub(crate) fn new(session: tokio::sync::watch::Receiver<Option<Arc<Session>>>) -> Self {
-        if !SWEPT.is_completed() {
-            // What an earlier run left behind goes as this one starts, off the thread that draws.
-            std::thread::spawn(|| _ = previews());
-        }
+    pub(crate) fn new(session: tokio::sync::watch::Receiver<Option<Arc<TerminalSession>>>) -> Self {
         Self { session, open: Arc::new(Mutex::new(None)), preview: Arc::default() }
     }
 
@@ -79,8 +73,7 @@ impl FileConnection {
         {
             return Ok(files);
         }
-        let files =
-            connection.files(CancellationToken::new()).await.map_err(|error| error.to_string())?;
+        let files = Arc::new(connection.files().await.map_err(|error| error.to_string())?);
         *lock(&self.open) = Some((id, Arc::clone(&files)));
         Ok(files)
     }
@@ -89,6 +82,9 @@ impl FileConnection {
 #[derive(Clone)]
 pub(crate) struct SessionFiles {
     pub(crate) connection: FileConnection,
+    /// The terminal's shell is on this machine, and the platform can show
+    /// its files in a file manager.
+    pub(crate) on_this_machine: bool,
     #[cfg(target_os = "macos")]
     pub(crate) editor: Option<Arc<crate::file_edit::Editor>>,
 }
@@ -123,7 +119,7 @@ impl SessionFiles {
     ) -> Result<String, TransferError> {
         let text = destination.display().to_string();
         let (progress, cancellation) = reporting(&transfer);
-        match files.download(path, text.clone(), Some(progress), cancellation).await {
+        match files.download(&path, &text, progress, &cancellation).await {
             Ok(_) => Ok(text),
             Err(error) => {
                 let _ = fs::remove_file(&destination);
@@ -134,29 +130,25 @@ impl SessionFiles {
 }
 
 /// What a copy tells its [`Transfer`], and how that Transfer's Stop ends it.
-struct Report(Arc<Transfer>);
-
-impl TransferProgress for Report {
-    fn advanced(&self, bytes: u64) {
-        self.0.advance(bytes);
-    }
-}
-
-fn reporting(transfer: &Arc<Transfer>) -> (Arc<dyn TransferProgress>, Arc<CancellationToken>) {
+fn reporting(
+    transfer: &Arc<Transfer>,
+) -> (impl Fn(u64) + Send + Sync + 'static, CancellationToken) {
     let cancellation = CancellationToken::new();
-    let stop = Arc::clone(&cancellation);
+    let stop = cancellation.clone();
     transfer.when_stopped(move || stop.cancel());
-    (Arc::new(Report(Arc::clone(transfer))), cancellation)
+    let report = Arc::clone(transfer);
+    (move |bytes| report.advance(bytes), cancellation)
 }
 
 /// Ends a copy that passes `limit`, whatever size the server reported.
 struct Cap {
     limit: u64,
     passed: AtomicBool,
-    cancellation: Arc<CancellationToken>,
+    cancellation: CancellationToken,
 }
 
-impl TransferProgress for Cap {
+impl Cap {
+    /// Hears the running total after each chunk.
     fn advanced(&self, bytes: u64) {
         if bytes > self.limit {
             self.passed.store(true, Ordering::SeqCst);
@@ -168,6 +160,10 @@ impl TransferProgress for Cap {
 impl FileShelf for SessionFiles {
     fn connected(&self) -> bool {
         self.connection.connected()
+    }
+
+    fn on_this_machine(&self) -> bool {
+        self.on_this_machine
     }
 
     fn home(&self) -> BoxFuture<Result<String, String>> {
@@ -183,7 +179,7 @@ impl FileShelf for SessionFiles {
         Box::pin(async move {
             let files = this.files().await?;
             let listed = files
-                .list(directory, CancellationToken::new())
+                .list(&directory, &CancellationToken::new())
                 .await
                 .map_err(|error| this.explain(&files, error))?;
             Ok(listed.into_iter().map(entry_of).collect())
@@ -194,7 +190,7 @@ impl FileShelf for SessionFiles {
         let this = self.clone();
         Box::pin(async move {
             let files = this.files().await?;
-            Ok(entry_of(files.stat(path).await.map_err(|error| this.explain(&files, error))?))
+            Ok(entry_of(files.stat(&path).await.map_err(|error| this.explain(&files, error))?))
         })
     }
 
@@ -202,7 +198,7 @@ impl FileShelf for SessionFiles {
         let this = self.clone();
         Box::pin(async move {
             let files = this.files().await?;
-            files.make_directory(path).await.map_err(|error| this.explain(&files, error))
+            files.make_directory(&path).await.map_err(|error| this.explain(&files, error))
         })
     }
 
@@ -210,7 +206,7 @@ impl FileShelf for SessionFiles {
         let this = self.clone();
         Box::pin(async move {
             let files = this.files().await?;
-            files.rename(from, to, false).await.map_err(|error| this.explain(&files, error))
+            files.rename(&from, &to, false).await.map_err(|error| this.explain(&files, error))
         })
     }
 
@@ -218,11 +214,11 @@ impl FileShelf for SessionFiles {
         let this = self.clone();
         Box::pin(async move {
             let files = this.files().await?;
-            let removed = match files.lstat(path.clone()).await {
+            let removed = match files.lstat(&path).await {
                 Ok(entry) if entry.kind == RemoteKind::Directory => {
-                    files.remove_tree(path, CancellationToken::new()).await.map(|_| ())
+                    files.remove_tree(&path, &CancellationToken::new()).await.map(|_| ())
                 }
-                Ok(_) => files.remove(path).await,
+                Ok(_) => files.remove(&path).await,
                 Err(error) => Err(error),
             };
             removed.map_err(|error| this.explain(&files, error))
@@ -256,22 +252,19 @@ impl FileShelf for SessionFiles {
             let files = this.files().await?;
             // A folder of its own keeps the file's name, which is how a
             // previewer knows what it is.
-            let folder = previews()
-                .and_then(|root| private_directory(&root, &[&uuid::Uuid::new_v4().to_string()]))
-                .map_err(|error| error.to_string())?;
+            let (_, folder) =
+                crate::cache::folder(crate::cache::PREVIEWS).map_err(|error| error.to_string())?;
             let destination = folder.join(download_name(&path));
             this.copy_down(&files, path, destination, transfer).await
         })
     }
 
     fn loading_copy(&self, path: String) -> Option<String> {
-        // Beside the fetched copies, so a launch or Clear sweeps it with them.
-        let written = previews()
-            .and_then(|root| private_directory(&root, &[&uuid::Uuid::new_v4().to_string()]))
-            .and_then(|folder| {
-                let copy = folder.join(download_name(&path));
-                fs::write(&copy, LOADING).map(|()| copy)
-            });
+        // Beside the fetched copies, so a sweep or Clear takes it with them.
+        let written = crate::cache::folder(crate::cache::PREVIEWS).and_then(|(_, folder)| {
+            let copy = folder.join(download_name(&path));
+            fs::write(&copy, LOADING).map(|()| copy)
+        });
         match written {
             Ok(copy) => Some(copy.display().to_string()),
             Err(error) => {
@@ -293,7 +286,7 @@ impl FileShelf for SessionFiles {
             let files = this.files().await?;
             let (progress, cancellation) = reporting(&transfer);
             files
-                .upload(source, path, replace, Some(progress), cancellation)
+                .upload(&source, &path, replace, progress, &cancellation)
                 .await
                 .map(|_| ())
                 .map_err(|error| this.refuse(&files, error))
@@ -324,32 +317,32 @@ impl FileShelf for SessionFiles {
         let this = self.clone();
         let limit = limit.min(READ_AHEAD);
         let cancellation = CancellationToken::new();
-        if let Some(earlier) = lock(&self.connection.preview).replace(Arc::clone(&cancellation)) {
+        if let Some(earlier) = lock(&self.connection.preview).replace(cancellation.clone()) {
             earlier.cancel();
         }
         Box::pin(async move {
             let files = this.files().await?;
-            let entry =
-                files.stat(path.clone()).await.map_err(|error| this.explain(&files, error))?;
+            let entry = files.stat(&path).await.map_err(|error| this.explain(&files, error))?;
             if entry.size > limit {
                 return Err("too large".into());
             }
-            let destination = previews()
-                .map_err(|error| error.to_string())?
-                .join(uuid::Uuid::new_v4().to_string());
+            let (_, folder) =
+                crate::cache::folder(crate::cache::PREVIEWS).map_err(|error| error.to_string())?;
+            let destination = folder.join("read");
             // The size was the server's word. The copy ends with the chunk
             // that passes the limit, whatever that word was.
             let cap = Arc::new(Cap {
                 limit,
                 passed: AtomicBool::new(false),
-                cancellation: Arc::clone(&cancellation),
+                cancellation: cancellation.clone(),
             });
+            let report = Arc::clone(&cap);
             let copied = files
                 .download(
-                    path,
-                    destination.display().to_string(),
-                    Some(cap.clone() as Arc<dyn TransferProgress>),
-                    cancellation,
+                    &path,
+                    &destination.display().to_string(),
+                    move |bytes| report.advanced(bytes),
+                    &cancellation,
                 )
                 .await;
             let bytes = match copied {
@@ -359,7 +352,7 @@ impl FileShelf for SessionFiles {
                 }
                 Err(error) => Err(this.explain(&files, error)),
             };
-            let _ = fs::remove_file(&destination);
+            let _ = fs::remove_dir_all(&folder);
             bytes
         })
     }
@@ -408,48 +401,6 @@ fn reserve(directory: &Path, name: &str) -> io::Result<PathBuf> {
     Err(io::Error::from(io::ErrorKind::AlreadyExists))
 }
 
-static SWEPT: Once = Once::new();
-
-/// This account's own temporary directory. On a Mac that is the per-user one
-/// the system makes, whatever `TMPDIR` says: never the shared `/tmp`.
-const PREVIEWS: [&str; 2] = ["Previews", "GPUI"];
-
-/// Under this account's temporary directory, ours.
-fn preview_root() -> io::Result<PathBuf> {
-    Ok(crate::platform::account_temporary()?.join("Tether"))
-}
-
-/// Where a preview is copied to before it is read: closed to every other
-/// account, and emptied once a run of what an earlier run left.
-pub(crate) fn previews() -> io::Result<PathBuf> {
-    let directory = private_directory(&preview_root()?, &PREVIEWS)?;
-    SWEPT.call_once(|| {
-        // Nothing this run fetched is here yet: what is, an earlier run left.
-        empty(&directory);
-        // Earlier builds wrote previews straight into the temporary directory.
-        sweep(&std::env::temp_dir(), "tether-preview-");
-    });
-    Ok(directory)
-}
-
-/// Where the previews are, made or not: what Settings ▸ Files shows.
-pub(crate) fn preview_location() -> io::Result<PathBuf> {
-    Ok(PREVIEWS.iter().fold(preview_root()?, |directory, part| directory.join(part)))
-}
-
-/// What the previews take on disk. Walks the directory: not for the window's thread.
-pub(crate) fn preview_bytes() -> u64 {
-    preview_location().map_or(0, |directory| directory_bytes(&directory))
-}
-
-/// Every preview, gone: what Clear in Settings ▸ Files does. Anything here
-/// can be fetched again, so nothing is asked first. Edit copies are elsewhere.
-pub(crate) fn clear_previews() {
-    if let Ok(directory) = preview_location() {
-        empty(&directory);
-    }
-}
-
 /// The bytes of every file under `directory`. A link is not followed, and
 /// one that is missing takes nothing.
 pub(crate) fn directory_bytes(directory: &Path) -> u64 {
@@ -463,51 +414,6 @@ pub(crate) fn directory_bytes(directory: &Path) -> u64 {
             _ => 0,
         })
         .sum()
-}
-
-/// Removes everything in `directory` and leaves it, closed as it was.
-fn empty(directory: &Path) {
-    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        let _ = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => fs::remove_dir_all(entry.path()),
-            _ => fs::remove_file(entry.path()),
-        };
-    }
-}
-
-/// `root` and each of `parts` under it, made if missing and closed to others.
-fn private_directory(root: &Path, parts: &[&str]) -> io::Result<PathBuf> {
-    let mut directory = root.to_owned();
-    for part in std::iter::once(None).chain(parts.iter().map(Some)) {
-        if let Some(part) = part {
-            directory.push(part);
-        }
-        match fs::create_dir(&directory) {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-            _ => {}
-        }
-        // Not through a link someone else could have left under this name.
-        if !fs::symlink_metadata(&directory)?.is_dir() {
-            return Err(io::Error::other("The preview directory is not a directory."));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
-        }
-    }
-    Ok(directory)
-}
-
-/// Removes the files in `directory` whose names start with `prefix`.
-fn sweep(directory: &Path, prefix: &str) {
-    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        if entry.file_name().to_string_lossy().starts_with(prefix)
-            && entry.file_type().is_ok_and(|kind| kind.is_file())
-        {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
 }
 
 /// The copy's bytes, closed to other accounts first, and no more than `limit`.
@@ -557,28 +463,16 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_preview_directory_is_closed_to_others_and_swept_of_leftovers() {
+    fn a_copy_is_closed_to_others_before_it_is_read_and_read_within_its_limit() {
         use std::os::unix::fs::PermissionsExt;
-        let root = scratch().join("Tether");
-        let directory = private_directory(&root, &["Previews", "GPUI"]).unwrap();
-        assert_eq!(directory, root.join("Previews/GPUI"));
-        for made in [&root, &root.join("Previews"), &directory] {
-            assert_eq!(fs::metadata(made).unwrap().permissions().mode() & 0o777, 0o700);
-        }
-        // One already there and open to others is closed.
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
-        private_directory(&root, &["Previews", "GPUI"]).unwrap();
-        assert_eq!(fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
-
-        let copy = directory.join("left-behind");
+        let directory = scratch();
+        let copy = directory.join("copy");
         fs::write(&copy, b"preview").unwrap();
         fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(read_within(&copy, 7).unwrap(), b"preview");
         assert_eq!(fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(read_within(&copy, 6), Err("too large".into()));
-        sweep(&directory, "");
-        assert!(!copy.exists() && directory.is_dir());
-        fs::remove_dir_all(root.parent().unwrap()).unwrap();
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
@@ -602,51 +496,16 @@ mod tests {
         std::os::unix::fs::symlink(&outside, root.join("folder")).unwrap();
         std::os::unix::fs::symlink(outside.join("kept"), root.join("file")).unwrap();
         assert_eq!(directory_bytes(&root), 0);
-        empty(&root);
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
         assert_eq!(fs::read(outside.join("kept")).unwrap(), b"123456");
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]
-    fn clearing_empties_the_previews_and_nothing_beside_them() {
-        let root = scratch();
-        let directory = private_directory(&root.join("Tether"), &PREVIEWS).unwrap();
-        let beside = root.join("Tether/Editing GPUI");
-        fs::create_dir(&beside).unwrap();
-        fs::write(beside.join("unsent"), b"edit").unwrap();
-        fs::write(directory.join("preview"), b"preview").unwrap();
-        fs::create_dir(directory.join("host")).unwrap();
-        fs::write(directory.join("host/preview"), b"preview").unwrap();
-        assert_eq!(directory_bytes(&directory), 14);
-        empty(&directory);
-        assert_eq!(directory_bytes(&directory), 0);
-        assert!(directory.is_dir());
-        assert_eq!(fs::read(beside.join("unsent")).unwrap(), b"edit");
-        empty(&root.join("missing"));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn the_previews_shown_are_the_ones_made() {
-        let shown = preview_location().unwrap();
-        assert!(shown.ends_with("Tether/Previews/GPUI"));
-        assert_eq!(shown, PREVIEWS.iter().fold(preview_root().unwrap(), |d, part| d.join(part)));
-        let root = scratch();
-        let made = private_directory(&root, &PREVIEWS).unwrap();
-        assert_eq!(
-            made.strip_prefix(&root).unwrap(),
-            shown.strip_prefix(preview_root().unwrap()).unwrap()
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn a_copy_reports_to_its_transfer_and_its_stop_ends_the_copy() {
         let transfer = Arc::new(Transfer::new());
         let (progress, cancellation) = reporting(&transfer);
-        progress.advanced(40);
+        progress(40);
         assert_eq!(transfer.done(), 40);
         assert!(!cancellation.is_cancelled());
         transfer.stop();
@@ -659,11 +518,8 @@ mod tests {
     #[test]
     fn a_copy_that_passes_the_limit_is_ended() {
         let cancellation = CancellationToken::new();
-        let cap = Cap {
-            limit: 10,
-            passed: AtomicBool::new(false),
-            cancellation: Arc::clone(&cancellation),
-        };
+        let cap =
+            Cap { limit: 10, passed: AtomicBool::new(false), cancellation: cancellation.clone() };
         cap.advanced(10);
         assert!(!cancellation.is_cancelled());
         cap.advanced(11);

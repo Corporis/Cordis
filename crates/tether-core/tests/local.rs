@@ -154,7 +154,7 @@ async fn a_local_session_leases_a_connection_of_its_own() {
     let session = running("exit 0").open().await.expect("a local shell");
     let connection = session.connection().expect("a local session leases a connection");
 
-    let captured = connection.capture("printf hello", 4096).await.expect("the command should run");
+    let captured = connection.execute("printf hello").await.expect("the command should run");
 
     assert!(captured.succeeded(), "{captured:?}");
     assert_eq!(captured.text(), "hello");

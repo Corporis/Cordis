@@ -23,6 +23,16 @@ through tmux's own controls are included. Manual browsing stays put until the
 terminal reports a different directory; the Shell control returns to the current
 pane immediately.
 
+Links work as in VS Code's terminal on macOS. A program's `OSC 8` hyperlink, a
+printed web address and a printed path are found the same way and shown the
+same way: the pointer over one underlines all of it, on every row it is drawn
+on, and resting there says "Open Link (⌘-click)". Holding ⌘ turns the pointer
+into a hand. ⌘-click opens it — a web page in the browser, a path with the
+tab's plugins — and is Tether's even while a program has the mouse; a plain
+click goes to the program. Cells a program marked with one `OSC 8` id are one
+link wherever they are drawn, as when a full-screen program reopens a link on
+each row it draws.
+
 Printed file paths resolve relative to the pane containing the link, including
 inactive panes. Cmd-click on macOS previews the file; its context menu offers
 Quick Look, Show in Files, Edit, and Download…. A folder downloads with its

@@ -24,8 +24,10 @@ if a workflow runs anything outside the gate, or runs other than `CI_JOBS`.
 push, run the Mac jobs on the same machine:
 `python scripts/check.py --job apple --job desktop --job gpui-release`.
 `apple` checks the pinned Xcode and runs `swift test --package-path apple`,
-the Apple services the desktop embeds; `desktop` builds the GPUI host
-(`--features gui`) and runs the chrome's click tests; `gpui-release` fails
+the Apple services the desktop embeds; `desktop` builds and tests the
+crates that paint with GPUI — the app, `tether-ui-gpui` with its click
+tests, `tether-plugin-draw`, `tether-plugin-files` — and the embeddable
+view, which `linux` leaves out so it compiles no toolkit; `gpui-release` fails
 once Zed ships a stable release GPUI is not at, and `scripts/bump-gpui.py`
 moves the tag. A Windows machine runs `linux` and `desktop`, the workspace
 and the GPUI host it also ships. With nightly Rust and cargo-fuzz,

@@ -7,9 +7,8 @@ import Observation
 @Observable
 final class ContinuityService {
   static var active: [String: ContinuityService] = [:]
-  private weak var store: HostStore?
+  private weak var store: LibraryMirror?
   private var database: CKDatabase?
-  private let credentials: DeviceCredentialStore
   private let scope: String
   private let zone = CKRecordZone.ID(zoneName: "TetherContinuity")
   private(set) var requests: [ApprovalRequest] = []
@@ -20,34 +19,35 @@ final class ContinuityService {
   private var preparing = false
   private var zoneReady = false
 
-  init(store: HostStore, database: CKDatabase?, credentials: DeviceCredentialStore = DeviceCredentialStore()) {
-    self.store = store; self.database = database; self.credentials = credentials; scope = store.scope
+  init(mirror: LibraryMirror, database: CKDatabase?) {
+    store = mirror; self.database = database; scope = mirror.scope
     Self.active[scope] = self
   }
   func useDatabase(_ database: CKDatabase?) { self.database = database }
-  var local: DeviceCard? { store?.snapshot.trust.local }
-  var peers: [TrustedPeer] { Array(store?.snapshot.trust.peers.values ?? [:].values).sorted { $0.card.name < $1.card.name } }
+  var local: DeviceCard? { store?.trust.local }
+  var peers: [TrustedPeer] { Array(store?.trust.peers.values ?? [:].values).sorted { $0.card.name < $1.card.name } }
 
+  /// This device's identity: made here, kept in the keychain by the desktop.
   func enable(name: String) {
     do {
-      guard let store, store.snapshot.trust.local == nil else { return }
+      guard let store, store.trust.local == nil else { return }
       let signing = Curve25519.Signing.PrivateKey()
       let agreement = Curve25519.KeyAgreement.PrivateKey()
       let material = DeviceKeyMaterial(signing: signing.rawRepresentation, agreement: agreement.rawRepresentation)
       let secretID = UUID()
       let card = DeviceCard(id: UUID(), name: name, signingKey: signing.publicKey.rawRepresentation,
         agreementKey: agreement.publicKey.rawRepresentation)
-      try credentials.write(String(decoding: JSONEncoder().encode(material), as: UTF8.self), id: secretID, label: "Device identity")
-      try store.update { $0.trust.local = card; $0.trust.secretID = secretID }
+      let kept = String(decoding: try JSONEncoder().encode(material), as: UTF8.self)
+      try store.changeTrust(identity: (secretID, kept)) { $0.local = card; $0.secretID = secretID }
     } catch { problem = error.localizedDescription }
   }
 
   func pair(_ card: DeviceCard) {
     do {
       guard let store, card.id != local?.id, store.scope == scope else { throw IdentityError.untrustedDevice }
-      try store.update { state in
-        if let old = state.trust.peers[card.id], old.card != card || old.revoked { throw IdentityError.untrustedDevice }
-        state.trust.peers[card.id] = TrustedPeer(card: card)
+      try store.changeTrust { trust in
+        if let old = trust.peers[card.id], old.card != card || old.revoked { throw IdentityError.untrustedDevice }
+        trust.peers[card.id] = TrustedPeer(card: card)
       }
     } catch { problem = error.localizedDescription }
   }
@@ -62,9 +62,9 @@ final class ContinuityService {
         let payload = try JSONEncoder().encode(notice)
         notices[notice.id] = SignedDeviceRevocation(payload: payload, signature: try signing.signature(for: payload))
       }
-      try store.update { state in
-        state.trust.peers[id]?.revoked = true
-        state.trust.revocations.merge(notices) { _, new in new }
+      try store.changeTrust { trust in
+        trust.peers[id]?.revoked = true
+        trust.revocations.merge(notices) { _, new in new }
       }
       Task { await refresh() }
       requests.removeAll { $0.sender == id }
@@ -76,11 +76,12 @@ final class ContinuityService {
   }
 
   private func keys() throws -> DeviceKeyMaterial {
-    guard !stopped, let store, store.scope == scope, !store.snapshot.trust.localRevoked, let id = store.snapshot.trust.secretID else { throw IdentityError.untrustedDevice }
-    return try JSONDecoder().decode(DeviceKeyMaterial.self, from: Data(credentials.read(id).utf8))
+    guard !stopped, let store, store.scope == scope, !store.trust.localRevoked, let id = store.trust.secretID
+    else { throw IdentityError.untrustedDevice }
+    return try JSONDecoder().decode(DeviceKeyMaterial.self, from: Data(store.credentials.read(id).utf8))
   }
   private func peer(_ id: UUID) throws -> DeviceCard {
-    guard !stopped, let peer = store?.snapshot.trust.peers[id], !peer.revoked else { throw IdentityError.untrustedDevice }
+    guard !stopped, let peer = store?.trust.peers[id], !peer.revoked else { throw IdentityError.untrustedDevice }
     return peer.card
   }
   private func ready() async throws -> CKDatabase {
@@ -100,14 +101,14 @@ final class ContinuityService {
     _ = try await database.save(record)
   }
 
-  func requestOTP(host: Host, fingerprint: String) async throws -> String {
-    guard let profile = host.profile, let otp = profile.authentication.otp,
-      let recipient = profile.authentication.remoteApprovalDevice, let local else { throw IdentityError.missingCredential }
+  func requestOTP(host: LibraryHost, fingerprint: String) async throws -> String {
+    guard let otp = host.otpCredential, let recipient = host.approvalDevice, let local
+    else { throw IdentityError.missingCredential }
     let target = try peer(recipient)
     let now = Date()
     let request = ApprovalRequest(sender: local.id, recipient: recipient, hostID: host.id,
       hostname: host.hostname, port: host.port, username: host.username, hostFingerprint: fingerprint,
-      profileDigest: profile.securityDigest, credentialID: otp.id, created: now, expires: now.addingTimeInterval(90))
+      profileDigest: host.securityDigest, credentialID: otp, created: now, expires: now.addingTimeInterval(90))
     waiting.insert(request.id)
     defer { waiting.remove(request.id) }
     let header = DeviceEnvelope.Header(id: request.id, sender: local.id, recipient: recipient, expires: request.expires, kind: "otp-request")
@@ -150,7 +151,7 @@ final class ContinuityService {
       let records = try await everything(in: database)
       try await syncDeviceDirectory(database, local: local, records: records)
       try await syncRevocations(database, local: local, records: records)
-      guard store?.snapshot.trust.localRevoked == false else { throw IdentityError.untrustedDevice }
+      guard store?.trust.localRevoked == false else { throw IdentityError.untrustedDevice }
       var pending: [ApprovalRequest] = []
       for record in records where record.recordType == "TetherMessage" && record["recipient"] as? String == local.id.uuidString {
         guard let data = record["envelope"] as? Data,
@@ -161,7 +162,7 @@ final class ContinuityService {
           request.id == envelope.header.id, request.sender == sender.id, request.recipient == local.id,
           request.expires == envelope.header.expires, request.created <= Date().addingTimeInterval(5),
           request.expires.timeIntervalSince(request.created) <= 90,
-          store?.snapshot.trust.consumed[request.id] == nil else { continue }
+          store?.trust.consumed[request.id] == nil else { continue }
         pending.append(request)
       }
       requests = pending.sorted { $0.created < $1.created }
@@ -169,23 +170,25 @@ final class ContinuityService {
     } catch { problem = error.localizedDescription }
   }
 
-  func respond(_ request: ApprovalRequest, approve: Bool, known: KnownHosts) async {
+  /// Another device's request for a code, answered — only for a host this
+  /// library has approved as it stands, at the address and host key the
+  /// request names (`known` is the pins, read when asked).
+  func respond(_ request: ApprovalRequest, approve: Bool, known: () throws -> [KnownHost]) async {
     do {
+      let pinned = try known()
       guard requests.contains(request), request.expires > Date(), let local, let store,
-        let record = store.snapshot.records[request.hostID], !record.deleted, record.conflicts.isEmpty,
-        store.snapshot.approvals[request.hostID] == request.profileDigest,
-        record.profile.securityDigest == request.profileDigest,
-        record.profile.hostname == request.hostname, record.profile.port == request.port,
-        record.profile.username == request.username,
-        record.profile.authentication.otp?.id == request.credentialID,
-        known.entries.contains(where: { $0.endpoint == "\(request.hostname):\(request.port)" && $0.fingerprint == request.hostFingerprint })
+        let host = store.hosts.first(where: { $0.id == request.hostID }), host.approved,
+        host.securityDigest == request.profileDigest,
+        host.hostname == request.hostname, host.port == request.port, host.username == request.username,
+        host.otpCredential == request.credentialID,
+        pinned.contains(where: { $0.endpoint == "\(request.hostname):\(request.port)" && $0.fingerprint == request.hostFingerprint })
       else { throw IdentityError.needsReview }
       let target = try peer(request.sender)
       var code: String?
       var validUntil = request.expires
       if approve {
-        guard let secretID = store.snapshot.bindings[request.credentialID]?.secretID else { throw IdentityError.missingCredential }
-        let otp = try JSONDecoder().decode(TOTP.self, from: Data(credentials.read(secretID).utf8))
+        guard let secretID = host.otpSecret else { throw IdentityError.missingCredential }
+        let otp = try TOTP(stored: store.credentials.read(secretID))
         code = try otp.code()
         let boundary = Date(timeIntervalSince1970: (floor(Date().timeIntervalSince1970 / Double(otp.period)) + 1) * Double(otp.period))
         validUntil = min(request.expires, boundary)
@@ -232,7 +235,7 @@ final class ContinuityService {
 
   private func syncRevocations(_ database: CKDatabase, local: DeviceCard, records: [CKRecord]) async throws {
     guard let store else { return }
-    for (id, signed) in store.snapshot.trust.revocations {
+    for (id, signed) in store.trust.revocations {
       let notice = try JSONDecoder().decode(DeviceRevocation.self, from: signed.payload)
       let recordID = CKRecord.ID(recordName: id.uuidString, zoneID: zone)
       let record: CKRecord
@@ -249,9 +252,9 @@ final class ContinuityService {
         let data = record["notice"] as? Data,
         let signed = try? JSONDecoder().decode(SignedDeviceRevocation.self, from: data),
         let notice = try? signed.verify(using: peer), notice.recipient == local.id else { continue }
-      try store.update { state in
-        if notice.revokedDevice == local.id { state.trust.localRevoked = true }
-        state.trust.peers[notice.revokedDevice]?.revoked = true
+      try store.changeTrust { trust in
+        if notice.revokedDevice == local.id { trust.localRevoked = true }
+        trust.peers[notice.revokedDevice]?.revoked = true
       }
       requests.removeAll { $0.sender == notice.revokedDevice }
       if notice.revokedDevice == local.id { waiting = []; requests = [] }
@@ -260,10 +263,10 @@ final class ContinuityService {
 
   private func consume(_ id: UUID, expires: Date) throws {
     guard let store else { throw IdentityError.untrustedDevice }
-    try store.update { state in
-      state.trust.consumed = state.trust.consumed.filter { $0.value > Date() }
-      guard state.trust.consumed[id] == nil else { throw IdentityError.expired }
-      state.trust.consumed[id] = expires
+    try store.changeTrust { trust in
+      trust.consumed = trust.consumed.filter { $0.value > Date() }
+      guard trust.consumed[id] == nil else { throw IdentityError.expired }
+      trust.consumed[id] = expires
     }
   }
 }

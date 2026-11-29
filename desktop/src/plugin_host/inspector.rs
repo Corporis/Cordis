@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use gpui::{AsyncWindowContext, Context, WeakEntity};
-use tether_desktop::split::PaneId;
-use tether_ui::AccessoryButton;
+use tether_desktop_core::split::PaneId;
 use tether_ui::panel::PanelEvent;
+use tether_ui_gpui::AccessoryButton;
 
 use crate::workspace::Desktop;
 
@@ -60,7 +60,7 @@ impl Desktop {
     /// Every enabled plugin on every open terminal: after one was turned
     /// on, installed, updated or reloaded.
     pub(crate) fn attach_plugins_everywhere(&mut self) {
-        for pane in self.panes.keys().copied().collect::<Vec<_>>() {
+        for pane in self.terminals.lives().map(|(id, _)| id).collect::<Vec<_>>() {
             self.attach_plugins(pane);
         }
     }
@@ -77,7 +77,7 @@ impl Desktop {
         let Some((id, _)) = self.plugins.accessories().into_iter().nth(index) else { return };
         #[cfg(target_os = "macos")]
         let anchor = anchor.or_else(|| {
-            self.status_page(&id).map(|_| {
+            (self.status_page(&id).is_some() || self.status_panel(&id).is_some()).then(|| {
                 self.chrome.read(cx).status_anchor(index).unwrap_or(tether_ui::Rect {
                     x: 75.0,
                     y: 0.0,
@@ -134,6 +134,7 @@ impl Desktop {
         #[cfg(target_os = "macos")]
         if wanted.is_some()
             && self.plugins.pages.web_page.is_none()
+            && self.plugins.status_panel.is_none()
             && self.plugins.popup_anchor.take().is_some()
         {
             self.chrome.update(cx, |view, cx| {
@@ -155,7 +156,7 @@ impl Desktop {
     /// Answers the plugins waiting on a reconnect that has finished, either way.
     fn settle_reconnects(&mut self) {
         use crate::hosting::Stage;
-        self.plugins.reconnects.retain(|pane, waiters| match self.stages.get(pane) {
+        self.plugins.reconnects.retain(|pane, waiters| match self.terminals.stage(*pane) {
             Some(Stage::Connecting | Stage::Asking) => {
                 waiters.retain(|reply| !reply.is_closed());
                 !waiters.is_empty()
@@ -198,17 +199,17 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         #[cfg(target_os = "macos")]
-        if self.present_page(wanted, open, cx) {
+        if self.present_status_panel(open, cx) || self.present_page(wanted, open, cx) {
             return;
         }
         let before = (self.plugins.drawn.is_some(), self.plugins.drawn_for.clone());
         match wanted {
             Some((pane, plugin)) => match self.plugins.attachments.column(*pane, plugin) {
-                tether_desktop::plugins::Column::Panel(panel) => {
+                tether_desktop_core::plugins::Column::Panel(panel) => {
                     self.plugins.clear_drawn();
                     self.plugins.panel.update(cx, |view, cx| view.show(panel, cx));
                 }
-                tether_desktop::plugins::Column::Drawn(any) => {
+                tether_desktop_core::plugins::Column::Drawn(any) => {
                     self.mount_or_redraw(*pane, plugin, any, cx);
                 }
             },
@@ -230,7 +231,7 @@ impl Desktop {
         any: Arc<dyn std::any::Any + Send + Sync>,
         cx: &mut Context<Self>,
     ) {
-        let Ok(canvas) = any.downcast::<tether_plugin::draw::Canvas>() else {
+        let Ok(canvas) = any.downcast::<tether_plugin_draw::Canvas>() else {
             self.plugins.clear_drawn();
             let panel = self
                 .plugins
@@ -260,6 +261,21 @@ impl Desktop {
             attachment.event(event);
         }
         self.sync_plugins(cx);
+    }
+
+    /// A notice was clicked: its plugin opens, and hears what it carried.
+    pub(crate) fn open_notice(
+        &mut self,
+        id: &str,
+        activation: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_plugin(id, cx);
+        if let Some(token) = activation
+            && let Some(plugin) = self.plugins.enabled().into_iter().find(|p| p.metadata().id == id)
+        {
+            plugin.notification_activated(token);
+        }
     }
 
     pub(crate) fn show_plugin(&mut self, id: &str, cx: &mut Context<Self>) {

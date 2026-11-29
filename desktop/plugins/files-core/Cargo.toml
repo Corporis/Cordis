@@ -1,0 +1,15 @@
+[package]
+name = "tether-plugin-files-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Files: the browser of the machine a shell is on, painted by nothing. No UI toolkit."
+publish = false
+
+[dependencies]
+tether-plugin = { path = "../../plugin-api" }
+tether-ui = { path = "../../../crates/tether-ui" }
+
+[dev-dependencies]
+tether-plugin = { path = "../../plugin-api", features = ["testing"] }

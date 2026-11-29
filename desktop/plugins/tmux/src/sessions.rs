@@ -137,7 +137,7 @@ pub(crate) fn assemble(sessions: &str, windows: &str) -> Result<Vec<Session>, St
     Ok(listed)
 }
 
-/// `new-session` without `-s` when no name was given, so tmux numbers it.
+/// A named session, optionally starting in the shell’s current directory.
 pub(crate) fn new_session_command(name: &str, directory: Option<&str>) -> Result<String, String> {
     let mut command = String::from("tmux new-session -d -P -F '#{session_id}|#{session_name}'");
     if let Some(directory) = directory {
@@ -146,11 +146,12 @@ pub(crate) fn new_session_command(name: &str, directory: Option<&str>) -> Result
         command.push_str(&quoted);
     }
     let name = name.trim();
-    if !name.is_empty() {
-        let quoted = quote(name).ok_or_else(|| commands::REJECTED.to_owned())?;
-        command.push_str(" -s ");
-        command.push_str(&quoted);
+    if name.is_empty() {
+        return Err("Enter a session name.".into());
     }
+    let quoted = quote(name).ok_or_else(|| commands::REJECTED.to_owned())?;
+    command.push_str(" -s ");
+    command.push_str(&quoted);
     Ok(command)
 }
 
@@ -291,11 +292,8 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_name_is_tmux_numbering_and_a_retry_does_not_create_again() {
-        assert_eq!(
-            new_session_command("", Some("/work")).as_deref(),
-            Ok("tmux new-session -d -P -F '#{session_id}|#{session_name}' -c '/work'")
-        );
+    fn creation_requires_a_name_and_an_attach_retry_reuses_the_session() {
+        assert!(new_session_command("  ", Some("/work")).is_err());
         assert_eq!(
             new_session_command("dev", None).as_deref(),
             Ok("tmux new-session -d -P -F '#{session_id}|#{session_name}' -s 'dev'")
@@ -317,11 +315,11 @@ mod tests {
             }
         };
         let error = tether_plugin::testing::block_on(
-            creation.perform("", fail, |_| Box::pin(async { Err("attach".into()) })),
+            creation.perform("dev", fail, |_| Box::pin(async { Err("attach".into()) })),
         );
         assert!(error.is_err());
         let again = tether_plugin::testing::block_on(creation.perform(
-            "",
+            "dev",
             |_| Box::pin(async { panic!("created twice") }),
             |_| Box::pin(async { Ok(()) }),
         ));

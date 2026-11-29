@@ -9,7 +9,7 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use tether_desktop::quick::{self, CloseAction};
+use tether_desktop_core::quick::{self, CloseAction};
 
 use super::{Follow, Quick, save_frames, try_with_mut, with_mut};
 use crate::platform::mac::later;
@@ -38,6 +38,17 @@ define_class!(
         #[unsafe(method(resized:))]
         fn resized(&self, _note: &AnyObject) {
             on_resized();
+        }
+
+        #[unsafe(method(ordinaryResized:))]
+        fn ordinary_resized(&self, _note: &AnyObject) {
+            try_with_mut(|quick| {
+                if !quick.quick && !quick.placing && quick.after.is_none()
+                    && quick.window.isVisible() && !quick.window.inLiveResize()
+                {
+                    quick.keep_frame();
+                }
+            });
         }
 
         #[unsafe(method(exitedFullScreen:))]
@@ -143,6 +154,7 @@ pub(super) fn observe(notes: &Notes, window: &NSWindow) {
     let notes_of = [
         ("NSWindowDidResignKeyNotification", sel!(resignedKey:), Some(window)),
         ("NSWindowDidChangeScreenNotification", sel!(screenChanged:), Some(window)),
+        ("NSWindowDidResizeNotification", sel!(ordinaryResized:), Some(window)),
         ("NSWindowDidEndLiveResizeNotification", sel!(resized:), Some(window)),
         ("NSWindowDidExitFullScreenNotification", sel!(exitedFullScreen:), Some(window)),
         ("NSApplicationDidResignActiveNotification", sel!(resignedKey:), None),
