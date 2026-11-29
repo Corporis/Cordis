@@ -1290,7 +1290,7 @@ fn mixed_font_fragments_share_the_row_baseline() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 fn wide_run(text: &str, bold: bool) -> TextRun {
     TextRun {
         font_size: 26.0,

@@ -216,6 +216,11 @@ fn login_shell_path() -> String {
     std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_owned())
 }
 
+#[cfg(target_os = "ios")]
+fn login_shell_path() -> String {
+    "/bin/sh".into()
+}
+
 #[cfg(not(unix))]
 fn on_path(program: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else {
@@ -244,9 +249,4 @@ mod tests {
         let (_, arguments, _, _) = command.parts();
         assert!(arguments.is_empty(), "got {:?}", arguments);
     }
-}
-
-#[cfg(target_os = "ios")]
-fn login_shell_path() -> String {
-    "/bin/sh".into()
 }
