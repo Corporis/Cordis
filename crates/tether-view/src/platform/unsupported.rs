@@ -1,7 +1,12 @@
-//! A platform this view does not attach a surface on yet. Windows takes a
-//! child HWND; until it lands no surface is made, so a host says so and
-//! the terminal rect stays empty.
+//! A platform this view does not attach a surface on: neither a Mac's
+//! layer nor a Windows child window. No surface is made, so a host says so
+//! and the terminal rect stays empty.
 
+use std::sync::Arc;
+
+use tether_render::RenderError;
+
+use crate::RenderSurface;
 use crate::model::grid::Area;
 
 /// No surface can be made here: [`ChildSurface::attach`] always says so.
@@ -11,11 +16,11 @@ pub struct ChildSurface {
 
 impl ChildSurface {
     pub fn attach(_window: &gpui::Window) -> Result<Self, String> {
-        Err("no terminal surface on this platform yet".to_owned())
+        Err("no terminal surface on this platform".to_owned())
     }
 
-    pub(crate) fn handle(&self) -> u64 {
-        0
+    pub(crate) fn render_surface(&self) -> Result<Arc<RenderSurface>, RenderError> {
+        Err(RenderError::Surface("no terminal surface on this platform".into()))
     }
 
     pub(crate) fn prepare_draw(&self) {}

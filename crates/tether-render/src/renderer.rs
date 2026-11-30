@@ -375,22 +375,6 @@ pub struct TerminalRenderer {
 }
 
 impl TerminalRenderer {
-    /// Attaches the shared renderer to a host-owned Win32 window.
-    ///
-    /// Backend policy and native surface construction stay inside this crate;
-    /// bindings do not construct GPU instances. The native host owns scheduling,
-    /// input and DPI, and supplies physical-pixel sizes and font measurements.
-    ///
-    /// # Safety
-    ///
-    /// The host creates/destroys the live HWND on its owning UI thread, serializes
-    /// rendering/resizing, and drops this renderer before destroying the window.
-    pub async unsafe fn attach_hwnd(hwnd: isize, size: SurfaceSize) -> Result<Self, RenderError> {
-        let instance = crate::platform::instance();
-        // SAFETY: forwarded unchanged from this method's host lifetime contract.
-        unsafe { Self::from_hwnd(&instance, hwnd, size) }.await
-    }
-
     /// Creates a renderer for a window the caller already owns.
     ///
     /// This lower-level Rust entry point accepts a wgpu surface target. Native
@@ -404,25 +388,6 @@ impl TerminalRenderer {
         let surface = instance
             .create_surface(target)
             .map_err(|error| RenderError::Surface(error.to_string()))?;
-        Self::with_surface(instance, surface, size).await
-    }
-
-    /// Creates a renderer for a Win32 `HWND`.
-    ///
-    /// The caller keeps the window alive; the surface does not own it. This is
-    /// the seam a WinUI host uses — the handle is a pointer-sized integer, not
-    /// a UI toolkit type (spec §8).
-    ///
-    /// # Safety
-    ///
-    /// `hwnd` must be a valid `HWND` that outlives the returned renderer.
-    pub async unsafe fn from_hwnd(
-        instance: &wgpu::Instance,
-        hwnd: isize,
-        size: SurfaceSize,
-    ) -> Result<Self, RenderError> {
-        // SAFETY: the host guarantees that the window outlives this renderer.
-        let surface = unsafe { crate::platform::surface_from_hwnd(instance, hwnd) }?;
         Self::with_surface(instance, surface, size).await
     }
 

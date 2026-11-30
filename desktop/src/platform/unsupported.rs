@@ -1,6 +1,5 @@
 //! A platform this host has no services on yet. Its terminals' child
-//! surface is `tether_view::ChildSurface`; until Windows' child HWND lands
-//! the chrome runs and the terminal rect stays empty.
+//! surface is `tether_view::ChildSurface`: a child window on Windows.
 
 pub fn place_window(_title: &str) {}
 

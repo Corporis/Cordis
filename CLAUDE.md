@@ -216,8 +216,10 @@ example (`crates/tether-view/examples/embed.rs`) is another.
 Phase 2's acceptance is in place — recorded §12 workloads asserted against
 screen state, and `cargo-fuzz` over everything that reads remote bytes. Phase 4
 draws with the shared Rust wgpu renderer into a child surface the GPUI host
-keeps: a `CAMetalLayer` on a Mac. On Windows the child HWND has not landed;
-the chrome runs and the terminal rect stays empty. There is no second
+keeps: a `CAMetalLayer` on a Mac, and on Windows a child HWND presented
+through DirectComposition. Neither takes input: keys and the pointer reach
+GPUI, and the view handles them. On Windows the input method's composing text
+is not drawn over the terminal yet. There is no second
 terminal painter. Pixel readback tests exercise the same shared render pass.
 Device release qualification is recorded separately (ADR 0021).
 

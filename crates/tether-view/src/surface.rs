@@ -51,24 +51,15 @@ fn apply_deferred(renderer: &mut TerminalRenderer, deferred: &Deferred) {
 }
 
 impl RenderSurface {
-    /// Creates a surface for a Win32 `HWND`.
-    ///
-    /// # Safety contract
-    ///
-    /// The window must outlive this surface. `hwnd` is what a WinUI host gets
-    /// from `WindowNative.GetWindowHandle`; it is not a toolkit type here.
-    pub async fn from_hwnd(hwnd: u64, width: u32, height: u32) -> Result<Arc<Self>, RenderError> {
-        let size = SurfaceSize { width, height };
-        // SAFETY: the caller keeps the window alive for the surface's life.
-        let renderer = unsafe { TerminalRenderer::attach_hwnd(hwnd as isize, size) }.await?;
-        Ok(Arc::new(Self {
-            inner: Mutex::new(Some(renderer)),
-            attachment: Mutex::new(None),
-            closed: AtomicBool::new(false),
-            deferred: Mutex::new(Deferred { fonts: None, size: None }),
-            cell_background_opacity: Mutex::new(1.0),
-            grid_padding: Mutex::new(None),
-        }))
+    /// Capture a Win32 `HWND` on the thread that owns it, presented through
+    /// DirectComposition. No device work is performed until initialize() is
+    /// awaited. The window must outlive this surface; `hwnd` is a
+    /// pointer-sized integer, not a toolkit type.
+    pub fn from_hwnd(hwnd: u64) -> Result<Arc<Self>, RenderError> {
+        // SAFETY: the host keeps its window through initialization
+        // cancellation and until close() has dropped all render state.
+        let attachment = unsafe { tether_render::NativeAttachment::hwnd(hwnd as isize) }?;
+        Ok(Self::attached(attachment))
     }
 
     /// Capture the host-owned CAMetalLayer on the native main thread.
@@ -77,14 +68,18 @@ impl RenderSurface {
         // SAFETY: the native facade retains its layer through initialization
         // cancellation and until close() has dropped all render state.
         let attachment = unsafe { tether_render::NativeAttachment::metal_layer(layer) }?;
-        Ok(Arc::new(Self {
+        Ok(Self::attached(attachment))
+    }
+
+    fn attached(attachment: tether_render::NativeAttachment) -> Arc<Self> {
+        Arc::new(Self {
             inner: Mutex::new(None),
             attachment: Mutex::new(Some(attachment)),
             closed: AtomicBool::new(false),
             deferred: Mutex::new(Deferred { fonts: None, size: None }),
             cell_background_opacity: Mutex::new(1.0),
             grid_padding: Mutex::new(None),
-        }))
+        })
     }
     pub async fn initialize(&self, width: u32, height: u32) -> Result<(), RenderError> {
         let attachment = self

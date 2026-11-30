@@ -25,6 +25,7 @@ gpui = [
     "dep:objc2-quartz-core",
     "dep:objc2-core-foundation",
     "dep:objc2-core-graphics",
+    "dep:windows-sys",
 ]
 
 # tether-view → { tether-render, tether-core } (spec §3). The surface takes a
@@ -84,6 +85,16 @@ objc2-core-graphics = { version = "=0.3.2", optional = true, default-features = 
 ] }
 objc2-core-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
     "CFCGTypes",
+] }
+
+# The child surface on Windows: a child window of GPUI's that takes no
+# input, presented through DirectComposition.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

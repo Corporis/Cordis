@@ -35,11 +35,15 @@ mod shell;
 #[cfg(target_os = "ios")]
 #[path = "shell_unavailable.rs"]
 mod shell;
+#[cfg(windows)]
+mod wsl;
 
 pub use command::Command;
 pub use error::LocalError;
 pub use process::{Capture, Stream};
 pub use shell::{Output, Shell, WindowSize, process_current_directory as current_directory};
+#[cfg(windows)]
+pub use wsl::WslDistribution;
 
 /// Whether this platform lets an application start a shell.
 ///

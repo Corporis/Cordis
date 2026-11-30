@@ -1,9 +1,10 @@
 # One renderer, one host
 
 The GPUI desktop draws every terminal with `tether-render`: wgpu + cosmic-text
-+ glyphon. On a Mac it presents through wgpu's Metal backend. On Windows the
-renderer takes a child HWND (`from_hwnd`; the measured path was DX12), but the
-desktop does not attach one yet. This is one
++ glyphon. On a Mac it presents through wgpu's Metal backend. On Windows it
+presents through DX12 and DirectComposition into a child HWND that takes no
+input (`RenderSurface::from_hwnd`), so keys and the pointer still reach GPUI,
+as they do over the Mac's layer. This is one
 implementation of terminal drawing, not a renderer per platform sharing a GPU
 API.
 

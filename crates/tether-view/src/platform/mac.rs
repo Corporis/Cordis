@@ -16,7 +16,13 @@ use objc2_core_graphics::{CGMutablePath, CGPath};
 use objc2_quartz_core::{CALayer, CAMetalLayer, CAShapeLayer, CATransaction, kCAFillRuleEvenOdd};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+use std::sync::Arc;
+
+use tether_render::RenderError;
+
+use super::clip_hole;
 use super::mac_preedit::Preedit;
+use crate::RenderSurface;
 use crate::model::grid::Area;
 
 /// One terminal's drawing surface inside a GPUI window: made on the main
@@ -70,10 +76,10 @@ impl ChildSurface {
         self.layer.setOpaque(!translucent && self.mask.borrow().is_none());
     }
 
-    /// The `CAMetalLayer` pointer `RenderSurface::from_metal_layer` takes.
-    /// Retained here until this value drops, after the surface is closed.
-    pub(crate) fn handle(&self) -> u64 {
-        Retained::as_ptr(&self.layer) as u64
+    /// A surface over the layer, not yet initialized. The layer is retained
+    /// here until this value drops, after the surface is closed.
+    pub(crate) fn render_surface(&self) -> Result<Arc<RenderSurface>, RenderError> {
+        RenderSurface::from_metal_layer(Retained::as_ptr(&self.layer) as u64)
     }
 
     pub(crate) fn prepare_draw(&self) {
@@ -217,29 +223,12 @@ impl Drop for ChildSurface {
 }
 
 /// The part of `hole` that lies on `terminal`, in the layer's own points.
-/// A point of slack, so a device-pixel border does not leave a sliver of
-/// terminal over the hole's edge.
 fn local_hole(terminal: Area, hole: Area, layer_height: f64, flipped: bool) -> Option<CGRect> {
-    const PAD: f32 = 1.0;
-    let hole = Area {
-        x: hole.x - PAD,
-        y: hole.y - PAD,
-        width: hole.width + PAD * 2.0,
-        height: hole.height + PAD * 2.0,
-    };
-    let x0 = terminal.x.max(hole.x);
-    let y0 = terminal.y.max(hole.y);
-    let x1 = (terminal.x + terminal.width).min(hole.x + hole.width);
-    let y1 = (terminal.y + terminal.height).min(hole.y + hole.height);
-    let width = x1 - x0;
-    let height = y1 - y0;
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let from_top = f64::from(y0 - terminal.y);
-    let h = f64::from(height);
+    let hole = clip_hole(terminal, hole)?;
+    let h = f64::from(hole.height);
+    let from_top = f64::from(hole.y);
     let y = if flipped { from_top } else { layer_height - (from_top + h) };
-    Some(CGRect::new(CGPoint::new(f64::from(x0 - terminal.x), y), CGSize::new(f64::from(width), h)))
+    Some(CGRect::new(CGPoint::new(f64::from(hole.x), y), CGSize::new(f64::from(hole.width), h)))
 }
 
 #[cfg(test)]

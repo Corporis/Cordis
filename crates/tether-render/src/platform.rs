@@ -47,6 +47,32 @@ impl NativeAttachment {
         }
     }
 
+    /// A Win32 window, presented through DirectComposition: a swapchain on a
+    /// visual over the whole window, so the window needs no redirection
+    /// bitmap of its own and the rendered alpha reaches the compositor.
+    ///
+    /// # Safety
+    /// Called on the thread that owns the live `hwnd`. The host keeps the
+    /// window until initialization has finished and the renderer is closed.
+    pub unsafe fn hwnd(hwnd: isize) -> Result<Self, RenderError> {
+        #[cfg(windows)]
+        {
+            let mut descriptor = descriptor();
+            descriptor.backends = wgpu::Backends::DX12;
+            descriptor.backend_options.dx12.presentation_system =
+                wgpu::Dx12SwapchainKind::DxgiFromVisual;
+            let instance = wgpu::Instance::new(descriptor);
+            // SAFETY: forwarded unchanged from this method's lifetime contract.
+            let surface = unsafe { surface_from_hwnd(&instance, hwnd) }?;
+            Ok(Self { instance, surface })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = hwnd;
+            Err(RenderError::Surface("HWND attachment requires Windows".into()))
+        }
+    }
+
     pub async fn initialize(
         self,
         size: crate::SurfaceSize,
@@ -56,19 +82,23 @@ impl NativeAttachment {
 }
 
 pub(crate) fn instance() -> wgpu::Instance {
+    wgpu::Instance::new(descriptor())
+}
+
+fn descriptor() -> wgpu::InstanceDescriptor {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     // Preserve existing product policy, including the diagnostic environment
     // override. This is a set of allowed backends, not a priority ordering.
     descriptor.backends = wgpu::Backends::from_env().unwrap_or(
         wgpu::Backends::DX12 | wgpu::Backends::METAL | wgpu::Backends::VULKAN | wgpu::Backends::GL,
     );
-    wgpu::Instance::new(descriptor)
+    descriptor
 }
 
 /// # Safety
 /// The HWND must remain live until the returned surface is dropped.
 #[cfg(windows)]
-pub(crate) unsafe fn surface_from_hwnd(
+unsafe fn surface_from_hwnd(
     instance: &wgpu::Instance,
     hwnd: isize,
 ) -> Result<wgpu::Surface<'static>, RenderError> {
@@ -88,14 +118,6 @@ pub(crate) unsafe fn surface_from_hwnd(
         })
     }
     .map_err(|error| RenderError::Surface(error.to_string()))
-}
-
-#[cfg(not(windows))]
-pub(crate) unsafe fn surface_from_hwnd(
-    _instance: &wgpu::Instance,
-    _hwnd: isize,
-) -> Result<wgpu::Surface<'static>, RenderError> {
-    Err(RenderError::Surface("HWND attachment requires Windows".into()))
 }
 
 #[cfg(windows)]

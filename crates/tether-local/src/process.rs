@@ -297,6 +297,13 @@ fn spawn_with(command: &Command, stdin: Stdio, output: fn() -> Stdio) -> Result<
 
     let (program, arguments, directory, term) = command.parts();
     let mut builder = tokio::process::Command::new(program);
+    // A console program started from a windowed one would open a console
+    // window of its own.
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        builder.creation_flags(CREATE_NO_WINDOW);
+    }
     builder
         .args(arguments)
         .env("TERM", term)

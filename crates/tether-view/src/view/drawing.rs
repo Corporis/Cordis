@@ -87,7 +87,7 @@ impl TerminalView {
         if self.starting || !self.retry.may_try(self.grid.pixels, self.grid.scale) {
             return;
         }
-        let surface = match RenderSurface::from_metal_layer(self.layer.handle()) {
+        let surface = match self.layer.render_surface() {
             Ok(surface) => surface,
             Err(error) => return self.surface_failed(&error, cx),
         };
