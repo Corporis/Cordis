@@ -1,6 +1,8 @@
-//! The terminal's child surface on a Mac.
+//! The terminal's child surface on a Mac and an iPhone.
 //!
-//! The surface is a `CAMetalLayer` added as a sublayer of GPUI's own layer.
+//! The surface is a `CAMetalLayer` added as a sublayer of GPUI's own layer:
+//! its `NSView`'s on a Mac, its `UIView`'s on an iPhone. Everything after
+//! finding that layer is Core Animation, the same on both.
 //! A layer takes no events, so keys and the pointer still reach GPUI, and
 //! the layer sits above GPUI's drawing inside the view's bounds. What the
 //! host draws over those bounds is the exception: the layer leaves a hole
@@ -10,7 +12,6 @@ use std::cell::{Cell, RefCell};
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::NSView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGMutablePath, CGPath};
 use objc2_quartz_core::{CALayer, CAMetalLayer, CAShapeLayer, CATransaction, kCAFillRuleEvenOdd};
@@ -20,8 +21,8 @@ use std::sync::Arc;
 
 use tether_render::RenderError;
 
+use super::apple_preedit::Preedit;
 use super::clip_hole;
-use super::mac_preedit::Preedit;
 use crate::RenderSurface;
 use crate::model::grid::Area;
 
@@ -51,8 +52,7 @@ impl ChildSurface {
     /// cannot draw a terminal into.
     pub fn attach(window: &gpui::Window) -> Result<Self, String> {
         MainThreadMarker::new().ok_or("terminal layer off the main thread")?;
-        let view = content_view(window)?;
-        let parent = view.layer().ok_or("GPUI view has no layer")?;
+        let parent = content_layer(window)?;
         let layer = CAMetalLayer::new();
         layer.setOpaque(true);
         layer.setHidden(true);
@@ -99,7 +99,7 @@ impl ChildSurface {
     /// `rect` is in points from the top left of the window's content view.
     pub(crate) fn place(&self, rect: Area, scale: f32, visible: bool) {
         let bounds = self.parent.bounds();
-        let y = if self.parent.isGeometryFlipped() {
+        let y = if top_down(&self.parent) {
             rect.y as f64
         } else {
             bounds.size.height - (rect.y + rect.height) as f64
@@ -137,7 +137,7 @@ impl ChildSurface {
     /// not overlap. None lets the surface cover its whole frame again.
     pub(crate) fn reveal(&self, terminal: Area, holes: &[Area]) {
         let bounds = self.layer.bounds();
-        let flipped = self.layer.isGeometryFlipped();
+        let flipped = top_down(&self.layer);
         let local: Vec<CGRect> = holes
             .iter()
             .filter_map(|hole| local_hole(terminal, *hole, bounds.size.height, flipped))
@@ -206,14 +206,29 @@ impl ChildSurface {
     }
 }
 
-/// GPUI's content view of `window`.
-fn content_view(window: &gpui::Window) -> Result<&NSView, String> {
+/// The layer of GPUI's content view of `window`.
+fn content_layer(window: &gpui::Window) -> Result<Retained<CALayer>, String> {
     let handle = HasWindowHandle::window_handle(window).map_err(|error| error.to_string())?;
-    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
-        return Err("not an AppKit window".to_owned());
+    let view: std::ptr::NonNull<std::ffi::c_void> = match handle.as_raw() {
+        #[cfg(target_os = "macos")]
+        RawWindowHandle::AppKit(appkit) => appkit.ns_view,
+        #[cfg(target_os = "ios")]
+        RawWindowHandle::UiKit(uikit) => uikit.ui_view,
+        _ => return Err("not a GPUI window on this platform".to_owned()),
     };
-    // SAFETY: GPUI hands out its live content view for as long as the window exists.
-    Ok(unsafe { appkit.ns_view.cast().as_ref() })
+    // SAFETY: GPUI hands out its live content view for as long as the window
+    // exists, and both `NSView` and `UIView` answer `layer` with an optional
+    // retained `CALayer`.
+    let layer: Option<Retained<CALayer>> =
+        unsafe { objc2::msg_send![view.cast::<objc2::runtime::AnyObject>().as_ref(), layer] };
+    layer.ok_or_else(|| "GPUI view has no layer".to_owned())
+}
+
+/// Whether `layer` counts its points from the top. A layer's natural origin
+/// is the bottom left on a Mac and the top left on an iPhone; a flipped one
+/// counts from the other side.
+pub(super) fn top_down(layer: &CALayer) -> bool {
+    cfg!(target_os = "ios") != layer.isGeometryFlipped()
 }
 
 impl Drop for ChildSurface {

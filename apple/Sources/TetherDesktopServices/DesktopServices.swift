@@ -1,5 +1,8 @@
 #if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import AuthenticationServices
 import CryptoKit
 import Foundation
@@ -41,7 +44,9 @@ private final class DesktopServices {
     guard !started else { return }
     started = true
     store.useKeyBindings(bindings)
+    #if os(macOS)
     installActivityReceiver()
+    #endif
   }
 
   private func adopt(_ request: [String: Any]) throws {
@@ -54,6 +59,10 @@ private final class DesktopServices {
     Task { await store.startSync(); store.handoff.start(store) }
   }
 
+  #if os(macOS)
+  /// On a Mac the export arrives at AppKit's delegate. On an iPhone GPUI's
+  /// scene delegate takes it, so the desktop's platform layer hands the
+  /// token over (`credentialToken`).
   private func installActivityReceiver() {
     guard let delegate = NSApplication.shared.delegate else { return }
     let cls: AnyClass = type(of: delegate)
@@ -78,6 +87,13 @@ private final class DesktopServices {
   private func receive(_ activity: NSUserActivity) -> Bool {
     guard activity.activityType == ASCredentialExchangeActivity,
       let token = activity.userInfo?[ASCredentialImportToken] as? UUID else { return false }
+    receive(token: token)
+    return true
+  }
+  #endif
+
+  /// A password manager's export, by its one-time token.
+  private func receive(token: UUID) {
     let request = UUID()
     importing = request
     pending = nil
@@ -97,7 +113,6 @@ private final class DesktopServices {
         if importing == request { credentialProblem = "The credential export could not be read." }
       }
     }
-    return true
   }
 
   private func state() throws -> [String: Any] {
@@ -147,6 +162,7 @@ private final class DesktopServices {
     let action = request["action"] as? String ?? ""
     switch action {
     case "state": return try state()
+    #if os(macOS)
     case "canEditDocument":
       guard let name = request["name"] as? String else { return false }
       return allowsExternalEditing(name)
@@ -167,6 +183,19 @@ private final class DesktopServices {
         let terminal = request["terminal"] as? String
       else { return false }
       return ExternalTerminal.focus(device: terminal)
+    case "carbonKey":
+      guard let key = request["key"] as? String, let modifiers = request["modifiers"] as? Int
+      else { throw IdentityError.invalidConfiguration }
+      let native = KeyBinding(key, KeyModifiers(rawValue: modifiers))
+      if let code = native.carbonKeyCode { return Int(code) }
+    #else
+    case "credentialToken":
+      guard let token = uuid(request["token"]) else { throw IdentityError.invalidConfiguration }
+      receive(token: token)
+    case "liveActivities":
+      let activities = request["activities"] as? [[String: Any]] ?? []
+      PluginLive.show(activities)
+    #endif
     case "library":
       try adopt(request)
     case "takeLibraryChanges":
@@ -183,7 +212,7 @@ private final class DesktopServices {
       Task { await store.startSync() }
     case "enableDevice":
       let named = (request["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      store.continuity?.enable(name: named.isEmpty ? Foundation.Host.current().localizedName ?? "Mac" : named)
+      store.continuity?.enable(name: named.isEmpty ? Self.deviceName : named)
       store.handoff.start(store)
       Task { await store.continuity?.refresh() }
     case "reviewDevice", "trustDevice", "respond":
@@ -227,11 +256,6 @@ private final class DesktopServices {
       let values = try JSONDecoder().decode([String: [KeyBinding?]].self,
         from: JSONSerialization.data(withJSONObject: raw))
       bindings.applyDesktopOverrides(values, for: ids)
-    case "carbonKey":
-      guard let key = request["key"] as? String, let modifiers = request["modifiers"] as? Int
-      else { throw IdentityError.invalidConfiguration }
-      let native = KeyBinding(key, KeyModifiers(rawValue: modifiers))
-      if let code = native.carbonKeyCode { return Int(code) }
     default: throw IdentityError.invalidConfiguration
     }
     return NSNull()
@@ -364,6 +388,15 @@ private final class DesktopServices {
     SHA256.hash(data: card.signingKey + card.agreementKey).map { String(format: "%02X", $0) }.joined()
   }
 
+  /// What this device is called, as its owner named it.
+  private static var deviceName: String {
+    #if os(macOS)
+    Foundation.Host.current().localizedName ?? "Mac"
+    #else
+    UIDevice.current.name
+    #endif
+  }
+
   private func object<T: Encodable>(_ value: T) throws -> Any {
     try JSONSerialization.jsonObject(with: JSONEncoder().encode(value), options: .fragmentsAllowed)
   }
@@ -388,6 +421,7 @@ public func tetherDesktopServicesV1(_ request: UnsafePointer<CChar>) -> UnsafeMu
   return response.flatMap { strdup(String(decoding: $0, as: UTF8.self)) }
 }
 
+#if os(macOS)
 @_cdecl("tether_desktop_menu_bar_icon_v1")
 public func tetherDesktopMenuBarIconV1() -> UnsafeMutableRawPointer? {
   guard Thread.isMainThread else { return nil }

@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use tether_plugin::{
     Accessory, Attachment, BoxFuture, Command, Lease, LinkLocation, Mark, Metadata, Offer, Panel,
-    PanelEvent, Plugin, Tab, Wheel, WheelClaim,
+    PanelEvent, Placement, Plugin, Tab, Wheel, WheelClaim,
 };
 
 use panel::catalog;
@@ -57,7 +57,11 @@ impl Plugin for Tmux {
     }
 
     fn accessory(&self) -> Option<Accessory> {
-        Some(Accessory { symbol: SYMBOL.into(), name: "tmux sessions".into() })
+        Some(Accessory {
+            symbol: SYMBOL.into(),
+            name: "tmux sessions".into(),
+            placement: Placement::Shell,
+        })
     }
 
     fn attach(&self, tab: Tab) -> Box<dyn Attachment> {

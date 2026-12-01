@@ -66,6 +66,18 @@ pub struct Metadata {
 pub struct Accessory {
     pub symbol: String,
     pub name: String,
+    pub placement: Placement,
+}
+
+/// Where a phone, which has no room for every plugin's button, puts an
+/// accessory (`TabAccessory.placement`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placement {
+    /// Under the terminal's commands, by its name.
+    #[default]
+    Inspector,
+    /// The terminal's shell picker: its own button on the bar, Shell.
+    Shell,
 }
 
 /// A status meter published by an enabled plugin.

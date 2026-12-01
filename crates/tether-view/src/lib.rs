@@ -37,6 +37,6 @@ pub use platform::ChildSurface;
 pub use style::{Fonts, TerminalStyle};
 pub use surface::RenderSurface;
 #[cfg(feature = "gpui")]
-pub use view::{LinkPlace, TerminalEvent, TerminalView, Wheel, WheelRoute};
+pub use view::{LinkPlace, TerminalEvent, TerminalView, Wheel, WheelRoute, composing_keyboard};
 
 pub use tether_render as render;

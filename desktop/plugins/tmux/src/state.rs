@@ -39,7 +39,8 @@ pub(crate) struct State {
     pub(crate) editing: Option<(String, String)>,
     pub(crate) queued_edits: VecDeque<(String, String)>,
     pub(crate) creation: sessions::Creation,
-    pub(crate) opened: Option<String>,
+    /// Sessions shown with their windows under them, by id.
+    pub(crate) expanded: std::collections::BTreeSet<String>,
     /// The session this terminal showed when its connection went, attached
     /// again by the first list read on the next one.
     pub(crate) resume: Option<Resume>,
@@ -106,7 +107,7 @@ impl State {
             editing: None,
             queued_edits: VecDeque::new(),
             creation: sessions::Creation::default(),
-            opened: None,
+            expanded: std::collections::BTreeSet::new(),
             resume: None,
             shell_checked: earlier(),
             lookup: false,

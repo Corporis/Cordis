@@ -21,6 +21,7 @@ gpui = [
     "dep:tokio",
     "dep:objc2",
     "dep:objc2-app-kit",
+    "dep:objc2-ui-kit",
     "dep:objc2-foundation",
     "dep:objc2-quartz-core",
     "dep:objc2-core-foundation",
@@ -43,10 +44,10 @@ raw-window-handle = { version = "0.6", optional = true }
 # The view's redraw loop waits for a frame or a clock; no runtime is used.
 tokio = { workspace = true, optional = true }
 
-# The child surface on a Mac: a `CAMetalLayer` under GPUI's view, and the
-# input method's composing text over it. The versions the desktop builds.
+# The child surface on a Mac and an iPhone: a `CAMetalLayer` under GPUI's
+# view. On a Mac, the input method's composing text over it too. The
+# versions the desktop builds.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
     "NSAttributedString",
     "NSColor",
@@ -59,6 +60,22 @@ objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false,
     "objc2-core-graphics",
     "objc2-quartz-core",
 ] }
+# On an iPhone, UIKit's font, colours and measuring for the composing text.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+    "std",
+    "NSAttributedString",
+    "NSStringDrawing",
+    "UIColor",
+    "UIFont",
+    "UIFontDescriptor",
+    "UIInterface",
+    "UITextInput",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = { version = "0.6", optional = true }
 objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
     "NSAttributedString",
     "NSDictionary",
@@ -111,4 +128,10 @@ path = "src/bin/frame-cost.rs"
 # terminal embeds (spec §27).
 [[example]]
 name = "embed"
+required-features = ["gpui"]
+
+# The same view on an iPhone, over a shell in the process that echoes what
+# is typed. Builds on a Mac too.
+[[example]]
+name = "phone"
 required-features = ["gpui"]

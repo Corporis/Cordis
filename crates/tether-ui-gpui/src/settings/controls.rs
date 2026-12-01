@@ -8,8 +8,8 @@ use gpui::{
 };
 
 use super::{
-    CONTROL, CONTROL_RADIUS, FIELD_WIDTH, RING, RING_ALPHA, SWITCH_HEIGHT, SWITCH_INSET,
-    SWITCH_OFF_ALPHA, SWITCH_WIDTH, SettingsInk, SettingsView, WELL_WIDTH,
+    Metrics, RING, RING_ALPHA, SWITCH_INSET, SWITCH_OFF_ALPHA, SettingsInk, SettingsView,
+    WELL_WIDTH,
 };
 use crate::field::TextField;
 use crate::icons::Icon;
@@ -55,7 +55,7 @@ pub(super) fn push_button(
     let event = SettingsEvent::Button(id.to_owned());
     let click = event.clone();
     focusable(
-        chip(ink, &key)
+        chip(ink, view.metrics(), &key)
             .debug_selector(|| key.clone())
             .role(Role::Button)
             .aria_label(title.to_owned())
@@ -82,7 +82,7 @@ pub(super) fn footer_button(
     let event = SettingsEvent::Button(button.id.clone());
     let click = event.clone();
     let focus = view.focus_handle(&key, cx);
-    let chip = chip(ink, &key)
+    let chip = chip(ink, view.metrics(), &key)
         .role(Role::Button)
         .aria_label(button.title.clone())
         .min_w(px(72.0))
@@ -117,16 +117,17 @@ pub(super) fn pop_up(
     event: SettingsEvent,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let focus = view.focus_handle(key, cx);
     let click = event.clone();
     focusable(
-        chip(ink, key)
+        chip(ink, view.metrics(), key)
             .debug_selector(|| key.to_owned())
             .role(Role::Button)
             .aria_value(value.to_owned())
             .gap(px(Chrome::SPACE_INLINE))
-            .max_w(px(FIELD_WIDTH))
+            .max_w(px(m.field_width))
             .pr(px(Chrome::SPACE_INLINE))
             .child(div().min_w(px(0.0)).truncate().child(value.to_owned()))
             .child(view.symbol(Icon::ChevronUpDown, ink.chrome.text, ink.chrome.text_alpha * 0.8))
@@ -148,6 +149,7 @@ pub(super) fn stepper(
     value: &str,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let steps: Vec<AnyElement> = [(false, Icon::Minus, "Decrease"), (true, Icon::Plus, "Increase")]
         .into_iter()
@@ -165,8 +167,8 @@ pub(super) fn stepper(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(CONTROL + RING))
-                    .rounded(px(CONTROL_RADIUS))
+                    .size(px(m.control + RING))
+                    .rounded(px(m.control_radius))
                     .child(view.symbol(which, ink.chrome.text, ink.chrome.text_alpha))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
                 &focus,
@@ -188,7 +190,7 @@ pub(super) fn stepper(
             div()
                 .flex()
                 .flex_row()
-                .rounded(px(CONTROL_RADIUS))
+                .rounded(px(m.control_radius))
                 .bg(paint(ink.control, ink.control_alpha))
                 .children(steps),
         )
@@ -203,6 +205,7 @@ pub(super) fn field_frame(
     field: Entity<TextField>,
     full: bool,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let focused = view.focused_field.as_deref() == Some(id);
     let border = if focused {
@@ -213,13 +216,13 @@ pub(super) fn field_frame(
     div()
         .flex_none()
         .when(full, |frame| frame.flex_1())
-        .when(!full, |frame| frame.flex_shrink(1.0).w(px(FIELD_WIDTH)))
+        .when(!full, |frame| frame.flex_shrink(1.0).w(px(m.field_width)))
         .min_w(px(80.0))
-        .h(px(CONTROL + RING))
+        .h(px(m.control + RING))
         .flex()
         .items_center()
         .px(px(Chrome::SPACE_INLINE))
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(m.control_radius))
         .bg(paint(ink.window, 1.0))
         .border(px(if focused { RING } else { Chrome::HAIRLINE }))
         .border_color(border)
@@ -235,6 +238,7 @@ pub(super) fn segmented(
     selected: usize,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let raised = paint(ink.chrome.text, 0.16);
     let segments: Vec<AnyElement> = options
@@ -259,9 +263,9 @@ pub(super) fn segmented(
                     .justify_center()
                     .gap(px(Chrome::SPACE_SMALL))
                     .min_w(px(88.0))
-                    .h(px(CONTROL - 2.0))
+                    .h(px(m.control - 2.0))
                     .px(px(Chrome::SPACE_GROUP))
-                    .rounded(px(CONTROL_RADIUS - 1.0))
+                    .rounded(px(m.control_radius - 1.0))
                     .when(chosen, |segment| segment.bg(raised))
                     .child(view.symbol(*which, ink.chrome.text, ink.chrome.text_alpha))
                     .child(title.clone())
@@ -281,22 +285,22 @@ pub(super) fn segmented(
         .flex()
         .flex_row()
         .p(px(1.0))
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(m.control_radius))
         .bg(paint(ink.control, ink.control_alpha))
         .children(segments)
         .into_any_element()
 }
 
 /// A Mac switch: an accent capsule with its knob at the end it is set to.
-pub(super) fn switch(ink: SettingsInk, on: bool) -> gpui::Div {
+pub(super) fn switch(ink: SettingsInk, m: Metrics, on: bool) -> gpui::Div {
     let track =
         if on { paint(ink.chrome.accent, 1.0) } else { paint(ink.chrome.text, SWITCH_OFF_ALPHA) };
-    let knob = SWITCH_HEIGHT - 2.0 * SWITCH_INSET;
+    let knob = m.switch_height - 2.0 * SWITCH_INSET;
     div()
         .flex_none()
-        .w(px(SWITCH_WIDTH))
-        .h(px(SWITCH_HEIGHT))
-        .rounded(px(SWITCH_HEIGHT / 2.0))
+        .w(px(m.switch_width))
+        .h(px(m.switch_height))
+        .rounded(px(m.switch_height / 2.0))
         .bg(track)
         .flex()
         .items_center()
@@ -320,6 +324,7 @@ pub(super) fn well(
     slot: &Slot,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let key = format!("well-{}", slot.id);
     let focus = view.focus_handle(&key, cx);
@@ -346,11 +351,11 @@ pub(super) fn well(
             .aria_label(label.to_owned())
             .flex_none()
             .w(px(WELL_WIDTH))
-            .h(px(CONTROL + RING))
+            .h(px(m.control + RING))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(CONTROL_RADIUS))
+            .rounded(px(m.control_radius))
             .bg(paint(ink.window, 1.0))
             .text_color(color)
             .child(div().truncate().child(shown))
@@ -376,6 +381,7 @@ pub(super) fn icon_button(
     action: &RowAction,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let alpha = if action.enabled { ink.chrome.text_alpha } else { ink.chrome.subtle_alpha * 0.5 };
     let key = format!("action-{}", action.id);
@@ -388,8 +394,8 @@ pub(super) fn icon_button(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(CONTROL + RING))
-        .rounded(px(CONTROL_RADIUS))
+        .size(px(m.control + RING))
+        .rounded(px(m.control_radius))
         .child(view.symbol(action.icon, ink.chrome.text, alpha))
         .tooltip(tip(action.help.clone(), ink.chrome));
     if !action.enabled {
@@ -409,15 +415,15 @@ pub(super) fn icon_button(
 }
 
 /// The fill and shape every button-like control shares.
-fn chip(ink: SettingsInk, key: &str) -> Stateful<gpui::Div> {
+fn chip(ink: SettingsInk, m: Metrics, key: &str) -> Stateful<gpui::Div> {
     div()
         .id(gpui::ElementId::Name(key.to_owned().into()))
         .flex_none()
         .flex()
         .flex_row()
         .items_center()
-        .h(px(CONTROL + RING))
+        .h(px(m.control + RING))
         .px(px(Chrome::SPACE_INSET - RING))
-        .rounded(px(CONTROL_RADIUS))
+        .rounded(px(m.control_radius))
         .bg(paint(ink.control, ink.control_alpha))
 }

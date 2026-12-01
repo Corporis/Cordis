@@ -35,6 +35,10 @@ pub enum SshError {
 
     #[error("protocol failure: {cause}")]
     Protocol { cause: String },
+
+    /// Serving: the address could not be listened on — taken, or not ours.
+    #[error("could not listen on {address}: {cause}")]
+    CannotListen { address: String, cause: String },
 }
 
 impl SshError {

@@ -7,7 +7,7 @@ import PackageDescription
 // (`tether_desktop_services_v1`); nothing here draws a window.
 let package = Package(
     name: "TetherDesktopServices",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
         .library(name: "TetherDesktopServices", type: .dynamic, targets: ["TetherDesktopServices"]),
     ],

@@ -39,6 +39,8 @@ pub struct RenderSurface {
     cell_background_opacity: Mutex<f32>,
     /// See [`RenderSurface::set_grid_padding`].
     grid_padding: Mutex<Option<f32>>,
+    /// See [`RenderSurface::set_veil`].
+    veil: Mutex<f32>,
 }
 
 fn apply_deferred(renderer: &mut TerminalRenderer, deferred: &Deferred) {
@@ -79,6 +81,7 @@ impl RenderSurface {
             deferred: Mutex::new(Deferred { fonts: None, size: None }),
             cell_background_opacity: Mutex::new(1.0),
             grid_padding: Mutex::new(None),
+            veil: Mutex::new(0.0),
         })
     }
     pub async fn initialize(&self, width: u32, height: u32) -> Result<(), RenderError> {
@@ -128,6 +131,12 @@ impl RenderSurface {
     pub fn set_grid_padding(&self, padding: f32) {
         let value = (padding.is_finite() && padding >= 0.0).then_some(padding);
         *self.grid_padding.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = value;
+    }
+
+    /// How much of the page lies over each frame drawn from now on: a
+    /// screen faded as the last of a session. 0, the default, for none.
+    pub fn set_veil(&self, veil: f32) {
+        *self.veil.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = veil;
     }
 
     pub fn set_fonts(&self, primary: String, wide: String) {
@@ -182,6 +191,7 @@ impl RenderSurface {
         renderer.set_padding(
             *self.grid_padding.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
         );
+        renderer.set_veil(*self.veil.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         palette.cell_background_opacity =
             *self.cell_background_opacity.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let overlay = overlay.unwrap_or_default();

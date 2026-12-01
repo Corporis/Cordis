@@ -18,12 +18,14 @@ mod form;
 mod frame;
 mod icon;
 mod line;
+pub mod pane;
 pub mod panel;
+pub mod phone;
 
 pub use chrome::Chrome;
 pub use form::{Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, Slot, Tone};
 pub use frame::{
-    Canvas, Frame, Hit, Kind, Placement, Rect, Region, Role, Side, Tab, Workspace, layout,
+    Canvas, Form, Frame, Hit, Kind, Placement, Rect, Region, Role, Side, Tab, Workspace, layout,
 };
 pub use icon::Icon;
 pub use line::Line;

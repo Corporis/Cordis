@@ -242,7 +242,46 @@ impl TextField {
     }
 }
 
+/// How the host tells whether the software keyboard up now composes what it
+/// types (pinyin, kana, hangul). Such a keyboard's candidates live in its
+/// correction, which a field otherwise turns off. Unset, nothing composes.
+pub struct Keyboard {
+    pub composes: fn() -> bool,
+}
+
+impl gpui::Global for Keyboard {}
+
+fn composing_keyboard(cx: &gpui::App) -> bool {
+    cx.try_global::<Keyboard>().is_some_and(|keyboard| (keyboard.composes)())
+}
+
 impl EntityInputHandler for TextField {
+    /// The whole text's length: what a touch screen's keyboard edits, and
+    /// without which it does not come up.
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.line.utf16(self.line.text().len()))
+    }
+
+    /// A host, a user, an address, a search: nothing to capitalise,
+    /// correct or suggest. A search's return key says Search.
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        let search = self.form.as_ref().is_some_and(|style| style.leading);
+        gpui::TextInputConfiguration {
+            autocorrect: composing_keyboard(cx),
+            autocapitalize: gpui::Autocapitalize::None,
+            suggestions: false,
+            input_action: if search {
+                gpui::TextInputAction::Search
+            } else {
+                gpui::TextInputAction::Done
+            },
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -268,8 +307,11 @@ impl EntityInputHandler for TextField {
         self.line.marked().map(|range| self.utf16_range(range))
     }
 
+    /// The mark let go: the composed word stays, as typed — a phone's
+    /// Chinese keyboard confirms a word this way — and is the field's text.
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.line.unmark();
+        self.changed(cx);
         cx.notify();
     }
 
@@ -400,6 +442,10 @@ impl Render for TextField {
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         window.focus(&this.focus, cx);
+                        // A touch screen's keyboard comes up for the field
+                        // pressed, as a text field's does; elsewhere this
+                        // does nothing.
+                        window.request_virtual_keyboard();
                         cx.notify();
                     }),
                 ),
@@ -510,5 +556,31 @@ mod input {
             *seen.borrow(),
             [FieldEvent::Changed("😀café".into()), FieldEvent::Changed("😀cafés".into())]
         );
+    }
+
+    /// A phone's Chinese keyboard confirms a word by letting go of the mark,
+    /// with nothing inserted after it: the word stays and is reported.
+    #[gpui::test]
+    fn a_word_confirmed_by_unmarking_is_the_text(cx: &mut TestAppContext) {
+        let (field, cx) =
+            cx.add_window_view(|_, cx| TextField::form("", style(), 0xFFFFFF, 0x0A84FF, cx));
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&field, move |_, event: &FieldEvent, _| {
+                sink.borrow_mut().push(event.clone())
+            })
+            .detach();
+        });
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "ni", None, window, cx);
+                field.replace_and_mark_text_in_range(Some(0..2), "你", None, window, cx);
+                field.unmark_text(window, cx);
+                assert_eq!(field.marked_text_range(window, cx), None);
+            })
+        });
+        assert_eq!(text(&field, cx), "你");
+        assert_eq!(seen.borrow().last(), Some(&FieldEvent::Changed("你".into())));
     }
 }

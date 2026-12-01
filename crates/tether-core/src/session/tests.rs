@@ -228,3 +228,90 @@ async fn fitting_tells_the_far_side_how_big_a_cell_is() {
         ]
     );
 }
+
+// MARK: - A second window
+
+/// What a share hands over before `deadline`, or nothing.
+async fn shared_output(share: &mut Share) -> Option<Vec<u8>> {
+    tokio::time::timeout(Duration::from_secs(2), share.next_output())
+        .await
+        .expect("the share heard something")
+}
+
+/// A second window is given the screen as it is, then every byte after
+/// it, so a terminal of its own shows what this one shows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_window_sees_the_screen_then_what_follows() {
+    let (session, sender, _) = probe();
+    printed(&session, &sender, b"$ make\r\n\x1b[32mbuilding").await;
+
+    let mut share = session.share();
+    let mut window = tether_terminal::Terminal::new(share.size());
+    window.feed(share.state());
+    assert_eq!(window.screen(), session.screen());
+
+    printed(&session, &sender, b"\r\ndone\r\n$ ").await;
+    while window.screen() != session.screen() {
+        window.feed(&shared_output(&mut share).await.expect("the session is live"));
+    }
+}
+
+/// What a second window types reaches the same shell, in order with what
+/// this one types.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_window_types_into_the_same_shell() {
+    let (session, _sender, writes) = probe();
+    let share = session.share();
+    session.write(b"a".to_vec()).unwrap();
+    share.write(b"b".to_vec()).unwrap();
+    session.write(b"c".to_vec()).unwrap();
+    received(&writes, b"abc").await;
+}
+
+/// The window last fitted is the size the program draws for, whichever
+/// window that was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_window_resizes_the_shell() {
+    let (sender, output) = tokio::sync::mpsc::unbounded_channel::<Output>();
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let session = TerminalSession::start(
+        Probe { output, writes: Arc::default(), sizes: Arc::clone(&sizes) },
+        ScreenSize::new(20, 4),
+        Options::default(),
+    );
+    let share = session.share();
+    let phone = ScreenSize::new(12, 9);
+    share.fit(phone, Some([7, 14])).unwrap();
+    assert_eq!(session.size(), phone, "the engine resized before fit returned");
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !sizes.lock().unwrap().contains(&(phone, Some([7, 14]))) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the producer was told");
+    drop(sender);
+}
+
+/// A shell that ends ends the share: its output stops, and it says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_window_hears_the_shell_end() {
+    let (session, sender, _) = probe();
+    let mut share = session.share();
+    sender.send(Output::Exited(0)).unwrap();
+    drop(sender);
+    assert_eq!(shared_output(&mut share).await, None);
+    assert_eq!(share.ending(), Some(Ending::Exited(0)));
+}
+
+/// Closing this window's session ends the share too, rather than leaving
+/// it waiting on a shell nobody holds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_window_hears_the_session_close() {
+    let (session, _sender, _) = probe();
+    let mut share = session.share();
+    drop(session);
+    assert_eq!(shared_output(&mut share).await, None);
+    assert!(share.write(b"x".to_vec()).is_err(), "nothing is left to type into");
+}

@@ -26,6 +26,7 @@ mod frames;
 mod handoff;
 mod input;
 mod panes;
+mod phone;
 mod session_history;
 mod table;
 mod terminals;
@@ -78,6 +79,13 @@ pub(crate) struct Desktop {
     frame_expected: bool,
     /// The chip that is a rename field: the name is its, wherever the chip is by then.
     renaming: Option<Renaming>,
+    /// A terminal's menu open on a phone's screen, waiting on a pick.
+    pub(crate) phone_menu: Option<crate::menus::PhoneMenu>,
+    /// Whether the window is the active one: a phone's app in front.
+    pub(crate) foreground: bool,
+    /// This Mac's terminals, served to the person's other devices.
+    pub(crate) devices: Option<crate::handoff::Serving>,
+    pub(crate) devices_generation: u64,
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
@@ -131,6 +139,10 @@ impl Desktop {
             closing: false,
             frame_expected: false,
             renaming: None,
+            phone_menu: None,
+            foreground: window.is_window_active(),
+            devices: None,
+            devices_generation: 0,
             drag: None,
             focus,
             palette: None,
@@ -197,7 +209,7 @@ impl Desktop {
         self.set_terminal_appearance(terminal, cx);
         self.restore_column_widths(cx);
         if !self.open_named_host(window, cx) {
-            if self.open_at_launch.is_none() && open_local {
+            if self.open_at_launch.is_none() && open_local && crate::platform::LOCAL_SHELL {
                 self.open(None, window, cx);
             } else {
                 self.sync(cx);
@@ -209,10 +221,36 @@ impl Desktop {
             self.tell(dialog, cx);
         }
         self.offer_import(cx);
+        self.follow_handoff(cx);
         self.sweep_cache_on_a_timer(window, cx);
+        cx.observe_window_activation(window, |this, window, _| {
+            this.foreground = window.is_window_active();
+            this.keep_sessions();
+        })
+        .detach();
     }
 
     fn chrome_event(&mut self, event: ChromeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.phone_event(&event, window, cx) {
+            self.follow_screen(window, cx);
+            self.sync(cx);
+            return;
+        }
+        // Choosing a terminal that is already open shows it; opening one does too (`open`).
+        let opens = matches!(event, ChromeEvent::Select(_) | ChromeEvent::PickHost(_));
+        self.window_chrome_event(event, window, cx);
+        if opens {
+            self.show_terminal(window, cx);
+        }
+        self.follow_screen(window, cx);
+    }
+
+    fn window_chrome_event(
+        &mut self,
+        event: ChromeEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let strip = self.strip();
         match event {
             // A second click on the selected chip opens its menu (`handleTabClick`).
@@ -284,12 +322,27 @@ impl Desktop {
         self.leave_missing_hosts();
         self.persist_history();
         self.name_terminals();
+        self.keep_sessions();
         let (mark, presence) = self.status();
         let route = self.route_shown();
         let (rows, ids) = self.host_rows();
         self.picker_ids = ids;
         let host = self.current_host().display_name();
+        let (commands, new_terminal) = self.phone_commands(mark);
+        let groups = self.terminal_groups();
+        let syncing = self.syncing();
         self.chrome.update(cx, |view, cx| {
+            if view.phone.commands != commands
+                || view.phone.new_terminal != new_terminal
+                || view.phone.groups != groups
+                || view.phone.syncing != syncing
+            {
+                view.phone.commands = commands;
+                view.phone.new_terminal = new_terminal;
+                view.phone.groups = groups;
+                view.phone.syncing = syncing;
+                cx.notify();
+            }
             if view.mark != mark
                 || view.presence != presence
                 || view.hosts != rows
@@ -443,9 +496,19 @@ impl Desktop {
 
     /// Hands [`Self::themed_ink`] to everything the window draws with it.
     pub(crate) fn apply_ink(&mut self, cx: &mut Context<Self>) {
-        let ink = self.themed_ink();
+        let dark = self.appearance.scheme.is_dark(self.window_dark);
+        // A phone's chrome is the system's, as every iPhone app's is; the
+        // terminal keeps its theme.
+        let system = self.on_phone(cx).then(|| crate::platform::phone_ink(dark, false)).flatten();
+        if system.is_some() {
+            crate::platform::status_bar(dark);
+        }
+        let ink = system.as_ref().map_or_else(|| self.themed_ink(), |(ink, _)| *ink);
         self.chrome.update(cx, |view, cx| {
             view.ink = ink;
+            if let Some((_, colors)) = system {
+                view.phone.colors = colors;
+            }
             cx.notify();
         });
         self.plugins.panel.update(cx, |view, cx| {

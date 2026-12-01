@@ -93,10 +93,12 @@ impl Core {
             self.new_shell();
         } else if id == "new-window" {
             self.command("newWindow");
-        } else if id == "back" {
-            self.lock().opened = None;
         } else if let Some(session) = id.strip_prefix("level:") {
-            self.lock().opened = Some(session.to_owned());
+            // Its windows open under it, or close again.
+            let mut state = self.lock();
+            if !state.expanded.remove(session) {
+                state.expanded.insert(session.to_owned());
+            }
         } else if let Some(session) = id.strip_prefix("session:") {
             if let Some(chosen) = self.listed().into_iter().find(|item| item.id == session) {
                 // The window it shows, as the Mac row does: the active one.

@@ -42,7 +42,7 @@ pub struct Picker {
 
 /// The hosts `query` matches, by index, in the order given. A host matches
 /// on its name or its caption, which holds the address.
-fn matching(hosts: &[HostRow], query: &str) -> Vec<usize> {
+pub(super) fn matching(hosts: &[HostRow], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     hosts
         .iter()

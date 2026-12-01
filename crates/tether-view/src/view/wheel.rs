@@ -17,6 +17,10 @@ impl TerminalView {
         if self.grid.metrics.is_none() {
             return;
         }
+        if self.touch_panned(event) {
+            cx.stop_propagation();
+            return;
+        }
         let rows = match event.delta {
             ScrollDelta::Pixels(delta) => match self.grid.line_points() {
                 Some(line) => f32::from(delta.y) / line,

@@ -17,6 +17,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 async-trait = { workspace = true }
 bytes = "1"
+# A served host's own key (`HostIdentity::generate`), from the generator russh uses.
+rand = { version = "0.10", features = ["thread_rng"] }
 
 [target.'cfg(windows)'.dependencies]
 russh = { workspace = true, default-features = false, features = ["flate2", "rsa", "ring"] }

@@ -12,6 +12,9 @@ pub struct SectionRow {
     pub icon: Icon,
     /// The badge's colour.
     pub tint: u32,
+    /// A section this device has nothing to put in — a phone's General
+    /// (no shell here) and Key Bindings (no keyboard) — is not listed.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +135,8 @@ pub struct Page {
 pub enum SettingsEvent {
     Section(usize),
     Back,
+    /// Settings is put away: a phone's Done, where no window has a close button.
+    Close,
     Link(String),
     Action(String),
     Button(String),

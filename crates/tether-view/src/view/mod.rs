@@ -25,6 +25,7 @@
 mod drawing;
 mod element;
 mod input;
+pub use input::composing_keyboard;
 mod link_tip;
 mod pacing;
 mod pointer;
@@ -40,12 +41,15 @@ use gpui::{
     FocusHandle, Focusable, Hitbox, IntoElement, MouseButton, Pixels, Render, Subscription, Task,
     Window, div, prelude::*,
 };
-use tether_core::terminal::{Input, Link};
+use tether_core::terminal::{Input, Key, Link, Modifiers};
 use tether_core::{Ending, ScreenFrame, TerminalSession};
 
 use self::element::SurfaceSlot;
 use self::pointer::{Cursor, Pointer};
 use crate::model::grid::Grid;
+
+/// How much of the page lies over a dimmed screen.
+const VEIL: f32 = 0.4;
 use crate::model::retry::Retry;
 use crate::model::wheel::Carry;
 use crate::platform::ChildSurface;
@@ -61,6 +65,9 @@ pub enum TerminalEvent {
     Changed,
     /// The program set the window title.
     TitleChanged(String),
+    /// The modifiers held for the next key changed: armed, released, or
+    /// spent on a key ([`TerminalView::latch`]).
+    Latched(Modifiers),
     /// The session stopped; `None` when it gave no reason.
     Ended(Option<Ending>),
     /// A link ⌘-clicked (Ctrl-clicked off a Mac). Only one that names a web
@@ -144,6 +151,10 @@ pub struct TerminalView {
     /// The highlighted cells, if any, and the press or drag in progress.
     selection: Option<Selection>,
     pointer: Pointer,
+    /// The screen is a session's that went away (`set_dimmed`).
+    dimmed: bool,
+    /// A finger's drag: the wheel, or the program's mouse (`pointer::TouchPan`).
+    touch_pan: pointer::TouchPan,
     /// The cell and the openable link under the pointer.
     hover_cell: Option<(u16, u16)>,
     hovered: Option<Link>,
@@ -152,6 +163,8 @@ pub struct TerminalView {
     carry: Carry,
     /// What the input method is composing, drawn at the cursor and not sent.
     marked: String,
+    /// Modifiers held for the next key: a phone's key bar has no keys to hold.
+    latch: Modifiers,
     tip: link_tip::LinkTip,
     router: Option<InputRouter>,
     wheel_claim: Option<WheelClaim>,
@@ -197,11 +210,14 @@ impl TerminalView {
             title: String::new(),
             selection: None,
             pointer: Pointer::default(),
+            dimmed: false,
+            touch_pan: pointer::TouchPan::default(),
             hover_cell: None,
             hovered: None,
             follow: false,
             carry: Carry::default(),
             marked: String::new(),
+            latch: Modifiers::NONE,
             tip: Default::default(),
             router: None,
             wheel_claim: None,
@@ -283,6 +299,25 @@ impl TerminalView {
         self.covered = covered;
     }
 
+    /// Whether the screen is a session's that went away: shown faded, as
+    /// the last of it, until a new session takes its place.
+    pub fn set_dimmed(&mut self, dimmed: bool) {
+        if self.dimmed == dimmed {
+            return;
+        }
+        self.dimmed = dimmed;
+        if let Some(surface) = &self.surface {
+            surface.set_veil(self.veil());
+        }
+        self.draw();
+    }
+
+    /// The page over a dimmed screen: what of it still shows is the
+    /// session view's 0.6, as a Mac's faded layer showed it.
+    fn veil(&self) -> f32 {
+        if self.dimmed { VEIL } else { 0.0 }
+    }
+
     /// How the hint over a hovered link is drawn; it is given the hint's text.
     pub fn set_link_tip(
         &mut self,
@@ -324,7 +359,38 @@ impl TerminalView {
     }
 
     /// Typed input, through the host's router when it set one.
+    /// Sends `key`, as if pressed on a keyboard that has it, with whatever
+    /// is latched.
+    pub fn press_key(&mut self, key: Key, cx: &mut Context<Self>) {
+        self.type_input(Input::Key { key, modifiers: Modifiers::NONE }, cx);
+    }
+
+    /// Holds `modifiers` for the next key or typed character, or lets go of
+    /// them when they are already held. A key spends the latch.
+    pub fn latch(&mut self, modifiers: Modifiers, cx: &mut Context<Self>) {
+        let held = |on: bool, toggled: bool| on != toggled;
+        self.latch = Modifiers {
+            shift: held(self.latch.shift, modifiers.shift),
+            alt: held(self.latch.alt, modifiers.alt),
+            control: held(self.latch.control, modifiers.control),
+        };
+        cx.emit(TerminalEvent::Latched(self.latch));
+    }
+
+    /// The modifiers held for the next key.
+    pub fn latched(&self) -> Modifiers {
+        self.latch
+    }
+
     fn type_input(&mut self, input: Input, cx: &mut Context<Self>) {
+        let input = if self.latch == Modifiers::NONE {
+            input
+        } else {
+            let input = crate::keys::latched(input, self.latch);
+            self.latch = Modifiers::NONE;
+            cx.emit(TerminalEvent::Latched(self.latch));
+            input
+        };
         match &self.router {
             Some(router) => router(input, cx),
             None => {
@@ -374,8 +440,36 @@ impl Render for TerminalView {
                 cx.emit(TerminalEvent::FilesDropped(dropped.paths().to_vec()));
             }))
             .child(SurfaceSlot::new(cx.entity()))
+            .child(long_press(cx.entity()))
             .children(self.link_tip(window, cx))
     }
+}
+
+/// Hears a finger pressed and held anywhere over the view: its menu
+/// ([`TerminalView::long_pressed`]). Painting nothing, it hides nothing.
+fn long_press(view: gpui::Entity<TerminalView>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let view = view.downgrade();
+            window.on_mouse_event(move |event: &gpui::LongPressEvent, phase, window, cx| {
+                if !phase.bubble()
+                    || event.phase != gpui::TouchPhase::Started
+                    || window.default_prevented()
+                {
+                    return;
+                }
+                let claimed = view
+                    .update(cx, |view, cx| view.long_pressed(event.start_position, window, cx))
+                    .unwrap_or(false);
+                if claimed {
+                    window.prevent_default();
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 impl Drop for TerminalView {

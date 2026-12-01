@@ -18,12 +18,14 @@ use tether_terminal::{
     Viewport,
 };
 
+pub use self::share::Share;
 use self::shared::{Command, Shared};
 use crate::connection::Connection;
 use crate::frame::{FrameUpdate, ScreenFrame};
 use crate::producer::Producer;
 
 mod pump;
+mod share;
 mod shared;
 #[cfg(test)]
 mod tests;
@@ -122,6 +124,8 @@ impl TerminalSession {
             modes: Mutex::new(modes),
             scroll_live: AtomicBool::new(false),
             clipboard: Mutex::new(None),
+            shares: Mutex::new(Vec::new()),
+            released: std::sync::atomic::AtomicBool::new(false),
         });
 
         let pump = tokio::spawn(pump::pump(Arc::clone(&shared), producer, inbox));
@@ -389,25 +393,14 @@ impl TerminalSession {
     /// says it: what programs scale the images they draw by. One call, so a
     /// font that changes both is one redraw on the far side.
     pub fn fit(&self, size: ScreenSize, cell: Option<[u32; 2]>) -> Result<(), SessionError> {
-        // The engine resizes here rather than in the pump. Queueing both
-        // halves made `size()` report the old geometry until the pump next
-        // ran, so a consumer that resized and then laid out its view laid it
-        // out against a screen that no longer existed.
-        let (cell, replies) = {
-            let mut terminal = self.shared.lock();
-            terminal.fit(size, cell);
-            // A program in mode 2048 is told in band as well.
-            (terminal.cell_size(), terminal.take_replies())
-        };
-        self.shared.announce();
+        fit(&self.shared, &self.commands, size, cell)
+    }
 
-        // Telling the far side stays asynchronous: it is a write, and a
-        // write can block.
-        self.commands.send(Command::Resize(size, cell)).map_err(|_| SessionError::Ended)?;
-        if replies.is_empty() {
-            return Ok(());
-        }
-        self.commands.send(Command::Write(replies)).map_err(|_| SessionError::Ended)
+    /// A second window on this session: the screen as it is now, then every
+    /// byte the shell sends after it, and a way to type and resize. The
+    /// session still owns the shell; a share ends when it does.
+    pub fn share(&self) -> Share {
+        Share::new(Arc::clone(&self.shared), self.commands.clone())
     }
 
     /// Asks the session to end without waiting for it to finish.
@@ -458,8 +451,38 @@ impl TerminalSession {
     }
 }
 
+/// Resizes the engine and tells the producer, for whichever window asked.
+fn fit(
+    shared: &Shared,
+    commands: &tokio::sync::mpsc::UnboundedSender<Command>,
+    size: ScreenSize,
+    cell: Option<[u32; 2]>,
+) -> Result<(), SessionError> {
+    // The engine resizes here rather than in the pump. Queueing both
+    // halves made `size()` report the old geometry until the pump next
+    // ran, so a consumer that resized and then laid out its view laid it
+    // out against a screen that no longer existed.
+    let (cell, replies) = {
+        let mut terminal = shared.lock();
+        terminal.fit(size, cell);
+        // A program in mode 2048 is told in band as well.
+        (terminal.cell_size(), terminal.take_replies())
+    };
+    shared.announce();
+
+    // Telling the far side stays asynchronous: it is a write, and a
+    // write can block.
+    commands.send(Command::Resize(size, cell)).map_err(|_| SessionError::Ended)?;
+    if replies.is_empty() {
+        return Ok(());
+    }
+    commands.send(Command::Write(replies)).map_err(|_| SessionError::Ended)
+}
+
 impl Drop for TerminalSession {
     fn drop(&mut self) {
+        // A second window must not wait on a shell nobody holds.
+        self.shared.release_shares();
         self.close_in_place();
         // Dropping the handle must not leave a task holding a socket open.
         // The pump also observes the command channel closing, but aborting is

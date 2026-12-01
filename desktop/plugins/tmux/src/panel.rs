@@ -36,46 +36,32 @@ impl Core {
     pub(crate) fn panel(&self) -> Panel {
         let listed = self.listed();
         let state = self.lock();
-        let drilled = state
-            .opened
-            .as_ref()
-            .and_then(|id| listed.iter().find(|session| &session.id == id))
-            .cloned();
-        let mut toolbar = toolbar(&state, drilled.as_ref());
-        let mut rows = match drilled {
-            Some(session) => {
-                // The second level, in place of the first: the session's
-                // name over its windows.
-                let mut rows = vec![vec![Item::Header(session.name.clone())]];
+        let mut toolbar = toolbar(&state);
+        let mut rows = Vec::new();
+        if state.lease.is_some() || !listed.is_empty() {
+            let refresh = if state.busy {
+                Item::Busy
+            } else {
+                Item::button("refresh-tab", "arrow.clockwise", "Refresh tab")
+            };
+            rows.push(header(&self.host_label, [refresh], "new-shell", "New shell"));
+            rows.push(shell_row(state.shell_session.is_none()));
+            rows.push(vec![Item::Divider]);
+        }
+        rows.push(header("tmux sessions", toolbar.drain(..), "new", "New session"));
+        if let Some((id, initial)) = &state.editing
+            && id == "new"
+        {
+            rows.push(vec![Item::Edit { id: id.clone(), initial: initial.clone() }]);
+        }
+        // A tree: each session, and under an expanded one its windows.
+        for session in &listed {
+            let expanded = state.expanded.contains(&session.id);
+            rows.push(session_row(session, state.shell_session.as_deref(), expanded));
+            if expanded {
                 rows.extend(session.windows.iter().map(|window| window_row(&session.id, window)));
-                rows
             }
-            None => {
-                let mut rows = Vec::new();
-                if state.lease.is_some() || !listed.is_empty() {
-                    let refresh = if state.busy {
-                        Item::Busy
-                    } else {
-                        Item::button("refresh-tab", "arrow.clockwise", "Refresh tab")
-                    };
-                    rows.push(header(&self.host_label, [refresh], "new-shell", "New shell"));
-                    rows.push(shell_row(state.shell_session.is_none()));
-                    rows.push(vec![Item::Divider]);
-                }
-                rows.push(header("tmux sessions", toolbar.drain(..), "new", "New session"));
-                if let Some((id, initial)) = &state.editing
-                    && id == "new"
-                {
-                    rows.push(vec![Item::Edit { id: id.clone(), initial: initial.clone() }]);
-                }
-                rows.extend(
-                    listed
-                        .iter()
-                        .map(|session| session_row(session, state.shell_session.as_deref())),
-                );
-                rows
-            }
-        };
+        }
         if let Some((id, initial)) = &state.editing
             && let Some(row) = rows.iter_mut().find(|row| matches!(row.first(), Some(Item::Text { press: Some(target), .. }) if target == id)) {
             *row = vec![Item::Edit { id: id.clone(), initial: initial.clone() }];
@@ -102,7 +88,7 @@ fn header(
     row
 }
 
-fn toolbar(state: &State, drilled: Option<&Session>) -> Vec<Item> {
+fn toolbar(state: &State) -> Vec<Item> {
     let mut toolbar = Vec::new();
     let problem =
         if state.missing { Some("tmux is not installed") } else { state.error.as_deref() };
@@ -112,14 +98,6 @@ fn toolbar(state: &State, drilled: Option<&Session>) -> Vec<Item> {
             tone: Tone::Warning,
             help: Some(problem.into()),
         });
-    }
-    if let Some(session) = drilled {
-        toolbar.push(Item::button("back", "chevron.left", "Back"));
-        // A window opens in the session this shell shows, as tmux's own
-        // `new-window` does; another session's level has nothing to add to.
-        if state.shell_session.as_deref() == Some(session.id.as_str()) {
-            toolbar.push(Item::button("new-window", "plus", "New window"));
-        }
     }
     toolbar.push(if state.busy {
         Item::Busy
@@ -138,30 +116,39 @@ fn shell_row(current: bool) -> Vec<Item> {
     row
 }
 
-/// The row switches to the session, as on the Mac; its chevron opens the
-/// windows.
-fn session_row(session: &Session, shell: Option<&str>) -> Vec<Item> {
+/// The row switches to the session, as on the Mac; its chevron shows the
+/// windows under it, and hides them again. The session this shell shows
+/// also opens a window, as tmux's own `new-window` does.
+fn session_row(session: &Session, shell: Option<&str>, expanded: bool) -> Vec<Item> {
     let mut row = vec![press(&session.name, &format!("session:{}", session.id))];
     if session.windows.len() == 1 {
         row.push(Item::text(&session.windows[0].name, TextStyle::Subtle));
-    } else if session.windows.len() > 1 {
+    } else if session.windows.len() > 1 && !expanded {
         row.push(Item::text(session.windows.len().to_string(), TextStyle::Subtle));
     }
-    if shell == Some(session.id.as_str()) {
+    let current = shell == Some(session.id.as_str());
+    if current {
         row.push(current_mark());
     }
     row.push(Item::Spacer);
-    // A chevron promises another level: only a session of several windows
-    // has one. One window is the session itself.
+    if current {
+        row.push(Item::button("new-window", "plus", "New window"));
+    }
+    // Only a session of several windows has a level under it: one window
+    // is the session itself.
     if session.windows.len() > 1 {
-        row.push(Item::button(format!("level:{}", session.id), "chevron.right", "Windows"));
+        let (symbol, help) =
+            if expanded { ("chevron.down", "Hide windows") } else { ("chevron.right", "Windows") };
+        row.push(Item::button(format!("level:{}", session.id), symbol, help));
     }
     row.push(Item::button(format!("end-session:{}", session.id), "xmark", "End"));
     row
 }
 
+/// A window, one level in under its session.
 fn window_row(session: &str, window: &sessions::Window) -> Vec<Item> {
     vec![
+        Item::Indent,
         press(&window.name, &format!("window:{session}:{}", window.id)),
         Item::Spacer,
         Item::button(format!("end-window:{}", window.id), "xmark", "End"),
@@ -270,20 +257,75 @@ mod tests {
             .collect()
     }
 
+    fn row_ids(panel: &Panel) -> Vec<Vec<String>> {
+        panel
+            .rows
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .filter_map(|item| match item {
+                        Item::Text { press: Some(id), .. } | Item::Button { id, .. } => {
+                            Some(id.clone())
+                        }
+                        Item::Indent => Some("indent".into()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     #[test]
-    fn only_the_attached_sessions_windows_offer_a_new_window() {
+    fn only_the_attached_sessions_row_offers_a_new_window() {
         let host = Arc::new(FakeHost::default());
         let (_, tab) = opened("lab", &host, None, Blank::shared());
         tab.core.set_sessions(vec![windowed("$1", "dev"), windowed("$2", "ops")]);
-        let opened_on = |session: Option<&str>| {
-            tab.core.lock().opened = session.map(str::to_owned);
-            toolbar_ids(&tab.core.panel())
-        };
-        assert!(!opened_on(Some("$1")).contains(&"new-window".to_owned()));
+        let offers = |cx: &Panel| row_ids(cx).iter().flatten().any(|id| id == "new-window");
+        assert!(!offers(&tab.core.panel()));
         tab.core.set_shell("$1");
-        assert_eq!(opened_on(Some("$1")), ["back", "new-window", "refresh"]);
-        assert!(!opened_on(Some("$2")).contains(&"new-window".to_owned()));
-        assert!(!opened_on(None).contains(&"new-window".to_owned()));
+        let panel = tab.core.panel();
+        let dev = row_ids(&panel)
+            .into_iter()
+            .find(|row| row.first().is_some_and(|id| id == "session:$1"))
+            .unwrap();
+        assert_eq!(dev, ["session:$1", "new-window", "level:$1", "end-session:$1"]);
+        assert!(toolbar_ids(&panel).iter().all(|id| id != "back"), "no second page");
+    }
+
+    /// The chevron shows a session's windows under it, one level in, and
+    /// the list stays the list: the other sessions are still there.
+    #[test]
+    fn a_sessions_chevron_shows_its_windows_under_it_and_hides_them_again() {
+        let host = Arc::new(FakeHost::default());
+        let (_, mut tab) = opened("lab", &host, None, Blank::shared());
+        tab.core.set_sessions(vec![windowed("$1", "dev"), windowed("$2", "ops")]);
+        let sessions_and_windows = |tab: &crate::TmuxTab| {
+            row_ids(&tab.core.panel())
+                .into_iter()
+                .filter(|row| {
+                    row.first().is_some_and(|id| id.starts_with("session:") || id == "indent")
+                })
+                .map(|row| row[..2.min(row.len())].join(" "))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sessions_and_windows(&tab), ["session:$1 level:$1", "session:$2 level:$2"]);
+        tab.event(tether_plugin::PanelEvent::Press("level:$1".into()));
+        assert_eq!(
+            sessions_and_windows(&tab),
+            [
+                "session:$1 level:$1",
+                "indent window:$1:1",
+                "indent window:$1:2",
+                "session:$2 level:$2"
+            ]
+        );
+        let chevron = tab.core.panel().rows.into_iter().flatten().find_map(|item| match item {
+            Item::Button { id, symbol, .. } if id == "level:$1" => Some(symbol),
+            _ => None,
+        });
+        assert_eq!(chevron.as_deref(), Some("chevron.down"));
+        tab.event(tether_plugin::PanelEvent::Press("level:$1".into()));
+        assert_eq!(sessions_and_windows(&tab), ["session:$1 level:$1", "session:$2 level:$2"]);
     }
 
     #[test]
@@ -312,6 +354,6 @@ mod tests {
         tab.event(tether_plugin::PanelEvent::Press("session:$1".into()));
         assert!(tab.core.busy());
         assert_eq!(host.spawned.load(Ordering::SeqCst), spawned + 1);
-        assert_eq!(tab.core.lock().opened, None);
+        assert!(tab.core.lock().expanded.is_empty(), "a press switches; it does not open");
     }
 }

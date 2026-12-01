@@ -1,0 +1,72 @@
+//! Handoff end to end: a shell open here, served to another device over SSH
+//! as a second window — it sees what is on the screen, and what it types
+//! runs in the same shell.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tether_core::Local;
+use tether_core::local_shell::Command;
+use tether_core::ssh::{
+    Connection, Endpoint, HostIdentity, HostKey, HostVerifier, Output, PrivateKey, Server, Step,
+    Verdict, WindowSize,
+};
+use tether_desktop_core::handoff;
+
+struct Trusting;
+
+#[async_trait::async_trait]
+impl HostVerifier for Trusting {
+    async fn verify(&self, _: &Endpoint, _: &HostKey) -> Verdict {
+        Verdict::Trusted
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_device_types_into_the_shell_open_here() {
+    let session = Local::running(Command::new("/bin/sh")).open().await.expect("a shell here");
+    session.write(b"PS1='$ '; echo here-$((20+1))\r".to_vec()).unwrap();
+
+    let device = HostIdentity::generate().unwrap();
+    let device_key = PrivateKey::parse(&device.to_openssh().unwrap(), None).unwrap();
+    let (sender, mut served) = tokio::sync::mpsc::unbounded_channel();
+    let server = Server::listen(
+        "127.0.0.1:0".parse().unwrap(),
+        HostIdentity::generate().unwrap(),
+        &[device.public_key()],
+        sender,
+    )
+    .await
+    .unwrap();
+    let share = session.share();
+    tokio::spawn(async move {
+        let shell = served.recv().await.expect("a device asked");
+        handoff::attach(share, shell).await;
+    });
+
+    let endpoint = Endpoint::new("127.0.0.1", server.address().port());
+    let config = Arc::new(tether_core::ssh::Config::default());
+    let connection = Connection::connect(endpoint, Arc::new(Trusting), config).await.unwrap();
+    let Step::Authenticated(remote) =
+        connection.private_key("me", &device_key, None).await.unwrap()
+    else {
+        panic!("the device's key logs in");
+    };
+    let mut shell = remote.shell("xterm-256color", &[], WindowSize::new(60, 20)).await.unwrap();
+    shell.write(b"echo there-$((40+2))\r".to_vec()).await.unwrap();
+
+    let mut seen = Vec::new();
+    let heard = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(Output::Stdout(bytes)) = shell.next_output().await {
+            seen.extend_from_slice(&bytes);
+            let text = String::from_utf8_lossy(&seen);
+            if text.contains("there-42") {
+                return text.contains("here-21");
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(heard, Ok(true), "{}", String::from_utf8_lossy(&seen));
+    assert_eq!(session.size().columns, 60, "the device's size is the terminal's now");
+}

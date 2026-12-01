@@ -6,7 +6,7 @@ use gpui::{Modifiers, TestAppContext, px, size};
 use super::*;
 use crate::paint::UI_ROW;
 
-fn sample() -> ChromeView {
+pub(super) fn sample() -> ChromeView {
     ChromeView {
         status_ribbons: Default::default(),
         workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
@@ -56,10 +56,12 @@ fn sample() -> ChromeView {
             ribbon_pulses: Vec::new(),
             hidden: false,
             leading: false,
+            shell: false,
         }],
         picker: Picker::default(),
         dragging: Dragging::default(),
         notes: Notes::default(),
+        phone: Default::default(),
     }
 }
 

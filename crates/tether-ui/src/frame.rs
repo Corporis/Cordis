@@ -17,7 +17,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+    pub(crate) fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self { x, y, width, height }
     }
 
@@ -61,14 +61,25 @@ pub enum Kind {
     Terminal,
     Plugin,
     Platform,
+    /// A phone's navigation bar, filled under the status bar.
+    NavBar,
+    /// A phone's host list, the screen terminals are opened from.
+    HostList,
+    /// The keys a software keyboard lacks, over the keyboard.
+    KeyBar,
 }
 
 impl Kind {
     pub fn role(self) -> Role {
         match self {
-            Self::TabStrip | Self::DragStrip | Self::TabSidebar | Self::Divider | Self::Status => {
-                Role::Ui
-            }
+            Self::TabStrip
+            | Self::DragStrip
+            | Self::TabSidebar
+            | Self::Divider
+            | Self::Status
+            | Self::NavBar
+            | Self::HostList
+            | Self::KeyBar => Role::Ui,
             Self::Terminal => Role::Terminal,
             Self::Plugin => Role::Plugin,
             Self::Platform => Role::Platform,
@@ -117,6 +128,28 @@ pub enum Hit {
     NewTab,
     Settings,
     Column(Side),
+    /// A phone's way back to the host list.
+    Back,
+    /// A phone's title: the terminals to switch to.
+    Title,
+    /// A phone's ⋯: the terminal's commands.
+    Commands,
+    /// A phone's add button over the host list.
+    AddHost,
+    /// A phone's sync button beside it.
+    Sync,
+    /// A phone's Close over a plugin's screen.
+    ClosePlugin,
+}
+
+/// What kind of screen the workspace is laid out on.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Form {
+    /// A window: tabs, columns, a status bar.
+    #[default]
+    Desk,
+    /// A phone: one screen at a time.
+    Phone(crate::phone::Phone),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +191,7 @@ pub struct Workspace {
     pub canvas: Canvas,
     /// The gear on the status bar. It opens the host's settings window.
     pub settings: bool,
+    pub form: Form,
 }
 
 impl Workspace {
@@ -175,6 +209,7 @@ impl Workspace {
             leading_reserve: Chrome::TRAFFIC_LIGHTS,
             canvas: Canvas::Terminal,
             settings: true,
+            form: Form::Desk,
         }
     }
 
@@ -214,6 +249,9 @@ impl Frame {
 pub fn layout(workspace: &Workspace, tabs: &[Tab]) -> Frame {
     let width = finite_nonneg(workspace.width);
     let height = finite_nonneg(workspace.height);
+    if let Form::Phone(phone) = &workspace.form {
+        return crate::phone::layout(width, height, phone, workspace.inspector);
+    }
     let mut frame = Frame { regions: Vec::new(), hits: Vec::new() };
 
     let top = if workspace.zen { Chrome::TITLEBAR } else { Chrome::TAB };

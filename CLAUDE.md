@@ -103,7 +103,9 @@ GPUI program the same `TerminalView` the desktop shows (`Decisions/0031`).
 - **One dialog path.** Every alert, confirmation and question — the app's,
   a plugin's, a handshake's — is a `tether_desktop_core::dialog::Dialog` shown
   through `platform::ask`. Only `desktop/src/platform/mac_dialog.rs` touches
-  `NSAlert`; the Apple services ask nothing. `check.py` is the test.
+  `NSAlert`, and on an iPhone only `desktop/src/platform/ios_dialog.rs`
+  touches `UIAlertController`; the Apple services ask nothing. `check.py`
+  is the test.
   A failure a person has to act on is one of these, naming the host and the
   reason — not a page left in a tab. Their own *no* ends quietly.
 - **Every window exists once.** A thing is managed on one page, and every
@@ -134,6 +136,7 @@ Commits go straight to dev and master. A CI job is one `check.py --job <name>`.
 ./scripts/tether.sh --test                        # cargo test --workspace
 ./scripts/tether.sh --build-app                   # macOS Tether.app
 ./scripts/tether.sh --build-app --install         # and replace /Applications/Tether.app: a running one is killed, the new one opened
+./scripts/tether.sh --build-ios                   # build/Tether-iOS.app for the simulator; --device --team <TEAMID> for an iPhone
 
 cargo build
 cargo test
@@ -360,6 +363,16 @@ placeholders too. `TerminalSession::fit` tells the far side the size of a
 cell in pixels, which such programs need. SSH asks for `TERM_PROGRAM` as a
 local shell gets it; a server sets it only if its `AcceptEnv` allows. Sixel
 and iTerm2's OSC 1337 are not drawn: libghostty-vt does not decode them.
+
+Handoff is the Mac as a host (`Decisions/0032`). Settings ▸ General ▸
+Other Devices serves this Mac's terminals over SSH (`tether_ssh::Server`,
+port 2223, keys only, a shell only) and lists the Mac in the library with a
+synced key; a phone that opens it is a second window on the terminal in
+front (`desktop/core/src/handoff.rs`, `desktop/src/handoff.rs`).
+
+On a phone a plugin whose light sweeps is a Live Activity
+(`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap
+on it is `tether://plugin/<id>`, which opens that plugin.
 
 A consumer can hand its palette down, and the engine answers the far side's
 colour queries from it. Cells still report colour *names* —

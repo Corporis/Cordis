@@ -97,6 +97,8 @@ pub(crate) struct Plugins {
     input_task: Option<tokio::task::JoinHandle<()>>,
     request_task: Option<gpui::Task<()>>,
     pub(crate) shutting_down: bool,
+    /// The Live Activities last handed to the Apple services.
+    live: Vec<tether_desktop_core::live::Live>,
     _events: [Subscription; 2],
 }
 
@@ -225,6 +227,7 @@ impl Plugins {
             input_task: Some(input_task),
             request_task: Some(request_task),
             shutting_down: false,
+            live: Vec::new(),
             _events: [events, menu_events],
         }
     }
@@ -379,6 +382,35 @@ impl Plugins {
         lock(&self.store).status_layout().arrange(&buttons)
     }
 
+    /// Every enabled plugin still at work, as its Live Activity shows it.
+    fn living(&self) -> Vec<tether_desktop_core::live::Live> {
+        /// The system's blue, for a plugin whose bands carry no colour.
+        const ACCENT: u32 = 0x0A84FF;
+        self.enabled()
+            .into_iter()
+            .filter_map(|plugin| {
+                let metadata = plugin.metadata();
+                let status = plugin.status()?;
+                tether_desktop_core::live::living(&metadata.id, &metadata.name, &status, ACCENT)
+            })
+            .collect()
+    }
+
+    /// Hands the Apple services the plugins at work when that changed: they
+    /// start, update and end the Live Activities to match. A phone's alone.
+    pub(crate) fn publish_living(&mut self) -> Option<Result<(), String>> {
+        let living = self.living();
+        if living == self.live {
+            return None;
+        }
+        if !cfg!(target_os = "ios") {
+            return None;
+        }
+        let request = serde_json::json!({"action": "liveActivities", "activities": living});
+        self.live = living;
+        crate::platform::apple_service(&request).map(|answer| answer.map(drop))
+    }
+
     /// Moves `id`'s button as Settings asked, and keeps where it went.
     pub(crate) fn move_status_button(&self, id: &str, step: Move) -> std::io::Result<()> {
         let buttons: Vec<(String, Side)> =
@@ -428,6 +460,7 @@ impl Plugins {
                         hidden: status.as_ref().is_some_and(|status| status.hidden),
                         segments: status.map_or_else(Vec::new, |status| status.segments),
                         leading: false,
+                        shell: accessory.placement == tether_plugin::Placement::Shell,
                     },
                 ))
             })

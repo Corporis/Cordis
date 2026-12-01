@@ -18,6 +18,7 @@ mod connect;
 #[cfg(target_os = "macos")]
 mod file_edit;
 mod files_shelf;
+mod handoff;
 mod host_library;
 mod hosting;
 mod menu_bar;
@@ -53,6 +54,8 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     platform::mac_notifications::install();
+    // A launch by a password manager's export: before the scene connects.
+    platform::catch_activities();
     let open = open_argument(std::env::args().skip(1));
     if let Err(error) = workspace::run(open) {
         eprintln!("tether-desktop: {error}");

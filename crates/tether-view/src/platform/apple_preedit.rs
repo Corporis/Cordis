@@ -1,7 +1,9 @@
 //! The input method's composing text, drawn over the terminal as the Mac
-//! `KeyCaptureView.draw` does: the label colour, underlined, in the
-//! monospaced system font at 0.8 of a row, on the text background with a
-//! 2pt radius and 3pt sides, kept inside the right edge.
+//! `KeyCaptureView.draw` did, and the phone's key capture too: the label
+//! colour, underlined, in the monospaced system font at 0.8 of a row, on the
+//! text background with a 2pt radius and 3pt sides, kept inside the right
+//! edge. Core Animation draws it on both; only the font, the colours and the
+//! measuring are AppKit's on a Mac and UIKit's on an iPhone.
 //!
 //! It is a layer above the terminal's own: the surface covers whatever GPUI
 //! draws, so nothing under it can show the text. Not on the wire yet — a
@@ -10,13 +12,21 @@
 use crate::model::grid::Area;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
+#[cfg(target_os = "macos")]
 use objc2_app_kit::{
-    NSAttributedStringNSStringDrawing, NSColor, NSFont, NSFontAttributeName, NSFontWeightRegular,
-    NSForegroundColorAttributeName, NSUnderlineStyleAttributeName,
+    NSAttributedStringNSStringDrawing, NSColor as Color, NSFont as Font, NSFontAttributeName,
+    NSFontWeightRegular as REGULAR, NSForegroundColorAttributeName, NSUnderlineStyleAttributeName,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::CGColor;
 use objc2_foundation::{NSAttributedString, NSDictionary, NSNull, NSNumber, NSString};
 use objc2_quartz_core::{CAAction, CALayer, CATextLayer, CATransaction};
+#[cfg(target_os = "ios")]
+use objc2_ui_kit::{
+    NSAttributedStringNSStringDrawing, NSFontAttributeName, NSForegroundColorAttributeName,
+    NSUnderlineStyleAttributeName, UIColor as Color, UIFont as Font,
+    UIFontWeightRegular as REGULAR,
+};
 
 /// `NSUnderlineStyle.single`.
 const UNDERLINE_SINGLE: isize = 1;
@@ -55,17 +65,17 @@ impl Preedit {
             return;
         }
         let size = f64::from((row * 0.8).max(8.0));
-        // SAFETY: AppKit's attribute keys and weights are immutable statics.
+        // SAFETY: the attribute keys and weights are immutable statics.
         let (font_key, color_key, underline_key, regular) = unsafe {
             (
                 NSFontAttributeName,
                 NSForegroundColorAttributeName,
                 NSUnderlineStyleAttributeName,
-                NSFontWeightRegular,
+                REGULAR,
             )
         };
-        let font = NSFont::monospacedSystemFontOfSize_weight(size, regular);
-        let color = NSColor::labelColor();
+        let font = Font::monospacedSystemFontOfSize_weight(size, regular);
+        let color = Color::labelColor();
         let underline = NSNumber::new_isize(UNDERLINE_SINGLE);
         let values: [&AnyObject; 3] = [&font, &color, &underline];
         let attributes = NSDictionary::from_slices(&[font_key, color_key, underline_key], &values);
@@ -82,9 +92,10 @@ impl Preedit {
             x = (bounds.size.width - width).max(0.0);
         }
         let top = f64::from(caret.y);
-        let y = if parent.isGeometryFlipped() { top } else { bounds.size.height - top - height };
+        let y =
+            if super::apple::top_down(parent) { top } else { bounds.size.height - top - height };
         self.chip.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(width, height)));
-        self.chip.setBackgroundColor(Some(&NSColor::textBackgroundColor().CGColor()));
+        self.chip.setBackgroundColor(Some(&text_background()));
         self.chip.setContentsScale(f64::from(scale));
         let inset = ((height - measured.height) / 2.0).max(0.0);
         self.text.setFrame(CGRect::new(CGPoint::new(SIDE, inset), measured));
@@ -93,6 +104,19 @@ impl Preedit {
         unsafe { self.text.setString(Some(&string)) };
         self.chip.setHidden(false);
     }
+}
+
+/// What text is typed on: the text background on a Mac, the system
+/// background on an iPhone, which has no other.
+#[cfg(target_os = "macos")]
+fn text_background() -> Retained<CGColor> {
+    Color::textBackgroundColor().CGColor()
+}
+
+#[cfg(target_os = "ios")]
+fn text_background() -> Retained<CGColor> {
+    // SAFETY: a system colour's CGColor, resolved for the current traits.
+    unsafe { Color::systemBackgroundColor().CGColor() }
 }
 
 /// No implicit animation, whatever transaction a change lands in: a layer

@@ -315,6 +315,7 @@ fn chrome(
                 picker: Default::default(),
                 dragging: Default::default(),
                 notes: Default::default(),
+                phone: Default::default(),
             })
         })
         .expect("window");

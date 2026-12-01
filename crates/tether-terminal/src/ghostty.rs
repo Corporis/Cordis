@@ -270,6 +270,14 @@ impl Ghostty {
     }
 
     /// Rows of the screen itself, whatever the viewport shows.
+    /// Where the cursor is now, read from the engine rather than the last
+    /// frame drawn.
+    pub(crate) fn live_cursor(&self) -> Option<Position> {
+        let column = self.terminal.cursor_x().ok()?;
+        let row = self.terminal.cursor_y().ok()?;
+        Some(Position::new(row, column))
+    }
+
     pub(crate) fn active_rows(
         &self,
         columns: u16,
@@ -405,6 +413,29 @@ impl Ghostty {
         let selection =
             Selection::new(self.grid_ref(start.0, start.1)?, self.grid_ref(end.0, end.1)?, false);
         let options = FormatterOptions::new().with_format(Format::Vt).with_selection(&selection);
+        Formatter::new(&self.terminal, options).ok()?.format_alloc().ok()
+    }
+
+    /// The active screen with everything a program set that changes what
+    /// later bytes do — modes, cursor, style, scrolling region, tab stops,
+    /// keyboard protocols — as VT a fresh terminal of the same size
+    /// replays.
+    pub(crate) fn format_state(&self) -> Option<ghostty_vt::alloc::Bytes> {
+        use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
+        let options = FormatterOptions::new()
+            .with_format(Format::Vt)
+            .with_palette(true)
+            .with_modes(true)
+            .with_scrolling_region(true)
+            .with_tabstops(true)
+            .with_pwd(true)
+            .with_keyboard(true)
+            .with_cursor(true)
+            .with_style(true)
+            .with_hyperlink(true)
+            .with_protection(true)
+            .with_kitty_keyboard(true)
+            .with_charsets(true);
         Formatter::new(&self.terminal, options).ok()?.format_alloc().ok()
     }
 

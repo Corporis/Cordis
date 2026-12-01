@@ -14,6 +14,9 @@ Dev launcher and verify harness. Nothing runs unless you pass a flag.
 Build:
   --build-app [--config debug|release]       assemble macOS Tether.app with GPUI (default debug)
   --build-desktop [--config debug|release]   alias for --build-app
+  --build-ios [--config debug|release] [--device]
+                                             assemble the iPhone app, build/Tether-iOS.app:
+                                             for the simulator, or with --device and a team
   --install [--config debug|release]         build, close running Tether copies, install in
                                              /Applications and launch the installed app
   --provision                                ask Xcode for this team's profiles
@@ -33,6 +36,7 @@ Examples:
   ./scripts/tether.sh --build-app
   ./scripts/tether.sh --build-app --config release
   ./scripts/tether.sh --build-app --config release --install
+  ./scripts/tether.sh --build-ios
   ./scripts/tether.sh --provision --team ABCDE12345
   ./scripts/tether.sh --fuzz 60
   ./scripts/tether.sh --check
@@ -41,6 +45,8 @@ EOF
 }
 
 DO_BUILD_APP=0
+DO_BUILD_IOS=0
+IOS_DEVICE=()
 DO_INSTALL=0
 DO_PROVISION=0
 DO_FUZZ=0
@@ -56,6 +62,8 @@ CORPUS_NAMES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --build-app|--build-desktop) DO_BUILD_APP=1 ;;
+    --build-ios) DO_BUILD_IOS=1 ;;
+    --device) IOS_DEVICE=(--device) ;;
     --config) CONFIG="${2:?--config needs a value}"; shift ;;
     --provision) DO_PROVISION=1 ;;
     --install) DO_INSTALL=1 ;;
@@ -92,7 +100,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ $DO_BUILD_APP -eq 0 && $DO_INSTALL -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
+if [[ $DO_BUILD_APP -eq 0 && $DO_BUILD_IOS -eq 0 && $DO_INSTALL -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
   && $DO_RECORD_CORPUS -eq 0 && $DO_CHECK -eq 0 && $DO_TEST -eq 0 ]]; then
   usage
   exit 2
@@ -114,6 +122,11 @@ elif [[ $DO_BUILD_APP -eq 1 ]]; then
   fi
   echo "== build macOS Tether.app ($CONFIG) =="
   TETHER_TEAM="$TEAM" "$ROOT/scripts/build-app.sh" --config "$CONFIG"
+fi
+
+if [[ $DO_BUILD_IOS -eq 1 ]]; then
+  echo "== build iPhone Tether-iOS.app ($CONFIG) =="
+  TETHER_TEAM="$TEAM" "$ROOT/scripts/build-ios-app.sh" --config "$CONFIG" ${IOS_DEVICE[@]+"${IOS_DEVICE[@]}"}
 fi
 
 if [[ $DO_FUZZ -eq 1 ]]; then

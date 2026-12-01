@@ -143,7 +143,7 @@ impl Desktop {
 /// with why.
 fn stage_after(ending: Option<Ending>) -> Stage {
     match ending {
-        Some(Ending::Lost(cause)) => Stage::Down(format!("The connection was lost. {cause}")),
+        Some(Ending::Lost(cause)) => Stage::Down(login::lost_because(&cause)),
         _ => Stage::Ended,
     }
 }

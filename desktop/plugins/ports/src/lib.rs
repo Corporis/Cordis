@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use tether_plugin::ui::{Empty, Item, TextStyle, Tone};
 use tether_plugin::{
-    Accessory, Attachment, Host, Lease, Metadata, Notice, Panel, PanelEvent, Plugin, Row,
-    SettingsEvent, Tab,
+    Accessory, Attachment, Host, Lease, Metadata, Notice, Panel, PanelEvent, Placement, Plugin,
+    Row, SettingsEvent, Tab,
 };
 
 pub use table::{AUTOMATIC, Cadence, IGNORE, PortRow, Table};
@@ -66,7 +66,11 @@ impl Plugin for Ports {
     }
 
     fn accessory(&self) -> Option<Accessory> {
-        Some(Accessory { symbol: SYMBOL.into(), name: "Ports".into() })
+        Some(Accessory {
+            symbol: SYMBOL.into(),
+            name: "Ports".into(),
+            placement: Placement::Inspector,
+        })
     }
 
     fn attach(&self, tab: Tab) -> Box<dyn Attachment> {

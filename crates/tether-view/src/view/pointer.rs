@@ -6,10 +6,16 @@
 //! triple, and Shift extends the selection on screen. A drag that ends
 //! copies; a click that never moved clears. ⌘-click opens a link, and a
 //! right click is the terminal's menu unless a program has the mouse.
+//!
+//! A finger's drag is the wheel, as on the phone app: up and down read the
+//! history, or scroll tmux. Sideways, while a program has the mouse, it is
+//! that program's pointer — pressed where it began, dragged, let go where
+//! it ended — as a pane's border is dragged. A second finger changes nothing.
 
 use gpui::{
     ClipboardItem, Context, Modifiers as Keys, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point as WindowPoint, Window,
+    MouseUpEvent, Pixels, Point as WindowPoint, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase,
+    Window,
 };
 use tether_core::MouseTracking;
 use tether_core::terminal::{Input, Link, Modifiers, PointerButton, PointerPhase, Position};
@@ -43,6 +49,32 @@ pub(super) struct Pointer {
     /// A click that never moved stays unarmed.
     armed: bool,
     start: (f32, f32),
+    /// The cell a finger pressed and held, which the menu it opened selects
+    /// from ([`TerminalView::select_held`]).
+    held_cell: Option<Point>,
+}
+
+/// What a finger's drag is, decided as it sets off.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum TouchPan {
+    #[default]
+    Wheel,
+    /// The program's pointer, the finger at this point of the view.
+    Pointer { x: f32, y: f32 },
+    /// A pointer drag let go: the fling after it moves nothing.
+    Released,
+}
+
+impl TouchPan {
+    /// Sideways, while a program has the mouse, a drag is its pointer;
+    /// anything else is the wheel.
+    fn set_off(tracking: MouseTracking, start: (f32, f32), dx: f32, dy: f32) -> Self {
+        if tracking != MouseTracking::Off && dx.abs() > dy.abs() {
+            Self::Pointer { x: start.0, y: start.1 }
+        } else {
+            Self::Wheel
+        }
+    }
 }
 
 /// What a press carried besides its place.
@@ -92,6 +124,40 @@ impl TerminalView {
             return;
         }
         self.press(pointer_button(button), x, y, Press::of(keys, event.click_count));
+    }
+
+    /// A finger pressed and held on the terminal: its menu, over the link
+    /// there if any — a touch screen's right click. A program that has the
+    /// mouse keeps it, as it does a right click.
+    pub(super) fn long_pressed(
+        &mut self,
+        at: WindowPoint<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.bounds.contains(&at)
+            || self.is_covered(at)
+            || self.tracking() != MouseTracking::Off
+        {
+            return false;
+        }
+        // Not a press: the host is told of the menu alone, and a phone
+        // does not raise its keyboard under it.
+        window.focus(&self.focus, cx);
+        let (x, y) = self.local(at);
+        self.pointer = Pointer::default();
+        self.pointer.held_cell =
+            self.grid.cell_within(x, y).map(|(row, column)| Point::new(row.into(), column.into()));
+        cx.emit(TerminalEvent::ContextMenu(self.link_at(x, y)));
+        true
+    }
+
+    /// Selects the word, or the line, at the cell last pressed and held:
+    /// the menu's Select Text and Select Line.
+    pub fn select_held(&mut self, line: bool) {
+        let Some(point) = self.pointer.held_cell else { return };
+        let kind = if line { Kind::Line } else { Kind::Word };
+        self.highlight(kind, point, point);
     }
 
     /// Any move in the window: a drag begun here, a program that wants every
@@ -177,6 +243,38 @@ impl TerminalView {
             Cursor::Arrow
         } else {
             Cursor::Text
+        }
+    }
+
+    /// A finger's drag the wheel does not take: `true` when it was the
+    /// program's pointer, and is done with.
+    pub(super) fn touch_panned(&mut self, event: &ScrollEvent) -> bool {
+        let (ScrollSource::Touch, ScrollDelta::Pixels(delta)) = (event.source, event.delta) else {
+            return false;
+        };
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let press = Press { clicks: 1, ..Press::default() };
+        if event.touch_phase == TouchPhase::Started {
+            let start = self.local(event.position);
+            self.touch_pan = TouchPan::set_off(self.tracking(), start, dx, dy);
+            if let TouchPan::Pointer { x, y } = self.touch_pan {
+                self.press(PointerButton::Left, x, y, press);
+            }
+        }
+        match self.touch_pan {
+            TouchPan::Wheel => false,
+            TouchPan::Released => true,
+            TouchPan::Pointer { x, y } => {
+                let (x, y) = (x + dx, y + dy);
+                if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    self.release(PointerButton::Left, x, y, press);
+                    self.touch_pan = TouchPan::Released;
+                } else {
+                    self.moved(x, y, true, press);
+                    self.touch_pan = TouchPan::Pointer { x, y };
+                }
+                true
+            }
         }
     }
 
@@ -319,5 +417,25 @@ fn pointer_button(button: MouseButton) -> PointerButton {
         MouseButton::Right => PointerButton::Right,
         MouseButton::Middle => PointerButton::Middle,
         _ => PointerButton::Left,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sideways_finger_is_the_programs_pointer_and_the_rest_is_the_wheel() {
+        let start = (40.0, 60.0);
+        for tracking in [MouseTracking::Clicks, MouseTracking::Drag, MouseTracking::Any] {
+            assert_eq!(
+                TouchPan::set_off(tracking, start, 12.0, 2.0),
+                TouchPan::Pointer { x: 40.0, y: 60.0 },
+                "{tracking:?}"
+            );
+            assert_eq!(TouchPan::set_off(tracking, start, 2.0, -12.0), TouchPan::Wheel);
+        }
+        // Nothing has the mouse: every drag reads the history.
+        assert_eq!(TouchPan::set_off(MouseTracking::Off, start, 12.0, 0.0), TouchPan::Wheel);
     }
 }

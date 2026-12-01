@@ -18,6 +18,8 @@ mod fallback;
 mod fonts;
 mod frame;
 mod images;
+#[cfg(target_os = "ios")]
+mod ios_fonts;
 mod layout;
 mod metrics;
 mod palette;

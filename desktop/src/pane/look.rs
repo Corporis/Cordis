@@ -37,7 +37,11 @@ pub(crate) fn backdrop(terminal: TerminalAppearance, window_dark: bool) -> (u32,
 
 /// Frosted Glass's opacity, unless the system asks for an opaque window.
 pub(crate) fn glass(terminal: TerminalAppearance) -> Option<f32> {
-    appearance::glass(terminal.theme, terminal.opacity, platform::opaque_required())
+    appearance::glass(
+        terminal.theme,
+        terminal.opacity,
+        platform::opaque_required() || !platform::GLASS,
+    )
 }
 
 fn rgb(hex: u32) -> Rgb {

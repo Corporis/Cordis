@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, IntoElement, Role, Toggled, div, prelude::*, px}
 use super::controls::{
     field_frame, focusable, icon_button, pop_up, push_button, segmented, stepper, switch, well,
 };
-use super::{CONTROL, RING, SettingsView, line};
+use super::{RING, SettingsView, line};
 use crate::icons::{Icon, Style, named_symbol as named};
 use crate::paint::{MONO_FONT, tip};
 use tether_ui::Chrome;
@@ -48,7 +48,7 @@ pub(super) fn row(
         Row::Button { id, title, destructive } => {
             // A button among other rows: at the row's trailing edge.
             let button = push_button(view, id, title, *destructive, cx);
-            line().justify_end().child(button).into_any_element()
+            line(view.metrics()).justify_end().child(button).into_any_element()
         }
         Row::Field { id, label, value, placeholder, secure } => {
             let field = view.field(id, value, placeholder, *secure, cx);
@@ -57,7 +57,7 @@ pub(super) fn row(
         }
         Row::Search { id, value, placeholder } => {
             let field = view.field(id, value, placeholder, false, cx);
-            line()
+            line(view.metrics())
                 .py(px(Chrome::SPACE_INLINE))
                 .child(field_frame(view, id, field, true))
                 .into_any_element()
@@ -81,7 +81,7 @@ pub(super) fn row(
         Row::Shortcut { title, slots, reset } => shortcut(view, title, slots, reset.as_deref(), cx),
         // Notes are drawn under the card; one that reaches here stands alone.
         Row::Note { text, tone } => {
-            line().text_color(view.tone(*tone)).child(text.clone()).into_any_element()
+            line(view.metrics()).text_color(view.tone(*tone)).child(text.clone()).into_any_element()
         }
     }
 }
@@ -92,8 +92,8 @@ fn link_event(id: &str) -> SettingsEvent {
 
 /// A row with its name at the leading edge, taking the room the control
 /// after it leaves.
-fn labelled(_: &SettingsView, label: &str) -> gpui::Div {
-    line().child(div().flex_1().min_w(px(0.0)).truncate().child(label.to_owned()))
+fn labelled(view: &SettingsView, label: &str) -> gpui::Div {
+    line(view.metrics()).child(div().flex_1().min_w(px(0.0)).truncate().child(label.to_owned()))
 }
 
 fn link(
@@ -110,7 +110,7 @@ fn link(
     let focus = view.focus_handle(&key, cx);
     let event = link_event(id);
     let click = event.clone();
-    let mut link = line()
+    let mut link = line(view.metrics())
         .id(gpui::ElementId::Name(key.clone().into()))
         .debug_selector(|| key.clone())
         .role(Role::Link)
@@ -155,7 +155,7 @@ fn detail_row(
 ) -> AnyElement {
     let buttons: Vec<AnyElement> =
         actions.iter().map(|action| icon_button(view, action, cx)).collect();
-    line()
+    line(view.metrics())
         .py(px(Chrome::SPACE_INLINE))
         .child(
             div()
@@ -186,6 +186,7 @@ fn toggle(
     help: Option<&str>,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let key = format!("toggle-{id}");
     let focus = view.focus_handle(&key, cx);
@@ -196,15 +197,15 @@ fn toggle(
         div()
             .id(gpui::ElementId::Name(format!("{key}-switch").into()))
             .flex_none()
-            .rounded(px(CONTROL))
-            .child(switch(ink, on)),
+            .rounded(px(m.control))
+            .child(switch(ink, view.metrics(), on)),
         &focus,
         event,
         ink,
         cx,
     );
     let mut row =
-        line()
+        line(view.metrics())
             .id(gpui::ElementId::Name(key.clone().into()))
             .debug_selector(|| key.clone())
             .role(Role::Switch)
@@ -231,6 +232,7 @@ fn shortcut(
     reset: Option<&str>,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let wells: Vec<AnyElement> = slots.iter().map(|slot| well(view, slot, cx)).collect();
     let reset = match reset {
         Some(id) => {
@@ -242,9 +244,9 @@ fn shortcut(
             };
             icon_button(view, &action, cx)
         }
-        None => div().flex_none().size(px(CONTROL + RING)).into_any_element(),
+        None => div().flex_none().size(px(m.control + RING)).into_any_element(),
     };
-    line()
+    line(view.metrics())
         .child(div().flex_1().min_w(px(0.0)).truncate().child(title.to_owned()))
         .children(wells)
         .child(reset)

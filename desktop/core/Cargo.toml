@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 tether-ui = { path = "../../crates/tether-ui" }
 tether-core = { path = "../../crates/tether-core" }
+# Handoff's pump waits on a terminal and a client at once (`handoff::attach`).
+tokio = { workspace = true, features = ["macros", "sync"] }
 # Which proxy a tunnel goes through: the SDK's rules (curl's), not a copy.
 tether-tunnel = { path = "../../crates/tether-tunnel" }
 tether-plugin = { path = "../plugin-api" }
@@ -41,4 +43,6 @@ getrandom = "0.4"
 boa_engine = { version = "0.20.0", default-features = false }
 
 [dev-dependencies]
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tether-plugin = { path = "../plugin-api", features = ["testing"] }

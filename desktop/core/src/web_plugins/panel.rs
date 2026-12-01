@@ -66,6 +66,7 @@ fn item(value: &Value) -> Result<Item, ()> {
         "divider" if only(map, &["type"]) => Ok(Item::Divider),
         "busy" if only(map, &["type"]) => Ok(Item::Busy),
         "spacer" if only(map, &["type"]) => Ok(Item::Spacer),
+        "indent" if only(map, &["type"]) => Ok(Item::Indent),
         _ => Err(()),
     }
 }

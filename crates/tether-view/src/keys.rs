@@ -33,6 +33,23 @@ pub fn input(stroke: Stroke<'_>) -> Option<Input> {
     })
 }
 
+/// `input` with `latch` held as well: a key the bar over a phone's keyboard
+/// armed Control or Option for. A latch reaches one key; text composed of
+/// several characters is sent as it is, and spends it all the same.
+pub fn latched(input: Input, latch: Modifiers) -> Input {
+    match input {
+        Input::Key { key, modifiers } => Input::Key {
+            key,
+            modifiers: Modifiers {
+                shift: modifiers.shift || latch.shift,
+                alt: modifiers.alt || latch.alt,
+                control: modifiers.control || latch.control,
+            },
+        },
+        other => other,
+    }
+}
+
 fn text(stroke: Stroke<'_>) -> Option<String> {
     let base = match stroke.key {
         "space" => " ",
@@ -76,6 +93,19 @@ fn named(key: &str) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_latch_holds_its_modifier_for_a_typed_letter() {
+        let typed = latched(Input::typed("c", Modifiers::NONE), Modifiers::control());
+        assert_eq!(typed, Input::Key { key: Key::Char('c'), modifiers: Modifiers::control() });
+        let arrow = Input::Key { key: Key::Left, modifiers: Modifiers::shift() };
+        let held = latched(arrow, Modifiers::alt());
+        let both = Modifiers { shift: true, alt: true, control: false };
+        assert_eq!(held, Input::Key { key: Key::Left, modifiers: both });
+        // Composed text is not a key: it goes as it came.
+        let text = Input::typed("日本", Modifiers::NONE);
+        assert_eq!(latched(text.clone(), Modifiers::control()), text);
+    }
 
     fn key(stroke: Stroke<'_>) -> (Key, Modifiers) {
         match input(stroke) {

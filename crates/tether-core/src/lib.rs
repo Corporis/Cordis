@@ -49,7 +49,7 @@ pub use frame::{FrameUpdate, MouseTracking, ScreenFrame, ScreenRow, StyledRun, U
 pub use local::Local;
 pub use producer::{Output, Producer, ProducerError};
 pub use remote_files::RemoteFiles;
-pub use session::{Ending, SessionError, TerminalSession};
+pub use session::{Ending, SessionError, Share, TerminalSession};
 pub use ssh_client::{OpenSshConfig, SshClient};
 /// What a long call takes so a consumer can stop it from elsewhere; a file
 /// transfer checks it between chunks and undoes what it started.

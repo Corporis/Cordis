@@ -29,9 +29,18 @@ pub fn run(open: Option<String>) -> Result<(), String> {
     // The Dock, when the window is ordered out. A visible summon is not this:
     // that click activates the app, and the panel puts the main window back.
     app.on_reopen(|_| platform::reveal());
+    // A tap on a plugin's Live Activity: `tether://plugin/<id>`.
+    app.on_open_urls(|urls| {
+        for plugin in urls.iter().filter_map(|url| tether_desktop_core::plugin_return::plugin(url))
+        {
+            platform::push_command(platform::Command::OpenPlugin(plugin));
+        }
+    });
     app.run(move |cx: &mut App| {
         // Before the window exists, so Dock Quit during launch still lands here.
         platform::install_quit_guard(TITLE);
+        // The scene delegate exists by now: an export to the running app.
+        platform::catch_activities();
         let _ = platform::apple_service(&serde_json::json!({"action":"state"}));
         crate::pane::apply_window_look(
             tether_desktop_core::quick::Preferences::load().terminal,
@@ -39,6 +48,8 @@ pub fn run(open: Option<String>) -> Result<(), String> {
         );
         // A plugin that paints its own inspector draws the panels' symbols.
         cx.set_global(tether_ui_gpui::PanelSymbols(platform::symbols()));
+        // A field keeps a composing keyboard's candidates, as the terminal does.
+        cx.set_global(tether_ui_gpui::Keyboard { composes: tether_view::composing_keyboard });
         let opened = cx.open_window(options(cx), |window, cx| {
             let chrome = cx.new(|_| chrome_view(window));
             cx.new(|cx| Desktop::new(chrome, runtime.clone(), open.clone(), window, cx))
@@ -62,7 +73,10 @@ fn chrome_view(window: &Window) -> ChromeView {
     let glass = crate::pane::glass(tether_desktop_core::quick::Preferences::load().terminal);
     ChromeView {
         status_ribbons: Default::default(),
-        workspace: Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
+        workspace: Workspace {
+            form: platform::form(),
+            ..Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT)
+        },
         tabs: Vec::new(),
         tab_scroll: Default::default(),
         host: LOCALHOST.to_owned(),
@@ -81,6 +95,7 @@ fn chrome_view(window: &Window) -> ChromeView {
         picker: Default::default(),
         dragging: Default::default(),
         notes: Default::default(),
+        phone: Default::default(),
     }
 }
 
@@ -170,6 +185,7 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
             let alive = this.update_in(cx, |this, window, cx| match command {
                 platform::Command::Quit => this.request_quit(window, cx),
                 platform::Command::AcceptHandoff => this.accept_handoff(window, cx),
+                platform::Command::OpenPlugin(plugin) => this.open_plugin(&plugin, window, cx),
                 #[cfg(target_os = "macos")]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)

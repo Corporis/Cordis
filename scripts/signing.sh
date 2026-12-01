@@ -51,7 +51,10 @@ signing_profile() {
     for file in "$dir"/*."$extension"; do
       [[ -f "$file" ]] || continue
       security cms -D -i "$file" >"$plist" 2>/dev/null || continue
-      [[ "$(/usr/libexec/PlistBuddy -c "Print $key" "$plist" 2>/dev/null)" == "$team.$bundle" ]] || continue
+      local granted
+      granted=$(/usr/libexec/PlistBuddy -c "Print $key" "$plist" 2>/dev/null)
+      # The team's wildcard serves a bundle that needs no capability.
+      [[ "$granted" == "$team.$bundle" || ( "$needs" == none && "$granted" == "$team.*" ) ]] || continue
       /usr/libexec/PlistBuddy -c "Print :Platform" "$plist" 2>/dev/null | grep -qx " *$wanted" || continue
       if [[ "$needs" == *icloud* ]]; then
         /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.icloud-container-identifiers" "$plist" 2>/dev/null \

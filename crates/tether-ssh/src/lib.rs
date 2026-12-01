@@ -19,6 +19,7 @@ mod auth;
 mod error;
 mod host;
 mod key;
+mod server;
 mod session;
 mod shell;
 
@@ -26,6 +27,7 @@ pub use auth::{Challenge, KEYBOARD_INTERACTIVE_IS_GENERIC, Method, Prompt, Promp
 pub use error::SshError;
 pub use host::{Endpoint, HostKey, HostVerifier, RejectAll, Verdict};
 pub use key::{KeyDescription, KeyError, KeyUnlocker, PASSPHRASE_ATTEMPTS, PrivateKey};
+pub use server::{FromClient, HostIdentity, Served, Server, ToClient};
 pub use session::{Connection, Session, Step};
 pub use shell::{Output, Shell, WindowSize};
 

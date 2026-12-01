@@ -71,6 +71,11 @@ impl Desktop {
         let mut failures: Vec<(&'static str, String)> = Vec::new();
         let mut applied = false;
         for change in changes {
+            let kind = change["kind"].as_str().unwrap_or_default();
+            if keeps_place(kind) && !failures.is_empty() {
+                // Not saved: this device reads what failed again next time.
+                continue;
+            }
             match library.apply(change, &DeviceKeychain) {
                 Ok(()) => applied = true,
                 Err(error) => {
@@ -157,5 +162,25 @@ mod tests {
         assert_eq!(title("credentials"), "Could Not Import Credentials");
         assert_eq!(title("trust"), "Could Not Save Trusted Devices");
         assert_eq!(title("receive"), "Could Not Apply iCloud Changes");
+    }
+}
+
+/// How far this device has read iCloud (`syncState`). Saved past a host that
+/// could not be applied — its key not written while the phone was locked —
+/// it would never be fetched again; a batch with a failure keeps the old place.
+fn keeps_place(kind: &str) -> bool {
+    kind == "syncState"
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::keeps_place;
+
+    #[test]
+    fn only_the_read_position_waits_on_a_failed_host() {
+        assert!(keeps_place("syncState"));
+        for kind in ["receive", "account", "delete"] {
+            assert!(!keeps_place(kind), "{kind}");
+        }
     }
 }

@@ -309,8 +309,9 @@ to trailing, and `empty` is `{title, symbol}`. Items are
 `{type:"symbol", name, tone?: "secondary"|"success"|"warning"|"danger", help?}`,
 `{type:"dot", color, help?}` (a round mark in a `0xRRGGBB` colour of the
 plugin's), `{type:"button", id, symbol, help?, enabled?}`,
-`{type:"header", text}`, `{type:"divider"}`, `{type:"busy"}` and
-`{type:"spacer"}`. Symbols are SF Symbol names. A row with pressable text is
+`{type:"header", text}`, `{type:"divider"}`, `{type:"busy"}`,
+`{type:"spacer"}` and `{type:"indent"}`, which leads a row one level in, as
+an outline's child under the row it belongs to. Symbols are SF Symbol names. A row with pressable text is
 pressed anywhere on it. At most 12 toolbar items, 256 rows and 16 items a row;
 text is at most 1024 characters with no control characters, ids at most 128.
 Anything else refuses the whole panel as `malformed`. A press arrives as

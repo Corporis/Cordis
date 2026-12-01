@@ -11,7 +11,7 @@ use gpui::{
     Bounds, Context, EntityInputHandler, KeyDownEvent, Keystroke, Pixels, UTF16Selection, Window,
     point, px, size,
 };
-use tether_core::terminal::{Input, Modifiers};
+use tether_core::terminal::{Input, Key, Modifiers};
 
 use super::TerminalView;
 use crate::keys::{self, Stroke};
@@ -42,6 +42,49 @@ impl TerminalView {
     fn utf16_len(&self) -> usize {
         self.marked.encode_utf16().count()
     }
+
+    /// The text the input method edits: the anchor, then what it is
+    /// composing.
+    fn document(&self) -> String {
+        format!("{ANCHOR}{}", self.marked)
+    }
+}
+
+/// Before the composing text, on a touch screen: a character for the
+/// software keyboard's delete key to take, which is how its Backspace
+/// reaches the terminal — with nothing to delete, the keyboard sends
+/// nothing. A Mac's keys arrive as keys, so there it is nothing.
+const ANCHOR: &str = if cfg!(target_os = "ios") { " " } else { "" };
+/// Whether letting go of the mark commits it: a touch screen's keyboard.
+const UNMARK_COMMITS: bool = cfg!(target_os = "ios");
+
+/// The anchor's length, in UTF-16.
+const ANCHORED: usize = ANCHOR.len();
+
+/// Whether the software keyboard up now composes what it types — pinyin,
+/// kana, hangul — rather than committing each letter. Its correction is
+/// where its candidates live: any field turning correction off for its
+/// own reasons keeps it on for such a keyboard.
+pub fn composing_keyboard() -> bool {
+    composes(crate::platform::keyboard_language().as_deref())
+}
+
+/// Whether a keyboard in `language` composes what it types.
+fn composes(language: Option<&str>) -> bool {
+    let Some(language) = language else { return false };
+    let language = language.to_ascii_lowercase();
+    ["zh", "ja", "ko"].iter().any(|prefix| language.starts_with(prefix))
+}
+
+/// Whether an edit of `range` takes the anchor: the delete key pressed.
+#[cfg(target_os = "ios")]
+fn takes_anchor(range: Option<Range<usize>>) -> bool {
+    range.is_some_and(|range| range.start < ANCHORED)
+}
+
+#[cfg(not(target_os = "ios"))]
+fn takes_anchor(_: Option<Range<usize>>) -> bool {
+    false
 }
 
 impl EntityInputHandler for TerminalView {
@@ -52,10 +95,35 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        let marked = &self.marked;
-        let bytes = byte_offset(marked, range.start)..byte_offset(marked, range.end);
-        *adjusted = Some(utf16_offset(marked, bytes.start)..utf16_offset(marked, bytes.end));
-        Some(self.marked[bytes].to_owned())
+        let document = self.document();
+        let bytes = byte_offset(&document, range.start)..byte_offset(&document, range.end);
+        *adjusted = Some(utf16_offset(&document, bytes.start)..utf16_offset(&document, bytes.end));
+        Some(document[bytes].to_owned())
+    }
+
+    /// The whole text: without it a touch screen's keyboard does not come up.
+    fn text_length_utf16(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(ANCHORED + self.utf16_len())
+    }
+
+    /// Typed at a prompt: nothing to capitalise, correct or suggest — but a
+    /// keyboard that composes keeps correction, which is where its candidate
+    /// bar lives, or pinyin has nowhere to put a character.
+    fn text_input_configuration(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            autocorrect: composing_keyboard(),
+            autocapitalize: gpui::Autocapitalize::None,
+            suggestions: false,
+            input_action: gpui::TextInputAction::Unspecified,
+        }
     }
 
     fn selected_text_range(
@@ -64,7 +132,7 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let end = self.utf16_len();
+        let end = ANCHORED + self.utf16_len();
         Some(UTF16Selection { range: end..end, reversed: false })
     }
 
@@ -73,24 +141,40 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Range<usize>> {
-        (!self.marked.is_empty()).then(|| 0..self.utf16_len())
+        (!self.marked.is_empty()).then(|| ANCHORED..ANCHORED + self.utf16_len())
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+    /// The mark let go. A phone's Chinese keyboard confirms a word this way,
+    /// with no `insertText` after it, so there the word is what was typed;
+    /// a Mac's input method commits with `insertText`, and its unmark
+    /// discards, as the Mac key capture did.
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let marked = self.marked.clone();
         self.set_marked("");
+        if UNMARK_COMMITS && !marked.is_empty() {
+            self.type_input(Input::typed(&marked, Modifiers::NONE), cx);
+        }
     }
 
-    /// `insertText`: what the input method committed is typed.
+    /// `insertText`: what the input method committed is typed. A
+    /// keyboard's return is the Return key, and its delete taking the
+    /// anchor is Backspace.
     fn replace_text_in_range(
         &mut self,
-        _range: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let composing = !self.marked.is_empty();
         self.set_marked("");
-        if !text.is_empty() {
-            self.type_input(Input::typed(text, Modifiers::NONE), cx);
+        match text {
+            "" if !composing && takes_anchor(range) => {
+                self.type_input(Input::key(Key::Backspace), cx)
+            }
+            "" => {}
+            "\n" | "\r" => self.type_input(Input::key(Key::Enter), cx),
+            text => self.type_input(Input::typed(text, Modifiers::NONE), cx),
         }
     }
 
@@ -165,6 +249,17 @@ fn utf16_offset(text: &str, byte: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_keyboard_that_composes_keeps_its_candidates() {
+        for language in ["zh-Hans", "zh-Hant", "ja-JP", "ko-KR"] {
+            assert!(composes(Some(language)), "{language}");
+        }
+        for language in ["en-US", "de-DE", "emoji"] {
+            assert!(!composes(Some(language)), "{language}");
+        }
+        assert!(!composes(None), "a hardware keyboard, or a Mac");
+    }
 
     #[test]
     fn an_offset_inside_a_character_moves_to_its_end() {

@@ -58,6 +58,9 @@ pub enum Item {
     Header(String),
     /// A hairline across the list between two sections, alone in its row.
     Divider,
+    /// One level in, leading a row: an outline's child under the row it
+    /// belongs to. As wide as a button.
+    Indent,
 }
 
 impl Item {

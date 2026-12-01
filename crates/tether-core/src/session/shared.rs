@@ -64,6 +64,13 @@ pub(super) struct Shared {
     /// as it is fed. A consumer polls for it on every repaint, hidden tabs
     /// included, and that poll should not queue behind the parser.
     pub(super) clipboard: Mutex<Option<String>>,
+    /// Second windows on this session (`Share`), each sent every byte fed
+    /// after the state it was given. Taken only under the terminal lock,
+    /// which is what keeps a share's state and its bytes in step.
+    pub(super) shares: Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>,
+    /// The session ended or was dropped: a second window has nothing left
+    /// to type into, even while the pump is still being torn down.
+    pub(super) released: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -149,6 +156,7 @@ impl Shared {
         for chunk in bytes.chunks(FEED_CHUNK) {
             let mut terminal = self.lock();
             terminal.feed(chunk);
+            self.copy_to_shares(chunk);
             self.absorb(&mut terminal);
             fed.replies.extend(terminal.take_replies());
             fed.frame |= terminal.take_captured();
@@ -179,6 +187,27 @@ impl Shared {
         let _ = self.changed.send(next);
     }
 
+    /// Sends what was just fed to every second window, forgetting any that
+    /// went away. Called under the terminal lock.
+    fn copy_to_shares(&self, bytes: &[u8]) {
+        let mut shares = self.shares.lock().expect("shares lock poisoned");
+        if !shares.is_empty() {
+            shares.retain(|share| share.send(bytes.to_vec()).is_ok());
+        }
+    }
+
+    /// Ends every second window's output: the session will feed nothing
+    /// more.
+    pub(super) fn release_shares(&self) {
+        self.released.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.shares.lock().expect("shares lock poisoned").clear();
+    }
+
+    /// Whether [`Self::release_shares`] has run.
+    pub(super) fn released(&self) -> bool {
+        self.released.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub(super) fn finish(&self, ending: Ending) {
         self.checkpoint_history();
         {
@@ -187,6 +216,7 @@ impl Shared {
                 *slot = Some(ending);
             }
         }
+        self.release_shares();
         self.announce();
     }
 }

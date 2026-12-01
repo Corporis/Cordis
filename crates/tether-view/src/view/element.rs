@@ -15,8 +15,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, DispatchPhase, Element, ElementId, ElementInputHandler, Entity, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseMoveEvent,
-    MouseUpEvent, Pixels, Style, Window, relative,
+    Hitbox, HitboxBehavior, InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels,
+    Style, Window, relative,
 };
 
 use super::TerminalView;
@@ -55,14 +55,6 @@ impl TerminalView {
         let number = self.mounts.get() + 1;
         self.mounts.set(number);
         Mount { layer: self.layer.clone(), current: self.mounts.clone(), number }
-    }
-}
-
-impl IntoElement for SurfaceSlot {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

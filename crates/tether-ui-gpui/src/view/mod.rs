@@ -15,6 +15,7 @@
 mod drag;
 mod host_picker;
 mod notes;
+mod phone;
 mod status;
 mod tab_shape;
 mod tabs;
@@ -36,6 +37,9 @@ use drag::{canvas_target, column_handles, follow_columns};
 use host_picker::host_picker;
 pub use host_picker::{Picker, host_picker_frame};
 pub use notes::{Note, Notes, notes_frame};
+pub use phone::{
+    MenuItem, PhoneChrome, PhoneColors, PhoneCommand, Pick, TerminalChoice, TerminalGroup,
+};
 use status::status;
 use tab_shape::{Opening, strip_ground};
 use tabs::{chips, plus, tab_row};
@@ -157,6 +161,35 @@ pub enum ChromeEvent {
     /// A plugin's note was clicked: open that plugin.
     /// A notice was clicked: its plugin, and the activation it carried.
     OpenNote(String, Option<String>),
+    /// A phone's way back: the host list, the terminal left running.
+    Back,
+    /// A command from a phone's menu, by the id the command table knows.
+    Command(&'static str),
+    /// A key on a phone's key bar.
+    Key(tether_ui::phone::BarKey),
+    /// A phone's sync button: the library through iCloud, both ways.
+    Sync,
+    /// A host row's long-press or swipe action on a phone.
+    HostAction(usize, HostAction),
+    /// A terminal chosen from a phone's title menu, on any host, by the
+    /// key the host gave it ([`TerminalChoice::key`]).
+    ShowTerminal(u64),
+    /// A phone's Close over a plugin's screen.
+    ClosePlugin,
+    /// An item of the terminal's menu on a phone, pressed and held.
+    TerminalMenu(phone::Pick),
+}
+
+/// What a host row's menu does on a phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostAction {
+    Connect,
+    /// Identity and Authentication: the host's page in Settings.
+    Identity,
+    /// Edit: the same page — a host is managed in one place.
+    Edit,
+    /// Delete Host…: asks first.
+    Delete,
 }
 
 /// The selected terminal's state, as the host bar shows it (`statusMark`).
@@ -215,6 +248,9 @@ pub struct AccessoryButton {
     /// Beside the host cluster rather than beside Settings. The bar draws
     /// each group in the order the buttons are given.
     pub leading: bool,
+    /// The terminal's shell picker: a phone's Shell button, not a row
+    /// under its commands.
+    pub shell: bool,
 }
 
 /// A chip being renamed in place.
@@ -273,6 +309,8 @@ pub struct ChromeView {
     pub dragging: Dragging,
     /// Plugins' notes at the top right ([`ChromeView::post_note`]).
     pub notes: Notes,
+    /// What a phone's screen shows beyond the window's chrome.
+    pub phone: PhoneChrome,
 }
 
 impl EventEmitter<ChromeEvent> for ChromeView {}
@@ -398,6 +436,9 @@ impl ChromeView {
 
 impl Render for ChromeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(phone) = self.phone() {
+            return phone::render(self, phone, window, cx).into_any_element();
+        }
         let frame = layout(&self.workspace, &self.tabs);
         let ink = self.ink;
         let width = self.workspace.width;
@@ -435,6 +476,7 @@ impl Render for ChromeView {
             .children(canvas_target(&frame, cx))
             .children(notes::note_stack(self, cx))
             .when(picker, |root| root.child(host_picker(self, cx)))
+            .into_any_element()
     }
 }
 

@@ -12,10 +12,20 @@ use tether_view::links;
 use crate::platform;
 use crate::plugin_host::FileLink;
 use crate::workspace::Desktop;
+use tether_desktop_core::tab_menu::Entry;
+use tether_ui_gpui::{MenuItem, Pick};
 
-struct MenuLink {
+pub(crate) struct MenuLink {
     link: Link,
     file: Option<FileLink>,
+}
+
+/// A terminal's menu open on a phone's screen: what its answers mean,
+/// for the terminal it was opened on.
+pub(crate) struct PhoneMenu {
+    menu: Menu,
+    id: PaneId,
+    link: Option<MenuLink>,
 }
 
 impl Terminals for Desktop {
@@ -65,7 +75,65 @@ impl Desktop {
             .unwrap_or_default();
         let commands = self.command_offers(id);
         let menu = tab_menu::terminal_menu(&self.workspaces, id, self, web, &files, &commands);
-        self.show_menu(menu, id, link, window, cx);
+        if self.on_phone(cx) {
+            self.show_phone_menu(PhoneMenu { menu, id, link }, window, cx);
+        } else {
+            self.show_menu(menu, id, link, window, cx);
+        }
+    }
+
+    /// The menu as a phone draws it, where the finger is: select, copy and
+    /// paste first, then the terminal's own entries — its terminals are the
+    /// title's, and it has no splits.
+    fn show_phone_menu(&mut self, pending: PhoneMenu, window: &mut Window, cx: &mut Context<Self>) {
+        let selected =
+            self.terminals.live(pending.id).is_some_and(|pane| pane.view.read(cx).copy().is_some());
+        let item = |title: &str, symbol: &str, enabled: bool, pick: Pick| MenuItem {
+            title: title.into(),
+            symbol: Some(symbol.into()),
+            enabled,
+            checked: false,
+            destructive: false,
+            pick,
+        };
+        let mut sections = vec![vec![
+            item("Select Text", "text.cursor", true, Pick::SelectText),
+            item("Select Line", "text.alignleft", true, Pick::SelectLine),
+            item("Copy", "doc.on.doc", selected, Pick::Copy),
+            item("Paste", "doc.on.clipboard", cx.read_from_clipboard().is_some(), Pick::Paste),
+        ]];
+        sections.extend(phone_sections(&pending.menu));
+        let y = f32::from(window.mouse_position().y);
+        self.phone_menu = Some(pending);
+        self.chrome.update(cx, |view, cx| view.show_terminal_menu(y, sections, cx));
+    }
+
+    /// An item of the phone's terminal menu: the same as the window's.
+    pub(crate) fn phone_menu_pick(
+        &mut self,
+        pick: Pick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(PhoneMenu { menu, id, link }) = self.phone_menu.take() else { return };
+        match pick {
+            Pick::SelectText | Pick::SelectLine => {
+                if let Some(pane) = self.terminals.live(id) {
+                    pane.view.update(cx, |view, _| view.select_held(pick == Pick::SelectLine));
+                }
+            }
+            Pick::Copy => self.perform(crate::commands::Command::Copy, window, cx),
+            Pick::Paste => self.perform(crate::commands::Command::Paste, window, cx),
+            Pick::Entry(answer) => {
+                let Some(choice) = menu.choice(answer) else { return };
+                let picked = match choice {
+                    Choice::Plugin(index) => menu.plugin(index),
+                    Choice::Link(index) => menu.file(index),
+                    _ => None,
+                };
+                self.choose(id, choice, picked, link, window, cx);
+            }
+        }
     }
 
     /// What the plugins on `id` will do with `path`, in registration order.
@@ -112,7 +180,7 @@ impl Desktop {
         .detach();
     }
 
-    fn choose(
+    pub(crate) fn choose(
         &mut self,
         id: PaneId,
         choice: Choice,
@@ -163,5 +231,92 @@ impl Desktop {
             }
         }
         self.sync(cx);
+    }
+}
+
+/// `menu`'s entries as a phone's sections: each run between separators one
+/// section. Submenus, splits and the second way to a new terminal are left
+/// out — a phone shows one terminal, switched from its title.
+fn phone_sections(menu: &Menu) -> Vec<Vec<MenuItem>> {
+    let mut sections: Vec<Vec<MenuItem>> = vec![Vec::new()];
+    for entry in &menu.entries {
+        match entry {
+            Entry::Separator => sections.push(Vec::new()),
+            Entry::Submenu { .. } => {}
+            Entry::Item { title, enabled, checked, choice } => {
+                let Some(kind) = menu.choice(*choice) else { continue };
+                let (title, symbol, destructive) = match kind {
+                    // No splits on a phone, and a plugin's commands are on
+                    // its own page; what a link offers stays.
+                    Choice::Split(_)
+                    | Choice::JoinSplits
+                    | Choice::Select(_)
+                    | Choice::NewTerminal
+                    | Choice::Plugin(_) => {
+                        continue;
+                    }
+                    Choice::NewTab => ("New Terminal".to_owned(), Some("plus"), false),
+                    Choice::Rename => (title.clone(), Some("pencil"), false),
+                    Choice::Close => ("Close Terminal".to_owned(), Some("xmark"), true),
+                    Choice::OpenLink => (title.clone(), Some("safari"), false),
+                    Choice::CopyLink => ("Copy Link".to_owned(), Some("link"), false),
+                    Choice::Link(_) => (title.clone(), None, false),
+                };
+                if let Some(section) = sections.last_mut() {
+                    section.push(MenuItem {
+                        title,
+                        symbol: symbol.map(str::to_owned),
+                        enabled: *enabled,
+                        checked: *checked,
+                        destructive,
+                        pick: Pick::Entry(*choice),
+                    });
+                }
+            }
+        }
+    }
+    sections.retain(|section| !section.is_empty());
+    sections
+}
+
+#[cfg(test)]
+mod phone_tests {
+    use super::*;
+
+    struct Two;
+
+    impl Terminals for Two {
+        fn menu_title(&self, id: PaneId) -> String {
+            format!("Terminal {}", id.0)
+        }
+        fn can_rename(&self) -> bool {
+            true
+        }
+        fn can_split(&self, _: PaneId) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_phone_menu_has_no_splits_no_submenus_no_plugin_commands_and_one_new_terminal() {
+        let state = tether_desktop_core::workspaces::Workspaces::default()
+            .adopting(PaneId(1), None)
+            .splitting(PaneId(1), PaneId(2), tether_desktop_core::split::Direction::Right);
+        let refresh = tab_menu::CommandOffer {
+            plugin: "files".into(),
+            id: "refresh".into(),
+            title: "Refresh".into(),
+        };
+        let menu = tab_menu::terminal_menu(&state, PaneId(1), &Two, false, &[], &[refresh]);
+        let sections = phone_sections(&menu);
+        let titles: Vec<&str> = sections.iter().flatten().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["New Terminal", "Rename Terminal", "Close Terminal"]);
+        let close = sections.iter().flatten().find(|item| item.title == "Close Terminal").unwrap();
+        assert!(close.destructive);
+        // Every pick is an answer the menu knows.
+        for item in sections.iter().flatten() {
+            let Pick::Entry(answer) = item.pick else { panic!("{item:?}") };
+            assert!(menu.choice(answer).is_some());
+        }
     }
 }

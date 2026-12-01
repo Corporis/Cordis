@@ -45,13 +45,17 @@ raw-window-handle = { version = "0.6" }
 [dev-dependencies]
 tether-plugin = { path = "plugin-api", features = ["testing"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# The Apple services' loader opens their library (`platform::apple_services`).
 libc = { version = "0.2" }
+# The keychain, on a Mac and an iPhone (`platform::apple_keychain`).
+security-framework = { version = "3", features = ["OSX_10_15"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6" }
 # The main queue, for work AppKit must see on its next turn (`platform::mac::later`).
 # The version GPUI's Mac platform already builds.
 dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
-security-framework = { version = "3", features = ["OSX_10_15"] }
 objc2 = { version = "0.6" }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSAlert",
@@ -153,6 +157,62 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = [
     "WKUserContentController",
     "WKWebView",
     "WKWebViewConfiguration",
+] }
+
+# A phone: SF Symbols and the system's alerts, through UIKit.
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_ios = { workspace = true }
+# A live session kept scheduled in the background: quiet playback.
+objc2-avf-audio = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "AVAudioPlayer",
+    "AVAudioSession",
+    "AVAudioSessionTypes",
+] }
+block2 = { version = "0.6" }
+objc2 = { version = "0.6" }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSKeyValueCoding",
+    "NSNotification",
+    "NSObject",
+    "NSDate",
+    "NSOperation",
+    "NSString",
+    "NSTimer",
+    "NSValue",
+] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
+    "CFCGTypes",
+] }
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "UIAccessibility",
+    "block2",
+    "objc2-core-foundation",
+    "UIAlertController",
+    "UIApplication",
+    "UIColor",
+    "UIControl",
+    "UIGraphicsImageRenderer",
+    "UIGraphicsRenderer",
+    "UIImage",
+    "UIImageConfiguration",
+    "UIImageSymbolConfiguration",
+    "UIInterface",
+    "UIResponder",
+    "UIScene",
+    "UITextField",
+    "UITextInputTraits",
+    "UITraitCollection",
+    "UIView",
+    "UIViewController",
+    "UIWindow",
+    "UIWindowScene",
 ] }
 
 [[bin]]

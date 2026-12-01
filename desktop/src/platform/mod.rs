@@ -2,17 +2,20 @@
 
 use tether_desktop_core::sync::lock;
 
+// A phone has no Apple services to ask a paired device through: only the
+// stand-in that says so is reached there.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 mod device_code;
 pub use device_code::{CodeProblem, DeviceCode, device_code};
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod apple_keychain;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
 mod mac_columns;
 #[cfg(target_os = "macos")]
 mod mac_dialog;
-#[cfg(target_os = "macos")]
-pub mod mac_keychain;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 #[cfg(target_os = "macos")]
@@ -36,17 +39,19 @@ pub(crate) use mac_quicklook::quick_look;
 pub(crate) fn quick_look(_paths: &[String]) -> bool {
     false
 }
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_services;
 #[cfg(target_os = "macos")]
 mod mac_services;
 #[cfg(target_os = "macos")]
 mod mac_symbols;
 #[cfg(target_os = "macos")]
 mod mac_titlebar;
-#[cfg(target_os = "macos")]
-pub use mac_services::apple_service;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple_services::apple_service;
 #[cfg(target_os = "macos")]
 pub(crate) use mac_services::coordinate_file_write;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn apple_service(_request: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
     None
 }
@@ -168,7 +173,60 @@ pub fn app_icon(_points: f32) -> Option<std::sync::Arc<gpui::Image>> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+mod ios_dialog;
+#[cfg(target_os = "ios")]
+pub use ios_dialog::{ask, dismiss};
+#[cfg(target_os = "ios")]
+mod ios_activity;
+#[cfg(target_os = "ios")]
+mod ios_keep_alive;
+#[cfg(target_os = "ios")]
+mod ios_palette;
+#[cfg(target_os = "ios")]
+mod ios_sheet;
+#[cfg(target_os = "ios")]
+mod ios_symbols;
+
+/// A phone's chrome in the system's colours, light or dark; `None` where
+/// the chrome is drawn in the terminal theme's.
+#[cfg(target_os = "ios")]
+pub fn phone_ink(
+    dark: bool,
+    elevated: bool,
+) -> Option<(tether_ui_gpui::Ink, tether_ui_gpui::PhoneColors)> {
+    Some(ios_palette::phone_ink(dark, elevated))
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn phone_ink(
+    _dark: bool,
+    _elevated: bool,
+) -> Option<(tether_ui_gpui::Ink, tether_ui_gpui::PhoneColors)> {
+    None
+}
+
+/// The status bar's text and icons over the chrome: dark over a light
+/// chrome, light over a dark one. Nothing where there is no status bar.
+#[cfg(target_os = "ios")]
+pub fn status_bar(dark: bool) {
+    let style = if dark {
+        gpui_ios::StatusBarContentStyle::Light
+    } else {
+        gpui_ios::StatusBarContentStyle::Dark
+    };
+    gpui_ios::ios::set_status_bar_style(style);
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn status_bar(_dark: bool) {}
+
+#[cfg(target_os = "ios")]
+pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
+    Some(std::sync::Arc::new(ios_symbols::SfSymbols::default()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
     None
 }
@@ -177,17 +235,56 @@ pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
-    answer_terminate, ask, choose_directory, choose_file, dismiss, foreground_command,
-    install_quit_guard, menu, place_window, repair_window, restart_frames, shell_waits,
+    answer_terminate, choose_directory, choose_file, foreground_command, install_quit_guard, menu,
+    place_window, repair_window, restart_frames, shell_waits,
 };
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub use unsupported::{ask, dismiss};
 
-/// This device's secret store: the Mac app's keychain items.
-#[cfg(target_os = "macos")]
-pub use mac_keychain as secrets;
-#[cfg(not(target_os = "macos"))]
+/// This device's secret store: its keychain items, on a Mac and an iPhone.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple_keychain as secrets;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub use unsupported::secrets;
 
 /// What the close button does once the preference is known.
+/// Keeps the process running while `hold`: a live session with the app not
+/// in front. Only an iPhone suspends an app that leaves the screen.
+#[cfg(target_os = "ios")]
+pub fn hold_sessions(hold: bool) {
+    ios_keep_alive::hold(hold);
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn hold_sessions(_hold: bool) {}
+
+/// Whether the window can be glass. A phone's is opaque, and has no tab
+/// strip to lay out: Appearance offers neither there.
+pub const GLASS: bool = !cfg!(target_os = "ios");
+
+/// Whether this device has a shell of its own, listed as a host. A phone
+/// has none: every host it opens is another machine.
+pub const LOCAL_SHELL: bool = !cfg!(target_os = "ios");
+
+/// Whether Settings lists `section` here. A phone has no shell of its own,
+/// so nothing General decides, and no keyboard to bind.
+pub fn shows_section(section: tether_desktop_core::settings::Section) -> bool {
+    use tether_desktop_core::settings::Section;
+    !matches!(form(), tether_ui::Form::Phone(_))
+        || !matches!(section, Section::General | Section::KeyBindings)
+}
+
+/// How the workspace is laid out here: a window, or a phone's one screen.
+pub fn form() -> tether_ui::Form {
+    if cfg!(target_os = "ios") {
+        tether_ui::Form::Phone(tether_ui::phone::Phone::default())
+    } else {
+        tether_ui::Form::Desk
+    }
+}
+
+// A phone's window is never closed, hidden or quit from here.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub enum CloseDecision {
     /// Close the window.
     Allow,
@@ -197,7 +294,9 @@ pub enum CloseDecision {
     Quit,
 }
 
-/// A menu-bar action the window answers on the next GPUI turn.
+/// A menu-bar action the window answers on the next GPUI turn. A phone
+/// has no menu bar to quit from.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub enum Command {
     Quit,
     AcceptHandoff,
@@ -206,6 +305,9 @@ pub enum Command {
         plugin: String,
         token: String,
     },
+    /// `tether://plugin/<id>`: a plugin's Live Activity or notification,
+    /// tapped. Its page opens.
+    OpenPlugin(String),
 }
 
 struct Inbox {
@@ -366,6 +468,57 @@ impl tether_desktop_core::library::Keychain for DeviceKeychain {
     fn keep_credential(&self, id: &str, label: &str, value: &str) -> Result<(), String> {
         secrets::write(secrets::CREDENTIALS, id, label, value)
     }
+}
+
+/// Watches for a password manager's export reaching the app, where the
+/// toolkit would not pass it on (an iPhone). A Mac's services catch their own.
+#[cfg(target_os = "ios")]
+pub(crate) use ios_activity::{catch as catch_activities, credential_tokens};
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn catch_activities() {}
+
+/// The one-time tokens of exports caught since last asked.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn credential_tokens() -> Vec<String> {
+    Vec::new()
+}
+
+/// Whether Settings is a page sheet under the status bar (`ios_sheet`).
+pub(crate) const SETTINGS_SHEET: bool = cfg!(target_os = "ios");
+
+/// Puts Settings on screen as this platform shows it: an iPhone's sheet
+/// rises; elsewhere a window simply opens.
+#[cfg(target_os = "ios")]
+pub(crate) use ios_sheet::{dismiss as dismiss_sheet, present as present_sheet};
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn present_sheet(_window: &gpui::Window) {}
+
+/// Takes Settings off the screen; how long until its window can go.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn dismiss_sheet(_window: &gpui::Window) -> std::time::Duration {
+    std::time::Duration::ZERO
+}
+
+/// Holds back any alert for `pending`: a page is sliding in or out, and an
+/// alert comes up once it rests, as UIKit holds one until a push is done.
+#[cfg(target_os = "ios")]
+pub(crate) use ios_dialog::hold as hold_dialogs;
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn hold_dialogs(_pending: std::time::Duration) {}
+
+/// Whether the person asked the system for less motion: pages then change
+/// in place, and menus and rows appear where they end.
+#[cfg(target_os = "ios")]
+pub(crate) fn reduce_motion() -> bool {
+    objc2_ui_kit::UIAccessibilityIsReduceMotionEnabled()
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn reduce_motion() -> bool {
+    false
 }
 
 #[cfg(test)]

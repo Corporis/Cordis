@@ -190,6 +190,11 @@ pub(crate) fn items() -> impl Iterator<Item = (&'static str, Command)> {
 }
 
 /// A command's name as the menus and the palette list it.
+/// The command the table knows by `id`, as a phone's menu names it.
+pub(crate) fn by_id(id: &str) -> Option<Command> {
+    definitions().find(|item| item.id == id).map(|item| item.command)
+}
+
 pub(crate) fn title(command: Command) -> &'static str {
     definitions().find(|item| item.command == command).map_or("", |item| item.title)
 }

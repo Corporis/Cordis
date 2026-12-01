@@ -1,3 +1,4 @@
+#if os(macOS)
 import Carbon.HIToolbox
 import Foundation
 
@@ -49,3 +50,4 @@ extension KeyBinding {
     return String(utf16CodeUnits: characters, count: length)
   }
 }
+#endif

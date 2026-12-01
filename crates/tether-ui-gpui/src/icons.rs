@@ -48,6 +48,15 @@ pub enum Style {
     TabClose,
     /// `QuietMark`: `UIStyle.Mark.tileWidth`, medium.
     Tile,
+    /// A phone's bar button: UIKit's 17pt, regular.
+    Bar,
+    /// A key on a phone's key bar, at the footnote size it labels keys
+    /// with: 13pt, medium.
+    Key,
+    /// A disclosure chevron or a menu's mark: 13pt, semibold.
+    Caption,
+    /// The symbol in a phone list row's tile: 15pt, medium.
+    Row,
 }
 
 impl Style {
@@ -57,6 +66,9 @@ impl Style {
             Self::Accessory => 10.0,
             Self::TabClose => 9.0,
             Self::Tile => 30.0,
+            Self::Bar => 17.0,
+            Self::Row => 15.0,
+            Self::Key | Self::Caption => 13.0,
         }
     }
 }

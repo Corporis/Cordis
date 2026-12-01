@@ -27,11 +27,35 @@ pub(crate) fn open() -> Result<Library, String> {
     Library::open(&path).inspect_err(|error| eprintln!("tether-desktop: library: {error}"))
 }
 
+/// "Delete <name>?": the one question deleting a host asks, wherever it
+/// is asked — its own page in Settings, or a phone's host list.
+pub(crate) fn delete_question(name: &str) -> Dialog {
+    Dialog::confirm(
+        format!("Delete {name}?"),
+        Some("Its key, password and two-factor secret are removed from every device.".into()),
+        "Delete",
+        Role::Destructive,
+        Vec::new(),
+    )
+}
+
 impl Desktop {
+    /// Deletes host `id` from the library, its secrets with it, and lists
+    /// what is left. The error is why it could not.
+    pub(crate) fn delete_host(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let deleted = match self.library.as_mut() {
+            Some(library) => library.delete(id, &DeviceKeychain),
+            None => Err(UNAVAILABLE.into()),
+        };
+        self.refresh_hosts(cx);
+        deleted
+    }
+
     /// This machine first, then the library by label.
     pub(crate) fn listed(&self) -> Vec<Host> {
         let library = self.library.as_ref().map(Library::hosts).unwrap_or_default();
-        std::iter::once(Host::local()).chain(library).collect()
+        let here = crate::platform::LOCAL_SHELL.then(Host::local);
+        here.into_iter().chain(library).collect()
     }
 
     /// The hosts listed again after a change, and the Apple services

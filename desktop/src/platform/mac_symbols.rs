@@ -8,9 +8,9 @@ use gpui::{Image, ImageFormat};
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation,
-    NSDeviceRGBColorSpace, NSFontWeight, NSFontWeightMedium, NSFontWeightSemibold,
-    NSGraphicsContext, NSImage, NSImageSymbolConfiguration, NSImageSymbolScale,
-    NSRectFillUsingOperation,
+    NSDeviceRGBColorSpace, NSFontWeight, NSFontWeightMedium, NSFontWeightRegular,
+    NSFontWeightSemibold, NSGraphicsContext, NSImage, NSImageSymbolConfiguration,
+    NSImageSymbolScale, NSRectFillUsingOperation,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use tether_desktop_core::sync::lock;
@@ -38,8 +38,11 @@ fn weight(style: Style) -> NSFontWeight {
     // SAFETY: AppKit's font weight constants are immutable statics.
     unsafe {
         match style {
-            Style::Symbol | Style::Badge | Style::Tile => NSFontWeightMedium,
-            Style::Accessory | Style::TabClose => NSFontWeightSemibold,
+            Style::Bar => NSFontWeightRegular,
+            Style::Symbol | Style::Badge | Style::Tile | Style::Key | Style::Row => {
+                NSFontWeightMedium
+            }
+            Style::Accessory | Style::TabClose | Style::Caption => NSFontWeightSemibold,
         }
     }
 }

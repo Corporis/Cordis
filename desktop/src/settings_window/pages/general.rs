@@ -77,7 +77,7 @@ fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
         appearance_picker(THEME, "Theme", terminal.theme.label().into()),
     ];
     let mut note = None;
-    if terminal.theme == Theme::Frosted {
+    if terminal.theme == Theme::Frosted && crate::platform::GLASS {
         if crate::platform::opaque_required() {
             note = Some(Row::Note {
                 text: "Reduce Transparency is on, so the background stays opaque.".into(),
@@ -92,8 +92,10 @@ fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
             });
         }
     }
-    let layout = if terminal.vertical_tabs { "Vertical" } else { "Horizontal" };
-    rows.push(appearance_picker(TAB_LAYOUT, "Tabs", layout.into()));
+    if crate::platform::GLASS {
+        let layout = if terminal.vertical_tabs { "Vertical" } else { "Horizontal" };
+        rows.push(appearance_picker(TAB_LAYOUT, "Tabs", layout.into()));
+    }
     rows.extend(note);
     rows
 }
@@ -158,9 +160,27 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
                 ],
             },
             quick_group(shortcut, unregistered, prefs),
-        ],
+        ]
+        .into_iter()
+        .chain(other_devices(prefs))
+        .collect(),
         ..Page::default()
     }
+}
+
+/// Handoff: this Mac's terminals on the person's other devices. A Mac's
+/// alone; the phone is where they are opened.
+fn other_devices(prefs: &Preferences) -> Option<Group> {
+    cfg!(target_os = "macos").then(|| Group {
+        header: Some("Other Devices".into()),
+        rows: vec![Row::Toggle {
+            id: "handoff".into(),
+            label: "Open These Terminals on My Other Devices".into(),
+            symbol: None,
+            on: prefs.handoff,
+            help: None,
+        }],
+    })
 }
 
 /// The quick terminal: on or off, and while on, how it is summoned and

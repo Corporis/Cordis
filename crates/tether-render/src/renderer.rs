@@ -371,6 +371,8 @@ pub struct TerminalRenderer {
     /// and carries its edge backgrounds out to the surface's edges; `None`
     /// draws it at the corner, for a consumer that lays out its own margin.
     padding: Option<f32>,
+    /// Laid over each frame drawn ([`DrawList::veil`]).
+    veil: f32,
     device_error: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
@@ -538,6 +540,7 @@ impl TerminalRenderer {
             baseline_cache: None,
             metrics_cache: None,
             padding: None,
+            veil: 0.0,
             device_error,
             swash: SwashCache::new(),
             atlas,
@@ -669,7 +672,9 @@ impl TerminalRenderer {
             width: self.config.width as f32,
             height: self.config.height as f32,
         });
-        let list = self.layout.prepare_placed(frame, &metrics, palette, overlay, dirty, placement);
+        let mut list =
+            self.layout.prepare_placed(frame, &metrics, palette, overlay, dirty, placement);
+        list.veil = self.veil;
         #[cfg(feature = "diagnostics")]
         crate::diagnostics::record(
             "metrics_layout_ms",
@@ -803,6 +808,11 @@ impl TerminalRenderer {
                 cursor.color,
                 screen,
             );
+        }
+        // Over everything, the caret included: the page, partly.
+        if list.veil > 0.0 {
+            let veil = list.background.with_alpha(list.veil.min(1.0));
+            self.quads.push_rect(0.0, 0.0, screen.0, screen.1, veil, screen);
         }
         self.quads.upload(&self.device, &self.queue);
 
@@ -961,6 +971,12 @@ impl TerminalRenderer {
     /// non-negative number of pixels is none.
     pub fn set_padding(&mut self, padding: Option<f32>) {
         self.padding = padding.filter(|value| value.is_finite() && *value >= 0.0);
+    }
+
+    /// How much of the page lies over each frame from now on: 0 for none.
+    /// A value that is not a number between 0 and 1 is none.
+    pub fn set_veil(&mut self, veil: f32) {
+        self.veil = if (0.0..=1.0).contains(&veil) { veil } else { 0.0 };
     }
 
     pub fn set_fonts(&mut self, primary: String, wide: String) {

@@ -227,6 +227,9 @@ pub struct Preferences {
     /// Settings ▸ General ▸ When the Last Tab Closes: Quit, rather than
     /// staying with no open terminals (`LastTabPreference`).
     pub quit_after_last_tab: bool,
+    /// Settings ▸ General ▸ Other Devices: this Mac's terminals are served
+    /// to the person's other devices (`handoff`).
+    pub handoff: bool,
     pub terminal: TerminalAppearance,
     /// Kept apart from `terminal`, which is copied into every pane.
     pub fonts: TerminalFonts,
@@ -297,6 +300,7 @@ impl Default for Preferences {
             history_lines: Some(crate::history::DEFAULT_LINES),
             key_bindings: None,
             quit_after_last_tab: false,
+            handoff: false,
             terminal: TerminalAppearance::default(),
             fonts: TerminalFonts::default(),
         }
@@ -395,6 +399,7 @@ impl Preferences {
         }
         prefs.quit_after_last_tab =
             value.get("closeLastTab").and_then(Value::as_str) == Some("quit");
+        prefs.handoff = value.get("handoff").and_then(Value::as_bool) == Some(true);
         if let Some(open_local) = value.get("openLocal").and_then(Value::as_bool) {
             prefs.open_local = open_local;
         }
@@ -449,6 +454,7 @@ impl Preferences {
             "close": self.close.stored(),
             "openLocal": self.open_local,
             "closeLastTab": if self.quit_after_last_tab { "quit" } else { "stay" },
+            "handoff": self.handoff,
             "historyLines": self.history_lines,
             "keyBindings": self.key_bindings,
             "terminal": {

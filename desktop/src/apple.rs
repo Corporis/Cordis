@@ -34,6 +34,24 @@ pub(crate) struct Apple {
 }
 
 impl Desktop {
+    /// The host list's Sync: the library through iCloud, both ways, where
+    /// the Apple services run; elsewhere the library listed again. Said in
+    /// a dialog when it could not.
+    pub(crate) fn sync_library(&mut self, cx: &mut Context<Self>) {
+        match platform::apple_service(&json!({"action":"sync"})) {
+            Some(Err(error)) => self.tell(Dialog::notice("Could Not Sync", error), cx),
+            Some(Ok(_)) => {
+                self.poll_apple(cx);
+            }
+            None => self.refresh_hosts(cx),
+        }
+    }
+
+    /// The library is being brought up to date through iCloud.
+    pub(crate) fn syncing(&self) -> bool {
+        self.apple.state["syncing"] == true
+    }
+
     pub(crate) fn local_machine(&self) -> Option<&str> {
         self.apple.state["localMachine"].as_str().filter(|name| !name.is_empty())
     }
@@ -55,6 +73,13 @@ impl Desktop {
             }
             Some(Ok(state)) => state,
         };
+        // An export the toolkit caught for them (an iPhone's).
+        for token in platform::credential_tokens() {
+            let request = json!({"action":"credentialToken","token":token});
+            if let Some(Err(error)) = platform::apple_service(&request) {
+                self.fail("Could Not Import", &error, cx);
+            }
+        }
         let wanted = state["wantsLibrary"] == true;
         let applied = (wanted || state["libraryChanges"].as_u64().unwrap_or(0) > 0)
             && self.exchange_library(wanted, cx);
@@ -69,6 +94,10 @@ impl Desktop {
             return true;
         }
         let old = std::mem::replace(&mut self.apple.state, state);
+        // This Mac's name, the first time the services give it: Handoff lists it.
+        if old["localMachine"] != self.apple.state["localMachine"] {
+            self.follow_handoff(cx);
+        }
         self.tell_credential_problem(&old, cx);
         let imported = self.take_credential(&old);
         self.receive_handoff(&old, applied, cx);

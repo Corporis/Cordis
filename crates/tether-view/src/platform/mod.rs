@@ -1,17 +1,17 @@
 //! The child surface a terminal view draws into: what only a platform has.
 
-#[cfg(target_os = "macos")]
-mod mac;
-#[cfg(target_os = "macos")]
-mod mac_preedit;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_preedit;
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 mod unsupported;
 #[cfg(windows)]
 mod windows;
 
-#[cfg(target_os = "macos")]
-pub use mac::ChildSurface;
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple::ChildSurface;
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 pub use unsupported::ChildSurface;
 #[cfg(windows)]
 pub use windows::ChildSurface;
@@ -21,7 +21,7 @@ use crate::model::grid::Area;
 /// The part of `hole` that lies on `terminal`, in points from the
 /// terminal's top left. A point of slack, so a device-pixel border does not
 /// leave a sliver of terminal over the hole's edge.
-#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios", windows)), allow(dead_code))]
 fn clip_hole(terminal: Area, hole: Area) -> Option<Area> {
     const PAD: f32 = 1.0;
     let x0 = terminal.x.max(hole.x - PAD);
@@ -35,6 +35,22 @@ fn clip_hole(terminal: Area, hole: Area) -> Option<Area> {
         width,
         height,
     })
+}
+
+/// The software keyboard's language, when this platform has one to ask.
+#[cfg(target_os = "ios")]
+pub(crate) fn keyboard_language() -> Option<String> {
+    let main = objc2::MainThreadMarker::new()?;
+    // The responder's own `textInputMode` is GPUI's view, not ours to reach;
+    // the current mode is the same keyboard, and UIKit still answers it.
+    #[allow(deprecated)]
+    let mode = objc2_ui_kit::UITextInputMode::currentInputMode(main)?;
+    mode.primaryLanguage().map(|language| language.to_string())
+}
+
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn keyboard_language() -> Option<String> {
+    None
 }
 
 #[cfg(test)]

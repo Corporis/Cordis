@@ -21,6 +21,9 @@ pub enum HistoryEvent {
 pub(crate) struct Capture {
     pub events: Vec<HistoryEvent>,
     pub main_screen: Vec<HistoryRow>,
+    /// Where the cursor was on the main screen when a full-screen program
+    /// covered it.
+    pub main_cursor: Option<crate::Position>,
     pub main_history: usize,
     pub reflowed: bool,
     pub boundary: Boundary,
@@ -97,6 +100,14 @@ fn parameter(bytes: &[u8]) -> Option<u16> {
 /// Produce only text and SGR from a structured archive. Never replay remote
 /// OSC, device queries, input modes, or bytes that can reach a PTY.
 pub(crate) fn display_bytes(rows: &[HistoryRow]) -> Vec<u8> {
+    let mut out = row_text(rows);
+    out.push_str("\x1b[0m\r\n── Session restored ──\r\n");
+    out.into_bytes()
+}
+
+/// `rows` drawn from where the cursor is, each ended as it was: a row a
+/// line wrapped out of runs on, any other ends with a new line.
+pub(crate) fn row_text(rows: &[HistoryRow]) -> String {
     use crate::{Color as C, NamedColor as N, Underline};
     use std::fmt::Write;
     fn color(out: &mut String, value: C, foreground: bool) {
@@ -190,6 +201,5 @@ pub(crate) fn display_bytes(rows: &[HistoryRow]) -> Vec<u8> {
             out.push_str("\x1b[0m\r\n");
         }
     }
-    out.push_str("\x1b[0m\r\n── Session restored ──\r\n");
-    out.into_bytes()
+    out
 }

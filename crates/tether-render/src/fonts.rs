@@ -37,9 +37,13 @@ fn catalogue() -> &'static Mutex<Catalogue> {
         // fontdb 0.23 otherwise attempts Linux font directories on iOS.
         #[cfg(not(target_os = "ios"))]
         db.load_system_fonts();
+        #[cfg(target_os = "ios")]
+        crate::ios_fonts::load(&mut db);
         normalize_monospace_metadata(&mut db);
         #[cfg(target_os = "macos")]
         db.set_monospace_family("Menlo");
+        #[cfg(target_os = "ios")]
+        db.set_monospace_family(crate::ios_fonts::MONOSPACE);
         #[cfg(windows)]
         db.set_monospace_family("Consolas");
         // A stored face id has to be a family query. PostScript names are not

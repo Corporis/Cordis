@@ -226,7 +226,9 @@ impl Terminal {
             if let Some((index, checkpoint)) = boundary {
                 let depth = self.display.history_depth();
                 let primary = (!alternate && checkpoint == Checkpoint::Screen).then(|| {
-                    self.display.active_rows(self.size.columns, 0..usize::from(self.size.rows))
+                    let rows =
+                        self.display.active_rows(self.size.columns, 0..usize::from(self.size.rows));
+                    (rows, self.display.live_cursor())
                 });
                 let ended = self.display.finish_sequence(chunk[index]);
                 let now_alternate = self.display.is_alternate_screen();
@@ -239,7 +241,9 @@ impl Terminal {
                     capture.reflowed = false;
                 }
                 if !alternate && now_alternate {
-                    capture.main_screen = primary.unwrap_or_default();
+                    let (rows, cursor) = primary.unzip();
+                    capture.main_screen = rows.unwrap_or_default();
+                    capture.main_cursor = cursor.flatten();
                     capture.main_history = depth;
                 }
                 if alternate && !now_alternate && capture.reflowed {
@@ -486,6 +490,28 @@ impl Terminal {
         Some(crate::input::encode(&event, modes).repeat(lines.unsigned_abs().min(120) as usize))
     }
 
+    /// The screen as bytes: fed to a fresh terminal of the same size, it
+    /// shows what this one shows, and the bytes that come next land where
+    /// they would have here. What a second window is sent before the live
+    /// output. Empty only if the engine could not format its own state.
+    ///
+    /// The engine formats only the screen in front. Under a full-screen
+    /// program that is the alternate screen, so the shell it covers is
+    /// drawn first — known only to a terminal that records history, as
+    /// every desktop session does.
+    pub fn state(&self) -> Vec<u8> {
+        let mut bytes = match &self.history {
+            Some(capture) if self.display.is_alternate_screen() => {
+                covered_screen(&capture.main_screen, capture.main_cursor)
+            }
+            _ => Vec::new(),
+        };
+        if let Some(state) = self.display.format_state() {
+            bytes.extend_from_slice(&state);
+        }
+        bytes
+    }
+
     /// The modes the remote program has set, as input would be encoded
     /// against them now.
     pub fn modes(&self) -> Modes {
@@ -663,6 +689,21 @@ impl std::fmt::Debug for Terminal {
 }
 
 /// Reply to color queries only for colors the frontend supplies. Clipboard
+/// The main screen a full-screen program covers, drawn from the top with
+/// the cursor left where it was, so the program's own switch saves it.
+fn covered_screen(rows: &[HistoryRow], cursor: Option<Position>) -> Vec<u8> {
+    let mut text = String::from("\x1b[H");
+    text.push_str(&crate::history::row_text(rows));
+    // The last row's line ending would scroll the top row away.
+    if text.ends_with("\r\n") {
+        text.truncate(text.len() - 2);
+    }
+    if let Some(cursor) = cursor {
+        text.push_str(&format!("\x1b[{};{}H", cursor.row + 1, cursor.column + 1));
+    }
+    text.into_bytes()
+}
+
 /// reads never go to a producer, even if an engine emits an empty reply.
 fn reply_allowed(palette: Option<Palette>, reply: &[u8]) -> bool {
     let Some(body) = reply.strip_prefix(b"\x1b]") else { return true };

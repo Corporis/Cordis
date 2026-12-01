@@ -253,6 +253,7 @@ impl PanelView {
             }
             Item::Busy => panel_busy(ink),
             Item::Spacer => div().flex_1().into_any_element(),
+            Item::Indent => div().flex_none().w(px(UI_ROW)).into_any_element(),
             Item::Header(text) => div()
                 .min_w(px(0.0))
                 .truncate()

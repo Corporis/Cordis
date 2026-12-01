@@ -138,6 +138,9 @@ pub struct DrawList {
     pub images: Vec<ImageQuad>,
     /// At most one caret, after the text so a block sits over its glyph.
     pub cursor: Option<CursorQuad>,
+    /// How much of the page lies over everything else: a screen faded as
+    /// the last of a session that went away. 0 shows it as it is.
+    pub veil: f32,
 }
 
 impl DrawList {

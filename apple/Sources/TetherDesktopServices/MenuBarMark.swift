@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 
 /// The menu-bar icon the GPUI host shows (`tether_desktop_menu_bar_icon_v1`).
@@ -68,3 +69,4 @@ enum MenuBarMark {
     return CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height)
   }
 }
+#endif

@@ -1,7 +1,8 @@
-//! This device's keychain items: generic passwords in the data-protection
-//! keychain, this device only, never synchronized. The desktop is the only
-//! writer. Reading them needs the app's keychain access group, which a
-//! team-signed bundle carries (`scripts/build-desktop-app.sh`).
+//! This device's keychain items, on a Mac and on an iPhone: generic
+//! passwords in the data-protection keychain, this device only, never
+//! synchronized. The app is the only writer. On a Mac reading them needs
+//! the app's keychain access group, which a team-signed bundle carries
+//! (`scripts/build-desktop-app.sh`); an iPhone's keychain is the app's own.
 
 use security_framework::access_control::{ProtectionMode, SecAccessControl};
 use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
@@ -76,19 +77,24 @@ pub fn forget(service: &str, account: &str) -> Result<(), String> {
 
 /// Every item of `service`, as its account and label: what Settings ▸
 /// Security lists. Never the data — this reads no password. The
-/// data-protection keychain first, then the legacy one older items are in.
+/// data-protection keychain first, then the legacy one older items are in
+/// — a Mac's alone; an iPhone has the one keychain.
 pub fn saved(service: &str) -> Result<Vec<(String, String)>, String> {
     let mut found: Vec<(String, String)> = Vec::new();
-    for protected in [true, false] {
+    let keychains: &[bool] = if cfg!(target_os = "macos") { &[true, false] } else { &[true] };
+    for &protected in keychains {
         let mut options = ItemSearchOptions::new();
         options
             .class(ItemClass::generic_password())
             .service(service)
             .load_attributes(true)
             .limit(Limit::All);
+        #[cfg(target_os = "macos")]
         if protected {
             options.ignore_legacy_keychains();
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = protected;
         let results = match options.search() {
             Ok(results) => results,
             Err(error) if error.code() == NOT_FOUND => continue,

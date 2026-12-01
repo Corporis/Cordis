@@ -65,11 +65,18 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         match event {
-            TerminalEvent::Pressed => self.select(id, cx),
+            TerminalEvent::Pressed => {
+                self.select(id, cx);
+                // A tap on a phone's terminal brings its keyboard up.
+                if self.on_phone(cx) {
+                    window.request_virtual_keyboard();
+                }
+            }
             TerminalEvent::Changed => self.terminal_changed(id, cx),
             TerminalEvent::Ended(_) => self.stopped(id, session, window, cx),
             TerminalEvent::LinkActivated(link) => self.open_link(id, link, cx),
             TerminalEvent::ContextMenu(link) => {
+                self.select(id, cx);
                 self.open_terminal_menu(id, link.clone(), window, cx)
             }
             TerminalEvent::Clipboard(text) => {
@@ -83,6 +90,7 @@ impl Desktop {
             // A chip is named from the program in front and the directory
             // (`refreshLabels`), not from the title a program sets.
             TerminalEvent::TitleChanged(_) => {}
+            TerminalEvent::Latched(held) => self.show_latch(*held, cx),
         }
     }
 

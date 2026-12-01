@@ -82,6 +82,7 @@ impl Plugin for WebPlugin {
             .then(|| Accessory {
                 symbol: self.manifest.symbol.clone(),
                 name: self.manifest.name.clone(),
+                placement: tether_plugin::Placement::Inspector,
             })
     }
 

@@ -31,6 +31,7 @@ impl Desktop {
         let id = self.terminals.create(&host.id);
         self.workspaces = self.workspaces.adopting(id, page);
         self.connect_terminals(vec![id], host, window, cx);
+        self.show_terminal(window, cx);
     }
 
     /// `⌘\` and `⇧⌘\`: a new terminal beside the selected one.

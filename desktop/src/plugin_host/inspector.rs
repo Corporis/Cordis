@@ -49,7 +49,7 @@ pub(super) fn answer_show(
 
 impl Desktop {
     /// No plugin is shown in the inspector, and the chrome closes it.
-    pub(super) fn close_inspector(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_inspector(&mut self, cx: &mut Context<Self>) {
         self.plugins.inspector = None;
         self.chrome.update(cx, |view, cx| {
             view.workspace.inspector = false;
@@ -150,6 +150,9 @@ impl Desktop {
                 cx.notify();
             }
         });
+        if let Some(Err(error)) = self.plugins.publish_living() {
+            self.fail("Could Not Show Activity", &error, cx);
+        }
         self.sync_tab_chips(cx);
     }
 
@@ -263,6 +266,18 @@ impl Desktop {
         self.sync_plugins(cx);
     }
 
+    /// A press in the status popup's menu, for the plugin whose list it is.
+    pub(super) fn status_menu_event(&mut self, event: PanelEvent, cx: &mut Context<Self>) {
+        if let Some(plugin) = self.plugins.inspector.as_deref().and_then(|id| self.enabled(id)) {
+            plugin.status_panel_event(event);
+        }
+        self.sync_plugins(cx);
+    }
+
+    pub(super) fn enabled(&self, id: &str) -> Option<Arc<dyn tether_plugin::Plugin>> {
+        self.plugins.enabled().into_iter().find(|plugin| plugin.metadata().id == id)
+    }
+
     /// A notice was clicked: its plugin opens, and hears what it carried.
     pub(crate) fn open_notice(
         &mut self,
@@ -276,6 +291,23 @@ impl Desktop {
         {
             plugin.notification_activated(token);
         }
+    }
+
+    /// A plugin's page, from outside the window: its Live Activity tapped.
+    /// One that is not enabled any more opens nothing.
+    pub(crate) fn open_plugin(
+        &mut self,
+        id: &str,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.enabled(id).is_none() {
+            return;
+        }
+        crate::platform::reveal();
+        window.activate_window();
+        self.show_plugin(id, cx);
+        self.sync(cx);
     }
 
     pub(crate) fn show_plugin(&mut self, id: &str, cx: &mut Context<Self>) {

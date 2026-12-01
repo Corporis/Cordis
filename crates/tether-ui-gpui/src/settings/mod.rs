@@ -31,6 +31,9 @@ use crate::paint::{SYSTEM_FONT, paint};
 use crate::view::Ink;
 use controls::{footer_button, push_button};
 use rows::row;
+
+mod phone;
+pub use phone::PhoneSettings;
 use tether_ui::Chrome;
 use tether_ui::{Group, Page, Row, SectionRow, SettingsEvent, Tone};
 
@@ -45,13 +48,73 @@ pub const APP_ICON: f32 = 18.0;
 pub const WIDTH: f32 = 820.0;
 pub const HEIGHT: f32 = 552.0;
 
-/// The type scale: a Mac's body, the title bar's title, a section's
-/// header, and what is said under a group.
-const BODY: f32 = 13.0;
-const TITLE: f32 = 15.0;
-const HEADER: f32 = 12.0;
-const FOOTNOTE: f32 = 11.0;
-const CAPTION: f32 = 10.0;
+/// What a form is measured in: the type scale, a row and its controls,
+/// and the rhythm between groups. A Mac's, or a phone's (UIKit's grouped
+/// table: 44-point rows, 17-point text, its switch).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Metrics {
+    /// The type scale: the body, the title bar's title, a section's
+    /// header, what is said under a group, and the smallest words.
+    pub(super) body: f32,
+    pub(super) title: f32,
+    pub(super) header: f32,
+    pub(super) footnote: f32,
+    pub(super) caption: f32,
+    /// Rhythm: tight inside a group, generous between groups.
+    pub(super) group_gap: f32,
+    pub(super) header_gap: f32,
+    /// A row: its least height, and the inset of its content and hairline.
+    pub(super) row: f32,
+    pub(super) row_inset: f32,
+    pub(super) card_radius: f32,
+    /// Controls: one height for fields, pop-ups, buttons and wells.
+    pub(super) control: f32,
+    pub(super) control_radius: f32,
+    /// A text field's width at a row's end.
+    pub(super) field_width: f32,
+    /// The switch's track; its knob is inset from it.
+    pub(super) switch_width: f32,
+    pub(super) switch_height: f32,
+}
+
+impl Metrics {
+    pub(super) const MAC: Self = Self {
+        body: 13.0,
+        title: 15.0,
+        header: 12.0,
+        footnote: 11.0,
+        caption: 10.0,
+        group_gap: 22.0,
+        header_gap: 6.0,
+        row: 34.0,
+        row_inset: 12.0,
+        card_radius: 10.0,
+        control: 22.0,
+        control_radius: 6.0,
+        field_width: 240.0,
+        switch_width: 32.0,
+        switch_height: 18.0,
+    };
+
+    pub(super) const PHONE: Self = Self {
+        body: 17.0,
+        title: 17.0,
+        header: 13.0,
+        footnote: 13.0,
+        caption: 12.0,
+        group_gap: 28.0,
+        header_gap: 7.0,
+        row: 44.0,
+        row_inset: 16.0,
+        card_radius: 10.0,
+        control: 32.0,
+        control_radius: 8.0,
+        field_width: 190.0,
+        switch_width: 51.0,
+        switch_height: 31.0,
+    };
+}
+
 /// `NSColor.placeholderTextColor`: the text colour at this opacity.
 const PLACEHOLDER_ALPHA: f32 = 0.35;
 /// AppKit's line: ascender to descender, where GPUI's own is taller.
@@ -72,23 +135,11 @@ const TOOLBAR: f32 = SIDEBAR_TOP;
 /// The form's column: never wider than this, centred in the window.
 const COLUMN: f32 = 600.0;
 const COLUMN_INSET: f32 = 20.0;
-/// Rhythm: tight inside a group, generous between groups.
-const GROUP_GAP: f32 = 22.0;
-const HEADER_GAP: f32 = 6.0;
+/// The space under a group, before what is said under it.
 const UNDER_CARD: f32 = 8.0;
-/// A row: its least height, and the inset of its content and hairline.
-const ROW: f32 = 34.0;
-const ROW_INSET: f32 = 12.0;
-const CARD_RADIUS: f32 = 10.0;
-/// Controls: one height for fields, pop-ups, buttons and wells.
-const CONTROL: f32 = 22.0;
-const CONTROL_RADIUS: f32 = 6.0;
-/// A text field's width at a row's end, and a shortcut well's.
-const FIELD_WIDTH: f32 = 240.0;
+/// A shortcut well's width.
 const WELL_WIDTH: f32 = 96.0;
-/// The Mac switch: its track, its knob, and the off track's ink.
-const SWITCH_WIDTH: f32 = 32.0;
-const SWITCH_HEIGHT: f32 = 18.0;
+/// The switch's knob inset in its track, and the off track's ink.
 const SWITCH_INSET: f32 = 2.0;
 const SWITCH_OFF_ALPHA: f32 = 0.18;
 /// The keyboard focus ring: its width and opacity over the accent.
@@ -133,6 +184,17 @@ pub struct SettingsView {
     sidebar: Option<FocusHandle>,
     /// The field with the caret, as of this frame: its frame draws the ring.
     focused_field: Option<String>,
+    /// On a phone: the list or a pushed page, one at a time.
+    pub phone: Option<PhoneSettings>,
+    /// The phone's push and pop between the list and a page.
+    stack: crate::motion::Stack,
+    /// A page inside a section going or coming back, while it slides away:
+    /// what it showed and its own fields (`phone::Leaving`).
+    leaving: Option<phone::Leaving>,
+    /// The push or pop inside a section.
+    within: crate::motion::Stack,
+    /// Back was asked for: the page that comes next is the one under.
+    backing: bool,
 }
 
 impl EventEmitter<SettingsEvent> for SettingsView {}
@@ -156,16 +218,23 @@ impl SettingsView {
             focus: HashMap::new(),
             sidebar: None,
             focused_field: None,
+            phone: None,
+            stack: crate::motion::Stack::default(),
+            leaving: None,
+            within: crate::motion::Stack::default(),
+            backing: false,
         }
     }
 
     /// Shows `page`. Another page's fields start again from what it says.
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         if page.key != self.fields_of {
-            self.fields.clear();
-            self.focus.clear();
+            let fields = std::mem::take(&mut self.fields);
+            let focus = std::mem::take(&mut self.focus);
+            phone::leave(self, &page, fields, focus);
             self.fields_of = page.key.clone();
         }
+        self.backing = false;
         // A field whose row left the page comes back saying what its row says.
         self.fields.retain(|id, _| {
             page.groups.iter().flat_map(|group| &group.rows).any(|row| match row {
@@ -232,6 +301,11 @@ impl SettingsView {
         self.sidebar.get_or_insert_with(|| cx.focus_handle().tab_stop(true)).clone()
     }
 
+    /// What this form is measured in: a phone's, or a Mac's.
+    fn metrics(&self) -> Metrics {
+        if self.phone.is_some() { Metrics::PHONE } else { Metrics::MAC }
+    }
+
     fn symbol(&self, which: Icon, rgb: u32, alpha: f32) -> AnyElement {
         icon(self.symbols.as_deref(), which, Style::Symbol, rgb, alpha)
     }
@@ -258,6 +332,7 @@ impl SettingsView {
                 cx.stop_propagation();
             }
             "escape" if self.page.back => {
+                self.backing = true;
                 cx.emit(SettingsEvent::Back);
                 cx.stop_propagation();
             }
@@ -268,12 +343,16 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = self.metrics();
         let ink = self.ink;
         self.focused_field = self
             .fields
             .iter()
             .find(|(_, (field, _))| field.read(cx).focus_handle().is_focused(window))
             .map(|(id, _)| id.clone());
+        if let Some(phone) = self.phone {
+            return phone::render(self, phone, window, cx);
+        }
         let sidebar_focus = self.sidebar_focus(cx);
         // Nothing has focus when the window opens: the sections take it, so
         // the arrows work at once, as in System Settings.
@@ -286,7 +365,7 @@ impl Render for SettingsView {
             .flex_row()
             .size_full()
             .font_family(SYSTEM_FONT)
-            .text_size(px(BODY))
+            .text_size(px(m.body))
             .line_height(relative(LINE))
             .text_color(paint(ink.chrome.text, ink.chrome.text_alpha))
             .on_key_down(cx.listener(Self::key_down))
@@ -301,6 +380,7 @@ fn sidebar(
     focused: bool,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
+    let m = view.metrics();
     let ink = view.ink;
     let rows: Vec<AnyElement> = view
         .sections
@@ -354,15 +434,15 @@ fn sidebar(
         .items_center()
         .gap(px(Chrome::SPACE_GROUP))
         .px(px(Chrome::SPACE_INSET))
-        .py(px(CARD_RADIUS))
+        .py(px(m.card_radius))
         .border_t_1()
         .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha))
         .children(view.app_icon.clone().map(|image| img(image).flex_none().size(px(APP_ICON))))
-        .child(div().text_size(px(CAPTION)).font_weight(FontWeight::MEDIUM).child("Tether"))
+        .child(div().text_size(px(m.caption)).font_weight(FontWeight::MEDIUM).child("Tether"))
         .child(div().flex_1())
         .child(
             div()
-                .text_size(px(CAPTION))
+                .text_size(px(m.caption))
                 .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha * 0.7))
                 .child(format!("v{}", view.version)),
         );
@@ -415,6 +495,7 @@ fn sheen(tint: u32) -> u32 {
 /// The title bar's row: Back when the page was pushed, then the title and,
 /// for a page about one thing, what that thing is.
 fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>) -> gpui::Div {
+    let m = view.metrics();
     let ink = view.ink;
     let back = page.back.then(|| {
         let focus = view.focus_handle("back", cx);
@@ -427,8 +508,8 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(CONTROL + Chrome::SPACE_INLINE))
-                .rounded(px(CONTROL_RADIUS))
+                .size(px(m.control + Chrome::SPACE_INLINE))
+                .rounded(px(m.control_radius))
                 .child(view.symbol(Icon::ChevronLeft, ink.chrome.text, ink.chrome.text_alpha))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back))),
             &focus,
@@ -439,7 +520,7 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
     });
     let subtitle = (!page.subtitle.is_empty()).then(|| {
         div()
-            .text_size(px(FOOTNOTE))
+            .text_size(px(m.footnote))
             .text_color(view.secondary())
             .truncate()
             .child(page.subtitle.clone())
@@ -451,7 +532,7 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
         .flex_row()
         .items_center()
         .gap(px(Chrome::SPACE_SMALL))
-        .pl(px(if page.back { Chrome::SPACE_INSET } else { COLUMN_INSET + ROW_INSET }))
+        .pl(px(if page.back { Chrome::SPACE_INSET } else { COLUMN_INSET + m.row_inset }))
         .pr(px(COLUMN_INSET))
         .children(back)
         .child(
@@ -461,7 +542,7 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
                 .flex_col()
                 .child(
                     div()
-                        .text_size(px(TITLE))
+                        .text_size(px(m.title))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(page.title.clone()),
@@ -532,6 +613,7 @@ fn group(
     group: &Group,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let m = view.metrics();
     let ink = view.ink;
     let notes: Vec<(&str, Tone)> = group
         .rows
@@ -556,7 +638,7 @@ fn group(
                 .when(at > 0, |cell| {
                     cell.child(
                         div()
-                            .mx(px(ROW_INSET))
+                            .mx(px(m.row_inset))
                             .h(px(Chrome::HAIRLINE))
                             .bg(paint(ink.chrome.separator, ink.chrome.separator_alpha)),
                     )
@@ -569,7 +651,7 @@ fn group(
         div()
             .flex()
             .flex_col()
-            .rounded(px(CARD_RADIUS))
+            .rounded(px(m.card_radius))
             .bg(paint(ink.group, 1.0))
             .border_1()
             .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha * 0.6))
@@ -594,9 +676,9 @@ fn group(
             .flex()
             .flex_col()
             .gap(px(Chrome::SPACE_TIGHT))
-            .px(px(ROW_INSET))
+            .px(px(m.row_inset))
             .pt(px(if card.is_some() || bar.is_some() { Chrome::SPACE_INLINE } else { 0.0 }))
-            .text_size(px(FOOTNOTE))
+            .text_size(px(m.footnote))
             .children(
                 notes
                     .into_iter()
@@ -608,12 +690,12 @@ fn group(
         .max_w(px(COLUMN))
         .flex()
         .flex_col()
-        .pt(px(if index == 0 { Chrome::SPACE_TIGHT } else { GROUP_GAP }))
+        .pt(px(if index == 0 { Chrome::SPACE_TIGHT } else { m.group_gap }))
         .children(group.header.clone().map(|header| {
             div()
-                .px(px(ROW_INSET))
-                .pb(px(HEADER_GAP))
-                .text_size(px(HEADER))
+                .px(px(m.row_inset))
+                .pb(px(m.header_gap))
+                .text_size(px(m.header))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(view.secondary())
                 .child(header)
@@ -625,14 +707,14 @@ fn group(
 }
 
 /// A row's frame: its height and inset, its content laid out leading to trailing.
-fn line() -> gpui::Div {
+fn line(m: Metrics) -> gpui::Div {
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(Chrome::SPACE_GROUP))
-        .min_h(px(ROW))
-        .px(px(ROW_INSET))
+        .min_h(px(m.row))
+        .px(px(m.row_inset))
 }
 
 #[cfg(all(test, feature = "test-support"))]
@@ -709,8 +791,18 @@ mod clicks {
     #[gpui::test]
     fn a_click_on_a_section_a_link_or_a_button_is_an_event(cx: &mut TestAppContext) {
         let sections = vec![
-            SectionRow { title: "General".into(), icon: Icon::General, tint: 0x8E8E93 },
-            SectionRow { title: "Identities".into(), icon: Icon::Identities, tint: 0x30B0C7 },
+            SectionRow {
+                title: "General".into(),
+                icon: Icon::General,
+                tint: 0x8E8E93,
+                hidden: false,
+            },
+            SectionRow {
+                title: "Identities".into(),
+                icon: Icon::Identities,
+                tint: 0x30B0C7,
+                hidden: false,
+            },
         ];
         let page = Page {
             key: "list".into(),
@@ -850,5 +942,60 @@ mod clicks {
             *events.borrow(),
             [SettingsEvent::Step("size".into(), false), SettingsEvent::Step("size".into(), true)]
         );
+    }
+
+    /// On a phone, a page inside a section gives way by sliding: deeper is
+    /// a push, Back a pop, and the page going keeps what was typed in it
+    /// while it is still on screen.
+    #[gpui::test]
+    fn a_page_inside_a_section_slides_and_keeps_its_fields(cx: &mut TestAppContext) {
+        let section = Page { key: "Identities".into(), back: false, ..Page::default() };
+        let host = Page { back: true, ..password_page(false, "typed") };
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.phone = Some(PhoneSettings { pushed: true, motion: true, sheet: false });
+            view.show(section.clone(), cx);
+            view
+        });
+        let view = window.root(cx).unwrap();
+        let leaving = |cx: &mut TestAppContext| {
+            view.update(cx, |view, _| {
+                view.leaving.as_ref().map(|leaving| (leaving.page_key(), leaving.forward()))
+            })
+        };
+        view.update(cx, |view, cx| view.show(host.clone(), cx));
+        assert_eq!(leaving(cx), Some(("Identities".into(), true)), "deeper is a push");
+
+        view.update(cx, |view, cx| {
+            view.field("password", "typed", "", true, cx);
+            view.backing = true;
+            view.show(section.clone(), cx);
+        });
+        assert_eq!(leaving(cx), Some((host.key.clone(), false)), "Back is a pop");
+        let kept = view.update(cx, |view, cx| {
+            view.leaving.as_ref().and_then(|leaving| leaving.field_text("password", cx))
+        });
+        assert_eq!(kept.as_deref(), Some("typed"));
+        assert!(view.update(cx, |view, _| view.fields.is_empty()), "the page shown has its own");
+
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        view.update(&mut cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(view.update(&mut cx, |view, _| view.leaving.is_none()), "gone once it has slid");
+    }
+
+    #[gpui::test]
+    fn without_motion_a_page_changes_in_place(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.phone = Some(PhoneSettings { pushed: true, motion: false, sheet: false });
+            view.show(Page { key: "a".into(), ..Page::default() }, cx);
+            view.show(Page { key: "b".into(), back: true, ..Page::default() }, cx);
+            view
+        });
+        let view = window.root(cx).unwrap();
+        assert!(view.update(cx, |view, _| view.leaving.is_none()));
     }
 }

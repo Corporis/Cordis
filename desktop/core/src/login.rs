@@ -102,6 +102,20 @@ pub fn lost(display: &str, reason: &str, local: bool) -> Dialog {
     )
 }
 
+/// Why a connection went away, as a person is told it: the cause after
+/// "The connection was lost.", as a sentence of its own — a backend's
+/// "the shell closed" reads "The shell closed."
+pub fn lost_because(cause: &str) -> String {
+    let cause = cause.trim();
+    let mut chars = cause.chars();
+    let Some(first) = chars.next() else { return "The connection was lost.".into() };
+    let mut sentence: String = first.to_uppercase().chain(chars).collect();
+    if !sentence.ends_with(['.', '!', '?']) {
+        sentence.push('.');
+    }
+    format!("The connection was lost. {sentence}")
+}
+
 /// Why a connection failed, in the words a person is shown (the Swift
 /// facade's `errorDescription`). `keys` names the credentials offered, by
 /// position, so a key that was left out is named.
@@ -141,7 +155,7 @@ pub fn describe(error: &tether_core::TetherError, keys: &[String]) -> String {
         E::NothingToOffer => "No credentials were offered.".into(),
         E::ShellRefused { cause } => format!("Could not open a shell. {cause}"),
         E::Unsupported { what } => format!("This device does not offer {what}."),
-        E::Disconnected { cause } => format!("The connection was lost. {cause}"),
+        E::Disconnected { cause } => lost_because(&cause.to_string()),
         E::SessionEnded => "The session has ended.".into(),
         E::Protocol { cause } => {
             let cause = cause.trim();
@@ -212,6 +226,13 @@ pub fn is_account_password(prompt: &Prompt) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_connection_says_why_in_a_sentence_of_its_own() {
+        assert_eq!(lost_because("the shell closed"), "The connection was lost. The shell closed.");
+        assert_eq!(lost_because("Broken pipe."), "The connection was lost. Broken pipe.");
+        assert_eq!(lost_because("  "), "The connection was lost.");
+    }
 
     fn prompt(text: &str, echo: bool) -> Prompt {
         Prompt { text: text.into(), echo }

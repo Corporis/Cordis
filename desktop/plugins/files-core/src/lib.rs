@@ -24,8 +24,8 @@ use std::sync::Arc;
 
 use model::Inner;
 use tether_plugin::{
-    Accessory, Attachment, BoxFuture, Command, Host, LinkAction, Metadata, Offer, Plugin, Pointed,
-    Row, SettingsEvent, Tab,
+    Accessory, Attachment, BoxFuture, Command, Host, LinkAction, Metadata, Offer, Placement,
+    Plugin, Pointed, Row, SettingsEvent, Tab,
 };
 
 pub const ID: &str = "dev.tether.files";
@@ -73,7 +73,11 @@ impl Plugin for Files {
     }
 
     fn accessory(&self) -> Option<Accessory> {
-        Some(Accessory { symbol: SYMBOL.into(), name: "Files".into() })
+        Some(Accessory {
+            symbol: SYMBOL.into(),
+            name: "Files".into(),
+            placement: Placement::Inspector,
+        })
     }
 
     fn attach(&self, tab: Tab) -> Box<dyn Attachment> {

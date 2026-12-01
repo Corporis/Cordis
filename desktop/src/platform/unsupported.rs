@@ -26,9 +26,11 @@ pub fn foreground_command(_shell: Option<u32>) -> Option<String> {
 }
 
 /// No dialog surface here yet: every question goes unanswered, which a
-/// caller treats as Cancel.
+/// caller treats as Cancel. A phone has the system's alerts (`ios_dialog`).
+#[cfg(not(target_os = "ios"))]
 pub fn dismiss(_window: &gpui::Window) {}
 
+#[cfg(not(target_os = "ios"))]
 pub fn ask(
     _window: &gpui::Window,
     _dialog: &tether_desktop_core::dialog::Dialog,
@@ -44,6 +46,7 @@ pub fn menu(_entries: &[tether_desktop_core::tab_menu::Entry]) -> Option<usize> 
 }
 
 /// No secret store here yet: nothing is saved, nothing is found.
+#[cfg(not(target_os = "ios"))]
 pub mod secrets {
     pub const PASSWORDS: &str = "host-password";
     pub const CREDENTIALS: &str = "device-credentials";

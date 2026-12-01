@@ -70,3 +70,30 @@ async fn images_are_drawn_in_their_layer_and_disappear_after_deletion() {
     assert!(renderer.render(&list).unwrap());
     assert_eq!(pixel(&renderer.read_pixels().unwrap(), 24, 8), [0, 255, 0, 255]);
 }
+
+/// A dimmed screen is the page laid partly over all of it: a cell's own
+/// colour moves toward the page's, and the page itself is unchanged.
+#[tokio::test]
+async fn a_veil_fades_everything_toward_the_page() {
+    let mut renderer = match TerminalRenderer::offscreen(SIZE).await {
+        Ok(renderer) => renderer,
+        Err(RenderError::NoAdapter) => {
+            eprintln!("readback: skipped, no GPU adapter on this machine");
+            return;
+        }
+        Err(error) => panic!("offscreen renderer: {error}"),
+    };
+    let black = Rgba::new(0.0, 0.0, 0.0, 1.0);
+    let list = DrawList {
+        background: black,
+        rects: vec![BgRect { x: 16.0, y: 0.0, width: 16.0, height: 16.0, color: GREEN }],
+        veil: 0.4,
+        ..DrawList::default()
+    };
+    assert!(renderer.render(&list).expect("render"));
+    let rgba = renderer.read_pixels().expect("read pixels");
+    assert_eq!(pixel(&rgba, 4, 8), [0, 0, 0, 255], "the page stays the page");
+    let [red, green, blue, alpha] = pixel(&rgba, 24, 8);
+    assert_eq!((red, blue, alpha), (0, 0, 255));
+    assert!((100..220).contains(&green), "green, faded toward black: {green}");
+}

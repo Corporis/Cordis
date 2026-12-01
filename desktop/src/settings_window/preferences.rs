@@ -50,9 +50,15 @@ impl Desktop {
         use tether_desktop_core::appearance_menu::{self, FACE, WIDE_FACE};
         let faces =
             if [FACE, WIDE_FACE].contains(&id) { crate::pane::font_faces() } else { Vec::new() };
-        let Some(choices) = appearance_menu::entries(id, &Preferences::load(), &faces) else {
+        let Some(mut choices) = appearance_menu::entries(id, &Preferences::load(), &faces) else {
             return;
         };
+        // No glass here: Frosted Glass is not a theme to choose.
+        if !crate::platform::GLASS {
+            use tether_desktop_core::appearance::Theme;
+            choices
+                .retain(|(_, choice, _)| *choice != appearance_menu::Choice::Theme(Theme::Frosted));
+        }
         let entries = choices.iter().map(|(name, _, checked)| (name.clone(), *checked)).collect();
         self.pick_from_menu(entries, cx, move |this, index, cx| {
             let Some((_, chosen, _)) = choices.get(index) else { return };

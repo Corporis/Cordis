@@ -132,6 +132,7 @@ impl TerminalView {
     /// The surface finished initializing.
     fn ready(&mut self, surface: Arc<RenderSurface>) {
         apply_fonts(&surface, &self.style.fonts);
+        surface.set_veil(self.veil());
         surface.set_grid_padding(self.style.padding * self.grid.scale);
         self.grid.padding = self.style.padding;
         self.remeasure = false;

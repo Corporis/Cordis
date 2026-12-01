@@ -93,6 +93,19 @@ impl Settings {
 fn ink(appearance: WindowAppearance) -> SettingsInk {
     let chrome = Ink::for_appearance(appearance);
     let dark = matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    // A phone's Settings is a grouped table in the system's colours.
+    if let Some((chrome, colors)) = platform::phone_ink(dark, platform::SETTINGS_SHEET) {
+        return SettingsInk {
+            chrome,
+            window: chrome.surface,
+            group: colors.cell,
+            selection: colors.pressed,
+            selection_alpha: 1.0,
+            control: colors.fill.0,
+            control_alpha: colors.fill.1,
+            sidebar_alpha: 1.0,
+        };
+    }
     SettingsInk {
         chrome: Ink {
             separator: if dark { 0x3A3A3A } else { 0xDCDCDE },
@@ -154,6 +167,7 @@ pub(crate) fn view(appearance: WindowAppearance) -> SettingsView {
             title: section.title().into(),
             icon: badge(*section),
             tint: tint(*section),
+            hidden: !platform::shows_section(*section),
         })
         .collect();
     let mut view = SettingsView::new(sections, ink(appearance), platform::symbols());
@@ -205,6 +219,16 @@ impl Desktop {
             }
             return;
         }
+        // A phone opens Settings on its list, or pushed to the page asked for.
+        let phone = matches!(crate::platform::form(), tether_ui::Form::Phone(_)).then(|| {
+            let motion = !crate::platform::reduce_motion();
+            let opened = if route.is_some() {
+                tether_ui_gpui::PhoneSettings::at_page(motion)
+            } else {
+                tether_ui_gpui::PhoneSettings { motion, ..Default::default() }
+            };
+            tether_ui_gpui::PhoneSettings { sheet: crate::platform::SETTINGS_SHEET, ..opened }
+        });
         // Closed, it opens next time on the list, not the page left open.
         let route = route
             .unwrap_or_else(|| self.settings.take().map(|s| s.route.closed()).unwrap_or_default());
@@ -215,7 +239,9 @@ impl Desktop {
                     view.set_ink(ink(window.appearance()), cx);
                 })
                 .detach();
-                view(window.appearance())
+                let mut settings = view(window.appearance());
+                settings.phone = phone;
+                settings
             })
         });
         let window = match opened {
@@ -225,6 +251,7 @@ impl Desktop {
                 return;
             }
         };
+        let _ = window.update(cx, |_, window, _| crate::platform::present_sheet(window));
         let Ok(view) = window.update(cx, |_, _, cx| cx.entity()) else { return };
         let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
             this.settings_event(event.clone(), cx)
@@ -233,6 +260,23 @@ impl Desktop {
         self.settings = Some(Settings::new(window, view, route, draft, events));
         self.measure_storage_if_shown(cx);
         self.show_settings(cx);
+    }
+
+    /// Settings put away from inside it: a phone's Done. It opens on the
+    /// list next time, as a closed window does.
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(window) = self.settings.as_ref().map(|settings| settings.window) else { return };
+        let away = window.update(cx, |_, window, _| crate::platform::dismiss_sheet(window));
+        let away = away.unwrap_or_default();
+        if away.is_zero() {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+            return;
+        }
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(away).await;
+            let _ = window.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
     }
 
     /// Hands the view the page the route is on.
@@ -351,6 +395,10 @@ impl Desktop {
             SettingsEvent::Back | SettingsEvent::Cancel => {
                 self.settings_pop(cx);
                 true
+            }
+            SettingsEvent::Close => {
+                self.close_settings(cx);
+                false
             }
             SettingsEvent::Link(id) => self.settings_link(&route, id, cx),
             SettingsEvent::Action(id) => self.settings_action(&id, cx),
@@ -511,6 +559,11 @@ impl Desktop {
     fn settings_toggle(&mut self, id: &str, on: bool, cx: &mut Context<Self>) -> bool {
         match id {
             "open-local" => self.update_window_prefs(|prefs| prefs.open_local = on, cx),
+            "handoff" => {
+                self.update_window_prefs(|prefs| prefs.handoff = on, cx);
+                self.follow_handoff(cx);
+                self.show_settings(cx);
+            }
             "quick-enabled" => self.update_window_prefs(|prefs| prefs.enabled = on, cx),
             "quick-autohide" => self.update_window_prefs(|prefs| prefs.auto_hide = on, cx),
             "quick-menubar" => self.update_window_prefs(|prefs| prefs.menu_bar = on, cx),

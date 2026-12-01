@@ -12,9 +12,11 @@ use gpui::{
 use tether_desktop_core::split::{Direction, Divider, PaneId};
 use tether_desktop_core::workspaces::drop_side;
 use tether_plugin_draw::DraggedPaths;
+use tether_ui::pane::{PaneState, state_frame};
 use tether_ui::{Chrome, Kind, Rect, layout};
 use tether_ui_gpui::Ink;
 
+use crate::hosting::Stage;
 use crate::workspace::{Desktop, Drag};
 
 /// The buttons a terminal not yet showing hears, as AppKit's three mouse handlers do.
@@ -35,8 +37,12 @@ struct Placed {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (width, height) = self.size_chrome(window, cx);
-        let frame = layout(&self.chrome.read(cx).workspace, &self.chrome.read(cx).tabs);
-        let hole = frame.region(Kind::Terminal);
+        // A terminal can go while nothing on the phone was pressed — a login
+        // cancelled, a shell that ended: its screen goes with it.
+        self.follow_screen(window, cx);
+        let (frame, slide) = self.page(width, cx);
+        let shifted = |rect: Rect| Rect { x: rect.x + slide, ..rect };
+        let hole = frame.region(Kind::Terminal).map(shifted);
         let (placed, dividers) = self.arrange(hole);
         let palette = self
             .palette
@@ -49,10 +55,10 @@ impl Render for Desktop {
         let preview = self.split_preview(&placed, cx);
         let over = palette.as_ref().map(|(_, rect)| *rect).or(popup.map(|(_, rect)| rect));
         let cover = over.or_else(|| self.chrome_cover(width, height, cx)).or(preview);
-        self.cover_terminals(cover, cx);
+        self.cover_terminals(cover, &placed, cx);
         self.follow_focus(window, cx);
         let ink = self.ink(cx);
-        let plugin_rect = frame.region(Kind::Plugin);
+        let plugin_rect = frame.region(Kind::Plugin).map(shifted);
         // The page, when the open plugin names one, is a child of the window
         // over this rect. The column under it stays empty.
         #[cfg(target_os = "macos")]
@@ -64,6 +70,8 @@ impl Render for Desktop {
         let inspector = plugin_rect.map(|rect| self.inspector(rect, ink, cx));
         let areas: Vec<gpui::Div> =
             placed.iter().map(|placed| self.pane_area(placed, cx)).collect();
+        let states: Vec<gpui::AnyElement> =
+            placed.iter().filter_map(|placed| self.pane_state_over(placed, ink, cx)).collect();
         let lines: Vec<gpui::Div> =
             dividers.iter().map(|divider| self.divider(divider, ink, cx)).collect();
         let popup = popup.map(|(anchor, rect)| self.popup(anchor, rect, ink, cx));
@@ -73,6 +81,7 @@ impl Render for Desktop {
             .children(hole.zip(under_grid).map(|(rect, fill)| at(rect).bg(fill)))
             .children(self.rules(&placed, ink))
             .children(areas)
+            .children(states)
             .children(lines)
             .children(
                 preview.map(|rect| at(rect).bg(rgb(ink.accent).opacity(SPLIT_PREVIEW_OPACITY))),
@@ -85,11 +94,26 @@ impl Render for Desktop {
 }
 
 impl Desktop {
+    /// The frame the terminal is laid out in, and how far across it is: on
+    /// a phone whose stack is moving, the terminal's page slides over the
+    /// host list, and its surface with it. At rest, the window's own frame.
+    fn page(&self, width: f32, cx: &gpui::App) -> (tether_ui::Frame, f32) {
+        let chrome = self.chrome.read(cx);
+        match chrome.stack_depth() {
+            Some(depth) if depth.value() > 0.0 => (
+                tether_ui::phone::page(&chrome.workspace, tether_ui::phone::Screen::Terminal),
+                depth.top(width),
+            ),
+            _ => (layout(&chrome.workspace, &chrome.tabs), 0.0),
+        }
+    }
+
     /// The window's size, handed to the chrome. A resize redraws the whole
     /// window, so the size needs no notify. Chips do: `sync`.
     fn size_chrome(&self, window: &Window, cx: &mut Context<Self>) -> (f32, f32) {
         let viewport = window.viewport_size();
         let (width, height) = (f32::from(viewport.width), f32::from(viewport.height));
+        self.size_phone(window, cx);
         self.chrome.update(cx, |view, _| {
             view.workspace.width = width;
             view.workspace.height = height;
@@ -97,7 +121,8 @@ impl Desktop {
         (width, height)
     }
 
-    /// What the chrome draws over the terminal rect: the host picker, or a note.
+    /// What the chrome draws over the terminal rect: the host picker, a
+    /// note, or a phone's open menu.
     fn chrome_cover(&self, width: f32, height: f32, cx: &gpui::App) -> Option<Rect> {
         let chrome = self.chrome.read(cx);
         chrome
@@ -105,6 +130,7 @@ impl Desktop {
             .then(|| tether_ui_gpui::host_picker_frame(height, &chrome.hosts))
             .flatten()
             .or_else(|| tether_ui_gpui::notes_frame(width, &chrome.notes))
+            .or_else(|| chrome.phone_menu_frame())
     }
 
     /// The window's root: the backdrop, the keyboard ahead of the terminal
@@ -299,12 +325,51 @@ impl Desktop {
     }
 
     /// What the surfaces leave a hole for: whatever is drawn over the
-    /// terminal rect. A link under it is not hovered either.
-    fn cover_terminals(&self, cover: Option<Rect>, cx: &mut Context<Self>) {
-        let covered = cover.map(bounds);
-        for (_, pane) in self.terminals.lives() {
-            pane.view.update(cx, |view, _| view.set_covered(covered));
+    /// terminal rect, else a pane's own state over it. A link under it is
+    /// not hovered either. A session that went away shows its last screen
+    /// faded.
+    fn cover_terminals(&self, cover: Option<Rect>, placed: &[Placed], cx: &mut Context<Self>) {
+        for (id, pane) in self.terminals.lives() {
+            let terminal = placed.iter().find(|placed| placed.pane == id).map(|p| p.terminal);
+            let own =
+                terminal.zip(self.pane_state(id)).map(|(rect, state)| state_frame(state, rect));
+            let covered = match terminal {
+                Some(rect) => cover.filter(|cover| cover.intersects(rect)).or(own),
+                None => cover,
+            };
+            let dimmed = matches!(self.terminals.stage(id), Some(Stage::Down(_)));
+            pane.view.update(cx, |view, _| {
+                view.set_covered(covered.map(bounds));
+                view.set_dimmed(dimmed);
+            });
         }
+    }
+
+    /// What a pane shows over itself, as the session view did: a spinner
+    /// while it connects or asks, the session's end once its shell exited.
+    fn pane_state(&self, id: PaneId) -> Option<PaneState> {
+        match self.terminals.stage(id)? {
+            Stage::Connecting | Stage::Asking => Some(PaneState::Busy),
+            Stage::Ended => Some(PaneState::Ended),
+            Stage::Connected | Stage::Down(_) => None,
+        }
+    }
+
+    fn pane_state_over(
+        &self,
+        placed: &Placed,
+        ink: Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let state = self.pane_state(placed.pane)?;
+        let symbols = self.chrome.read(cx).symbols.clone();
+        Some(tether_ui_gpui::pane_state(
+            state,
+            placed.terminal,
+            self.backdrop().0,
+            ink,
+            symbols.as_deref(),
+        ))
     }
 
     /// ⌘ held or let go, for every terminal: one hovered in a split that

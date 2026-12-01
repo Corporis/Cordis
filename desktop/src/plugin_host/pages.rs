@@ -10,7 +10,6 @@ use tether_desktop_core::plugins::POPUP_SIZE_KEY;
 use tether_desktop_core::split::PaneId;
 use tether_desktop_core::sync::lock;
 use tether_desktop_core::web_plugins::{PageCall, WebPage};
-use tether_plugin::PanelEvent;
 
 use super::Plugins;
 use super::popup::{POPUP_HEIGHTS, POPUP_WIDTHS, popup_height};
@@ -157,10 +156,6 @@ impl Plugins {
 }
 
 impl Desktop {
-    pub(super) fn enabled(&self, id: &str) -> Option<Arc<dyn tether_plugin::Plugin>> {
-        self.plugins.enabled().into_iter().find(|plugin| plugin.metadata().id == id)
-    }
-
     pub(super) fn status_page(&self, id: &str) -> Option<WebPage> {
         self.enabled(id)?;
         self.plugins.registry.package(id)?.status_page(self.plugins.host(id))
@@ -185,14 +180,6 @@ impl Desktop {
         self.plugins.menu.update(cx, |view, cx| view.show(panel, cx));
         cx.notify();
         true
-    }
-
-    /// A press in the status popup's menu, for the plugin whose list it is.
-    pub(super) fn status_menu_event(&mut self, event: PanelEvent, cx: &mut Context<Self>) {
-        if let Some(plugin) = self.plugins.inspector.as_deref().and_then(|id| self.enabled(id)) {
-            plugin.status_panel_event(event);
-        }
-        self.sync_plugins(cx);
     }
 
     pub(crate) fn activate_plugin_notification(

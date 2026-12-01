@@ -505,13 +505,7 @@ impl Desktop {
             .as_ref()
             .and_then(|l| l.hosts().into_iter().find(|h| h.id == id))
             .map_or_else(|| "Host".to_owned(), |h| h.label);
-        let dialog = Dialog::confirm(
-            format!("Delete {name}?"),
-            Some("Its key, password and two-factor secret are removed from every device.".into()),
-            "Delete",
-            Role::Destructive,
-            Vec::new(),
-        );
+        let dialog = crate::host_library::delete_question(&name);
         let Ok(reply) = settings.window.update(cx, |_, window, _| platform::ask(window, &dialog))
         else {
             return;
@@ -522,14 +516,9 @@ impl Desktop {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                let deleted = match this.library.as_mut() {
-                    Some(library) => library.delete(&id, &DeviceKeychain),
-                    None => Err(crate::host_library::UNAVAILABLE.into()),
-                };
-                if let Err(error) = deleted {
+                if let Err(error) = this.delete_host(&id, cx) {
                     this.settings_notice(&format!("Could Not Delete {name}"), &error, cx);
                 }
-                this.refresh_hosts(cx);
                 if let Some(draft) = this.draft_mut() {
                     draft.dirty = false;
                 }

@@ -117,6 +117,9 @@ impl From<SshError> for TetherError {
             // `Dial` names the key a failure like this belongs to; one that
             // arrives here has no position to name it by.
             SshError::Key(problem) => Self::Protocol { cause: problem.to_string() },
+            // Serving, not dialling: no session is ever made of it, but the
+            // words are kept rather than lost.
+            error @ SshError::CannotListen { .. } => Self::Protocol { cause: error.to_string() },
         }
     }
 }
