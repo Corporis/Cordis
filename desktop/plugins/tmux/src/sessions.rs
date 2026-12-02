@@ -39,14 +39,23 @@ pub(crate) enum LoadFail {
 /// Runs `command` and surfaces a non-zero status as the text a person sees.
 pub(crate) async fn capture(lease: &dyn Lease, command: &str) -> Result<String, String> {
     let output = lease.execute(command.to_owned()).await?;
-    text_if_ok(&output)
+    text_if_ok(command, &output)
 }
 
-fn text_if_ok(output: &Output) -> Result<String, String> {
+/// A failure that said nothing is named by its command and how it ended:
+/// 255 is `ssh` itself, a lower status tmux, no status a signal.
+fn text_if_ok(command: &str, output: &Output) -> Result<String, String> {
     if output.status != Some(0) {
-        let bytes = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
-        let text = String::from_utf8_lossy(bytes).trim().to_owned();
-        return Err(if text.is_empty() { "The command failed.".into() } else { text });
+        let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+        let text = Some(said(&output.stderr))
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| said(&output.stdout));
+        if !text.is_empty() {
+            return Err(text);
+        }
+        let name = command.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+        let ended = output.status.map_or("killed".to_owned(), |status| format!("exit {status}"));
+        return Err(format!("{name}: {ended}"));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -289,6 +298,33 @@ mod tests {
         );
         assert_eq!(merged[0].name, "renamed");
         assert_eq!(merged[0].windows.iter().map(|window| window.id).collect::<Vec<_>>(), [5, 9]);
+    }
+
+    #[test]
+    fn a_silent_failure_names_the_command_and_how_it_ended() {
+        let output = |status, stdout: &[u8], stderr: &[u8]| Output {
+            status,
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+        };
+        let switch = "tmux switch-client -c '/dev/pts/1' -t '$2'";
+        assert_eq!(
+            text_if_ok(switch, &output(Some(1), b"", b"")),
+            Err("tmux switch-client: exit 1".into())
+        );
+        assert_eq!(
+            text_if_ok(switch, &output(Some(255), b"", b" \n")),
+            Err("tmux switch-client: exit 255".into())
+        );
+        assert_eq!(
+            text_if_ok(switch, &output(None, b"", b"")),
+            Err("tmux switch-client: killed".into())
+        );
+        assert_eq!(
+            text_if_ok(switch, &output(Some(1), b"", b"no session\n")),
+            Err("no session".into())
+        );
+        assert_eq!(text_if_ok(switch, &output(Some(0), b"ok", b"")), Ok("ok".into()));
     }
 
     #[test]

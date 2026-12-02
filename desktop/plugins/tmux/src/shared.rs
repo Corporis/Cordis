@@ -10,6 +10,24 @@ use crate::clients;
 use crate::sessions::Session;
 use crate::state::Core;
 
+/// How often a host's clients and panes are read while a tmux panel on it
+/// is shown, and how often the watch wakes to see whether one is.
+const SHOWN: Duration = Duration::from_secs(1);
+/// How often while none is. Each read runs `tmux` on the far side, often a
+/// login node others share; a hidden list is not worth a process a second.
+/// What needs the answer sooner asks for it: the panel when it opens, the
+/// wheel and a link for their own terminal. A tab's mark and its panes'
+/// sizes catch up this late.
+const HIDDEN: Duration = Duration::from_secs(30);
+/// The longest a failed read waits before the next, while shown.
+const RETRY_CAP: Duration = Duration::from_secs(15);
+
+/// How long the watch waits between reads: `retry` while a panel is shown,
+/// which grows after a failure, and never less than [`HIDDEN`] otherwise.
+fn due(showing: bool, retry: Duration) -> Duration {
+    if showing { retry } else { retry.max(HIDDEN) }
+}
+
 pub(crate) struct Shared {
     book: Mutex<Book>,
 }
@@ -82,9 +100,11 @@ impl Shared {
     }
 
     async fn watch(self: Arc<Self>, host_id: String, host: Arc<dyn Host>) {
-        let mut pause = Duration::from_secs(1);
+        let mut retry = SHOWN;
+        let mut waited = Duration::ZERO;
         loop {
-            host.sleep(pause).await;
+            host.sleep(SHOWN).await;
+            waited += SHOWN;
             let live = self.live(&host_id);
             if live.is_empty() {
                 {
@@ -97,10 +117,15 @@ impl Shared {
                 }
                 return;
             }
+            let showing = live.iter().any(|core| core.showing());
+            if waited < due(showing, retry) {
+                continue;
+            }
             let Some(lease) = live.iter().find(|core| !core.busy()).and_then(|core| core.lease())
             else {
                 continue;
             };
+            waited = Duration::ZERO;
             let epochs: Vec<_> = live
                 .into_iter()
                 .map(|core| {
@@ -116,7 +141,7 @@ impl Shared {
                 if self.lock().panes.remove(&host_id).is_some() {
                     host.refresh();
                 }
-                pause = (pause * 2).min(Duration::from_secs(15));
+                retry = (retry * 2).min(RETRY_CAP);
                 continue;
             };
             let (listed, panes) = clients::watch(&listed);
@@ -129,7 +154,7 @@ impl Shared {
                     true
                 }
             };
-            pause = Duration::from_secs(1);
+            retry = SHOWN;
             let now = Instant::now();
             for (core, epoch) in epochs {
                 core.note_clients(&listed, epoch, now);
@@ -177,6 +202,18 @@ mod tests {
         let _second = open();
         // Watched again, and read again.
         assert_eq!(host.spawned.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_hidden_list_is_read_lazily() {
+        assert_eq!(due(true, SHOWN), SHOWN);
+        assert_eq!(due(true, RETRY_CAP), RETRY_CAP);
+        assert_eq!(due(false, SHOWN), HIDDEN);
+        assert!(due(false, RETRY_CAP) >= HIDDEN);
+        assert!(
+            HIDDEN >= Duration::from_secs(30),
+            "a hidden list runs tmux at most twice a minute"
+        );
     }
 
     #[test]

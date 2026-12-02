@@ -11,6 +11,10 @@ use tether_plugin::LinkLocation;
 use crate::commands;
 
 pub(crate) const PANE_TTL: Duration = Duration::from_millis(300);
+/// How long which session a terminal is a client of is trusted for the
+/// wheel. The host's watch keeps it this fresh only while a panel is shown;
+/// past it, the wheel holds its notches and asks.
+pub(crate) const CLIENT_FRESH: Duration = Duration::from_secs(10);
 const REPEAT_CAP: i32 = 500;
 const FORMAT: &str = "#{pane_id}|#{pane_left}|#{pane_top}|#{pane_width}|#{pane_height}|#{alternate_on}|#{mouse_any_flag}|#{pane_in_mode}|#{pane_active}|#{window_zoomed_flag}|#{window_height}|#{status-position}|#{status}";
 

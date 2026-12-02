@@ -5,11 +5,19 @@
 
 use crate::hosts::Host;
 
-/// Where a master this app starts keeps its socket when the configuration
-/// names none: `~/.ssh`, which OpenSSH documents for it, and short — a Unix
-/// socket path is limited to 104 bytes on a Mac, and `ssh` adds a suffix
-/// to it while it binds.
-pub const OWN_CONTROL_PATH: &str = "~/.ssh/tether-direct-%C";
+use sha2::{Digest, Sha256};
+
+/// Where a master this app starts keeps its socket: `~/.ssh`, which OpenSSH
+/// documents for it, under a name [`with_own_socket`] derives from the
+/// route. Short — a Unix socket path is limited to 104 bytes on a Mac, and
+/// `ssh` adds a suffix to it while it binds.
+///
+/// Not `%C`: that hashes this machine's hostname too, which a Mac changes
+/// with the network it joins. A master started before the change keeps the
+/// old name, every `ssh` after looks for the new one, misses, and logs in
+/// afresh — which `BatchMode` refuses (keyboard-interactive, a key with a
+/// passphrase), so tmux, files and ports fail while the shell still works.
+pub const OWN_SOCKET_PREFIX: &str = "~/.ssh/tether-direct-";
 
 /// How long a master this app started, under a configuration that keeps
 /// none, stays after its last session.
@@ -140,11 +148,19 @@ fn with_hops(mut args: Vec<String>, hops: &[String]) -> Vec<String> {
     args
 }
 
-/// The options that give a target a socket, for a configuration that
-/// gives it none: without one nothing is shared, not even between tabs.
+/// The options that give a target a socket of its own: without one nothing
+/// is shared, not even between tabs. The name is the route's — the target
+/// and every option before it — so it is the same after a relaunch and
+/// after this machine's hostname changes, and differs between routes.
 pub fn with_own_socket(plan: Plan) -> Plan {
+    let mut route = Sha256::new();
+    for part in std::iter::once(&plan.target).chain(&plan.args) {
+        route.update(part.as_bytes());
+        route.update([0]);
+    }
+    let name: String = route.finalize()[..20].iter().map(|byte| format!("{byte:02x}")).collect();
     let mut args = plan.args;
-    args.extend(["-o".to_owned(), format!("ControlPath={OWN_CONTROL_PATH}")]);
+    args.extend(["-o".to_owned(), format!("ControlPath={OWN_SOCKET_PREFIX}{name}")]);
     Plan { target: plan.target, args }
 }
 
@@ -224,11 +240,27 @@ mod tests {
         assert_eq!(aliased(&gpu, &["gate".into()]).args, ["-J", "gate"]);
         assert_eq!(aliased(&gpu, &[]).target, "Lab GPU");
         assert_eq!(jump_spec(&host("g", "g.example", 2200, "")), "g.example:2200");
-        let shared = with_own_socket(plan);
-        assert_eq!(
-            shared.args[shared.args.len() - 2..],
-            ["-o", "ControlPath=~/.ssh/tether-direct-%C"]
-        );
+        let shared = with_own_socket(plan.clone());
+        assert_eq!(shared.args[..plan.args.len()], plan.args[..]);
+        assert_eq!(shared.args[shared.args.len() - 2], "-o");
+        let socket = &shared.args[shared.args.len() - 1];
+        let name = socket.strip_prefix("ControlPath=~/.ssh/tether-direct-").unwrap();
+        assert_eq!(name.len(), 40);
+        assert!(name.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    /// `%C` hashes this machine's hostname, which a Mac changes with its
+    /// network; a master started before the change was never found again.
+    #[test]
+    fn a_route_s_socket_is_named_by_the_route_alone() {
+        let socket = |plan: Plan| with_own_socket(plan).args.last().cloned().unwrap();
+        let lab = explicit(&host("lab", "10.0.0.4", 22, "ada"), &[]);
+        assert_eq!(socket(lab.clone()), socket(lab.clone()));
+        assert!(!socket(lab.clone()).contains('%'), "no token ssh expands per machine");
+        assert_ne!(socket(lab), socket(explicit(&host("lab", "10.0.0.4", 22, "bob"), &[])));
+        let split = Plan { target: "a".into(), args: vec!["bc".into()] };
+        let joined = Plan { target: "ab".into(), args: vec!["c".into()] };
+        assert_ne!(socket(split), socket(joined));
     }
 
     #[test]

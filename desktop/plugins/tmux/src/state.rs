@@ -310,6 +310,7 @@ impl Core {
             }
             state.shell_tty = tty;
             state.shell_session = session;
+            state.shell_checked = Instant::now();
         };
     }
 

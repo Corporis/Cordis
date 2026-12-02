@@ -165,6 +165,9 @@ impl Connection {
             Self::OpenSsh(client) => {
                 let captured =
                     client.exec(command).capture(limit).await.map_err(ConnectionError::new)?;
+                if let Some(reason) = client.shared_failure(captured.status, &captured.stderr) {
+                    return Err(ConnectionError::new(reason));
+                }
                 Ok(Capture {
                     status: captured.status,
                     stdout: captured.stdout,

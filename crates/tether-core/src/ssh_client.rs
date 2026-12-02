@@ -27,6 +27,10 @@ use crate::session::TerminalSession;
 /// could have dialled.
 const CHECK_BUDGET: Duration = Duration::from_secs(2);
 
+/// The proxy a command through the master is given, so that a master that
+/// is not there is a failure rather than a fresh login.
+const NO_FRESH_LOGIN: &str = "false";
+
 /// An OpenSSH client aimed at one config alias.
 ///
 /// The alias is the stanza name (`Arrhenius`), not the resolved hostname,
@@ -231,11 +235,38 @@ impl SshClient {
             // or, on an attach stream, as a protocol failure. The mux already
             // authenticated; a warning is not an answer.
             .arg("-o")
-            .arg("LogLevel=ERROR");
+            .arg("LogLevel=ERROR")
+            // Everything here rides the master. When the master is gone or
+            // refuses another session, `ssh` would log in afresh instead: a
+            // second-factor host fails that login, after a hang when the
+            // server is slow, and leaves a failed login in its log. A proxy
+            // that exits at once — and, coming first, overrides the
+            // configuration's ProxyJump or ProxyCommand — ends it here.
+            .arg("-o")
+            .arg(format!("ProxyCommand={NO_FRESH_LOGIN}"));
         for arg in &self.args {
             command = command.arg(arg);
         }
         command
+    }
+
+    /// What a command through the master that `ssh` itself ended (255)
+    /// failed on, when it was the master and not the command: what `ssh`
+    /// printed is about sockets and proxies, which nobody running tmux
+    /// asked about.
+    pub(crate) fn shared_failure(&self, status: Option<i32>, stderr: &[u8]) -> Option<String> {
+        if status != Some(255) {
+            return None;
+        }
+        let said = String::from_utf8_lossy(stderr);
+        if said.contains("Session open refused") {
+            return Some(format!(
+                "{} refused another session on the shared connection",
+                self.target
+            ));
+        }
+        let ours = said.trim().is_empty() || said.contains("Connection closed by UNKNOWN");
+        ours.then(|| format!("the shared connection to {} is gone", self.target))
     }
 
     async fn check(&self) -> bool {
@@ -422,6 +453,30 @@ mod tests {
             "ssh: connect to host lab port 22: Connection refused"
         );
         assert_eq!(master_failure("", Some(255)), "ssh exited with status 255");
+    }
+
+    /// A command through the master never logs in on its own, and when the
+    /// master is why it failed, that is what it says.
+    #[test]
+    fn a_second_command_rides_the_master_or_fails() {
+        let client = SshClient::new("lab").args(["-o", "ProxyCommand=none"]);
+        let line = format!("{:?}", client.exec("tmux ls"));
+        let ours = line.find("\"ProxyCommand=false\"").expect(&line);
+        let theirs = line.find("\"ProxyCommand=none\"").expect(&line);
+        assert!(ours < theirs, "the first ProxyCommand wins: {line}");
+
+        let refused = b"mux_client_request_session: session request failed: \
+                        Session open refused by peer\nConnection closed by UNKNOWN port 65535\n";
+        assert_eq!(
+            client.shared_failure(Some(255), refused).as_deref(),
+            Some("lab refused another session on the shared connection")
+        );
+        assert_eq!(
+            client.shared_failure(Some(255), b"").as_deref(),
+            Some("the shared connection to lab is gone")
+        );
+        assert_eq!(client.shared_failure(Some(255), b"tmux: no server\n"), None);
+        assert_eq!(client.shared_failure(Some(1), b""), None);
     }
 
     /// The same options reach every invocation, and two clients that

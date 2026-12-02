@@ -12,11 +12,14 @@ use crate::{sessions, wheel};
 impl Core {
     pub(crate) fn claim(self: &Arc<Self>, wheel: Wheel) -> WheelClaim {
         let tty = self.surface.tty();
-        let (connected, session, known) = {
+        let (connected, session, known, fresh) = {
             let state = self.lock();
-            (state.lease.is_some(), state.shell_session.clone(), state.shell_tty.clone())
+            let fresh = state.shell_checked.elapsed() < wheel::CLIENT_FRESH;
+            (state.lease.is_some(), state.shell_session.clone(), state.shell_tty.clone(), fresh)
         };
-        if wheel::claims(connected, session.as_deref(), tty.as_deref(), known.as_deref()) {
+        // A client learned long ago is asked again before tmux is driven:
+        // the shell may have left tmux while no panel watched it closely.
+        if fresh && wheel::claims(connected, session.as_deref(), tty.as_deref(), known.as_deref()) {
             return self.claim_known(wheel);
         }
         if !connected {
@@ -315,6 +318,29 @@ mod tests {
             std::mem::forget(tab);
         }
         assert_eq!(answered, Ok(Some(0)), "panes_now deadlocked on the state lock");
+    }
+
+    /// The watch reads a host's clients rarely while no panel is shown, so
+    /// a client known from then may have left tmux: the wheel asks first.
+    #[test]
+    fn a_client_known_long_ago_is_asked_again_before_the_wheel_drives_tmux() {
+        let host = Arc::new(FakeHost::default());
+        let surface = Blank::shared();
+        let (_, mut tab) = opened("lab", &host, Some(FakeLease::new()), surface.clone());
+        *surface.tty.lock().unwrap() = Some("/dev/ttys004".into());
+        tab.core.note_shell(Some("/dev/ttys004".into()), Some("$1".into()));
+        let wheel = || Wheel { lines: -3, column: 1, row: 1 };
+
+        assert_eq!(tab.wheel(wheel()), WheelClaim::Taken);
+        assert!(!tab.core.lock().lookup, "a fresh client is driven without asking");
+        // A FakeHost runs no drain: what that wheel held is still there.
+        tab.core.lock().scroll.notches.take();
+
+        tab.core.lock().shell_checked = Instant::now() - wheel::CLIENT_FRESH * 2;
+        assert_eq!(tab.wheel(wheel()), WheelClaim::Taken);
+        let state = tab.core.lock();
+        assert!(state.lookup, "a stale client is asked about");
+        assert_eq!(state.scroll.notches.lines(), -3, "and the wheel is held until it answers");
     }
 
     #[test]
