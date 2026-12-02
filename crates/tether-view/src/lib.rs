@@ -29,6 +29,10 @@ mod surface;
 mod platform;
 #[cfg(feature = "gpui")]
 mod view;
+// Linked for its `font-kit` feature alone: without it GPUI's text system
+// draws no glyphs. Nothing here names it.
+#[cfg(feature = "gpui")]
+use gpui_platform as _;
 
 pub use frame::frame_of;
 pub use model::wheel::report_wheel;
