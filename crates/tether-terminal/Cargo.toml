@@ -12,6 +12,5 @@ description = "Terminal engine boundary: bytes in, screen state and damage out."
 [dependencies]
 ghostty-vt = "=0.9.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
-thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { version = "1", features = ["derive"] }

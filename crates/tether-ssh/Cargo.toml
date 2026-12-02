@@ -14,7 +14,6 @@ description = "SSH: transport, authentication, host trust, channels, shells."
 russh = { workspace = true, default-features = false, features = ["flate2", "rsa"] }
 tokio = { workspace = true, features = ["io-util", "net"] }
 thiserror = { workspace = true }
-tracing = { workspace = true }
 async-trait = { workspace = true }
 bytes = "1"
 # A served host's own key (`HostIdentity::generate`), from the generator russh uses.

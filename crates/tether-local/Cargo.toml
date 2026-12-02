@@ -9,7 +9,6 @@ description = "A shell on this machine, on a pseudo-terminal. The local counterp
 [dependencies]
 tokio = { workspace = true, features = ["process", "io-util", "time"] }
 thiserror = { workspace = true }
-tracing = { workspace = true }
 
 # `F_SETNOSIGPIPE`, so a child that stops reading is an error rather than
 # the end of the embedding application (tests/sigpipe.rs).

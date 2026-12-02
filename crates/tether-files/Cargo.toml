@@ -15,4 +15,3 @@ tokio = { workspace = true, features = ["io-util", "fs"] }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }
-tracing = { workspace = true }

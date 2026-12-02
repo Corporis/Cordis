@@ -40,9 +40,14 @@ curve25519-dalek = { version = "5", default-features = false }
 salsa20 = "0.11"
 poly1305 = "0.9"
 getrandom = "0.4"
+
+# Web plugins run in Boa where there is no WebKit: off the Mac. The tests
+# run a page's script on every platform.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
 boa_engine = { version = "0.20.0", default-features = false }
 
 [dev-dependencies]
+boa_engine = { version = "0.20.0", default-features = false }
 async-trait = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 tether-plugin = { path = "../plugin-api", features = ["testing"] }
