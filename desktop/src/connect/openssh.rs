@@ -141,7 +141,7 @@ async fn start_master(
     ensure_ssh_folder();
     let idle = std::time::Duration::from_secs(plan::IDLE_SECONDS);
     let started = ssh
-        .start_master(&environment, idle)
+        .ensure_master(&environment, idle)
         .await
         .map_err(|error| TetherError::OpenSshLogin { cause: error.cause });
     // Askpass answers until the master is up, and no longer.

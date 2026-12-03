@@ -10,7 +10,7 @@
 //! pseudo-terminal running `ssh -tt`. A second command is `ssh -T` on pipes.
 //! Both are [`tether_local`], which still links no SSH symbol.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tether_local::{Command, Shell, WindowSize};
@@ -26,6 +26,11 @@ use crate::session::TerminalSession;
 /// and waiting for one would freeze the connect path on a name that russh
 /// could have dialled.
 const CHECK_BUDGET: Duration = Duration::from_secs(2);
+
+/// How long a master that holds its socket but did not answer in
+/// [`CHECK_BUDGET`] is given before it is replaced: one busy elsewhere
+/// answers late, and replacing it costs a login.
+const PATIENT_CHECK_BUDGET: Duration = Duration::from_secs(5);
 
 /// The proxy a command through the master is given, so that a master that
 /// is not there is a failure rather than a fresh login.
@@ -100,32 +105,82 @@ impl SshClient {
         })
     }
 
-    /// Logs in with `ssh` and leaves a ControlMaster behind it, for every
-    /// session after — Tether's or a terminal's — to share.
+    /// A ControlMaster answering on the target's socket, for every session
+    /// after — Tether's or a terminal's — to share: the one there, or one
+    /// this logs in for.
     ///
-    /// `ssh -M -N -f`: authenticated, the master forks into the background
-    /// and this returns. Every question the login has goes to `SSH_ASKPASS`
-    /// through `environment`; there is no terminal to ask on. A
-    /// configuration that keeps no master after its last session gets
-    /// `idle`, so a master started here does not outlive its use by long,
-    /// and one that probes no link gets the built-in client's keepalive.
-    pub async fn start_master(
+    /// One route starts one master at a time; a caller that waited finds
+    /// the master the first one left. What the socket path was left holding
+    /// is cleared first, as OpenSSH clears it for a client that may become
+    /// master: a socket nobody listens on, or a master that never answers.
+    /// Unlinking a path closes nothing, so that master's sessions go on.
+    pub async fn ensure_master(
         &self,
         environment: &[(String, String)],
         idle: Duration,
     ) -> Result<(), ConnectionError> {
+        let turn = crate::ssh_master::route_lock(self.lease_id());
+        let _turn = turn.lock().await;
+        if self.check().await {
+            return Ok(());
+        }
         let config = self.ssh_g().await.ok_or_else(|| {
             ConnectionError::new(format!(
                 "ssh could not read the configuration for {}",
                 self.target
             ))
         })?;
-        if config.control_path.is_none() {
+        let Some(socket) = config.control_path.clone() else {
             return Err(ConnectionError::new(format!(
                 "the configuration for {} sets no ControlPath",
                 self.target
             )));
+        };
+        if self.clear(Path::new(&socket)).await? {
+            return Ok(());
         }
+        self.start_master(&config, environment, idle).await
+    }
+
+    /// Makes room at `socket` for a master. `true` when a master there
+    /// answered after all, and none is needed.
+    async fn clear(&self, socket: &Path) -> Result<bool, ConnectionError> {
+        use crate::ssh_master::Socket;
+        match crate::ssh_master::socket_at(socket).await {
+            Socket::Absent => return Ok(false),
+            Socket::Stale => {}
+            Socket::Listening => {
+                // A master busy elsewhere answers late.
+                if self.check_within(PATIENT_CHECK_BUDGET).await {
+                    return Ok(true);
+                }
+            }
+            Socket::Other => {
+                return Err(ConnectionError::new(format!(
+                    "{} is in the way of the shared connection",
+                    socket.display()
+                )));
+            }
+        }
+        match std::fs::remove_file(socket) {
+            Ok(()) => Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(ConnectionError::new(format!("{}: {error}", socket.display()))),
+        }
+    }
+
+    /// `ssh -M -N -f`: authenticated, the master forks into the background
+    /// and this returns. Every question the login has goes to `SSH_ASKPASS`
+    /// through `environment`; there is no terminal to ask on. A
+    /// configuration that keeps no master after its last session gets
+    /// `idle`, so a master started here does not outlive its use by long,
+    /// and one that probes no link gets the built-in client's keepalive.
+    async fn start_master(
+        &self,
+        config: &SshG,
+        environment: &[(String, String)],
+        idle: Duration,
+    ) -> Result<(), ConnectionError> {
         let log = master_log();
         let mut command = Command::new(&self.program)
             .arg("-M")
@@ -149,8 +204,13 @@ impl SshClient {
         let said = std::fs::read_to_string(&log).unwrap_or_default();
         let _ = std::fs::remove_file(&log);
         let status = status.map_err(ConnectionError::new)?;
-        if status == Some(0) && self.check().await {
-            return Ok(());
+        if status == Some(0) {
+            if self.check().await {
+                return Ok(());
+            }
+            // Logged in without a socket — the path was taken after all:
+            // the login it forked would hold the host open for nothing.
+            crate::ssh_master::reap(&log).await;
         }
         Err(ConnectionError::new(master_failure(&said, status)))
     }
@@ -270,13 +330,17 @@ impl SshClient {
     }
 
     async fn check(&self) -> bool {
+        self.check_within(CHECK_BUDGET).await
+    }
+
+    async fn check_within(&self, budget: Duration) -> bool {
         let mut command =
             Command::new(&self.program).arg("-O").arg("check").arg("-o").arg("ConnectTimeout=2");
         for arg in &self.args {
             command = command.arg(arg);
         }
         command = command.arg("--").arg(&self.target);
-        match tokio::time::timeout(CHECK_BUDGET, command.capture(1024)).await {
+        match tokio::time::timeout(budget, command.capture(1024)).await {
             Ok(Ok(captured)) => captured.succeeded(),
             _ => false,
         }
@@ -359,10 +423,13 @@ fn master_log() -> PathBuf {
 /// What a failed `ssh -M` said, its last lines; its exit status when it
 /// said nothing.
 fn master_failure(said: &str, status: Option<i32>) -> String {
+    if status == Some(0) {
+        // What `ssh` said then is about its socket, not about the host.
+        return "ssh logged in, but no master answered on its socket".to_owned();
+    }
     let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     if lines.is_empty() {
         return match status {
-            Some(0) => "ssh logged in, but no master answered on its socket".to_owned(),
             Some(code) => format!("ssh exited with status {code}"),
             None => "ssh was stopped".to_owned(),
         };
@@ -537,7 +604,7 @@ mod tests {
             "BatchMode=yes",
         ]);
         assert!(!client.master_running().await, "a live master was already there");
-        client.start_master(&[], Duration::from_secs(30)).await.expect("ssh -M");
+        client.ensure_master(&[], Duration::from_secs(30)).await.expect("ssh -M");
         assert!(client.master_running().await);
         let echoed = client.exec("echo shared").capture(1024).await.expect("ssh through it");
         assert_eq!(String::from_utf8_lossy(&echoed.stdout).trim(), "shared");

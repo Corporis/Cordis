@@ -40,6 +40,7 @@ mod producer;
 mod remote_files;
 mod session;
 mod ssh_client;
+mod ssh_master;
 
 pub use connection::{Capture, Channel, Connection, ConnectionError};
 pub use dial::{Credential, Dial, DialError, Jump, Route, SkippedKey};
