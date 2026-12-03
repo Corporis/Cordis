@@ -19,7 +19,7 @@ use tether_terminal::{
 };
 
 pub use self::share::Share;
-use self::shared::{Command, Shared};
+use self::shared::{Command, Fit, OWN, Shared};
 use crate::connection::Connection;
 use crate::frame::{FrameUpdate, ScreenFrame};
 use crate::producer::Producer;
@@ -126,6 +126,9 @@ impl TerminalSession {
             clipboard: Mutex::new(None),
             shares: Mutex::new(Vec::new()),
             released: std::sync::atomic::AtomicBool::new(false),
+            sized_for: AtomicU64::new(OWN),
+            own_fit: Mutex::new(None),
+            next_share: AtomicU64::new(OWN + 1),
         });
 
         let pump = tokio::spawn(pump::pump(Arc::clone(&shared), producer, inbox));
@@ -376,7 +379,12 @@ impl TerminalSession {
     }
 
     /// Sends bytes as they are, for a consumer that has its own encoding.
+    ///
+    /// Typed here, they take the size back from a second window that has
+    /// it: the window in use is the one the program draws for.
     pub fn write(&self, bytes: Vec<u8>) -> Result<(), SessionError> {
+        let wanted = *self.shared.own_fit.lock().expect("fit lock poisoned");
+        claim(&self.shared, &self.commands, OWN, wanted)?;
         self.commands.send(Command::Write(bytes)).map_err(|_| SessionError::Ended)
     }
 
@@ -393,7 +401,8 @@ impl TerminalSession {
     /// says it: what programs scale the images they draw by. One call, so a
     /// font that changes both is one redraw on the far side.
     pub fn fit(&self, size: ScreenSize, cell: Option<[u32; 2]>) -> Result<(), SessionError> {
-        fit(&self.shared, &self.commands, size, cell)
+        *self.shared.own_fit.lock().expect("fit lock poisoned") = Some((size, cell));
+        fit(&self.shared, &self.commands, OWN, size, cell)
     }
 
     /// A second window on this session: the screen as it is now, then every
@@ -451,10 +460,29 @@ impl TerminalSession {
     }
 }
 
-/// Resizes the engine and tells the producer, for whichever window asked.
+/// `window`'s size made the program's again before it types, when another
+/// window has it. Only then is the terminal taken: a keystroke in the
+/// window that has the size never waits on the parser.
+fn claim(
+    shared: &Shared,
+    commands: &tokio::sync::mpsc::UnboundedSender<Command>,
+    window: u64,
+    wanted: Option<Fit>,
+) -> Result<(), SessionError> {
+    match wanted {
+        Some((size, cell)) if shared.sized_for.load(Ordering::Acquire) != window => {
+            fit(shared, commands, window, size, cell)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Resizes the engine and tells the producer, for `window`, which then has
+/// the size.
 fn fit(
     shared: &Shared,
     commands: &tokio::sync::mpsc::UnboundedSender<Command>,
+    window: u64,
     size: ScreenSize,
     cell: Option<[u32; 2]>,
 ) -> Result<(), SessionError> {
@@ -465,6 +493,7 @@ fn fit(
     let (cell, replies) = {
         let mut terminal = shared.lock();
         terminal.fit(size, cell);
+        shared.sized_for.store(window, Ordering::Release);
         // A program in mode 2048 is told in band as well.
         (terminal.cell_size(), terminal.take_replies())
     };

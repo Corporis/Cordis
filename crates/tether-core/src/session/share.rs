@@ -2,15 +2,17 @@
 //!
 //! The session keeps its shell. A share is the screen as it was when the
 //! window joined, then every byte the shell sent after that, and the same
-//! two things a window does in return: type, and say how big it is. Who
-//! typed is not recorded, and the window last fitted is the size the
-//! program draws for, as with tmux's `window-size latest`.
+//! two things a window does in return: type, and say how big it is. The
+//! window last fitted or typed in is the size the program draws for, as
+//! with tmux's `window-size latest`; a share that goes with the size gives
+//! it back to the session's own window.
 
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use tether_terminal::ScreenSize;
 
-use super::shared::{Command, Shared};
+use super::shared::{Command, Fit, OWN, Shared};
 use super::{Ending, SessionError};
 
 pub struct Share {
@@ -19,6 +21,10 @@ pub struct Share {
     output: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
     shared: Arc<Shared>,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
+    /// This window, as [`Shared::sized_for`] names it.
+    id: u64,
+    /// What this window last asked for.
+    wanted: Mutex<Option<Fit>>,
 }
 
 impl Share {
@@ -36,7 +42,8 @@ impl Share {
             }
             (terminal.state(), terminal.size())
         };
-        Self { state, size, output, shared, commands }
+        let id = shared.next_share.fetch_add(1, Ordering::Relaxed);
+        Self { state, size, output, shared, commands, id, wanted: Mutex::new(None) }
     }
 
     /// The screen when this share began, as bytes a fresh terminal of
@@ -58,16 +65,20 @@ impl Share {
         self.output.recv().await
     }
 
-    /// Sends bytes to the shell, as the session's own window would.
+    /// Sends bytes to the shell, as the session's own window would: this
+    /// window takes the size back first, if another has it.
     pub fn write(&self, bytes: Vec<u8>) -> Result<(), SessionError> {
         self.live()?;
+        let wanted = *self.wanted.lock().expect("fit lock poisoned");
+        super::claim(&self.shared, &self.commands, self.id, wanted)?;
         self.commands.send(Command::Write(bytes)).map_err(|_| SessionError::Ended)
     }
 
     /// Makes this window's size the one the program draws for.
     pub fn fit(&self, size: ScreenSize, cell: Option<[u32; 2]>) -> Result<(), SessionError> {
         self.live()?;
-        super::fit(&self.shared, &self.commands, size, cell)
+        *self.wanted.lock().expect("fit lock poisoned") = Some((size, cell));
+        super::fit(&self.shared, &self.commands, self.id, size, cell)
     }
 
     /// The session is still there to type into: it has not ended, and the
@@ -79,6 +90,19 @@ impl Share {
     /// Why the session stopped, once it has.
     pub fn ending(&self) -> Option<Ending> {
         self.shared.ending.lock().expect("ending lock poisoned").clone()
+    }
+}
+
+/// A window that goes with the size gives it back to the session's own.
+impl Drop for Share {
+    fn drop(&mut self) {
+        if self.live().is_err() || self.shared.sized_for.load(Ordering::Acquire) != self.id {
+            return;
+        }
+        let own = *self.shared.own_fit.lock().expect("fit lock poisoned");
+        if let Some((size, cell)) = own {
+            let _ = super::fit(&self.shared, &self.commands, OWN, size, cell);
+        }
     }
 }
 

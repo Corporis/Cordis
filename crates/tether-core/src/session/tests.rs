@@ -294,6 +294,47 @@ async fn a_second_window_resizes_the_shell() {
     drop(sender);
 }
 
+/// The window in use is the one the program draws for: typing in a
+/// window takes its size back from another, and a second window that goes
+/// while it has the size gives it back to this one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_window_typed_in_has_the_size() {
+    let (session, _sender, _) = probe();
+    let mac = ScreenSize::new(120, 40);
+    let phone = ScreenSize::new(40, 30);
+    session.fit(mac, Some([9, 18])).unwrap();
+    let share = session.share();
+    share.fit(phone, Some([7, 14])).unwrap();
+    assert_eq!(session.size(), phone, "the newcomer is drawn for");
+
+    session.write(b"a".to_vec()).unwrap();
+    assert_eq!(session.size(), mac, "typing here takes it back");
+    session.write(b"b".to_vec()).unwrap();
+    assert_eq!(session.size(), mac);
+
+    share.write(b"c".to_vec()).unwrap();
+    assert_eq!(session.size(), phone, "and typing there takes it again");
+
+    drop(share);
+    assert_eq!(session.size(), mac, "a window that goes gives it back");
+}
+
+/// A second window that goes without the size leaves it where it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_window_without_the_size_leaves_it_alone() {
+    let (session, _sender, _) = probe();
+    let mac = ScreenSize::new(120, 40);
+    session.fit(mac, None).unwrap();
+    let first = session.share();
+    let second = session.share();
+    first.fit(ScreenSize::new(40, 30), None).unwrap();
+    second.fit(ScreenSize::new(50, 20), None).unwrap();
+    drop(first);
+    assert_eq!(session.size(), ScreenSize::new(50, 20), "the other still has it");
+    drop(second);
+    assert_eq!(session.size(), mac);
+}
+
 /// A shell that ends ends the share: its output stops, and it says why.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_window_hears_the_shell_end() {

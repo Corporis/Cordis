@@ -23,6 +23,13 @@ pub(super) enum Command {
     Close,
 }
 
+/// A window's size: the grid, and a cell's pixels where it knows them.
+pub(super) type Fit = (ScreenSize, Option<[u32; 2]>);
+
+/// The session's own window, as [`Shared::sized_for`] names it; a share is
+/// any other number.
+pub(super) const OWN: u64 = 0;
+
 /// How much is parsed before a consumer waiting for the terminal gets a turn.
 const FEED_CHUNK: usize = 4096;
 
@@ -71,6 +78,15 @@ pub(super) struct Shared {
     /// The session ended or was dropped: a second window has nothing left
     /// to type into, even while the pump is still being torn down.
     pub(super) released: std::sync::atomic::AtomicBool,
+    /// The window the program draws for: [`OWN`], or a share's id. The
+    /// window typed in takes the size back, as with tmux's
+    /// `window-size latest`.
+    pub(super) sized_for: AtomicU64,
+    /// What the session's own window last asked for, given back to it
+    /// when the share that has the size goes.
+    pub(super) own_fit: Mutex<Option<Fit>>,
+    /// The next share's id.
+    pub(super) next_share: AtomicU64,
 }
 
 impl Shared {
