@@ -25,6 +25,11 @@ private final class DesktopServices {
   private var recoveredHandoff = HandoffArchive().load()
   /// One-time codes asked of another device, by request: Rust collects each.
   private var codeRequests: [UUID: CodeRequest] = [:]
+  #if os(macOS)
+  /// The terminal in front, offered to the person's other devices as Safari
+  /// offers a page (Handoff). The desktop decides what it says.
+  private var terminalActivity: NSUserActivity?
+  #endif
 
   private enum CodeRequest {
     case waiting(Task<Void, Never>)
@@ -84,6 +89,29 @@ private final class DesktopServices {
     }
   }
 
+  /// Makes the offer the current activity, or, with none, stops offering.
+  /// Every field is a string; the type is the desktop's
+  /// (`handoff::ACTIVITY`), declared in both apps' `NSUserActivityTypes`.
+  private func advertise(_ request: [String: Any]) throws {
+    guard let offer = request["offer"] as? [String: String] else {
+      terminalActivity?.invalidate()
+      terminalActivity = nil
+      return
+    }
+    guard let type = request["type"] as? String, !type.isEmpty else { throw IdentityError.invalidConfiguration }
+    if terminalActivity?.activityType != type {
+      terminalActivity?.invalidate()
+      terminalActivity = NSUserActivity(activityType: type)
+    }
+    guard let activity = terminalActivity else { return }
+    activity.title = offer["title"]
+    activity.userInfo = offer
+    activity.isEligibleForHandoff = true
+    activity.isEligibleForSearch = false
+    activity.isEligibleForPublicIndexing = false
+    activity.becomeCurrent()
+  }
+
   private func receive(_ activity: NSUserActivity) -> Bool {
     guard activity.activityType == ASCredentialExchangeActivity,
       let token = activity.userInfo?[ASCredentialImportToken] as? UUID else { return false }
@@ -122,6 +150,7 @@ private final class DesktopServices {
       "keyBindingChanges": bindings.delivered.count,
       "scope": store.scope,
       "localMachine": LocalMachine.name,
+      "computerName": Self.deviceName,
       "sync": store.syncStatus,
       "handoffReceived": store.handoff.received != nil || recoveredHandoff != nil,
       "nearby": store.handoff.nearby.map { ["id": $0.id.uuidString, "name": $0.name] },
@@ -183,6 +212,8 @@ private final class DesktopServices {
         let terminal = request["terminal"] as? String
       else { return false }
       return ExternalTerminal.focus(device: terminal)
+    case "advertise":
+      try advertise(request)
     case "carbonKey":
       guard let key = request["key"] as? String, let modifiers = request["modifiers"] as? Int
       else { throw IdentityError.invalidConfiguration }

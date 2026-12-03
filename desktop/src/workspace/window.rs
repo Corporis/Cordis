@@ -186,6 +186,7 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                 platform::Command::Quit => this.request_quit(window, cx),
                 platform::Command::AcceptHandoff => this.accept_handoff(window, cx),
                 platform::Command::OpenPlugin(plugin) => this.open_plugin(&plugin, window, cx),
+                platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
                 #[cfg(target_os = "macos")]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)

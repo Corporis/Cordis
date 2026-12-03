@@ -33,6 +33,13 @@ impl HostIdentity {
         Ok(Self { key })
     }
 
+    /// The Ed25519 key a 32-byte seed makes (RFC 8032): one kept elsewhere
+    /// as raw bytes — a device's own signing key — read as an SSH key.
+    pub fn ed25519(seed: &[u8; 32]) -> Self {
+        let pair = russh::keys::ssh_key::private::Ed25519Keypair::from_seed(seed);
+        Self { key: PrivateKey::from(pair) }
+    }
+
     /// One written by [`HostIdentity::to_openssh`].
     pub fn parse(text: &str) -> Result<Self, KeyError> {
         let key = PrivateKey::from_openssh(text)

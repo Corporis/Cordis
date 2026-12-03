@@ -168,14 +168,14 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
     }
 }
 
-/// Handoff: this Mac's terminals on the person's other devices. A Mac's
-/// alone; the phone is where they are opened.
+/// Handoff: the terminal in front, offered to the person's other devices
+/// on this Mac's Apple ID. A Mac's alone; the phone is where it is continued.
 fn other_devices(prefs: &Preferences) -> Option<Group> {
     cfg!(target_os = "macos").then(|| Group {
         header: Some("Other Devices".into()),
         rows: vec![Row::Toggle {
             id: "handoff".into(),
-            label: "Open These Terminals on My Other Devices".into(),
+            label: "Offer Terminals to My Other Devices".into(),
             symbol: None,
             on: prefs.handoff,
             help: None,

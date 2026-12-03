@@ -56,6 +56,13 @@ impl Desktop {
         self.apple.state["localMachine"].as_str().filter(|name| !name.is_empty())
     }
 
+    /// What this Mac is called, as its owner named it: Handoff's question
+    /// names it.
+    pub(crate) fn computer_name(&self) -> Option<String> {
+        let name = self.apple.state["computerName"].as_str()?.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    }
+
     /// `true` for a quick-terminal chord macOS would not register.
     pub(crate) fn apply_global_shortcuts(&self) -> [bool; 2] {
         platform::quick_shortcuts(self.bindings.global())
@@ -94,7 +101,7 @@ impl Desktop {
             return true;
         }
         let old = std::mem::replace(&mut self.apple.state, state);
-        // This Mac's name, the first time the services give it: Handoff lists it.
+        // This Mac's name, the first time the services give it: Handoff offers it.
         if old["localMachine"] != self.apple.state["localMachine"] {
             self.follow_handoff(cx);
         }

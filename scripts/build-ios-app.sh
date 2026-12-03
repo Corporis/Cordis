@@ -165,6 +165,9 @@ cat > "$APP/Info.plist" <<PLIST
     <array>
         <string>ASCredentialExchangeActivity</string>
         <string>ASCredentialExchangeActivityType</string>
+        <!-- A terminal on a Mac, continued on another device (Handoff,
+             desktop/core/src/handoff.rs ACTIVITY). -->
+        <string>Roy-Kid.Tether.terminal</string>
     </array>
     <!-- A plugin at work shows on the lock screen and in the island
          (scripts/live-activity.sh); a tap comes back as tether://plugin/<id>. -->

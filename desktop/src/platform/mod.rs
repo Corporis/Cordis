@@ -308,6 +308,10 @@ pub enum Command {
     /// `tether://plugin/<id>`: a plugin's Live Activity or notification,
     /// tapped. Its page opens.
     OpenPlugin(String),
+    /// A Mac's terminal, offered through Handoff and tapped: its activity's
+    /// `userInfo`, asked about before anything connects. An iPhone's.
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    ContinueFrom(serde_json::Value),
 }
 
 struct Inbox {

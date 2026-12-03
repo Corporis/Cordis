@@ -51,11 +51,12 @@ impl Desktop {
         deleted
     }
 
-    /// This machine first, then the library by label.
+    /// This machine first, then the library by label, then the Macs
+    /// continued from this run (Handoff), which the library never holds.
     pub(crate) fn listed(&self) -> Vec<Host> {
         let library = self.library.as_ref().map(Library::hosts).unwrap_or_default();
         let here = crate::platform::LOCAL_SHELL.then(Host::local);
-        here.into_iter().chain(library).collect()
+        here.into_iter().chain(library).chain(self.continued.iter().cloned()).collect()
     }
 
     /// The hosts listed again after a change, and the Apple services

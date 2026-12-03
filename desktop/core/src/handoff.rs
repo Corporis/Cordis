@@ -1,23 +1,195 @@
-//! Handoff: this Mac's open terminals, reached from another of the person's
-//! devices as an ordinary SSH host (Decisions/0032). The phone is a second
-//! window on a terminal here — the same shell, the same screen — not a copy.
+//! Handoff: a terminal open on this Mac, continued on another of the
+//! person's devices (Decisions/0033). The phone is a second window on it —
+//! the same shell, the same screen — not a copy.
 //!
-//! What draws nothing lives here: the key this Mac proves itself with, which
-//! terminal a newcomer is shown, and the pump between a served shell and the
-//! terminal's [`Share`]. Listening, and the workspace it serves from, are the
-//! app's.
+//! As Safari offers a page: the Mac advertises the terminal in front as a
+//! user activity ([`ACTIVITY`], an [`Offer`]), the phone shows it where the
+//! system shows Handoff, and a tap asks whether to connect. The Mac is never
+//! a host in the library. It serves over SSH and lets in one key, a
+//! [`LoginKey`] made when it starts serving and handed out only inside the
+//! offer: Handoff carries an activity, encrypted, only to devices signed in
+//! to the same Apple ID, so holding the key is being one of them. The phone
+//! logs in with it and checks the Mac's host key against the offer's.
+//!
+//! What draws nothing lives here: the offer, the keys, which terminal a
+//! newcomer is shown, and the pump between a served shell and the
+//! terminal's [`Share`]. Listening, advertising and asking are the app's.
 
 use std::path::Path;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
 use tether_core::Share;
 use tether_core::ssh::{FromClient, HostIdentity, Served, WindowSize};
 use tether_core::terminal::ScreenSize;
+
+use crate::hosts::{Confirmation, ConnectionMethod, Host};
 
 /// Where this Mac listens for its other devices.
 pub const PORT: u16 = 2223;
 
 /// The file the host key is kept in, under the app's own folder.
 const HOST_KEY: &str = "handoff_host_ed25519";
+
+/// The user activity a terminal is advertised as. Declared in both apps'
+/// `NSUserActivityTypes`; Handoff matches it within the signing team.
+pub const ACTIVITY: &str = "Roy-Kid.Tether.terminal";
+
+/// What a phone's host for a continued Mac is called: never a library id.
+const HOST_PREFIX: &str = "handoff-";
+
+/// The one key a Mac lets in while it serves: an Ed25519 seed, made when
+/// serving starts and gone when it stops, travelling only in the offer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LoginKey([u8; 32]);
+
+impl LoginKey {
+    /// A new one, from the system's random source.
+    pub fn generate() -> Result<Self, String> {
+        let mut seed = [0u8; 32];
+        getrandom::fill(&mut seed).map_err(|error| error.to_string())?;
+        Ok(Self(seed))
+    }
+
+    /// The line the server lets in.
+    pub fn authorized_key(&self) -> String {
+        HostIdentity::ed25519(&self.0).public_key()
+    }
+
+    /// The private key a device logs in with, as OpenSSH text.
+    pub fn openssh(&self) -> Result<String, String> {
+        HostIdentity::ed25519(&self.0).to_openssh().map_err(|error| error.to_string())
+    }
+
+    fn encode(&self) -> String {
+        STANDARD.encode(self.0)
+    }
+
+    fn decode(text: &str) -> Option<Self> {
+        Some(Self(STANDARD.decode(text).ok()?.try_into().ok()?))
+    }
+}
+
+/// Never printed: it opens a shell on the Mac.
+impl std::fmt::Debug for LoginKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LoginKey(..)")
+    }
+}
+
+/// A terminal on a Mac, as its activity offers it. Every field is a string
+/// in the activity, and checked again on arrival: the activity is the
+/// person's own, but what it says is still read as data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offer {
+    /// The Mac's name, as its owner named it, for the question.
+    pub name: String,
+    /// Where it is reached: `<LocalHostName>.local`.
+    pub machine: String,
+    pub port: u16,
+    /// The Mac's user, logged in as.
+    pub user: String,
+    /// The server's host key, `SHA256:…`: the one the phone accepts.
+    pub host_key: String,
+    /// The terminal in front, as its chip names it.
+    pub title: String,
+    /// What the phone logs in with.
+    pub key: LoginKey,
+}
+
+impl Offer {
+    /// The activity's `userInfo`.
+    pub fn user_info(&self) -> Value {
+        json!({
+            "name": self.name, "machine": self.machine, "port": self.port.to_string(),
+            "user": self.user, "hostKey": self.host_key, "title": self.title,
+            "key": self.key.encode(),
+        })
+    }
+
+    /// An activity's `userInfo`, or why it is not an offer.
+    pub fn from_user_info(info: &Value) -> Result<Self, String> {
+        let text = |field: &str, most: usize| -> Result<String, String> {
+            let value = info[field].as_str().unwrap_or_default().trim();
+            if value.is_empty()
+                || value.chars().count() > most
+                || value.chars().any(char::is_control)
+            {
+                return Err(format!("The offer's {field} is not valid."));
+            }
+            Ok(value.to_owned())
+        };
+        let machine = text("machine", 253)?;
+        let user = text("user", 64)?;
+        let host_key = text("hostKey", 64)?;
+        let named = |value: &str, extra: &str| {
+            value.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+        };
+        let fingerprint = host_key.strip_prefix("SHA256:").unwrap_or_default();
+        let valid = named(&machine, ".-")
+            && !machine.starts_with(['-', '.'])
+            && named(&user, "._-")
+            && fingerprint.len() == 43
+            && named(fingerprint, "+/");
+        let port = info["port"].as_str().and_then(|port| port.parse::<u16>().ok());
+        let key = info["key"].as_str().and_then(LoginKey::decode);
+        let (Some(port), Some(key), true) = (port.filter(|port| *port != 0), key, valid) else {
+            return Err("The offer does not name a terminal.".into());
+        };
+        // A title is only words for the question: cut, not refused.
+        let title: String = info["title"]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(128)
+            .collect();
+        let name = text("name", 128)?;
+        let title = title.trim().to_owned();
+        Ok(Self { name, machine, port, user, host_key, title, key })
+    }
+
+    /// The question a tap on the offer asks: a title and a verb.
+    pub fn question(&self) -> crate::dialog::Dialog {
+        let what = if self.title.is_empty() { "Terminal" } else { &self.title };
+        crate::dialog::Dialog::confirm(
+            format!("Continue {what} from {}?", self.name),
+            None,
+            "Connect",
+            crate::dialog::Role::Confirm,
+            Vec::new(),
+        )
+    }
+
+    /// The Mac as a phone dials it: a host for this run alone, never in the
+    /// library, logging in with the offer's key, which the phone keeps in
+    /// its keychain under the host's own id while the host is listed.
+    pub fn host(&self) -> Host {
+        let id = format!("{HOST_PREFIX}{}", self.machine.to_ascii_lowercase());
+        Host {
+            id: id.clone(),
+            label: self.name.clone(),
+            hostname: self.machine.clone(),
+            port: self.port,
+            username: self.user.clone(),
+            key_path: None,
+            key_secret: Some(id.clone()),
+            default_keys: false,
+            password_id: id,
+            otp: None,
+            confirmation: Confirmation::Automatic,
+            requires_otp: false,
+            cross_device_otp: false,
+            otp_prompt: None,
+            jumps: Vec::new(),
+            method: Some(ConnectionMethod::Direct),
+            tunnel: None,
+            tunnel_account: None,
+            problem: None,
+        }
+    }
+}
 
 /// This Mac's host key, made the first time and kept after, readable by this
 /// user alone: a device that trusted it once is not asked again.
@@ -111,6 +283,74 @@ fn cell(size: WindowSize) -> Option<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn offer() -> Offer {
+        Offer {
+            name: "Studio".into(),
+            machine: "studio.local".into(),
+            port: PORT,
+            user: "roy".into(),
+            host_key: format!("SHA256:{}", "A".repeat(43)),
+            title: "zsh".into(),
+            key: LoginKey([9u8; 32]),
+        }
+    }
+
+    #[test]
+    fn an_offer_reads_back_as_it_was_written() {
+        let offer = offer();
+        assert_eq!(Offer::from_user_info(&offer.user_info()), Ok(offer.clone()));
+        assert_eq!(offer.question().title, "Continue zsh from Studio?");
+        let host = offer.host();
+        assert!(host.id.starts_with(HOST_PREFIX) && !host.is_local());
+        assert_eq!((host.hostname.as_str(), host.port), ("studio.local", PORT));
+        assert_eq!(host.key_secret.as_deref(), Some(host.id.as_str()));
+        assert_eq!(host.route_problem(), None);
+    }
+
+    #[test]
+    fn an_offer_that_names_no_terminal_is_refused() {
+        let good = offer().user_info();
+        let broken = |field: &str, value: Value| {
+            let mut info = good.clone();
+            info[field] = value;
+            Offer::from_user_info(&info).is_err()
+        };
+        assert!(broken("machine", json!("studio.local -oProxyCommand=x")));
+        assert!(broken("machine", json!("-oops")));
+        assert!(broken("port", json!("0")));
+        assert!(broken("port", json!(2223)), "every field is a string");
+        assert!(broken("hostKey", json!("MD5:aa")));
+        assert!(broken("user", json!("roy\nx")));
+        assert!(broken("key", json!(null)));
+        assert!(broken("key", json!("AAAA")), "not 32 bytes");
+        assert!(broken("name", json!("")));
+        // A title is cut and cleaned, never the reason to refuse.
+        let mut info = good.clone();
+        info["title"] = json!(format!("a\u{7}b{}", "c".repeat(300)));
+        let title = Offer::from_user_info(&info).unwrap().title;
+        assert!(title.starts_with("abc") && title.chars().count() == 128);
+    }
+
+    #[test]
+    fn the_offers_key_is_the_one_the_mac_lets_in() {
+        let key = LoginKey::generate().unwrap();
+        assert_ne!(key, LoginKey::generate().unwrap(), "each start makes its own");
+        let pem = key.openssh().unwrap();
+        let held = HostIdentity::parse(&pem).unwrap().public_key();
+        assert_eq!(held.trim(), key.authorized_key().trim());
+        assert_eq!(format!("{key:?}"), "LoginKey(..)", "never printed");
+    }
+
+    /// Handoff matches an activity only to an app that declares its type.
+    #[test]
+    fn both_apps_declare_the_activity() {
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts");
+        for script in ["build-app.sh", "build-ios-app.sh"] {
+            let text = std::fs::read_to_string(scripts.join(script)).unwrap();
+            assert!(text.contains(&format!("<string>{ACTIVITY}</string>")), "{script}");
+        }
+    }
 
     #[test]
     fn a_newcomer_gets_the_terminal_in_front_unless_it_is_taken() {

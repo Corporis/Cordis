@@ -119,6 +119,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <array>
         <string>ASCredentialExchangeActivity</string>
         <string>ASCredentialExchangeActivityType</string>
+        <!-- A terminal on a Mac, continued on another device (Handoff,
+             desktop/core/src/handoff.rs ACTIVITY). -->
+        <string>Roy-Kid.Tether.terminal</string>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Tether finds another of your devices nearby to open the terminals you have open here.</string>

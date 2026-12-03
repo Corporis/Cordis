@@ -364,11 +364,16 @@ cell in pixels, which such programs need. SSH asks for `TERM_PROGRAM` as a
 local shell gets it; a server sets it only if its `AcceptEnv` allows. Sixel
 and iTerm2's OSC 1337 are not drawn: libghostty-vt does not decode them.
 
-Handoff is the Mac as a host (`Decisions/0032`). Settings ▸ General ▸
-Other Devices serves this Mac's terminals over SSH (`tether_ssh::Server`,
-port 2223, keys only, a shell only) and lists the Mac in the library with a
-synced key; a phone that opens it is a second window on the terminal in
-front (`desktop/core/src/handoff.rs`, `desktop/src/handoff.rs`).
+Handoff is offered, as Safari offers a page (`Decisions/0033`). Settings ▸
+General ▸ Other Devices serves this Mac's terminals over SSH
+(`tether_ssh::Server`, port 2223, keys only, a shell only) and advertises
+the terminal in front as a user activity. The activity carries the one key
+the server lets in, made when serving starts: Handoff carries it only to
+devices on the same Apple ID, so nothing is paired or approved. A phone that
+taps it is asked whether to connect, and is then a second window on that
+terminal. The Mac is never a host in the library: the phone lists it for
+the run while a terminal is on it (`desktop/core/src/handoff.rs`,
+`desktop/src/handoff.rs`).
 
 On a phone a plugin whose light sweeps is a Live Activity
 (`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap

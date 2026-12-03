@@ -1,6 +1,6 @@
 # 0032 — Handoff is the Mac as a host
 
-Status: accepted
+Status: accepted. Superseded in part by ADR 0033 (2026-12-03): the Mac is no longer a host in the library; it is offered through Handoff, and paired devices log in with their own keys. The SSH server, the share and the choice of terminal stand.
 Date: 2026-12-01
 Phase: 4 (hosts)
 Amends: 0027 (one app, now on a phone too)

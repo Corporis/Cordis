@@ -86,6 +86,9 @@ pub(crate) struct Desktop {
     /// This Mac's terminals, served to the person's other devices.
     pub(crate) devices: Option<crate::handoff::Serving>,
     pub(crate) devices_generation: u64,
+    /// Macs continued from through Handoff, listed for this run while a
+    /// terminal is on them; never in the library.
+    pub(crate) continued: Vec<tether_desktop_core::hosts::Host>,
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
@@ -143,6 +146,7 @@ impl Desktop {
             foreground: window.is_window_active(),
             devices: None,
             devices_generation: 0,
+            continued: Vec::new(),
             drag: None,
             focus,
             palette: None,
@@ -319,6 +323,7 @@ impl Desktop {
     /// to the chrome, which is a separate view and draws from its own copy.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
         // Every refresh of the list ends here, whoever read it.
+        self.release_continued();
         self.leave_missing_hosts();
         self.persist_history();
         self.name_terminals();
@@ -358,6 +363,7 @@ impl Desktop {
             }
         });
         self.sync_plugins(cx);
+        self.advertise_terminal();
         self.refresh_menu_bar(cx);
         cx.notify();
     }

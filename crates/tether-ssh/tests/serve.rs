@@ -90,3 +90,20 @@ fn a_host_identity_survives_being_written_down() {
     let again = HostIdentity::parse(&identity.to_openssh().unwrap()).unwrap();
     assert_eq!(again.fingerprint(), identity.fingerprint());
 }
+
+/// RFC 8032's first test vector: the seed makes the key it names.
+#[test]
+fn a_seed_makes_its_ed25519_key() {
+    let seed: [u8; 32] = [
+        0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c,
+        0xc4, 0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae,
+        0x7f, 0x60,
+    ];
+    let identity = HostIdentity::ed25519(&seed);
+    assert_eq!(
+        identity.public_key().trim(),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea"
+    );
+    let pem = identity.to_openssh().unwrap();
+    assert!(PrivateKey::parse(&pem, None).is_ok(), "it logs in as an ordinary key");
+}

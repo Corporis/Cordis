@@ -27,13 +27,15 @@ async fn another_device_types_into_the_shell_open_here() {
     let session = Local::running(Command::new("/bin/sh")).open().await.expect("a shell here");
     session.write(b"PS1='$ '; echo here-$((20+1))\r".to_vec()).unwrap();
 
-    let device = HostIdentity::generate().unwrap();
-    let device_key = PrivateKey::parse(&device.to_openssh().unwrap(), None).unwrap();
+    // The key the Mac made when it started serving, which the phone has
+    // from the offer.
+    let login = handoff::LoginKey::generate().unwrap();
+    let device_key = PrivateKey::parse(&login.openssh().unwrap(), None).unwrap();
     let (sender, mut served) = tokio::sync::mpsc::unbounded_channel();
     let server = Server::listen(
         "127.0.0.1:0".parse().unwrap(),
         HostIdentity::generate().unwrap(),
-        &[device.public_key()],
+        &[login.authorized_key()],
         sender,
     )
     .await
