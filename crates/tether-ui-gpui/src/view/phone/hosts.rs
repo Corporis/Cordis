@@ -399,6 +399,16 @@ fn host_row(
                 cx.stop_propagation();
                 this.choose(ChromeEvent::HostAction(index, HostAction::Identity), cx);
             }))
+            // The swipe that opened the row leaves momentum behind it, and a
+            // touch that lands in it is never a tap: GPUI makes it the
+            // fling's stop. Lifted without moving, it is still this press.
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                if pressed(this, index, event) {
+                    cx.stop_propagation();
+                    this.phone.swiping = None;
+                    this.choose(ChromeEvent::HostAction(index, HostAction::Identity), cx);
+                }
+            }))
             // A swipe action with a symbol shows the symbol alone.
             .child(glyph_in(
                 view,
@@ -605,6 +615,17 @@ impl super::PhoneChrome {
         self.settle = self.motion.then(|| Settle { index, from: -SWIPE, since: Instant::now() });
         true
     }
+}
+
+/// A touch on row `index` that lifted where it landed: what a tap is when
+/// it lands in a fling's momentum and so arrives as a scroll.
+fn pressed(view: &ChromeView, index: usize, event: &ScrollEvent) -> bool {
+    event.source == ScrollSource::Touch
+        && event.touch_phase == TouchPhase::Ended
+        && view
+            .phone
+            .swiping
+            .is_some_and(|(at, x, y)| at == index && x.abs() < SWIPE_FROM && y.abs() < SWIPE_FROM)
 }
 
 fn swipe(view: &mut ChromeView, index: usize, event: &ScrollEvent) -> bool {

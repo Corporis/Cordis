@@ -403,9 +403,15 @@ impl Desktop {
             SettingsEvent::Link(id) => self.settings_link(&route, id, cx),
             SettingsEvent::Action(id) => self.settings_action(&id, cx),
             SettingsEvent::Changed(field, text) => self.settings_changed(&field, text, cx),
-            SettingsEvent::Chose(_, index) => {
+            SettingsEvent::Chose(id, index) => {
+                use tether_desktop_core::hosts::ConnectionMethod;
                 if let Some(draft) = self.draft_mut() {
-                    draft.choose_key(index == 1);
+                    match id.as_str() {
+                        "connection-method" => {
+                            draft.edit.method = ConnectionMethod::ALL.get(index).copied();
+                        }
+                        _ => draft.choose_key(index == 1),
+                    }
                 }
                 self.draft_changed(cx);
                 true
@@ -542,7 +548,6 @@ impl Desktop {
     fn settings_picker(&mut self, route: &Route, id: &str, cx: &mut Context<Self>) {
         match id {
             "confirmation" => self.pick_confirmation(cx),
-            "connection-method" => self.pick_connection_method(cx),
             "jump" => self.pick_jump(cx),
             "proxy" => self.pick_proxy(cx),
             "ssh-client" => self.pick_ssh_client(cx),

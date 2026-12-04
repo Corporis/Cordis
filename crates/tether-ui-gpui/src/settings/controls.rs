@@ -207,6 +207,18 @@ pub(super) fn field_frame(
 ) -> AnyElement {
     let m = view.metrics();
     let ink = view.ink;
+    // A phone's form field is the row's trailing text, as in Settings:
+    // no box of its own inside the card's.
+    if view.phone.is_some() && !full {
+        return div()
+            .flex_1()
+            .min_w(px(80.0))
+            .h(px(m.row))
+            .flex()
+            .items_center()
+            .child(field)
+            .into_any_element();
+    }
     let focused = view.focused_field.as_deref() == Some(id);
     let border = if focused {
         paint(ink.chrome.accent, RING_ALPHA)
@@ -230,12 +242,14 @@ pub(super) fn field_frame(
         .into_any_element()
 }
 
-/// A segmented control: each choice named, the chosen one raised.
+/// A segmented control: each choice named, the chosen one raised. `fill`
+/// spreads it across the row, its segments sharing the width.
 pub(super) fn segmented(
     view: &mut SettingsView,
     id: &str,
     options: &[(Icon, String)],
     selected: usize,
+    fill: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
@@ -262,7 +276,8 @@ pub(super) fn segmented(
                     .items_center()
                     .justify_center()
                     .gap(px(Chrome::SPACE_SMALL))
-                    .min_w(px(88.0))
+                    .when(fill, |segment| segment.flex_1().min_w(px(0.0)))
+                    .when(!fill, |segment| segment.min_w(px(88.0)))
                     .h(px(m.control - 2.0))
                     .px(px(Chrome::SPACE_GROUP))
                     .rounded(px(m.control_radius - 1.0))
@@ -281,7 +296,8 @@ pub(super) fn segmented(
     div()
         .id(gpui::ElementId::Name(format!("choice-{id}").into()))
         .role(Role::RadioGroup)
-        .flex_none()
+        .when(fill, |control| control.flex_1())
+        .when(!fill, |control| control.flex_none())
         .flex()
         .flex_row()
         .p(px(1.0))

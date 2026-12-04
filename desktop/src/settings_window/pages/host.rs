@@ -29,17 +29,20 @@ pub(in crate::settings_window) fn host_page(
     };
     let key = format!("host-{id}-{}-{}-{}", draft.serial, draft.revision, form.serial);
     let mut groups: Vec<Group> = conflict_group(library, &host).into_iter().collect();
-    let mut connection = connection_rows(draft);
+    let hosts = library.hosts();
+    let mut connection = connection_rows(draft, &hosts, !host.is_local());
     if let Some(issue) = host.route_problem() {
         connection.push(Row::Note { text: issue, tone: Tone::Warning });
     }
     groups.push(Group { header: Some("Connection".into()), rows: connection });
     groups.push(Group { header: Some("Sign In".into()), rows: sign_in_rows(draft, library) });
-    if !host.is_local() {
-        let hosts = library.hosts();
-        let mut route = route_rows(&draft.edit, &hosts);
-        route.extend(tunnel_rows(&host, tunnel, protected(library, id)));
-        groups.push(Group { header: Some("Route".into()), rows: route });
+    let tunnel = if host.is_local() {
+        Vec::new()
+    } else {
+        tunnel_rows(&host, tunnel, protected(library, id))
+    };
+    if !tunnel.is_empty() {
+        groups.push(Group { header: Some("Tunnel".into()), rows: tunnel });
     }
     groups.push(Group { header: Some("Two-Factor".into()), rows: two_factor_rows(library, &host) });
     groups.push(Group {
@@ -74,24 +77,18 @@ pub(in crate::settings_window) fn new_host_page(draft: Option<&Draft>, hosts: &[
     sign_in.extend(secret_rows(draft));
     Page {
         key: format!("new-{}", draft.serial),
-        title: if draft.edit.method == Some(ConnectionMethod::Tunnel) {
-            "New Tunnel Host"
-        } else {
-            "New Host"
-        }
-        .into(),
+        title: "New Host".into(),
         subtitle: String::new(),
         back: true,
         groups: vec![
-            Group { header: Some("Connection".into()), rows: connection_rows(draft) },
+            Group { header: Some("Connection".into()), rows: connection_rows(draft, hosts, true) },
             Group { header: Some("Sign In".into()), rows: sign_in },
-            Group { header: Some("Route".into()), rows: route_rows(&draft.edit, hosts) },
         ],
         buttons: vec![
             Footer { id: "cancel".into(), title: "Cancel".into(), default: false, enabled: true },
             Footer {
                 id: "save".into(),
-                title: "Add Host".into(),
+                title: "Add".into(),
                 default: true,
                 enabled: draft.can_save(),
             },
@@ -169,6 +166,10 @@ fn authorization_row(authorization: &Authorization, applying: bool) -> Row {
     Row::Detail { title: authorization.device.clone(), detail, actions }
 }
 
+/// What an empty field that must be filled, or need not be, says.
+const REQUIRED: &str = "Required";
+const OPTIONAL: &str = "Optional";
+
 fn field(id: &str, label: &str, value: &str, placeholder: &str, secure: bool) -> Row {
     Row::Field {
         id: id.into(),
@@ -183,31 +184,55 @@ fn button(id: &str, title: &str) -> Row {
     Row::Button { id: id.into(), title: title.into(), destructive: false }
 }
 
-/// Where the host is: its name, address, user and port, and what keeps
-/// them from being saved.
-fn connection_rows(draft: &Draft) -> Vec<Row> {
+/// How the host is reached, then where it is: the way there first, since
+/// it decides what else is asked — an address and port, the hosts in front
+/// of it, or a tunnel's hostname — then its name and user, and what keeps
+/// them from being saved. `remote` is every host but this machine's own.
+fn connection_rows(draft: &Draft, hosts: &[Host], remote: bool) -> Vec<Row> {
     let edit = &draft.edit;
-    let mut rows = vec![field("label", "Name", &edit.label, edit.default_name(), false)];
-    if edit.method == Some(ConnectionMethod::Tunnel) {
-        rows.push(field(
-            "tunnel",
-            "Tunnel Hostname",
-            edit.tunnel.as_deref().unwrap_or_default(),
-            "ssh.example.org",
-            false,
-        ));
+    let mut rows = Vec::new();
+    if remote {
+        rows.push(method_choice(edit.method));
+    }
+    let tunnel = edit.method == Some(ConnectionMethod::Tunnel);
+    let name = Some(edit.default_name()).filter(|name| !name.is_empty()).unwrap_or(OPTIONAL);
+    rows.push(field("label", "Name", &edit.label, name, false));
+    if tunnel {
+        let hostname = edit.tunnel.as_deref().unwrap_or_default();
+        rows.push(field("tunnel", "Tunnel Hostname", hostname, "ssh.example.org", false));
     } else {
         rows.push(field("address", "Address", &edit.hostname, "server.example.org", false));
     }
-    rows.push(field("username", "User", &edit.username, "", false));
-    if edit.method != Some(ConnectionMethod::Tunnel) {
+    rows.push(field("username", "User", &edit.username, REQUIRED, false));
+    if !tunnel {
         rows.push(field("port", "Port", &draft.port, "22", false));
+    }
+    if edit.method == Some(ConnectionMethod::JumpHosts) {
+        rows.push(Row::Picker {
+            id: "jump".into(),
+            label: "Jump Host".into(),
+            value: jumps(edit, hosts),
+        });
     }
     let started = !draft.new || !edit.default_name().is_empty() || !edit.username.is_empty();
     if let Some(missing) = draft.missing().filter(|_| started) {
         rows.push(Row::Note { text: missing.into(), tone: Tone::Warning });
     }
     rows
+}
+
+/// The way to the host, one of three. A host whose way is not chosen yet
+/// shows none raised.
+fn method_choice(method: Option<ConnectionMethod>) -> Row {
+    let options = vec![
+        (Icon::Network, "Direct".into()),
+        (Icon::ArrowRight, "Jump Host".into()),
+        (Icon::Safari, "Tunnel".into()),
+    ];
+    let selected = method
+        .and_then(|method| ConnectionMethod::ALL.iter().position(|each| *each == method))
+        .unwrap_or(usize::MAX);
+    Row::Choice { id: "connection-method".into(), label: "Connection".into(), options, selected }
 }
 
 fn choice(draft: &Draft) -> Row {
@@ -234,7 +259,9 @@ fn secret_rows(draft: &Draft) -> Vec<Row> {
         };
         rows.push(Row::Press { id: "key".into(), label: "Key".into(), value: shown });
     } else {
-        rows.push(field("password", "Password", &draft.password, "", true));
+        // A new host's password may wait to be typed at its first login.
+        let prompt = if draft.new { OPTIONAL } else { "" };
+        rows.push(field("password", "Password", &draft.password, prompt, true));
     }
     rows
 }
@@ -293,50 +320,22 @@ fn sign_in_rows(draft: &Draft, library: &Library) -> Vec<Row> {
     rows
 }
 
-/// The selected method and the endpoints available for this host.
-fn route_rows(edit: &HostEdit, hosts: &[Host]) -> Vec<Row> {
+/// The jump hosts, first to last, by name.
+fn jumps(edit: &HostEdit, hosts: &[Host]) -> String {
     let jumps = edit.jumps.as_deref().unwrap_or_default();
-    let shown = if jumps.is_empty() {
-        "None".to_owned()
-    } else {
-        jumps
-            .iter()
-            .map(|id| {
-                hosts
-                    .iter()
-                    .find(|host| &host.id == id)
-                    .map_or_else(|| "Missing Host".to_owned(), Host::display_name)
-            })
-            .collect::<Vec<_>>()
-            .join(" → ")
-    };
-    let picker = Row::Picker {
-        id: "connection-method".into(),
-        label: "Connection Method".into(),
-        value: edit.method.map_or("Choose…", |method| method.label()).into(),
-    };
-    if edit.method == Some(ConnectionMethod::Tunnel) {
-        return vec![
-            picker,
-            Row::Note {
-                text:
-                    "Run cloudflared on the SSH server and enter its published SSH hostname here."
-                        .into(),
-                tone: Tone::Secondary,
-            },
-        ];
+    if jumps.is_empty() {
+        return "None".to_owned();
     }
-    vec![
-        picker,
-        Row::Picker { id: "jump".into(), label: "Jump Host".into(), value: shown },
-        field(
-            "tunnel",
-            "Cloudflare Tunnel",
-            edit.tunnel.as_deref().unwrap_or(""),
-            "ssh.example.org",
-            false,
-        ),
-    ]
+    jumps
+        .iter()
+        .map(|id| {
+            hosts
+                .iter()
+                .find(|host| &host.id == id)
+                .map_or_else(|| "Missing Host".to_owned(), Host::display_name)
+        })
+        .collect::<Vec<_>>()
+        .join(" → ")
 }
 
 /// The hosts that can stand in front of `edit`: every remote host but it.
@@ -518,6 +517,7 @@ mod tests {
             .flat_map(|group| &group.rows)
             .filter_map(|row| match row {
                 Row::Button { id, .. }
+                | Row::Choice { id, .. }
                 | Row::Field { id, .. }
                 | Row::Picker { id, .. }
                 | Row::Command { id, .. }
@@ -535,16 +535,15 @@ mod tests {
         assert_eq!(
             ids(&page),
             [
+                "connection-method",
                 "label",
                 "address",
                 "username",
                 "port",
+                "auth",
                 "password",
                 "identity",
                 "confirmation",
-                "connection-method",
-                "jump",
-                "tunnel",
                 "tunnel-setup",
                 "otp-seed",
                 "otp-save",
@@ -624,8 +623,8 @@ mod tests {
             let draft = draft(library, &id);
             let page = host_page(Some(library), Some(&draft), &id, &HostForm::default(), None);
             let ids = ids(&page);
-            let at = ids.iter().position(|id| id == "tunnel").unwrap();
-            ids[at + 1..].to_vec()
+            let at = ids.iter().position(|id| id.starts_with("tunnel-")).unwrap();
+            ids[at..].to_vec()
         };
         assert!(route(&library).starts_with(&["tunnel-protect".into(), "tunnel-remove".into()]));
         let mut guarded = tunnel;
@@ -633,6 +632,37 @@ mod tests {
         library.set_tunnel(&id, Some(guarded), &NoKeychain).unwrap();
         assert_eq!(route(&library)[0], "tunnel-remove");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The way there is chosen first, and asks only for what it needs.
+    #[test]
+    fn new_host_asks_only_what_its_way_there_needs() {
+        let shown = |method: ConnectionMethod| {
+            let mut draft = Draft::blank();
+            draft.edit.method = Some(method);
+            ids(&new_host_page(Some(&draft), &[]))
+        };
+        assert_eq!(
+            shown(ConnectionMethod::Direct),
+            ["connection-method", "label", "address", "username", "port", "auth", "password"]
+        );
+        assert_eq!(
+            shown(ConnectionMethod::JumpHosts),
+            [
+                "connection-method",
+                "label",
+                "address",
+                "username",
+                "port",
+                "jump",
+                "auth",
+                "password"
+            ]
+        );
+        assert_eq!(
+            shown(ConnectionMethod::Tunnel),
+            ["connection-method", "label", "tunnel", "username", "auth", "password"]
+        );
     }
 
     #[test]

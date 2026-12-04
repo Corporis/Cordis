@@ -51,19 +51,26 @@ pub(super) fn row(
             line(view.metrics()).justify_end().child(button).into_any_element()
         }
         Row::Field { id, label, value, placeholder, secure } => {
-            let field = view.field(id, value, placeholder, *secure, cx);
+            let leading = view.phone.is_none();
+            let field = view.field(id, value, placeholder, *secure, leading, cx);
             let frame = field_frame(view, id, field, false);
             labelled(view, label).child(frame).into_any_element()
         }
         Row::Search { id, value, placeholder } => {
-            let field = view.field(id, value, placeholder, false, cx);
+            let field = view.field(id, value, placeholder, false, true, cx);
             line(view.metrics())
                 .py(px(Chrome::SPACE_INLINE))
                 .child(field_frame(view, id, field, true))
                 .into_any_element()
         }
+        // On a phone the choice is the row, across it: its segments say
+        // what they choose.
+        Row::Choice { id, options, selected, .. } if view.phone.is_some() => {
+            let control = segmented(view, id, options, *selected, true, cx);
+            line(view.metrics()).child(control).into_any_element()
+        }
         Row::Choice { id, label, options, selected } => {
-            let control = segmented(view, id, options, *selected, cx);
+            let control = segmented(view, id, options, *selected, false, cx);
             labelled(view, label).child(control).into_any_element()
         }
         Row::Picker { id, label, value } => {

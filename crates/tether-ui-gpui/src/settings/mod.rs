@@ -258,12 +258,15 @@ impl SettingsView {
     }
 
     /// The text field for `id`, made from the row the first time it is drawn.
+    /// `leading` starts its text at the leading edge, as a search's and a
+    /// Mac's boxed field's; a phone's row value sits at the trailing edge.
     fn field(
         &mut self,
         id: &str,
         value: &str,
         placeholder: &str,
         secure: bool,
+        leading: bool,
         cx: &mut Context<Self>,
     ) -> Entity<TextField> {
         if let Some((field, _)) = self.fields.get(id) {
@@ -275,7 +278,7 @@ impl SettingsView {
             secure,
             subtle: chrome.text,
             subtle_alpha: PLACEHOLDER_ALPHA,
-            leading: true,
+            leading,
         };
         let field = cx.new(|cx| TextField::form(value, style, chrome.text, chrome.accent, cx));
         // A field is a stop for Tab like every other control.
@@ -779,7 +782,7 @@ mod clicks {
         let view = window.root(cx).unwrap();
         let text = |cx: &mut TestAppContext, value: &str| {
             view.update(cx, |view, cx| {
-                view.field("password", value, "", true, cx).read(cx).text().to_owned()
+                view.field("password", value, "", true, true, cx).read(cx).text().to_owned()
             })
         };
         assert_eq!(text(cx, "saved"), "saved");
@@ -967,7 +970,7 @@ mod clicks {
         assert_eq!(leaving(cx), Some(("Identities".into(), true)), "deeper is a push");
 
         view.update(cx, |view, cx| {
-            view.field("password", "typed", "", true, cx);
+            view.field("password", "typed", "", true, true, cx);
             view.backing = true;
             view.show(section.clone(), cx);
         });

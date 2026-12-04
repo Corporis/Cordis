@@ -360,22 +360,6 @@ impl Desktop {
         .detach();
     }
 
-    pub(super) fn pick_connection_method(&mut self, cx: &mut Context<Self>) {
-        use tether_desktop_core::hosts::ConnectionMethod;
-        let current = self.draft_mut().and_then(|draft| draft.edit.method);
-        let entries = ConnectionMethod::ALL
-            .iter()
-            .map(|method| (method.label().to_owned(), current == Some(*method)))
-            .collect();
-        self.pick_from_menu(entries, cx, |this, chosen, cx| {
-            if let Some(draft) = this.draft_mut() {
-                draft.edit.method = Some(ConnectionMethod::ALL[chosen]);
-            }
-            this.draft_changed(cx);
-            this.show_settings(cx);
-        });
-    }
-
     pub(super) fn pick_confirmation(&mut self, cx: &mut Context<Self>) {
         let current = self.draft_mut().and_then(|d| d.edit.confirmation.clone());
         let entries = CONFIRMATIONS

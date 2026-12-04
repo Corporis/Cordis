@@ -117,6 +117,20 @@ fn the_swiped_action_is_identity(cx: &mut TestAppContext) {
     assert_eq!(seen.borrow().as_slice(), [ChromeEvent::HostAction(1, HostAction::Identity)]);
 }
 
+/// A finger that lands on the action while the swipe's momentum still
+/// runs arrives as a scroll that never moves, not as a tap: it is still
+/// the action, and the row does not shut under it.
+#[gpui::test]
+fn the_action_answers_a_touch_that_lands_in_the_swipe_s_momentum(cx: &mut TestAppContext) {
+    let (_, cx, seen) = phone(cx);
+    let row = bounds(cx, "phone-host-1").center();
+    pan(cx, row, &[-30.0, -30.0]);
+    let identity = bounds(cx, "phone-host-identity-1").center();
+    touch_scroll(cx, identity, 0.0, TouchPhase::Started);
+    touch_scroll(cx, identity, 0.0, TouchPhase::Ended);
+    assert_eq!(seen.borrow().as_slice(), [ChromeEvent::HostAction(1, HostAction::Identity)]);
+}
+
 #[gpui::test]
 fn the_row_follows_the_finger_while_it_pans(cx: &mut TestAppContext) {
     let (view, cx, _) = phone(cx);

@@ -161,7 +161,11 @@ mod tests {
             ..Host::local()
         };
         let hosts = [Host::local(), host("B", "bastion"), host("C", "inner"), host("A", "box")];
-        let mut edit = HostEdit { id: Some("A".into()), ..Draft::blank().edit };
+        let mut edit = HostEdit {
+            id: Some("A".into()),
+            method: Some(tether_desktop_core::hosts::ConnectionMethod::JumpHosts),
+            ..Draft::blank().edit
+        };
         let shown = |edit: &HostEdit| {
             let mut draft = Draft::blank();
             draft.edit = edit.clone();

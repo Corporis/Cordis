@@ -7,14 +7,15 @@
 //! input method's composing text arrive through GPUI's input handler;
 //! editing keys are `editing`'s, and the Edit menu's verbs reach the
 //! focused field as [`edit`] actions. The clipboard is GPUI's, as the host
-//! hands it to every view.
+//! hands it to every view. A touch screen has no Edit menu and no ⌘V: a
+//! form field pressed and held shows its own, over the field.
 
 use std::ops::Range;
 
 use gpui::{
-    Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
-    KeyDownEvent, Pixels, Render, Role, Stateful, Subscription, UTF16Selection, Window, canvas,
-    div, prelude::*, px, rgb,
+    Anchor, Bounds, ClickEvent, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
+    FocusHandle, KeyDownEvent, LongPressEvent, Pixels, Render, Role, Stateful, Subscription,
+    TouchPhase, UTF16Selection, Window, anchored, canvas, deferred, div, prelude::*, px, rgb,
 };
 
 use crate::editing::{self, History, Op, edit};
@@ -49,8 +50,14 @@ pub struct TextField {
     done: bool,
     form: Option<FormStyle>,
     history: History,
+    /// The touch Edit menu, open over the field at these bounds.
+    menu: Option<Bounds<Pixels>>,
     _blur: Option<Subscription>,
 }
+
+/// The touch Edit menu's verbs, in the order a phone's has them.
+const MENU: [(&str, Op); 4] =
+    [("Cut", Op::Cut), ("Copy", Op::Copy), ("Paste", Op::Paste), ("Select All", Op::SelectAll)];
 
 impl EventEmitter<FieldEvent> for TextField {}
 
@@ -74,6 +81,7 @@ impl TextField {
             done: false,
             form: None,
             history: History::default(),
+            menu: None,
             _blur: Some(blur),
         }
     }
@@ -96,6 +104,7 @@ impl TextField {
             done: false,
             form: Some(style),
             history: History::default(),
+            menu: None,
             _blur: None,
         }
     }
@@ -161,6 +170,7 @@ impl TextField {
     }
 
     pub(crate) fn apply(&mut self, op: Op, cx: &mut Context<Self>) {
+        self.menu = None;
         match op {
             Op::Submit => self.finish(true, cx),
             Op::Cancel => self.finish(false, cx),
@@ -232,6 +242,74 @@ impl TextField {
             )
     }
 
+    /// What the touch Edit menu offers now: Cut and Copy for a selection a
+    /// field may give away, Select All while there is text to select.
+    /// Paste always — asking the clipboard whether it holds text would
+    /// tell the person Tether read it.
+    fn menu_verbs(&self) -> Vec<(&'static str, Op)> {
+        let selected = self.selected_text().is_some();
+        let unselected = self.line.selection().len() < self.line.text().len();
+        MENU.into_iter()
+            .filter(|(_, op)| match op {
+                Op::Cut | Op::Copy => selected,
+                Op::SelectAll => unselected,
+                _ => true,
+            })
+            .collect()
+    }
+
+    /// The touch Edit menu over the field at `over`: its verbs in a row, as
+    /// a phone shows them. Pressing anywhere else puts it away.
+    fn edit_menu(&self, over: Bounds<Pixels>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let verbs = self.menu_verbs();
+        let last = verbs.len().saturating_sub(1);
+        let items = verbs.into_iter().enumerate().map(|(index, (title, op))| {
+            div()
+                .id(("edit-menu", index))
+                .debug_selector(move || format!("field-menu-{title}"))
+                .role(Role::Button)
+                .px(px(14.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .when(index < last, |item| item.border_r_1().border_color(rgb(MENU_RULE)))
+                .active(|item| item.bg(rgb(MENU_PRESSED)))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.apply(op, cx);
+                }))
+                .child(title)
+        });
+        deferred(
+            anchored()
+                .attach(over, Anchor::TopCenter)
+                .anchor(Anchor::BottomCenter)
+                .offset(gpui::point(px(0.0), px(-6.0)))
+                .snap_to_window_with_margin(px(8.0))
+                .child(
+                    div()
+                        .id("edit-menu")
+                        .h(px(MENU_HEIGHT))
+                        .flex()
+                        .flex_row()
+                        .rounded(px(MENU_HEIGHT / 2.0))
+                        .overflow_hidden()
+                        .bg(rgb(MENU_FILL))
+                        .text_color(rgb(0xFFFFFF))
+                        .text_size(px(15.0))
+                        .shadow_lg()
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            this.menu = None;
+                            cx.notify();
+                        }))
+                        .children(items),
+                ),
+        )
+        .with_priority(1)
+        .into_any_element()
+    }
+
     fn utf16_range(&self, range: Range<usize>) -> Range<usize> {
         self.line.utf16(range.start)..self.line.utf16(range.end)
     }
@@ -241,6 +319,12 @@ impl TextField {
         self.line.from_utf16(range.start)..self.line.from_utf16(range.end)
     }
 }
+
+/// The touch Edit menu: a dark capsule in either appearance, as a phone's.
+const MENU_HEIGHT: f32 = 38.0;
+const MENU_FILL: u32 = 0x2C2C2E;
+const MENU_PRESSED: u32 = 0x48484A;
+const MENU_RULE: u32 = 0x48484A;
 
 /// How the host tells whether the software keyboard up now composes what it
 /// types (pinyin, kana, hangul). Such a keyboard's candidates live in its
@@ -390,6 +474,7 @@ impl Render for TextField {
         let marked = self.line.marked().map(|range| at(range.start)..at(range.end));
         let focus = self.focus.clone();
         let entity = cx.entity();
+        let menu = self.menu.map(|over| self.edit_menu(over, cx));
         let text = shown.clone();
         let span = |range: Range<usize>| div().flex_none().child(text[range].to_owned());
         let caret = || {
@@ -455,12 +540,32 @@ impl Render for TextField {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, cx| {
+                        let held = entity.downgrade();
+                        let form = form.is_some();
                         window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
+                        // Pressed and held: the field's own Edit menu.
+                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                            if !form
+                                || !phase.bubble()
+                                || event.phase != TouchPhase::Started
+                                || !bounds.contains(&event.start_position)
+                            {
+                                return;
+                            }
+                            window.prevent_default();
+                            let _ = held.update(cx, |this, cx| {
+                                window.focus(&this.focus, cx);
+                                window.request_virtual_keyboard();
+                                this.menu = Some(bounds);
+                                cx.notify();
+                            });
+                        });
                     },
                 )
                 .absolute()
                 .size_full(),
             )
+            .children(menu)
             .children(prompt)
             .child(span(0..cut.start))
             .child(middle)
@@ -514,6 +619,30 @@ mod input {
         assert_eq!(text(&field, cx), "pushgit  ");
         cx.simulate_keystrokes("ctrl-w ctrl-u");
         assert_eq!(text(&field, cx), "git  ");
+    }
+
+    /// A touch screen has no ⌘V: a field pressed and held shows its own
+    /// Edit menu, whose Paste pastes and puts the menu away.
+    #[gpui::test]
+    fn a_field_pressed_and_held_pastes_from_its_own_menu(cx: &mut TestAppContext) {
+        let (field, cx) =
+            cx.add_window_view(|_, cx| TextField::form("", style(), 0xFFFFFF, 0x0A84FF, cx));
+        cx.simulate_resize(gpui::size(gpui::px(400.0), gpui::px(200.0)));
+        cx.run_until_parked();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("ssh.example.org".into()));
+        let at = gpui::point(gpui::px(200.0), gpui::px(10.0));
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Started,
+            start_position: at,
+            position: at,
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("field-menu-Copy").is_none(), "nothing selected to copy");
+        let paste = cx.debug_bounds("field-menu-Paste").expect("the menu is up").center();
+        cx.simulate_click(paste, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(text(&field, cx), "ssh.example.org");
+        assert!(cx.debug_bounds("field-menu-Paste").is_none(), "the menu goes once used");
     }
 
     /// The Edit menu reaches the focused field.

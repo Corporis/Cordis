@@ -457,6 +457,7 @@ fn page(
                 .flex_col()
                 .pl(px(left + Touch::MARGIN / 2.0))
                 .pr(px(right + Touch::MARGIN / 2.0))
+                .pt(px(Touch::MARGIN))
                 .pb(px(bottom + Touch::MARGIN))
                 .children(heading)
                 .children(groups)
