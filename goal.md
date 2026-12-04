@@ -353,21 +353,18 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - 主机的授权里有本机这把公钥时，登录先用它签名。取消 Touch ID 就等于取消登录。
   - Mac 上这类主机改用内置客户端登录，和钥匙串里的密钥一样；没有做给系统 ssh 用的 agent socket，原因写在 ADR 里。
   - 签名链路用软件密钥代替 Enclave 测过；Enclave 本身要团队签名的版本才能用，没有在测试里碰。FIDO2 没做。
-- **17** SSH 证书（`Decisions/0036`，已 accepted）：
-  - 密钥文件旁边的 `<key>-cert.pub` 会随密钥一起提供给服务器。
-  - 证书过期时，拨号前就拒绝，并说明过期日期；主机页在密钥下显示「Certificate: Until … / Expired … / No Expiry」。
-  - `known_hosts` 里的 `@cert-authority` 行会被读取：主机证书由其中的 CA 签发、名字对得上时，直接信任，不再问；证书有问题就拒绝，并说明原因。
-  - 还没做：钥匙串里保存的密钥没有证书，所以证书随库同步、导入时一并带上都还没有。
-
-没做，原因：
-
 - **24** File Provider（`Decisions/0037` 第 2 部分）：Mac 和 iPhone 共用一个扩展。
   - 桌面端把可以直连的主机写成一份快照，存进 App 自己的钥匙串组。快照里有地址、密钥文件、已信任的主机密钥，以及密码和验证码种子所在的钥匙串条目。
   - 扩展 `apple/Extensions/FileProvider` 签进同一个钥匙串组。它对主机做的所有事都在 Rust 静态库 `desktop/file-provider` 里，经一个 C 入口调用。
   - 遇到需要提问的情况（新的主机密钥、存下来的答案答不了的问题、登录被拒）就提示「Open Tether to log in to …」。
   - iPhone 模拟器上端到端跑过：在本机回环上起了一个真的 `sshd`，用密钥文件登录、主机密钥事先信任过。「文件」App 列出了主目录和里面的文件夹，也能打开里面的文件。第一次打开某台主机的位置时，系统会问一次「Turn On」。
   - iPhone 真机用团队的通配签名文件签扩展。
-  - Mac 卡在签名：要先在开发者账号里同意新的许可协议，Xcode 才能给 `Roy-Kid.Tether.FileProvider` 生成签名文件。没有这个文件，构建时不会带上扩展，所以还没在 Finder 里跑过。
+  - Mac：签名文件已生成，装进 /Applications 之后，你在 Finder 侧栏「位置」里打开主机，能看到它的文件。
+- **17** SSH 证书（`Decisions/0036`，已 accepted）：
+  - 密钥文件旁边的 `<key>-cert.pub` 会随密钥一起提供给服务器。
+  - 证书过期时，拨号前就拒绝，并说明过期日期；主机页在密钥下显示「Certificate: Until … / Expired … / No Expiry」。
+  - `known_hosts` 里的 `@cert-authority` 行会被读取：主机证书由其中的 CA 签发、名字对得上时，直接信任，不再问；证书有问题就拒绝，并说明原因。
+  - 还没做：钥匙串里保存的密钥没有证书，所以证书随库同步、导入时一并带上都还没有。
 
 ## 不做，以及原因
 

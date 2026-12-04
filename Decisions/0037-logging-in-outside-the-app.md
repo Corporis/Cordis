@@ -159,6 +159,6 @@ it, logged in with a key file and a pinned host key.
 The extension's identifier, `Roy-Kid.Tether.FileProvider`, is in
 `--provision`; a build without its profile carries no extension, and
 then the desktop lists no domain. An iPhone signs it with the team's
-wildcard profile. The Mac's profile could not be made until the
-developer account's new license agreement is accepted, so it has not
-run in Finder yet.
+wildcard profile, a Mac with its own (`--provision`). Installed on a
+Mac, each shared host is a location in Finder's sidebar, and opening
+one lists the host's files.
