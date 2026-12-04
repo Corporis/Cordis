@@ -5,6 +5,7 @@
 //! shell on until authentication has actually succeeded, so the sequence is
 //! not a convention a caller can forget (law: explicit flow).
 
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -113,6 +114,8 @@ pub struct Connection {
     /// forwarded channel: dropping one closes every hop beyond it.
     jumps: Vec<Session>,
     farewell: Farewell,
+    /// The address the socket reached, when it went straight there.
+    address: Option<IpAddr>,
 }
 
 /// What an authentication attempt produced.
@@ -148,7 +151,8 @@ impl Connection {
         if config.nodelay {
             let _ = socket.set_nodelay(true);
         }
-        Self::connect_over(endpoint, socket, verifier, config).await
+        let address = socket.peer_addr().ok().map(|address| address.ip());
+        Ok(Self::connect_over(endpoint, socket, verifier, config).await?.reached_at(address))
     }
 
     /// Reaches `endpoint` through an authenticated `jump`.
@@ -211,7 +215,15 @@ impl Connection {
             .await
             .map_err(|error| classify_connect(error, &endpoint, &host_refused, &heard))?;
 
-        Ok(Self { handle, endpoint, jumps: Vec::new(), farewell })
+        Ok(Self { handle, endpoint, jumps: Vec::new(), farewell, address: None })
+    }
+
+    /// Says which address a stream opened elsewhere reached, as
+    /// [`connect`](Self::connect) knows for its own socket: what a reconnect
+    /// dials again to come back to the same machine behind a name that has
+    /// several (round-robin DNS).
+    pub fn reached_at(self, address: Option<IpAddr>) -> Self {
+        Self { address, ..self }
     }
 
     pub fn endpoint(&self) -> &Endpoint {
@@ -440,6 +452,7 @@ impl Connection {
             endpoint: self.endpoint,
             jumps: self.jumps,
             id: next_session_id(),
+            address: self.address,
         }
     }
 
@@ -566,11 +579,19 @@ pub struct Session {
     /// Dropping the session drops them, which closes the forwarded channels.
     jumps: Vec<Session>,
     id: u64,
+    address: Option<IpAddr>,
 }
 
 impl Session {
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
+    }
+
+    /// The address this session's socket reached, when it went straight
+    /// there: which machine of a name that has several. `None` through a
+    /// jump, a proxy or a tunnel.
+    pub fn address(&self) -> Option<IpAddr> {
+        self.address
     }
 
     /// Stable for this authenticated session, including across cloned leases.

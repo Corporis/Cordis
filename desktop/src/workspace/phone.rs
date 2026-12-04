@@ -176,6 +176,8 @@ impl Desktop {
     /// Back to the hosts: the terminal keeps running, as popping the
     /// navigation stack left it.
     fn show_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A search is the terminal's: leaving it ends one.
+        self.stop_finding(cx);
         window.dismiss_virtual_keyboard();
         self.chrome.update(cx, |view, cx| view.show_screen(Screen::Hosts, cx));
         crate::platform::hold_dialogs(self.chrome.read(cx).stack_settles_in());

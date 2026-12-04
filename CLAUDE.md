@@ -303,7 +303,11 @@ id. The attach line is typed only at a prompt that is *seen*
 (`Surface::shell_waits`, or the far side's `ps` on its tty). Not knowing —
 no tty yet, no answer — types nothing. The app never
 learns what a session is. Scrolling an attached pane back is tmux's own
-copy mode, which the plugin enters and drives; that history is tmux's. A control-mode client
+copy mode, which the plugin enters and drives; that history is tmux's.
+A reconnect dials the address its host's name led to last time, checked
+as that name, so behind a round-robin name the tmux is on the machine it
+was left on; only when that address does not answer is the name looked up
+again (`Connection::address`). A control-mode client
 that draws panes here is the spec's later native integration (§17), not
 this plugin.
 

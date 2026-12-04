@@ -110,6 +110,18 @@ pub enum Connection {
 }
 
 impl Connection {
+    /// The address a remote session's socket reached, when it went straight
+    /// there: which machine answered for a name that has several. What a
+    /// reconnect dials again (a [`Route`](crate::Route) over TCP to it) to
+    /// come back to that machine — its tmux, its files — rather than
+    /// whichever one the name points at next.
+    pub fn address(&self) -> Option<std::net::IpAddr> {
+        match self {
+            Self::Remote(session) => session.address(),
+            Self::Local | Self::OpenSsh(_) => None,
+        }
+    }
+
     /// Runs `command` without a terminal or another authentication, and
     /// waits for everything it had to say.
     ///

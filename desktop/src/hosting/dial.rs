@@ -209,7 +209,9 @@ impl Desktop {
         self.sync(cx);
         let surface = ChildSurface::attach(window);
         let asker = self.asker(Some(dial.id));
-        let node = self.terminals.get(dial.id).and_then(|terminal| terminal.reach.node.clone());
+        let reach = self.terminals.get(dial.id).map(|terminal| &terminal.reach);
+        let node = reach.and_then(|reach| reach.node.clone());
+        let pin = reach.and_then(|reach| reach.pin.clone());
         let job = self.runtime.spawn(connect::dial(connect::Login {
             host: dial.host.preferring(node.as_deref()),
             jumps,
@@ -217,6 +219,7 @@ impl Desktop {
             asker: asker.clone(),
             history,
             refused: self.refused.clone(),
+            pin,
         }));
         cx.spawn_in(window, async move |this, cx| {
             let dialled =
@@ -271,6 +274,7 @@ impl Desktop {
         let Dial { id, host, followers, .. } = dial;
         if let Some(terminal) = self.terminals.get_mut(id) {
             terminal.reach.node = dialled.node.clone();
+            terminal.reach.pin = dialled.pin.clone();
         }
         let route = connect::route_label(&host, &self.hosts);
         let route = match (dialled.node.clone(), route) {

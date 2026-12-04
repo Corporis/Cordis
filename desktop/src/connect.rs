@@ -13,8 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use tether_core::ssh::{Endpoint, KeyUnlocker};
 use tether_core::terminal::{Options, ScreenSize};
-use tether_core::{Credential, Dial, Jump, Local, TerminalSession, TetherError};
-use tether_desktop_core::hosts::{self, Confirmation, Host};
+use tether_core::tunnel::Transport;
+use tether_core::{Credential, Dial, Jump, Local, Route, TerminalSession, TetherError};
+use tether_desktop_core::hosts::{self, Confirmation, ConnectionMethod, Host};
 use tether_desktop_core::library::authorization;
 use tether_desktop_core::login;
 
@@ -63,6 +64,17 @@ pub struct Dialled {
     pub typed: Option<String>,
     /// Which of the host's addresses was reached, when it lists several.
     pub node: Option<String>,
+    /// The machine behind that name the socket reached: a [`Pin`].
+    pub pin: Option<Pin>,
+}
+
+/// A name and the address it led to last time. Behind a round-robin name
+/// (`lumi.csc.fi`) each lookup may lead to another login node, and the
+/// tmux a terminal left is on the one it was on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pin {
+    pub name: String,
+    pub address: std::net::IpAddr,
 }
 
 /// Why a dial failed, and whether it was the login that was refused.
@@ -219,6 +231,8 @@ pub(crate) struct Login {
     pub asker: Asker,
     pub history: Option<Launch>,
     pub refused: Refused,
+    /// Where the terminal reached its host last time, dialled first.
+    pub pin: Option<Pin>,
 }
 
 impl Login {
@@ -231,8 +245,23 @@ impl Login {
             asker: self.asker.clone(),
             history: self.history.clone(),
             refused: self.refused.clone(),
+            pin: self.pin.clone(),
         }
     }
+
+    /// The address to dial for this login's host: [`pinned`].
+    fn pinned(&self) -> Option<std::net::IpAddr> {
+        pinned(&self.host, self.pin.as_ref())
+    }
+}
+
+/// The address `pin` holds, when `host` is reached directly at the name it
+/// was made for. A jump or a tunnel reaches the name elsewhere, and a host
+/// whose address was edited is another name.
+fn pinned(host: &Host, pin: Option<&Pin>) -> Option<std::net::IpAddr> {
+    let pin = pin?;
+    let direct = host.method == Some(ConnectionMethod::Direct);
+    (direct && pin.name == host.ssh_hostname()).then_some(pin.address)
 }
 
 /// Logs in and opens a shell. Without a typed password the saved one is
@@ -257,17 +286,29 @@ pub(crate) async fn dial(login: Login) -> Result<Dialled, Failure> {
 async fn dial_addresses(login: Login) -> Result<Dialled, Failure> {
     let addresses = login.host.addresses();
     if addresses.len() <= 1 {
-        return dial_at(login).await;
+        return dial_pinned(login).await;
     }
     let mut last = None;
     for address in &addresses {
-        match dial_at(login.clone_for(login.host.at(address))).await {
+        match dial_pinned(login.clone_for(login.host.at(address))).await {
             Ok(dialled) => return Ok(Dialled { node: Some(address.clone()), ..dialled }),
             Err(failure) if !failure.reachable_elsewhere() => return Err(failure),
             Err(failure) => last = Some(failure),
         }
     }
     Err(last.unwrap_or_else(|| Failure::connection("No address to reach.".into())))
+}
+
+/// The machine the name reached last time, when there was one; the name
+/// itself when that machine does not answer, or there was none.
+async fn dial_pinned(login: Login) -> Result<Dialled, Failure> {
+    if login.pinned().is_some() {
+        match dial_at(login.clone_for(login.host.clone())).await {
+            Err(failure) if failure.reachable_elsewhere() => {}
+            dialled => return dialled,
+        }
+    }
+    dial_at(Login { pin: None, ..login }).await
 }
 
 async fn dial_at(login: Login) -> Result<Dialled, Failure> {
@@ -302,7 +343,9 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
     let host = &login.host;
     let command = login.history.as_ref().and_then(|launch| launch.command.clone());
     let history = login.history.clone().and_then(Launch::archive);
-    let dialled = match route(host, through) {
+    let pinned =
+        login.pinned().map(|address| Route::over(Transport::tcp(address.to_string(), host.port)));
+    let dialled = match pinned.map_or_else(|| route(host, through), Ok) {
         Ok(selected) => {
             Dial::new(Endpoint::new(host.ssh_hostname().to_owned(), host.port), &host.username)
                 .verifier(offer.trust.clone())
@@ -321,11 +364,18 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
     };
     let typed_in_round = offer.prompter.state.lock().ok().and_then(|state| state.typed.clone());
     match dialled {
-        Ok(session) => Ok(Dialled {
-            session: Arc::new(session),
-            typed: login.typed.or(typed_in_round),
-            node: None,
-        }),
+        Ok(session) => {
+            let pin = session
+                .connection()
+                .and_then(|lease| lease.address())
+                .map(|address| Pin { name: host.ssh_hostname().to_owned(), address });
+            Ok(Dialled {
+                session: Arc::new(session),
+                typed: login.typed.or(typed_in_round),
+                node: None,
+                pin,
+            })
+        }
         Err(error) => Err(failure(host, error, &offer)),
     }
 }
@@ -487,4 +537,30 @@ pub(crate) async fn on_lease(
         .await
         .map(Arc::new)
         .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn a_pin_holds_only_for_the_name_it_was_made_for_reached_directly() {
+        let address: std::net::IpAddr = "193.167.209.166".parse().unwrap();
+        let pin = Pin { name: "lumi.csc.fi".into(), address };
+        let host = Host {
+            hostname: "lumi.csc.fi".into(),
+            method: Some(ConnectionMethod::Direct),
+            ..Host::local()
+        };
+        assert_eq!(pinned(&host, Some(&pin)), Some(address));
+        assert_eq!(pinned(&host, None), None);
+        let edited = Host { hostname: "lumi2.csc.fi".into(), ..host.clone() };
+        assert_eq!(pinned(&edited, Some(&pin)), None, "another name");
+        let jumped = Host { method: Some(ConnectionMethod::JumpHosts), ..host.clone() };
+        assert_eq!(pinned(&jumped, Some(&pin)), None, "the jump looks the name up");
+        // One node of several: the pin is that node's alone.
+        let nodes = Host { hostname: "lumi.csc.fi, uan02.lumi".into(), ..host };
+        assert_eq!(pinned(&nodes.at("lumi.csc.fi"), Some(&pin)), Some(address));
+        assert_eq!(pinned(&nodes.at("uan02.lumi"), Some(&pin)), None);
+    }
 }

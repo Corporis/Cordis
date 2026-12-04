@@ -385,6 +385,12 @@ fn terminal_bar(
     phone: Phone,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
+    // A search takes the bar, as it takes the host cluster on a Mac.
+    if let Some(finding) = &view.finding {
+        let find = super::find::find_bar(view, finding, Touch::NAV_BAR, cx);
+        return nav_bar(view, rect, phone, view.phone.colors.bar, true)
+            .child(row(phone).justify_center().child(find));
+    }
     let ink = view.ink;
     let back = bar_button("phone-back", "Hosts", cx, |this, cx| {
         this.choose(ChromeEvent::Back, cx);

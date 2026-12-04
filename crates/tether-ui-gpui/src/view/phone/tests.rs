@@ -392,3 +392,24 @@ fn with_motion_cancel_slides_in_beside_the_search(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.debug_bounds("phone-search-cancel").is_none(), "gone once it has slid");
 }
+
+/// Find, from the ⋯ menu, takes the terminal's bar: the field, the steps
+/// and Close, which gives the bar back.
+#[gpui::test]
+fn a_search_takes_the_terminal_s_bar_and_close_gives_it_back(cx: &mut TestAppContext) {
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.show_screen(Screen::Terminal, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-back").is_some());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.begin_find("", window, cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("phone-back").is_none(), "the search has the bar");
+    let older = bounds(cx, "find-older");
+    assert!(older.right() <= px(WIDTH), "the steps fit on the bar");
+    tap(cx, older.center());
+    assert!(seen.borrow().contains(&ChromeEvent::FindStep { older: true }));
+    let end = bounds(cx, "find-end").center();
+    tap(cx, end);
+    assert!(seen.borrow().contains(&ChromeEvent::FindEnded));
+    assert!(cx.debug_bounds("phone-back").is_some(), "the bar is back");
+}

@@ -412,13 +412,15 @@ impl Dial {
                 DialError::Transport(error)
             }
         })?;
+        let reached = stream.peer();
         Ok(Connection::connect_over(
             endpoint,
             stream,
             Arc::clone(&self.verifier),
             Arc::clone(&self.config),
         )
-        .await?)
+        .await?
+        .reached_at(reached))
     }
 }
 

@@ -197,6 +197,11 @@ impl Transport {
             None => dial(host, port).await?,
         };
         match &self.target {
+            // Only a socket that goes straight there knows the far end.
+            Target::Tcp { .. } if self.proxy.is_none() => {
+                let peer = socket.peer_addr().ok().map(|address| address.ip());
+                Ok(Stream { peer, ..Stream::new(socket) })
+            }
             Target::Tcp { .. } => Ok(Stream::new(socket)),
             Target::WebSocket { url, headers, secure: true, .. } => {
                 let tls = tls::wrap(socket, host).await?;
@@ -269,11 +274,21 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Io for T {}
 
 /// An open byte stream. What carries it — a socket, a proxy's tunnel, TLS,
 /// a WebSocket — is not visible from here, and does not need to be.
-pub struct Stream(Box<dyn Io>);
+pub struct Stream {
+    inner: Box<dyn Io>,
+    peer: Option<IpAddr>,
+}
 
 impl Stream {
     fn new(inner: impl AsyncRead + AsyncWrite + Send + Unpin + 'static) -> Self {
-        Self(Box::new(inner))
+        Self { inner: Box::new(inner), peer: None }
+    }
+
+    /// The address a direct TCP connection reached: which of a name's
+    /// addresses answered. `None` through a proxy or a WebSocket, where the
+    /// socket ends elsewhere.
+    pub fn peer(&self) -> Option<IpAddr> {
+        self.peer
     }
 }
 
@@ -289,7 +304,7 @@ impl AsyncRead for Stream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.0).poll_read(cx, buf)
+        Pin::new(&mut *self.inner).poll_read(cx, buf)
     }
 }
 
@@ -299,15 +314,15 @@ impl AsyncWrite for Stream {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut *self.0).poll_write(cx, buf)
+        Pin::new(&mut *self.inner).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.0).poll_flush(cx)
+        Pin::new(&mut *self.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut *self.0).poll_shutdown(cx)
+        Pin::new(&mut *self.inner).poll_shutdown(cx)
     }
 }
 

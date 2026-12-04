@@ -346,3 +346,53 @@ async fn a_direct_dial_still_reaches_its_own_address() {
         .await
         .expect("a direct session");
 }
+
+/// Which endpoint each host key was checked for.
+struct RecordEndpoints(Arc<Mutex<Vec<String>>>);
+
+#[async_trait::async_trait]
+impl tether_core::ssh::HostVerifier for RecordEndpoints {
+    async fn verify(
+        &self,
+        endpoint: &Endpoint,
+        _: &tether_core::ssh::HostKey,
+    ) -> tether_core::ssh::Verdict {
+        self.0.lock().unwrap().push(endpoint.host.clone());
+        tether_core::ssh::Verdict::Trusted
+    }
+}
+
+/// A name with several machines behind it (round-robin DNS): the session
+/// says which one its socket reached, and dialling that address again —
+/// a TCP route to it — still checks the key the *name* is known by.
+#[tokio::test]
+async fn a_direct_session_says_which_address_it_reached_and_a_pin_keeps_the_name() {
+    let (host, _) = support::listen(accepting_the_key()).await;
+    let first = Dial::new(Endpoint::new(host.ip().to_string(), host.port()), support::USER)
+        .verifier(Arc::new(support::TrustAndRecord::new()))
+        .config(support::client_config())
+        .connect(key())
+        .await
+        .expect("a direct session");
+    let reached = first.connection().and_then(|lease| lease.address());
+    assert_eq!(reached, Some(host.ip()));
+
+    let checked = Arc::new(Mutex::new(Vec::new()));
+    let pinned = Dial::new(named_destination(), support::USER)
+        .verifier(Arc::new(RecordEndpoints(Arc::clone(&checked))))
+        .config(support::client_config())
+        .route(Route::over(Transport::tcp(host.ip().to_string(), host.port())))
+        .connect(key())
+        .await
+        .expect("the same machine, by its address");
+    assert_eq!(*checked.lock().unwrap(), vec!["box.lab.internal".to_owned()]);
+    assert_eq!(pinned.connection().and_then(|lease| lease.address()), Some(host.ip()));
+
+    let (proxy, _) = proxy(200).await;
+    let proxied = dial(named_destination())
+        .route(Route::over(Transport::tcp(host.ip().to_string(), host.port()).proxy(Some(proxy))))
+        .connect(key())
+        .await
+        .expect("through the proxy");
+    assert_eq!(proxied.connection().and_then(|lease| lease.address()), None, "the proxy's socket");
+}

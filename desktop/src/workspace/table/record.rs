@@ -97,6 +97,9 @@ pub(crate) struct Reach {
     /// tried first when it reconnects, so a login node's tmux is found
     /// again.
     pub(crate) node: Option<String>,
+    /// The address its name led to: dialled first when it reconnects, for
+    /// the same reason, behind a name with several machines.
+    pub(crate) pin: Option<crate::connect::Pin>,
 }
 
 impl Reach {

@@ -42,7 +42,7 @@ impl Desktop {
         window.focus(&self.focus, cx);
     }
 
-    fn stop_finding(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_finding(&mut self, cx: &mut Context<Self>) {
         if let Some(pane) = self.finding.take().and_then(|id| self.terminals.live(id)) {
             pane.view.update(cx, |view, cx| view.find(None, cx));
         }
