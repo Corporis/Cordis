@@ -368,7 +368,6 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - iPhone 模拟器上端到端跑过：在本机回环上起了一个真的 `sshd`，用密钥文件登录、主机密钥事先信任过。「文件」App 列出了主目录和里面的文件夹，也能打开里面的文件。第一次打开某台主机的位置时，系统会问一次「Turn On」。
   - iPhone 真机用团队的通配签名文件签扩展。
   - Mac 卡在签名：要先在开发者账号里同意新的许可协议，Xcode 才能给 `Roy-Kid.Tether.FileProvider` 生成签名文件。没有这个文件，构建时不会带上扩展，所以还没在 Finder 里跑过。
-- **9** 拖空格键移动光标：按你的决定不做，按键栏方向键的拖动已经覆盖这个需求。
 
 ## 不做，以及原因
 
@@ -377,6 +376,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   mosh 那种在慢网络上先显示本地回显的做法（预测回显），等 1.0 之后再评估。
 - **账号、订阅、AI 推销**：调研中被抱怨最多的就是这三样（Blink 的升级倒计时，Termius 推 AI，Warp 的登录墙）。不做。
 - **SSHFP**：发布率大约万分之一，价值低。
+- **拖空格键移动光标（第 9 项）**：你决定不做，按键栏方向键的拖动已经覆盖这个需求。
 - **会话录制和堡垒机（Teleport、Warpgate）**：不是这个产品要解决的问题。
 - **无障碍、iPad**：按已定的安排推迟。
 
