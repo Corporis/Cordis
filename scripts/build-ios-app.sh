@@ -9,6 +9,7 @@ source scripts/credential-provider.sh
 source scripts/live-activity.sh
 source scripts/app-intents.sh
 source scripts/services-intents.sh
+source scripts/file-provider.sh
 
 usage() {
   cat <<'USAGE'
@@ -213,6 +214,8 @@ PLIST
 embed_live_activity "$platform" "$APP" "$TEAM"
 embed_app_intents "$platform" "$APP" "$TEAM"
 embed_services_intents iOS "$platform" "$swift_triple" "$APP"
+embed_file_provider "$platform" "$APP" "$TEAM" \
+  || echo "No File Provider profile for ${TEAM:-this build}. Hosts in Files require that profile." >&2
 
 if [[ -n "$DEVICE" ]]; then
   # The container iCloud sync opens (HostCloudSync reads it on iOS); only a

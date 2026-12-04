@@ -124,7 +124,7 @@ The request and its answer are `tether_desktop_core::intents`; the work is
   still asks before it runs anything, because a link can come from
   anywhere, where an action is one the person put in their own Shortcut.
 
-**The Files app (part 2), on a Mac.** `apple/Extensions/FileProvider`
+**The Files app (part 2).** `apple/Extensions/FileProvider`
 is an `NSFileProviderReplicatedExtension`, one domain per host, the
 login's home its root; everything it does to a host is
 `desktop/file-provider`, a static library behind
@@ -150,8 +150,15 @@ A folder is listed whole each time it is asked for; SFTP says nothing
 of changes, so the working set is empty and a change made on the host
 shows when the folder is listed again.
 
+The same extension is built for the iPhone (`scripts/file-provider.sh`).
+There the Files app asks once to turn each host's location on. On the
+simulator it was run end to end against a real `sshd` on loopback: the
+location listed the login's home, a folder in it, and opened a file in
+it, logged in with a key file and a pinned host key.
+
 The extension's identifier, `Roy-Kid.Tether.FileProvider`, is in
 `--provision`; a build without its profile carries no extension, and
-then the desktop lists no domain. Not yet: the iPhone's extension, and
-a run in Finder — the profile could not be made until the developer
-account's new license agreement is accepted.
+then the desktop lists no domain. An iPhone signs it with the team's
+wildcard profile. The Mac's profile could not be made until the
+developer account's new license agreement is accepted, so it has not
+run in Finder yet.

@@ -160,7 +160,7 @@ if [[ -n "$TEAM" ]]; then
     profile=$(signing_profile macos "$TEAM")
     echo "No credential provider profile for $TEAM. Credential Exchange requires that profile." >&2
   fi
-  embed_file_provider "$APP" "$TEAM" \
+  embed_file_provider macos "$APP" "$TEAM" \
     || echo "No File Provider profile for $TEAM. Hosts in Finder require that profile." >&2
   identity=$(signing_identity "$profile")
   entitlements="$stage/entitlements.plist"
