@@ -1,5 +1,6 @@
 //! What a new shell starts with from its tab's history: the directory it
-//! was in, and the archive its rows go on being written to.
+//! was in, and the archive its rows go on being written to — and, for a tab
+//! a Shortcut opened, the command it runs in the shell's place.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,8 @@ use tether_core::history::HistoryArchive;
 #[derive(Clone)]
 pub(crate) struct Launch {
     pub(crate) directory: Option<String>,
+    /// Run in the shell's place, as `ssh -t host command` runs it.
+    pub(crate) command: Option<String>,
     archive: Option<PathBuf>,
     lines: Option<u64>,
     /// Where an archive that would not open is reported.
@@ -22,7 +25,7 @@ impl Launch {
         lines: Option<u64>,
         problem: Arc<Mutex<Option<String>>>,
     ) -> Self {
-        Self { directory, archive, lines, problem }
+        Self { directory, command: None, archive, lines, problem }
     }
 
     /// The archive, opened; `None` without one, or when it would not open,

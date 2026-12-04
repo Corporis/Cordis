@@ -20,6 +20,17 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_running(page, None, window, cx);
+    }
+
+    /// [`Self::open`], running `command` in the shell's place when given.
+    pub(crate) fn open_running(
+        &mut self,
+        page: Option<WorkspaceId>,
+        command: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A host that left the library opens nothing.
         let Some(host) = self.listed_current() else { return };
         // One the library cannot reach yet is not given a tab to fail in.
@@ -29,6 +40,9 @@ impl Desktop {
             return;
         }
         let id = self.terminals.create(&host.id);
+        if let Some(terminal) = self.terminals.get_mut(id) {
+            terminal.command = command;
+        }
         self.workspaces = self.workspaces.adopting(id, page);
         self.connect_terminals(vec![id], host, window, cx);
         self.show_terminal(window, cx);
@@ -101,6 +115,11 @@ impl Desktop {
             return;
         }
         self.terminals.set_stage(id, Stage::Connected);
+        // The command it was opened to run is running: a reconnect brings
+        // back the shell, not the command again.
+        if let Some(terminal) = self.terminals.get_mut(id) {
+            terminal.command = None;
+        }
         let mut pane = self.terminal_pane(id, session, surface, window, cx);
         pane.refresh_labels();
         // A reconnect: the screen kept while it dialled is let go.

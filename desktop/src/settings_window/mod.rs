@@ -504,6 +504,38 @@ impl Desktop {
         self.show_settings(cx);
     }
 
+    /// A Shortcut's Run Command: a new terminal on the host the link
+    /// names, running the command — once the person has seen it and said
+    /// Run. A host the library does not have is said so.
+    pub(crate) fn run_on_host(
+        &mut self,
+        destination: tether_desktop_core::destination::Destination,
+        command: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::platform::reveal();
+        window.activate_window();
+        let Some(host) = self.hosts.iter().find(|host| destination.names(host)).cloned() else {
+            self.notice("No Such Host", &destination.host, window);
+            return;
+        };
+        let question =
+            tether_desktop_core::destination::run_question(&host.display_name(), &command);
+        let asker = self.asker(None);
+        cx.spawn_in(window, async move |this, cx| {
+            if asker.ask(question).await.is_none() {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.move_to_host(host.id.clone());
+                this.open_running(None, Some(command), window, cx);
+                this.sync(cx);
+            });
+        })
+        .detach();
+    }
+
     /// `ssh ada@host -p 2222` pasted as an address: each part to its field.
     fn paste_destination(
         &mut self,

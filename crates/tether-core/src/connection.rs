@@ -243,9 +243,12 @@ impl Connection {
         size: ScreenSize,
         options: Options,
     ) -> Result<TerminalSession, ConnectionError> {
-        self.shell_recorded(term, &[], size, options, None).await
+        self.shell_recorded(term, &[], size, options, None, None).await
     }
 
+    /// [`Self::shell`], asking for `environment`, writing on to `history`,
+    /// and running `command` in the shell's place when one is given, as
+    /// `ssh -t host command` does.
     pub async fn shell_recorded(
         &self,
         term: &str,
@@ -253,6 +256,7 @@ impl Connection {
         size: ScreenSize,
         options: Options,
         history: Option<crate::history::HistoryArchive>,
+        command: Option<&str>,
     ) -> Result<TerminalSession, ConnectionError> {
         match self {
             Self::Remote(session) => {
@@ -261,6 +265,7 @@ impl Connection {
                         term,
                         environment,
                         tether_ssh::WindowSize::new(size.columns as u32, size.rows as u32),
+                        command,
                     )
                     .await
                     .map_err(ConnectionError::new)?;
@@ -274,13 +279,10 @@ impl Connection {
                     history,
                 ))
             }
-            Self::Local => Local::running(
-                environment
-                    .iter()
-                    .fold(tether_local::Command::login_shell(), |shell, (key, value)| {
-                        shell.env(key, value)
-                    }),
-            )
+            Self::Local => Local::running(environment.iter().fold(
+                command.map_or_else(tether_local::Command::login_shell, shell_command),
+                |shell, (key, value)| shell.env(key, value),
+            ))
             .term(term)
             .size(size)
             .options(options)
@@ -289,7 +291,10 @@ impl Connection {
             .await
             .map_err(ConnectionError::new),
             Self::OpenSsh(client) => {
-                client.clone().connect_recorded(term, environment, size, options, history).await
+                client
+                    .clone()
+                    .connect_recorded(term, environment, size, options, history, command)
+                    .await
             }
         }
     }

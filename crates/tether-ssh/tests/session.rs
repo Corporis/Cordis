@@ -72,6 +72,7 @@ async fn logs_in_interactively_holds_a_shell_resizes_it_and_disconnects() {
             "xterm-256color",
             &[("TERM_PROGRAM".into(), "probe".into())],
             WindowSize::new(120, 40).pixels([1080, 720]),
+            None,
         )
         .await
         .expect("a shell, though the server refused the variable");
@@ -205,7 +206,8 @@ async fn command_channels_are_independent_of_shell_lifetime() {
         Step::Authenticated(session) => session,
         other => panic!("unexpected authentication: {other:?}"),
     };
-    let mut shell = session.shell("xterm-256color", &[], WindowSize::default()).await.unwrap();
+    let mut shell =
+        session.shell("xterm-256color", &[], WindowSize::default(), None).await.unwrap();
     assert_eq!(read_text(&mut shell).await, BANNER);
     let mut command = session.exec("fixture command").await.unwrap();
     assert_eq!(read_text(&mut command).await, "fixture command");
@@ -214,6 +216,23 @@ async fn command_channels_are_independent_of_shell_lifetime() {
     shell.close().await.unwrap();
     let mut next = session.exec("after shell closed").await.unwrap();
     assert_eq!(read_text(&mut next).await, "after shell closed");
+}
+
+/// A terminal given a command runs it in the shell's place, on a pty the
+/// far side received — `ssh -t host command`.
+#[tokio::test]
+async fn a_terminal_can_run_a_command_instead_of_the_shell() {
+    let (connection, observed) = connect(Policy::default()).await;
+    let prompter = support::ScriptedPrompter::new([vec![PASSWORD.to_string()]]);
+    let session = match connection.interactive(USER, &prompter).await.unwrap() {
+        Step::Authenticated(session) => session,
+        other => panic!("unexpected authentication: {other:?}"),
+    };
+    let size = WindowSize::new(90, 30);
+    let mut terminal =
+        session.shell("xterm-256color", &[], size, Some("htop")).await.expect("a terminal");
+    assert_eq!(read_text(&mut terminal).await, "htop", "the command, not the shell's banner");
+    assert_eq!(observed.lock().unwrap().pty_size, Some((90, 30)));
 }
 
 /// A subsystem is a channel the server runs a named program on — `sftp` is
@@ -325,7 +344,7 @@ async fn a_jump_forwards_the_next_handshake_to_the_destination() {
 
     let session = login(connection).await;
     let mut shell =
-        session.shell("xterm-256color", &[], WindowSize::default()).await.expect("shell");
+        session.shell("xterm-256color", &[], WindowSize::default(), None).await.expect("shell");
     assert_eq!(read_text(&mut shell).await, BANNER);
     assert!(jump_seen.lock().unwrap().pty_term.is_none(), "the jump must not have opened a shell");
     assert_eq!(destination_seen.lock().unwrap().pty_term.as_deref(), Some("xterm-256color"));

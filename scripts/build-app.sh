@@ -117,7 +117,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <array>
         <dict>
             <key>CFBundleURLName</key><string>$TETHER_BUNDLE_ID.ssh</string>
-            <key>CFBundleURLSchemes</key><array><string>ssh</string></array>
+            <key>CFBundleURLSchemes</key><array><string>tether</string><string>ssh</string></array>
         </dict>
     </array>
     <!-- A password manager's export arrives as this activity (CredentialImport).

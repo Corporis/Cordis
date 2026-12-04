@@ -54,7 +54,8 @@ async fn another_device_types_into_the_shell_open_here() {
     else {
         panic!("the device's key logs in");
     };
-    let mut shell = remote.shell("xterm-256color", &[], WindowSize::new(60, 20)).await.unwrap();
+    let mut shell =
+        remote.shell("xterm-256color", &[], WindowSize::new(60, 20), None).await.unwrap();
     shell.write(b"echo there-$((40+2))\r".to_vec()).await.unwrap();
 
     let mut seen = Vec::new();

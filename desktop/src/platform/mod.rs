@@ -355,6 +355,9 @@ pub enum Command {
     TextStep(i8),
     /// An `ssh://` link opened: the host it names, or a new one filled in.
     OpenDestination(tether_desktop_core::destination::Destination),
+    /// `tether://run?…`, a Shortcut's Run Command: the host it names and
+    /// the command, asked about before it runs.
+    RunOnHost(tether_desktop_core::destination::Destination, String),
     /// A Mac's terminal, offered through Handoff and tapped: its activity's
     /// `userInfo`, asked about before anything connects. An iPhone's.
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]

@@ -3,8 +3,9 @@ import ExtensionFoundation
 import Foundation
 
 /// Shortcuts' way into Tether. The extension knows no host: it hands the
-/// name on as an `ssh://` link, and the app — the library's one reader
-/// here — opens the host it names, or a new one filled in.
+/// name on as a link, and the app — the library's one reader here — opens
+/// the host it names, or a new one filled in, and asks before it runs a
+/// command there.
 @main
 struct TetherIntents: AppIntentsExtension {}
 
@@ -25,6 +26,27 @@ struct ConnectToHost: AppIntent {
   }
 }
 
+struct RunCommand: AppIntent {
+  static let title: LocalizedStringResource = "Run Command"
+  static let description = IntentDescription(
+    "Opens a terminal on a host in Tether running a command, once you confirm it.")
+
+  @Parameter(title: "Command", requestValueDialog: "Which command?")
+  var command: String
+
+  @Parameter(title: "Host", requestValueDialog: "On which host?")
+  var host: String
+
+  static var parameterSummary: some ParameterSummary {
+    Summary("Run \(\.$command) on \(\.$host)")
+  }
+
+  func perform() async throws -> some IntentResult & OpensIntent {
+    guard let url = HostLink.run(command, on: host) else { throw HostLink.Unnamed() }
+    return .result(opensIntent: OpenURLIntent(url))
+  }
+}
+
 struct TetherShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(
@@ -32,6 +54,12 @@ struct TetherShortcuts: AppShortcutsProvider {
       phrases: ["Connect with \(.applicationName)"],
       shortTitle: "Connect to Host",
       systemImageName: "terminal"
+    )
+    AppShortcut(
+      intent: RunCommand(),
+      phrases: ["Run a command with \(.applicationName)"],
+      shortTitle: "Run Command",
+      systemImageName: "apple.terminal"
     )
   }
 }
@@ -43,11 +71,23 @@ enum HostLink {
 
   /// `ssh://<name>`, the name escaped so a space or an `@` stays a name.
   static func url(for name: String) -> URL? {
-    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let escaped = escaped(name) else { return nil }
+    return URL(string: "ssh://\(escaped)")
+  }
+
+  /// `tether://run?host=<name>&command=<line>`, both escaped whole.
+  static func run(_ command: String, on name: String) -> URL? {
+    guard let host = escaped(name), let line = escaped(command) else { return nil }
+    return URL(string: "tether://run?host=\(host)&command=\(line)")
+  }
+
+  /// Everything but the unreserved characters escaped: a `&`, `=` or `%`
+  /// in a name or a command stays part of it.
+  private static func escaped(_ text: String) -> String? {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
     var kept = CharacterSet.alphanumerics
     kept.insert(charactersIn: "-._~")
-    guard !name.isEmpty, let escaped = name.addingPercentEncoding(withAllowedCharacters: kept)
-    else { return nil }
-    return URL(string: "ssh://\(escaped)")
+    guard !text.isEmpty else { return nil }
+    return text.addingPercentEncoding(withAllowedCharacters: kept)
   }
 }

@@ -34,6 +34,10 @@ pub(crate) struct Terminal {
     /// What its program asked of a person who was not watching, and the
     /// work it says it is doing.
     pub(crate) attention: Attention,
+    /// Run in the shell's place until a session first attaches — a
+    /// Shortcut's Run Command — and then let go, so a reconnect brings back
+    /// the shell. A login retried still runs it.
+    pub(crate) command: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,6 +61,7 @@ impl Terminal {
             told: Told::default(),
             plugin_states: Vec::new(),
             attention: Attention::default(),
+            command: None,
         }
     }
 

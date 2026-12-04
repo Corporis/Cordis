@@ -35,6 +35,10 @@ pub fn run(open: Option<String>) -> Result<(), String> {
         for url in &urls {
             if let Some(plugin) = tether_desktop_core::plugin_return::plugin(url) {
                 platform::push_command(platform::Command::OpenPlugin(plugin));
+            } else if let Some((destination, command)) =
+                tether_desktop_core::destination::run_request(url)
+            {
+                platform::push_command(platform::Command::RunOnHost(destination, command));
             } else if let Some(destination) = url
                 .starts_with("ssh://")
                 .then(|| tether_desktop_core::destination::split(url))
@@ -198,6 +202,9 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                 platform::Command::TextStep(step) => this.pinched(step, cx),
                 platform::Command::OpenDestination(destination) => {
                     this.open_destination(destination, window, cx)
+                }
+                platform::Command::RunOnHost(destination, command) => {
+                    this.run_on_host(destination, command, window, cx)
                 }
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
                 #[cfg(target_os = "macos")]

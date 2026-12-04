@@ -50,7 +50,8 @@ async fn an_authorized_key_gets_a_served_shell_both_ways() {
     let seen = verifier.seen.lock().unwrap().clone();
     assert_eq!(seen[0].fingerprint, fingerprint, "the client met this host's own key");
 
-    let mut shell = session.shell("xterm-256color", &[], WindowSize::new(100, 30)).await.unwrap();
+    let mut shell =
+        session.shell("xterm-256color", &[], WindowSize::new(100, 30), None).await.unwrap();
     let mut asked = within(served.recv()).await.expect("handed over");
     assert_eq!((asked.user.as_str(), asked.term.as_str()), ("me", "xterm-256color"));
     assert_eq!(asked.size, WindowSize::new(100, 30));

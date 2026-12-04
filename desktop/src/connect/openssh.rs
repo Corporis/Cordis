@@ -90,8 +90,9 @@ async fn attach(
     history: Option<Launch>,
     typed: Option<String>,
 ) -> Result<Dialled, Failure> {
+    let command = history.as_ref().and_then(|launch| launch.command.clone());
     let history = history.and_then(Launch::archive);
-    ssh.connect_recorded(TERM, &environment(), first_size(), options(), history)
+    ssh.connect_recorded(TERM, &environment(), first_size(), options(), history, command.as_deref())
         .await
         .map(|session| Dialled { session: Arc::new(session), typed, node: None })
         .map_err(|error| {

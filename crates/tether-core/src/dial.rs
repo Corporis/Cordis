@@ -209,6 +209,7 @@ pub struct Dial {
     route: Route,
     reach_timeout: Duration,
     history: Option<crate::history::HistoryArchive>,
+    command: Option<String>,
 }
 
 impl Dial {
@@ -231,6 +232,7 @@ impl Dial {
             size: ScreenSize::new(80, 24),
             options: Options::default(),
             history: None,
+            command: None,
             route: Route::direct(),
             reach_timeout: REACH_TIMEOUT,
         }
@@ -305,6 +307,13 @@ impl Dial {
         self
     }
 
+    /// A command line the terminal runs in the shell's place, as
+    /// `ssh -t host command` does; the session ends when it does.
+    pub fn command(mut self, command: Option<String>) -> Self {
+        self.command = command;
+        self
+    }
+
     /// Connects, authenticates, opens a shell, and starts pumping it.
     ///
     /// Credentials are offered in order until the server is satisfied. A
@@ -317,10 +326,10 @@ impl Dial {
         let history = self.history.clone();
         let term = self.term.clone();
         let environment = self.environment.clone();
+        let command = self.command.clone();
         let connection = self.authenticate(credentials).await?;
-        let shell = connection
-            .shell(&term, &environment, WindowSize::new(size.columns as u32, size.rows as u32))
-            .await?;
+        let window = WindowSize::new(size.columns as u32, size.rows as u32);
+        let shell = connection.shell(&term, &environment, window, command.as_deref()).await?;
         Ok(TerminalSession::start_with(
             shell,
             size,

@@ -585,11 +585,16 @@ impl Session {
     /// the *consumer* can actually render, not what we wish it could.
     /// `environment` is asked for and no more: a server sets only the names
     /// its `AcceptEnv` allows, and says nothing about the rest.
+    ///
+    /// `command`, when given, runs on that terminal in the shell's place,
+    /// as `ssh -t host command` runs it: the far side's shell reads the line,
+    /// and the terminal ends when the command does.
     pub async fn shell(
         &self,
         term: &str,
         environment: &[(String, String)],
         size: WindowSize,
+        command: Option<&str>,
     ) -> Result<Shell, SshError> {
         let mut channel = self
             .handle
@@ -611,11 +616,12 @@ impl Session {
                 .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
         }
 
-        channel
-            .request_shell(true)
-            .await
-            .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
-        confirm(&mut channel, "the shell").await?;
+        let what = match command {
+            Some(command) => channel.exec(true, command).await.map(|()| "the command"),
+            None => channel.request_shell(true).await.map(|()| "the shell"),
+        }
+        .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
+        confirm(&mut channel, what).await?;
 
         Ok(Shell { channel, size })
     }

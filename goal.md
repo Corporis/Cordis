@@ -325,7 +325,9 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - 提供「Connect to Host」：输入主机名，打开 `ssh://<名字>`；App 按主机名或任一地址找到这台主机。
   - 模拟器的快捷指令 App 里已经能看到 Tether ▸ Connect to Host。
   - 真机要给 `<bundle>.Intents` 配描述文件，没有就不打包这个扩展。
-  - Run Command 和 Upload / Download 没做。
+  - 「Run Command」：给主机和命令，打开 `tether://run?host=…&command=…`。App 先问「Run on <主机>?」并显示整条命令，按 Run 才在新终端里运行，像 `ssh -t host 命令` 那样替代 shell，命令结束终端也结束；重连回来的是普通 shell。SDK 的 `Dial::command`、`Connection::shell_recorded`、`SshClient::connect_recorded` 和 `Session::shell` 都能接一条命令。Mac 也注册了 `tether://`。
+  - 模拟器里打开这种链接会先出现系统的「Open in "Tether"?」；之后的点按没有驱动（需要 XCUITest），由单元测试覆盖。
+  - 没做：把命令的输出交回快捷指令，以及 Upload / Download。这两件都要求扩展自己登录主机（共享钥匙串和主机库），和 24 是同一个前提。
 - **23** 终端里有 OSC 9;4 进度时，在 iPhone 上显示为 Live Activity；点它就回到那个终端。
 - **25** 原本就有：自动隐藏、菜单栏图标、记住大小；「钉住」就是把自动隐藏关掉。
 - **26** Quick Select（⇧⌘Space，在 Edit 菜单里）：

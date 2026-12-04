@@ -226,7 +226,7 @@ impl SshClient {
         size: ScreenSize,
         options: Options,
     ) -> Result<TerminalSession, ConnectionError> {
-        self.connect_recorded(term, &[], size, options, None).await
+        self.connect_recorded(term, &[], size, options, None, None).await
     }
 
     pub async fn connect_recorded(
@@ -236,6 +236,7 @@ impl SshClient {
         size: ScreenSize,
         options: Options,
         history: Option<crate::history::HistoryArchive>,
+        program: Option<&str>,
     ) -> Result<TerminalSession, ConnectionError> {
         let mut command = self.options(true).term(term);
         for (name, value) in environment {
@@ -244,7 +245,11 @@ impl SshClient {
             // starts the same shell.
             command = command.env(name, value).arg("-o").arg(format!("SendEnv={name}"));
         }
-        let command = command.arg("--").arg(&self.target);
+        let mut command = command.arg("--").arg(&self.target);
+        // What `ssh -t host command` runs in the shell's place.
+        if let Some(program) = program {
+            command = command.arg(program);
+        }
         let shell = Shell::open(command, WindowSize::new(size.columns, size.rows))
             .map_err(ConnectionError::new)?;
         Ok(TerminalSession::start_with(
@@ -573,6 +578,7 @@ mod tests {
                 ScreenSize::new(160, 4),
                 Options::default(),
                 None,
+                Some("top"),
             )
             .await
             .unwrap();
@@ -587,7 +593,7 @@ mod tests {
         session.close().await.unwrap();
         seen.unwrap_or_else(|_| panic!("ssh ran with {text:?}"));
         assert!(text.contains("probe: -tt"), "{text}");
-        assert!(text.contains("-o SendEnv=TERM_PROGRAM -- lab"), "{text}");
+        assert!(text.contains("-o SendEnv=TERM_PROGRAM -- lab top"), "{text}");
     }
 
     /// Against a real host a key logs in to: `TETHER_LIVE_SSH=<alias>

@@ -94,6 +94,40 @@ fn target(word: &str) -> Option<Destination> {
     valid.then(|| Destination { host: host.to_owned(), user, port })
 }
 
+/// `tether://run?host=<name>&command=<line>`, a Shortcut's Run Command:
+/// the host it names — as an `ssh://` link names one — and the command
+/// line. Either missing or empty is no request.
+pub fn run_request(url: &str) -> Option<(Destination, String)> {
+    let query = url.strip_prefix("tether://run?")?;
+    let field = |name: &str| {
+        query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            (key == name).then(|| {
+                percent_encoding::percent_decode_str(value).decode_utf8_lossy().trim().to_owned()
+            })
+        })
+    };
+    let (host, command) = (field("host")?, field("command")?);
+    if command.is_empty() {
+        return None;
+    }
+    let destination = split(&format!("ssh://{}", host.replace('%', "%25")))
+        .or_else(|| (!host.is_empty()).then_some(Destination { host, user: None, port: None }))?;
+    Some((destination, command))
+}
+
+/// Asked before a link's command runs on `place`: anything on this device
+/// can open a link, so nothing runs that the person has not seen.
+pub fn run_question(place: &str, command: &str) -> crate::dialog::Dialog {
+    crate::dialog::Dialog::confirm(
+        format!("Run on {place}?"),
+        Some(command.to_owned()),
+        "Run",
+        crate::dialog::Role::Confirm,
+        Vec::new(),
+    )
+}
+
 impl Destination {
     /// Whether this names `host`: one of its addresses, with the user and
     /// port when given — or, given neither, the host's own name, which is
@@ -130,6 +164,21 @@ mod tests {
         assert!(!to("lab", Some("ada"), None).unwrap().names(&host));
         assert!(!to("b.example", Some("bob"), None).unwrap().names(&host));
         assert!(!to("c.example", None, None).unwrap().names(&host));
+    }
+
+    #[test]
+    fn a_run_request_names_its_host_and_carries_its_command() {
+        let (to_lab, command) =
+            run_request("tether://run?host=My%20Lab&command=tail%20-f%20log%20%26%26%20ls")
+                .unwrap();
+        assert_eq!(to_lab, Destination { host: "My Lab".into(), user: None, port: None });
+        assert_eq!(command, "tail -f log && ls");
+        let (with_user, _) = run_request("tether://run?command=ls&host=ada%40lab%3A2222").unwrap();
+        assert_eq!(with_user, to("lab", Some("ada"), Some(2222)).unwrap());
+        assert_eq!(run_request("tether://run?host=lab&command="), None);
+        assert_eq!(run_request("tether://run?host=&command=ls"), None);
+        assert_eq!(run_request("tether://run?host=lab"), None);
+        assert_eq!(run_request("tether://plugin/ports"), None);
     }
 
     fn to(host: &str, user: Option<&str>, port: Option<u16>) -> Option<Destination> {

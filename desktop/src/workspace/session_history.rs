@@ -57,7 +57,20 @@ impl History {
 }
 
 impl Desktop {
+    /// What the terminal's next shell starts with: its history's
+    /// directory and archive, and the command it was opened to run.
     pub(crate) fn history_launch(&mut self, id: PaneId) -> Option<Launch> {
+        let command = self.terminals.get(id).and_then(|terminal| terminal.command.clone());
+        let launch = self.recorded_launch(id);
+        let Some(command) = command else { return launch };
+        let mut launch = launch.unwrap_or_else(|| {
+            Launch::new(None, None, self.history.lines, self.history.problem.clone())
+        });
+        launch.command = Some(command);
+        Some(launch)
+    }
+
+    fn recorded_launch(&mut self, id: PaneId) -> Option<Launch> {
         let host_id = self.terminals.host(id);
         let host = self.hosts.iter().find(|host| Some(host.id.as_str()) == host_id)?;
         let target = Target::of(host, self.library.as_ref());

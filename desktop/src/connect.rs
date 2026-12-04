@@ -185,11 +185,12 @@ pub(crate) fn shell(launch: Option<Launch>) -> Local {
     // from Finder or the Dock inherited.
     let directory =
         directory.or_else(|| std::env::var("HOME").ok().filter(|path| path.starts_with('/')));
-    let command = environment()
-        .into_iter()
-        .fold(tether_core::local_shell::Command::login_shell(), |shell, (key, value)| {
-            shell.env(key, value)
-        });
+    let shell = match launch.as_ref().and_then(|launch| launch.command.as_deref()) {
+        Some(command) => tether_core::local_shell::Command::through_shell(command),
+        None => tether_core::local_shell::Command::login_shell(),
+    };
+    let command =
+        environment().into_iter().fold(shell, |shell, (key, value)| shell.env(key, value));
     let local = Local::running(command)
         .term(TERM)
         .size(first_size())
@@ -299,6 +300,7 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
     let (secrets, through) =
         (std::mem::take(&mut offer.secrets), std::mem::take(&mut offer.through));
     let host = &login.host;
+    let command = login.history.as_ref().and_then(|launch| launch.command.clone());
     let history = login.history.clone().and_then(Launch::archive);
     let dialled = match route(host, through) {
         Ok(selected) => {
@@ -310,6 +312,7 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
                 .size(first_size())
                 .options(options())
                 .history(history)
+                .command(command)
                 .connect(secrets)
                 .await
                 .map_err(TetherError::from)
@@ -477,9 +480,10 @@ pub(crate) async fn on_lease(
     connection: tether_core::Connection,
     launch: Option<Launch>,
 ) -> Result<Arc<TerminalSession>, String> {
+    let command = launch.as_ref().and_then(|launch| launch.command.clone());
     let history = launch.and_then(Launch::archive);
     connection
-        .shell_recorded(TERM, &environment(), first_size(), options(), history)
+        .shell_recorded(TERM, &environment(), first_size(), options(), history, command.as_deref())
         .await
         .map(Arc::new)
         .map_err(|error| error.to_string())
