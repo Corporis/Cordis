@@ -53,7 +53,27 @@ impl From<russh::Error> for SshError {
             russh::Error::Disconnect | russh::Error::HUP => {
                 Self::Disconnected { cause: error.to_string() }
             }
+            // The session had already ended when something was handed to it:
+            // the far side, or the way to it, let go first.
+            russh::Error::SendError => Self::Disconnected { cause: ENDED.into() },
             other => Self::protocol(other),
         }
+    }
+}
+
+/// Why a connection that went away under a request is said to be lost.
+const ENDED: &str = "the server or the way to it closed the connection";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A request handed to a session that has already ended is a lost
+    /// connection, never the library's own words.
+    #[test]
+    fn a_request_to_an_ended_session_is_a_lost_connection() {
+        let error = SshError::from(russh::Error::SendError);
+        assert!(matches!(error, SshError::Disconnected { .. }), "{error:?}");
+        assert!(!error.to_string().contains("Channel send error"));
     }
 }
