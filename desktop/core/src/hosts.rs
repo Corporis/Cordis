@@ -46,6 +46,11 @@ pub struct Host {
     pub tunnel_account: Option<String>,
     /// A conflict between devices' edits, resolved before it is dialled.
     pub problem: Option<String>,
+    /// The public keys the host lets in for particular devices — its
+    /// authorizations not removed, failed or being removed — as algorithm
+    /// and key, no comment. A device whose own key is one of them logs in
+    /// with it (Decisions/0035).
+    pub device_keys: Vec<String>,
 }
 
 /// The single route chosen for a host profile.
@@ -125,6 +130,7 @@ impl Host {
             tunnel: None,
             tunnel_account: None,
             problem: None,
+            device_keys: Vec::new(),
         }
     }
 
@@ -146,6 +152,15 @@ impl Host {
     }
 
     /// This host at one of its [`addresses`](Self::addresses).
+    /// A direct host that also names a tunnel: the host as dialled through
+    /// it, still known by its first address, so the key it is checked
+    /// against is the one pinned there.
+    pub fn tunnel_fallback(&self) -> Option<Host> {
+        let first = self.addresses().into_iter().next()?;
+        (self.method == Some(ConnectionMethod::Direct) && self.tunnel.is_some())
+            .then(|| Host { method: Some(ConnectionMethod::Tunnel), ..self.at(&first) })
+    }
+
     pub fn at(&self, address: &str) -> Host {
         Host { hostname: address.to_owned(), ..self.clone() }
     }
@@ -273,6 +288,7 @@ pub fn hosts(snapshot: &Value) -> Vec<Host> {
     let pairs = |field: &str| crate::library::pairs(snapshot, field);
     let bindings = pairs("bindings");
     let passwords = pairs("passwordBindings");
+    let authorizations = pairs("authorizations");
     let binding = |credential: &Value| -> Option<Value> {
         let id = credential["id"].as_str()?;
         bindings.iter().find(|(key, _)| key == id).map(|(_, binding)| binding.clone())
@@ -316,7 +332,6 @@ pub fn hosts(snapshot: &Value) -> Vec<Host> {
                     .find(|(host, _)| *host == id)
                     .and_then(|(_, item)| text_of(item))
                     .unwrap_or_else(|| id.clone()),
-                id,
                 label: text("label"),
                 hostname,
                 port: profile["port"]
@@ -345,11 +360,26 @@ pub fn hosts(snapshot: &Value) -> Vec<Host> {
                 tunnel: text_of(&profile["tunnel"]["hostname"]),
                 tunnel_account: text_of(&profile["tunnel"]["accountID"]),
                 problem: conflicted.then(|| "Resolve configuration conflict".to_owned()),
+                device_keys: device_keys(&authorizations, &id),
+                id,
             })
         })
         .collect();
     hosts.sort_by_key(|host| natural(&host.label));
     hosts
+}
+
+/// The keys `host`'s authorizations still let in.
+fn device_keys(authorizations: &[(String, Value)], host: &str) -> Vec<String> {
+    const GONE: [&str; 3] = ["revoked", "failed", "revocationPending"];
+    authorizations
+        .iter()
+        .map(|(_, record)| record)
+        .filter(|record| record["hostID"].as_str() == Some(host))
+        .filter(|record| !record["state"].as_str().is_some_and(|state| GONE.contains(&state)))
+        .filter_map(|record| record["publicKey"].as_str())
+        .filter_map(|key| crate::library::authorization::key_material(key).ok())
+        .collect()
 }
 
 /// Case-insensitive, with runs of digits compared as numbers: `web2` before `web10`.
@@ -386,6 +416,26 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_hosts_device_keys_are_its_authorizations_still_letting_a_device_in() {
+        const KEY: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEOILKwkbrajRQD/LOQcME4Noz3Hx55wwFydCKG/0jXhB4eRC9LO6hWdR5Zh7xaDNgwNrxNm2gisiEgZRcsMssI=";
+        let record = |host: &str, state: &str| json!({"hostID": host, "publicKey": format!("{KEY} phone"), "state": state});
+        let authorizations: Vec<(String, Value)> = [
+            record("H", "installed"),
+            record("H", "awaitingAdministrator"),
+            record("H", "revoked"),
+            record("H", "revocationPending"),
+            record("H", "failed"),
+            record("other", "installed"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(at, record)| (at.to_string(), record))
+        .collect();
+        assert_eq!(device_keys(&authorizations, "H"), [KEY, KEY], "the comment dropped");
+        assert!(device_keys(&authorizations, "none").is_empty());
+    }
 
     fn snapshot() -> Value {
         json!({
@@ -458,6 +508,24 @@ mod tests {
         drop(db);
         assert_eq!(crate::library::Library::open(&path).unwrap().hosts().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_direct_host_with_a_tunnel_falls_back_to_it_as_itself() {
+        let host = Host {
+            hostname: "studio.local, studio.ts.net".into(),
+            method: Some(ConnectionMethod::Direct),
+            tunnel: Some("handoff.example.com".into()),
+            ..Host::local()
+        };
+        let through = host.tunnel_fallback().expect("a tunnel");
+        assert_eq!(through.method, Some(ConnectionMethod::Tunnel));
+        assert_eq!(through.ssh_hostname(), "studio.local");
+        assert_eq!(through.route_problem(), None);
+        let no_tunnel = Host { tunnel: None, ..host.clone() };
+        assert_eq!(no_tunnel.tunnel_fallback(), None);
+        let tunnelled = Host { method: Some(ConnectionMethod::Tunnel), ..host };
+        assert_eq!(tunnelled.tunnel_fallback(), None, "already its route");
     }
 
     #[test]

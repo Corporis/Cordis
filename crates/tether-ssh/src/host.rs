@@ -38,6 +38,13 @@ pub struct HostKey {
     /// The wire encoding, for a verifier that stores keys rather than
     /// fingerprints.
     pub encoded: Vec<u8>,
+    /// The server proved this key with a certificate that one of the
+    /// verifier's [`HostVerifier::authorities`] signed for this host: that
+    /// authority's `SHA256:` fingerprint.
+    pub authority: Option<String>,
+    /// The server presented a certificate that does not hold — expired, not
+    /// for this host, or not from a trusted authority — and why.
+    pub certificate_problem: Option<String>,
 }
 
 /// The answer to "should we talk to this host?".
@@ -60,6 +67,14 @@ pub trait HostVerifier: Send + Sync {
     /// Tailscale SSH's check mode sends. Remote text, untrusted. The login
     /// does not wait on this: a question it raises is asked alongside.
     fn told(&self, _endpoint: &Endpoint, _banner: &str) {}
+
+    /// The certificate authorities trusted for `endpoint`, as OpenSSH
+    /// public key lines (`@cert-authority` in `known_hosts`). Any at all
+    /// and the server is asked for a host certificate, which is checked
+    /// against them before [`Self::verify`] hears of it.
+    fn authorities(&self, _endpoint: &Endpoint) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Trusts nothing. The default a caller must consciously replace.
@@ -72,16 +87,27 @@ impl HostVerifier for RejectAll {
     }
 }
 
-pub(crate) fn describe(key: &russh::keys::PublicKeyOrCertificate) -> Result<HostKey, SshError> {
+/// The key `endpoint` presented. A certificate is checked here against
+/// `authorities` — the mechanism; which authorities is the verifier's
+/// policy — and the key inside it is described the same way as a bare one.
+pub(crate) fn describe(
+    key: &russh::keys::PublicKeyOrCertificate,
+    endpoint: &Endpoint,
+    authorities: &[String],
+) -> Result<HostKey, SshError> {
     use russh::keys::ssh_key::{HashAlg, public::PublicKey};
 
-    let public = match key {
-        russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
-        // A certificate's own signature chain is the verifier's business, not
-        // ours; what we report is the key inside it, described the same way.
-        russh::keys::PublicKeyOrCertificate::Certificate(cert) => {
-            PublicKey::new(cert.public_key().clone(), "")
-        }
+    let (public, checked) = match key {
+        russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => (key.clone(), None),
+        russh::keys::PublicKeyOrCertificate::Certificate(cert) => (
+            PublicKey::new(cert.public_key().clone(), ""),
+            Some(crate::certificate::check_host(cert, &endpoint.host, authorities)),
+        ),
+    };
+    let (authority, certificate_problem) = match checked {
+        Some(Ok(authority)) => (Some(authority), None),
+        Some(Err(problem)) => (None, Some(problem)),
+        None => (None, None),
     };
 
     Ok(HostKey {
@@ -90,5 +116,7 @@ pub(crate) fn describe(key: &russh::keys::PublicKeyOrCertificate) -> Result<Host
         // The `authorized_keys` one-line form: what a person pastes, and what
         // a `known_hosts` file already holds.
         encoded: public.to_openssh().map_err(SshError::protocol)?.into_bytes(),
+        authority,
+        certificate_problem,
     })
 }

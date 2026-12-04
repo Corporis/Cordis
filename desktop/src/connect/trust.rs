@@ -41,6 +41,12 @@ impl HostVerifier for Trust {
     /// A banner that sends the person to sign in first (Tailscale SSH's
     /// check mode): Sign In opens its link, and the login, which the server
     /// holds until then, goes on by itself.
+    fn authorities(&self, host: &Endpoint) -> Vec<String> {
+        let system =
+            known_hosts::system_path().as_deref().map(known_hosts::read).unwrap_or_default();
+        known_hosts::authorities(&system, &host.host, host.port)
+    }
+
     fn told(&self, _host: &Endpoint, banner: &str) {
         let Some(link) = login::sign_in_link(banner) else { return };
         let asker = self.asker.clone();
@@ -55,7 +61,17 @@ impl HostVerifier for Trust {
 
 impl Trust {
     async fn trusts(&self, host: &Endpoint, key: &HostKey) -> bool {
-        if !self.known(host, key).await {
+        if let Some(problem) = &key.certificate_problem {
+            return self.refuse(format!("{} {problem}", host.host));
+        }
+        // A certificate from an authority `known_hosts` trusts for this
+        // name stands for the key; otherwise the key itself must be known.
+        let trusted = if key.authority.is_some() {
+            self.not_revoked(host, key)
+        } else {
+            self.known(host, key).await
+        };
+        if !trusted {
             return false;
         }
         let is_destination =
@@ -67,6 +83,25 @@ impl Trust {
             *verified = Some(key.fingerprint.clone());
         }
         true
+    }
+
+    /// A key a trusted authority vouched for is still refused when
+    /// `known_hosts` revokes it.
+    fn not_revoked(&self, host: &Endpoint, key: &HostKey) -> bool {
+        let system =
+            known_hosts::system_path().as_deref().map(known_hosts::read).unwrap_or_default();
+        let verdict = known_hosts::verdict(
+            "",
+            &system,
+            &host.host,
+            host.port,
+            &key.algorithm,
+            &key.fingerprint,
+        );
+        match verdict {
+            Verdict::Changed(reason) => self.refuse(reason),
+            _ => true,
+        }
     }
 
     /// Whether the key is one this device trusts: pinned or in

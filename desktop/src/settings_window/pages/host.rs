@@ -3,6 +3,8 @@
 //! there, its two-factor secret — and New Host, the same form with Add.
 //! A host's keys for other devices are a page pushed over its own.
 
+use std::time::SystemTime;
+
 use tether_desktop_core::hosts::{ConnectionMethod, Host};
 use tether_desktop_core::library::authorization::Authorization;
 use tether_desktop_core::library::{HostEdit, KeyChoice, Library};
@@ -114,6 +116,10 @@ pub(in crate::settings_window) fn authorize_page(
     } else {
         request.push(button("auth-prepare", "Request from Administrator"));
         request.push(button("auth-install", "Install on Host"));
+        // This device's own key, in its Secure Enclave (Decisions/0035).
+        if cfg!(any(target_os = "macos", target_os = "ios")) {
+            request.push(button("auth-this-device", "Install This Device’s Key"));
+        }
     }
     request.push(Row::Note {
         text: "Install needs a terminal signed in to this host. A request is kept until an \
@@ -258,12 +264,39 @@ fn secret_rows(draft: &Draft) -> Vec<Row> {
             _ => "None".to_owned(),
         };
         rows.push(Row::Press { id: "key".into(), label: "Key".into(), value: shown });
+        if let KeyChoice::File(path) = &edit.key {
+            rows.extend(certificate_row(path));
+        }
     } else {
         // A new host's password may wait to be typed at its first login.
         let prompt = if draft.new { OPTIONAL } else { "" };
         rows.push(field("password", "Password", &draft.password, prompt, true));
     }
     rows
+}
+
+/// The key file's certificate, when one is beside it: until when it is
+/// good, or that it has run out (Decisions/0036).
+fn certificate_row(key: &str) -> Option<Row> {
+    let path = match key.strip_prefix("~/") {
+        Some(rest) => dirs::home_dir()?.join(rest),
+        None => std::path::PathBuf::from(key),
+    };
+    let text = std::fs::read_to_string(crate::connect::certificate_path(&path)).ok()?;
+    let info = tether_core::ssh::read_certificate(&text).ok()?;
+    Some(Row::Value {
+        label: "Certificate".into(),
+        value: certificate_value(&info, SystemTime::now()),
+    })
+}
+
+fn certificate_value(info: &tether_core::ssh::CertificateInfo, now: SystemTime) -> String {
+    use tether_desktop_core::config_import::when;
+    match info.valid_before {
+        None => "No Expiry".into(),
+        Some(until) if info.expired_at(now) => format!("Expired {}", when(until)),
+        Some(until) => format!("Until {}", when(until)),
+    }
 }
 
 /// How it signs in: the method and the secret, the key's public half,
@@ -459,6 +492,20 @@ mod tests {
     use tether_desktop_core::library::{HostEdit, KeyChoice};
 
     use super::*;
+
+    #[test]
+    fn a_certificate_says_until_when_or_that_it_ran_out() {
+        let at = |seconds| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let info = |until: Option<u64>| tether_core::ssh::CertificateInfo {
+            key_id: "lab".into(),
+            principals: Vec::new(),
+            valid_after: at(0),
+            valid_before: until.map(at),
+        };
+        assert_eq!(certificate_value(&info(None), at(100)), "No Expiry");
+        assert!(certificate_value(&info(Some(200)), at(100)).starts_with("Until "));
+        assert!(certificate_value(&info(Some(50)), at(100)).starts_with("Expired "));
+    }
 
     struct NoKeychain;
     impl tether_desktop_core::library::Keychain for NoKeychain {

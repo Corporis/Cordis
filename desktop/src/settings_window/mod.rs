@@ -454,6 +454,12 @@ impl Desktop {
             self.edit_emails(text);
             return true;
         }
+        if field == pages::HANDOFF_TUNNEL {
+            let tunnel = text.trim().to_owned();
+            self.update_window_prefs(|prefs| prefs.handoff_tunnel = tunnel, cx);
+            self.advertise_terminal();
+            return true;
+        }
         if field == "proxy-address" {
             self.save_network(|network| {
                 network.proxy = tether_desktop_core::network::Proxy::Manual(text)

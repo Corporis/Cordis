@@ -168,6 +168,7 @@ fn key() -> Vec<Credential> {
         pem: support::CLIENT_KEY.to_owned(),
         passphrase: None,
         unlock: None,
+        certificate: None,
     }]
 }
 

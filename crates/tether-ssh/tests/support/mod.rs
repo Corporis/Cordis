@@ -86,6 +86,12 @@ pub struct Policy {
     /// Refusals allowed before the server says goodbye with a reason, as
     /// `sshd`'s `MaxAuthTries` does. `0` is russh's own default.
     pub auth_attempts: usize,
+    /// A user certificate authority, as an OpenSSH public key line: a user
+    /// certificate it signed, valid now, logs in (`TrustedUserCAKeys`).
+    pub trusts_user_ca: Option<String>,
+    /// A host certificate for [`HOST_KEY`], presented to a client that
+    /// asks for one (`HostCertificate`).
+    pub host_certificate: Option<String>,
 }
 
 /// What the server observed, for tests to assert against.
@@ -193,11 +199,26 @@ impl Handler for FakeHost {
         offered: &russh::keys::ssh_key::PublicKey,
     ) -> Result<Auth, Self::Error> {
         self.observed.lock().unwrap().public_key_offers += 1;
-        if self.authorizes(offered) {
+        // With a user CA trusted, any key may be offered: whether it holds is
+        // its certificate's question, asked once it has signed.
+        if self.authorizes(offered) || self.policy.trusts_user_ca.is_some() {
             Ok(Auth::Accept)
         } else {
             Ok(Auth::Reject { proceed_with_methods: only_interactive(), partial_success: false })
         }
+    }
+
+    async fn auth_openssh_certificate(
+        &mut self,
+        _: &str,
+        certificate: &russh::keys::Certificate,
+    ) -> Result<Auth, Self::Error> {
+        use russh::keys::ssh_key::{HashAlg, PublicKey};
+        let authority = self.policy.trusts_user_ca.as_deref().and_then(|line| {
+            PublicKey::from_openssh(line).ok().map(|key| key.fingerprint(HashAlg::Sha256))
+        });
+        let trusted = authority.is_some_and(|authority| certificate.validate([&authority]).is_ok());
+        Ok(if trusted { Auth::Accept } else { Auth::reject() })
     }
 
     async fn auth_publickey(
@@ -513,7 +534,7 @@ pub fn start_forwarding(
 fn start_host(host: FakeHost) -> (tokio::io::DuplexStream, Arc<Mutex<Observed>>) {
     let observed = Arc::clone(&host.observed);
     let (client_side, server_side) = tokio::io::duplex(64 * 1024);
-    let config = server_config(host.policy.auth_attempts);
+    let config = server_config(&host.policy);
 
     tokio::spawn(async move {
         if let Ok(session) = russh::server::run_stream(config, server_side, host).await {
@@ -533,7 +554,7 @@ pub async fn listen(policy: Policy) -> (std::net::SocketAddr, Arc<Mutex<Observed
     let observed = Arc::clone(&host.observed);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a loopback port");
     let address = listener.local_addr().expect("its address");
-    let config = server_config(host.policy.auth_attempts);
+    let config = server_config(&host.policy);
 
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
@@ -552,14 +573,20 @@ pub async fn listen(policy: Policy) -> (std::net::SocketAddr, Arc<Mutex<Observed
     (address, observed)
 }
 
-fn server_config(auth_attempts: usize) -> Arc<russh::server::Config> {
+fn server_config(policy: &Policy) -> Arc<russh::server::Config> {
     let defaults = russh::server::Config::default();
+    let certificates = policy
+        .host_certificate
+        .iter()
+        .map(|line| russh::keys::Certificate::from_openssh(line).expect("a host certificate"))
+        .collect();
     Arc::new(russh::server::Config {
-        max_auth_attempts: if auth_attempts == 0 {
+        max_auth_attempts: if policy.auth_attempts == 0 {
             defaults.max_auth_attempts
         } else {
-            auth_attempts
+            policy.auth_attempts
         },
+        certificates,
         inactivity_timeout: None,
         auth_rejection_time: std::time::Duration::ZERO,
         keys: vec![russh::keys::decode_secret_key(HOST_KEY, None).expect("test host key")],

@@ -1,6 +1,6 @@
 # 0035 — Device-bound keys
 
-Status: proposed
+Status: accepted
 Date: 2026-12-04
 Phase: 4 (hosts)
 
@@ -20,7 +20,7 @@ Secure Enclave holds can log in without its private half reaching Tether.
 On a Mac the login is OpenSSH's (0028), which reaches such a key through
 an agent socket (`IdentityAgent`), as Secretive does.
 
-## Decision (proposed)
+## Decision
 
 A host may use **this device's key** instead of a library key:
 
@@ -37,6 +37,39 @@ A host may use **this device's key** instead of a library key:
   it to OpenSSH; on an iPhone russh signs through the Enclave directly.
 - FIDO2 tokens (`sk-ecdsa`, `sk-ed25519`) are a later step on the same
   record shape.
+
+## As built
+
+- **The record is an authorization.** Remote Authorization already keeps,
+  per host and synced in the library, a public key labelled with a
+  device, put on the server over a terminal or kept for an administrator,
+  and removed one device at a time. A device key is one of those, not a
+  second list: Settings ▸ Identities ▸ a host ▸ Authorize Another Device ▸
+  Install This Device's Key makes the Enclave key if there is none and
+  installs it like any other device's. `Host::device_keys` is the keys a
+  host's live authorizations let in.
+- **The key.** `platform::device_key` makes a P-256 key in the Secure
+  Enclave (private key usage plus user presence, this device only) and
+  signs with it on a blocking thread, where the system shows Touch ID or
+  the passcode. Dismissing that ends the login as declining a passphrase
+  does. Its public half reaches OpenSSH form through
+  `tether_ssh::p256_public_key`.
+- **The login.** `tether_ssh::DeviceKey` is a key the caller holds and
+  signs with (DER ECDSA), and `Connection::device_key` logs in through
+  russh's external signer. `tether_core::Credential::DeviceKey` carries
+  it. A host that lets this device's key in is offered it first.
+- **On a Mac it is the built-in client, not an agent.** OpenSSH cannot
+  reach the Enclave, and a host with this device's key logs in with the
+  built-in client, as one with a key kept in the keychain already does
+  (`openssh::logs_in`). Pointing OpenSSH at an agent of ours would replace
+  the person's own `IdentityAgent` (1Password, Secretive) for that host.
+  An agent socket for the system `ssh` is a later step, once it can sit
+  beside theirs. A small agent responder was written for it and taken out
+  again, unused (spec §22).
+- **Not yet:** FIDO2 keys. The key needs a team-signed build: an ad-hoc
+  one is refused by the keychain and says so in a dialog. No suite touches
+  the Enclave. The signing path is tested with a software key standing in
+  for it (`tether-ssh/tests/device_keys.rs`).
 
 ## Consequences
 

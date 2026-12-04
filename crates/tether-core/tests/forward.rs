@@ -119,6 +119,7 @@ async fn authenticated_with(policy: support::Policy) -> Connection {
             pem: support::CLIENT_KEY.to_owned(),
             passphrase: None,
             unlock: None,
+            certificate: None,
         }])
         .await
         .expect("the test key logs in");

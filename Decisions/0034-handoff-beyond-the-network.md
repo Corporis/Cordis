@@ -1,6 +1,6 @@
 # 0034 — Handoff beyond the Mac's network
 
-Status: proposed
+Status: accepted
 Date: 2026-12-04
 Phase: 4 (hosts)
 Amends: 0033 (Handoff is offered, not listed)
@@ -21,7 +21,7 @@ cannot reach that name. Two ways past it are already in reach:
 They are not exclusive, and neither is right for everyone: a tunnel needs
 a Cloudflare account and a domain; a tailnet needs Tailscale on both.
 
-## Decision (proposed)
+## Decision
 
 The offer carries an ordered list of ways to the Mac instead of one
 address, and the phone tries them in order, as a host with alternate
@@ -43,5 +43,9 @@ unchanged: whichever way is reached, the server and its key are the same.
   (goal 12), so it is built once, in the dial path.
 - The tunnel route widens exposure; it stays opt-in and reuses Access.
 - Without Tailscale or a tunnel, behaviour is 0033's.
-- Open question for the person deciding: whether the tunnel route is
-  wanted at all, or the tailnet name is enough.
+- Both routes were chosen (2026-12-04). The tunnel is a hostname in
+  Settings ▸ General ▸ Other Devices that the person's own `cloudflared`
+  serves port 2223 at: `tether-tunnel` dials, it does not publish.
+- The tunnel is the general fallback of a direct host that names one
+  (`Host::tunnel_fallback`), dialled as that host, so the key pinned at its
+  first address is the one checked.

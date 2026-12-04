@@ -7931,6 +7931,7 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "chrono",
+ "core-foundation",
  "dirs",
  "dispatch2",
  "gpui",
@@ -7949,6 +7950,7 @@ dependencies = [
  "objc2-web-kit",
  "raw-window-handle",
  "security-framework",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -8097,6 +8099,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "p256",
  "rand 0.10.2",
  "russh",
  "thiserror 2.0.20",

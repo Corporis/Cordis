@@ -56,6 +56,10 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
 libc = { version = "0.2" }
 # The keychain, on a Mac and an iPhone (`platform::apple_keychain`).
 security-framework = { version = "3", features = ["OSX_10_15"] }
+# This device's Secure Enclave key (`platform::apple_device_key`): the
+# attributes security-framework does not set on an iPhone, set by hand.
+security-framework-sys = { version = "2.17" }
+core-foundation = { version = "0.10" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6" }

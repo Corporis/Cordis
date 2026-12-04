@@ -27,7 +27,12 @@ async fn dial(policy: support::Policy) -> (Dial, Arc<Mutex<support::Observed>>) 
 }
 
 fn key(pem: &str) -> Credential {
-    Credential::PrivateKey { pem: pem.to_owned(), passphrase: None, unlock: None }
+    Credential::PrivateKey {
+        pem: pem.to_owned(),
+        passphrase: None,
+        unlock: None,
+        certificate: None,
+    }
 }
 
 fn locked(unlock: &Arc<Counting>) -> Credential {
@@ -35,6 +40,7 @@ fn locked(unlock: &Arc<Counting>) -> Credential {
         pem: LOCKED_KEY.to_owned(),
         passphrase: None,
         unlock: Some(Arc::clone(unlock) as Arc<dyn KeyUnlocker>),
+        certificate: None,
     }
 }
 
@@ -185,6 +191,7 @@ async fn declining_a_key_that_must_be_unlocked_first_leaves_only_that_key_out() 
                 pem: String::from_utf8(pem).expect("pem"),
                 passphrase: None,
                 unlock: Some(Arc::clone(&unlock) as Arc<dyn KeyUnlocker>),
+                certificate: None,
             },
             interactive([vec![support::PASSWORD.to_owned()]]),
         ])

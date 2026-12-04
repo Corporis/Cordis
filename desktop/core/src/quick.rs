@@ -237,6 +237,10 @@ pub struct Preferences {
     /// Settings ▸ General ▸ Other Devices: this Mac's terminals are served
     /// to the person's other devices (`handoff`).
     pub handoff: bool,
+    /// A tunnel hostname the person's own `cloudflared` serves Handoff's
+    /// port at, offered after the Mac's addresses; empty is none
+    /// (Decisions/0034).
+    pub handoff_tunnel: String,
     pub terminal: TerminalAppearance,
     /// Kept apart from `terminal`, which is copied into every pane.
     pub fonts: TerminalFonts,
@@ -310,6 +314,7 @@ impl Default for Preferences {
             key_bindings: None,
             quit_after_last_tab: false,
             handoff: false,
+            handoff_tunnel: String::new(),
             terminal: TerminalAppearance::default(),
             fonts: TerminalFonts::default(),
         }
@@ -409,6 +414,12 @@ impl Preferences {
         prefs.quit_after_last_tab =
             value.get("closeLastTab").and_then(Value::as_str) == Some("quit");
         prefs.handoff = value.get("handoff").and_then(Value::as_bool) == Some(true);
+        prefs.handoff_tunnel = value
+            .get("handoffTunnel")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
         prefs.reopen_tabs = value.get("reopenTabs").and_then(Value::as_bool) == Some(true);
         prefs.key_bar = value
             .get("keyBar")
@@ -470,6 +481,7 @@ impl Preferences {
             "openLocal": self.open_local,
             "closeLastTab": if self.quit_after_last_tab { "quit" } else { "stay" },
             "handoff": self.handoff,
+            "handoffTunnel": self.handoff_tunnel,
             "historyLines": self.history_lines,
             "reopenTabs": self.reopen_tabs,
             "keyBar": self.key_bar,

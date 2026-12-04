@@ -34,10 +34,15 @@ pub(super) async fn dial(login: &Login) -> Result<Dialled, Failure> {
 
 /// Whether a dial would log in through OpenSSH, which asks its own
 /// questions: no password is asked for before it.
+///
+/// Not with this device's own key: OpenSSH cannot reach the Secure
+/// Enclave, so the built-in client signs with it, as it does for a key
+/// kept in the keychain (Decisions/0035).
 pub(crate) fn logs_in(host: &Host) -> bool {
     host.allows_master()
         && plan::current() == Engine::OpenSsh
         && plan::unsupported(host, &[]).is_none()
+        && super::device_key(host).is_none()
 }
 
 /// Keep the alias's authentication options while pinning the endpoint,

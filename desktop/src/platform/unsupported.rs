@@ -45,6 +45,22 @@ pub fn menu(_entries: &[tether_desktop_core::tab_menu::Entry]) -> Option<usize> 
     None
 }
 
+/// No Secure Enclave here: no device key, and none can be made.
+#[cfg(not(target_os = "ios"))]
+pub mod device_key {
+    use std::sync::Arc;
+
+    use tether_core::ssh::DeviceKey;
+
+    pub fn existing() -> Option<Arc<dyn DeviceKey>> {
+        None
+    }
+
+    pub fn made() -> Result<Arc<dyn DeviceKey>, String> {
+        Err("this device has no secure enclave to keep a key in".into())
+    }
+}
+
 /// No secret store here yet: nothing is saved, nothing is found.
 #[cfg(not(target_os = "ios"))]
 pub mod secrets {

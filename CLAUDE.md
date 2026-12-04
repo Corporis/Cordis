@@ -373,10 +373,22 @@ taps it is asked whether to connect, and is then a second window on that
 terminal. The Mac is never a host in the library: the phone lists it for
 the run while a terminal is on it (`desktop/core/src/handoff.rs`,
 `desktop/src/handoff.rs`).
+Away from the Mac's network the offer carries its tailnet name, read from
+`tailscale status`, and the tunnel named under Other Devices, which the
+phone falls back to when no address answers (`Decisions/0034`).
 
 On a phone a plugin whose light sweeps is a Live Activity
 (`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap
 on it is `tether://plugin/<id>`, which opens that plugin.
+
+A key file's certificate (`<key>-cert.pub`) is offered with it, an
+expired one is said before dialling, and a host certificate signed by a
+`@cert-authority` in `known_hosts` is trusted for its name without the
+question (`Decisions/0036`). A host may also let in *this device's* key: a
+P-256 key in its Secure Enclave, Touch ID to sign, never exported. It is
+installed and removed as Remote Authorization installs any device's key,
+and a host that lets it in is logged in to with it, by the built-in client
+(`Decisions/0035`).
 
 A consumer can hand its palette down, and the engine answers the far side's
 colour queries from it. Cells still report colour *names* —

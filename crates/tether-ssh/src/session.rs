@@ -30,6 +30,8 @@ fn next_session_id() -> u64 {
 struct ClientHandler {
     endpoint: Endpoint,
     verifier: Arc<dyn HostVerifier>,
+    /// The verifier's authorities for this endpoint, asked once.
+    authorities: Vec<String>,
     /// Set when the verifier refused, so the handshake error that follows can
     /// be reported as what it was rather than as a generic protocol failure.
     host_refused: Arc<AtomicBool>,
@@ -63,7 +65,7 @@ impl russh::client::Handler for ClientHandler {
         &mut self,
         key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        let described = crate::host::describe(key)?;
+        let described = crate::host::describe(key, &self.endpoint, &self.authorities)?;
         match self.verifier.verify(&self.endpoint, &described).await {
             Verdict::Trusted => Ok(true),
             Verdict::Rejected => {
@@ -194,9 +196,12 @@ impl Connection {
     {
         let host_refused = Arc::new(AtomicBool::new(false));
         let farewell = Farewell::default();
+        let authorities = verifier.authorities(&endpoint);
+        let config = if authorities.is_empty() { config } else { asking_for_certificates(&config) };
         let handler = ClientHandler {
             endpoint: endpoint.clone(),
             verifier,
+            authorities,
             host_refused: Arc::clone(&host_refused),
             farewell: farewell.clone(),
         };
@@ -256,6 +261,14 @@ impl Connection {
         key: &PrivateKey,
         unlocker: Option<&dyn KeyUnlocker>,
     ) -> Result<Step, SshError> {
+        if let Some(certificate) = key.certificate_data() {
+            let ready = match (key.ready_key(), unlocker) {
+                (Some(ready), _) => ready.clone(),
+                (None, Some(unlocker)) => key.unlock(unlocker).await.map_err(unlocking_error)?,
+                (None, None) => return Err(SshError::Key(KeyError::Locked)),
+            };
+            return self.sign_in_certified(user, ready, certificate.clone()).await;
+        }
         if let Some(ready) = key.ready_key() {
             return self.sign_in(user, ready.clone()).await;
         }
@@ -291,6 +304,46 @@ impl Connection {
                     .unwrap_or_else(|| "the connection closed mid-login".to_owned()),
             }),
         }
+    }
+
+    /// Logs in with a key this device holds and will not hand over
+    /// (Decisions/0035): the server is shown its public half, and the device
+    /// signs. A person who declines to unlock it has declined the login.
+    pub async fn device_key(
+        mut self,
+        user: &str,
+        key: &dyn crate::DeviceKey,
+    ) -> Result<Step, SshError> {
+        let public = crate::device_key::public(key)
+            .map_err(|cause| SshError::Key(KeyError::Unsupported { what: cause }))?;
+        let mut signer = Held(key);
+        match self.handle.authenticate_publickey_with(user, public, None, &mut signer).await {
+            Ok(result) => self.concluded(result),
+            Err(UnlockFailure::Unlocking(unlocking)) => Err(unlocking_error(unlocking)),
+            Err(UnlockFailure::Signing(cause)) => Err(SshError::protocol(cause)),
+            Err(UnlockFailure::Send) => Err(SshError::Disconnected {
+                cause: self
+                    .farewell
+                    .said()
+                    .map(|said| format!("the server said: {said}"))
+                    .unwrap_or_else(|| "the connection closed mid-login".to_owned()),
+            }),
+        }
+    }
+
+    /// The key's certificate offered, and the key signing for it.
+    async fn sign_in_certified(
+        mut self,
+        user: &str,
+        key: russh::keys::PrivateKey,
+        certificate: russh::keys::Certificate,
+    ) -> Result<Step, SshError> {
+        let result = self
+            .handle
+            .authenticate_openssh_cert(user, Arc::new(key), certificate)
+            .await
+            .map_err(|e| self.farewell.explain(e))?;
+        self.concluded(result)
     }
 
     async fn sign_in(mut self, user: &str, key: russh::keys::PrivateKey) -> Result<Step, SshError> {
@@ -454,6 +507,35 @@ impl russh::Signer for Unlock<'_> {
                 crate::key::sign(&key, hash, &to_sign).map_err(UnlockFailure::Signing)?;
             // The signature follows the signed bytes as an SSH string, which
             // is what russh writes for a key it holds itself.
+            let mut signed = to_sign;
+            russh::keys::ssh_encoding::Encode::encode(signature.as_slice(), &mut signed)
+                .map_err(|error| UnlockFailure::Signing(error.to_string()))?;
+            Ok(signed)
+        }
+    }
+}
+
+/// A device key, signing through the device.
+struct Held<'a>(&'a dyn crate::DeviceKey);
+
+impl russh::Signer for Held<'_> {
+    type Error = UnlockFailure;
+
+    #[allow(clippy::manual_async_fn)] // the trait asks for a `Send` future by name
+    fn auth_sign(
+        &mut self,
+        _: &russh::keys::agent::AgentIdentity,
+        _: Option<russh::keys::HashAlg>,
+        to_sign: Vec<u8>,
+    ) -> impl Future<Output = Result<Vec<u8>, Self::Error>> + Send {
+        async move {
+            let signature =
+                crate::device_key::ssh_signature(self.0, &to_sign).await.map_err(|error| {
+                    match error {
+                        KeyError::Locked => UnlockFailure::Unlocking(Unlocking::Declined),
+                        other => UnlockFailure::Unlocking(Unlocking::Failed(other)),
+                    }
+                })?;
             let mut signed = to_sign;
             russh::keys::ssh_encoding::Encode::encode(signature.as_slice(), &mut signed)
                 .map_err(|error| UnlockFailure::Signing(error.to_string()))?;
@@ -636,4 +718,43 @@ async fn confirm(
             }
         }
     }
+}
+
+/// `config`, also advertising the certificate form of each host key kind
+/// it takes, so a server that has a host certificate presents it.
+fn asking_for_certificates(config: &russh::client::Config) -> Arc<russh::client::Config> {
+    use russh::SshId;
+    use russh::keys::Algorithm;
+    // russh's Config is not Clone: every field, copied.
+    let mut config = russh::client::Config {
+        client_id: match &config.client_id {
+            SshId::Standard(id) => SshId::Standard(id.clone()),
+            SshId::Raw(id) => SshId::Raw(id.clone()),
+        },
+        limits: config.limits.clone(),
+        window_size: config.window_size,
+        maximum_packet_size: config.maximum_packet_size,
+        channel_buffer_size: config.channel_buffer_size,
+        preferred: config.preferred.clone(),
+        inactivity_timeout: config.inactivity_timeout,
+        keepalive_interval: config.keepalive_interval,
+        keepalive_max: config.keepalive_max,
+        anonymous: config.anonymous,
+        gex: config.gex.clone(),
+        nodelay: config.nodelay,
+    };
+    let certifiable: Vec<Algorithm> = config
+        .preferred
+        .key
+        .iter()
+        .filter(|algorithm| {
+            matches!(
+                algorithm,
+                Algorithm::Ed25519 | Algorithm::Ecdsa { .. } | Algorithm::Rsa { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    config.preferred.host_key_certificates = certifiable.into();
+    Arc::new(config)
 }

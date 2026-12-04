@@ -77,6 +77,7 @@ impl Desktop {
             }),
             "auth-prepare" => self.prepare_authorization(&host, cx),
             "auth-install" => self.install_authorization(&host, cx),
+            "auth-this-device" => self.install_device_key(&host, cx),
             _ => return self.authorization_button(&host, id, cx),
         }
         Some(true)
@@ -230,6 +231,21 @@ impl Desktop {
             }
             record
         });
+    }
+
+    /// Install This Device's Key: the Secure Enclave key, made if this
+    /// device has none, installed as any other device's key is — so it is
+    /// listed, synced and removed like them (Decisions/0035).
+    fn install_device_key(&mut self, host: &str, cx: &mut Context<Self>) {
+        let key = match crate::platform::device_key::made() {
+            Ok(key) => key,
+            Err(error) => return self.settings_notice("Could Not Make a Device Key", &error, cx),
+        };
+        let name = self.computer_name().unwrap_or_else(super::tunnel::device_name);
+        let Some(form) = self.host_form() else { return };
+        form.device = name;
+        form.public_key = key.public_key();
+        self.install_authorization(host, cx);
     }
 
     /// Remove This Authorization: pending until the server has let go of it.

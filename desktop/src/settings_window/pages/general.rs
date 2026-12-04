@@ -175,19 +175,30 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
     }
 }
 
+/// The tunnel hostname Handoff is also offered at.
+pub(in crate::settings_window) const HANDOFF_TUNNEL: &str = "handoff-tunnel";
+
 /// Handoff: the terminal in front, offered to the person's other devices
 /// on this Mac's Apple ID. A Mac's alone; the phone is where it is continued.
 fn other_devices(prefs: &Preferences) -> Option<Group> {
-    cfg!(target_os = "macos").then(|| Group {
-        header: Some("Other Devices".into()),
-        rows: vec![Row::Toggle {
-            id: "handoff".into(),
-            label: "Offer Terminals to My Other Devices".into(),
-            symbol: None,
-            on: prefs.handoff,
-            help: None,
-        }],
-    })
+    let mut rows = vec![Row::Toggle {
+        id: "handoff".into(),
+        label: "Offer Terminals to My Other Devices".into(),
+        symbol: None,
+        on: prefs.handoff,
+        help: None,
+    }];
+    // Off the Mac's network, a phone tries its tailnet name, then this.
+    if prefs.handoff {
+        rows.push(Row::Field {
+            id: HANDOFF_TUNNEL.into(),
+            label: "Tunnel".into(),
+            value: prefs.handoff_tunnel.clone(),
+            placeholder: "handoff.example.com".into(),
+            secure: false,
+        });
+    }
+    cfg!(target_os = "macos").then(|| Group { header: Some("Other Devices".into()), rows })
 }
 
 /// The quick terminal: on or off, and while on, how it is summoned and

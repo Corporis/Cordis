@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tether_ssh::{
-    Connection, Endpoint, HostVerifier, KeyError, KeyUnlocker, PrivateKey, Prompter, SshError,
-    Step, WindowSize,
+    Connection, DeviceKey, Endpoint, HostVerifier, KeyError, KeyUnlocker, PrivateKey, Prompter,
+    SshError, Step, WindowSize,
 };
 use tether_terminal::{Options, ScreenSize};
 use tether_tunnel::{Transport, TunnelError};
@@ -39,7 +39,14 @@ pub enum Credential {
         pem: String,
         passphrase: Option<String>,
         unlock: Option<Arc<dyn KeyUnlocker>>,
+        /// The key's OpenSSH certificate (`*-cert.pub`), offered in its place
+        /// (Decisions/0036). One for another key, or unreadable, is left out
+        /// and the key offered bare.
+        certificate: Option<String>,
     },
+    /// A key this device holds and signs with, never handing it over
+    /// (Decisions/0035): a Secure Enclave key, say.
+    DeviceKey(Arc<dyn DeviceKey>),
     /// Answers whatever the server asks, for as many rounds as it asks.
     Interactive(Arc<dyn Prompter>),
 }
@@ -51,6 +58,7 @@ impl std::fmt::Debug for Credential {
         let name = match self {
             Self::Password(_) => "Password",
             Self::PrivateKey { .. } => "PrivateKey",
+            Self::DeviceKey(_) => "DeviceKey",
             Self::Interactive(_) => "Interactive",
         };
         write!(f, "Credential::{name}")
@@ -471,12 +479,15 @@ async fn login_prepared(
             // signature, so the connection went with it — and is named
             // like any other.
             Err(SshError::Key(problem)) => {
-                if let Offer::Key { position, key, .. } = &offer {
-                    skipped.push(SkippedKey {
-                        position: *position,
-                        fingerprint: key.description().fingerprint.clone(),
-                        problem,
-                    });
+                let named = match &offer {
+                    Offer::Key { position, key, .. } => {
+                        Some((*position, key.description().fingerprint.clone()))
+                    }
+                    Offer::DeviceKey { position, .. } => Some((*position, None)),
+                    _ => None,
+                };
+                if let Some((position, fingerprint)) = named {
+                    skipped.push(SkippedKey { position, fingerprint, problem });
                 }
                 return Err(DialError::Unusable { skipped });
             }
@@ -507,7 +518,21 @@ async fn login_prepared(
 enum Offer {
     Password(String),
     Key { position: usize, key: Box<PrivateKey>, unlock: Option<Arc<dyn KeyUnlocker>> },
+    DeviceKey { position: usize, key: Arc<dyn DeviceKey> },
     Interactive(Arc<dyn Prompter>),
+}
+
+/// `key` with `certificate`, or bare when the certificate will not do.
+fn certified(key: PrivateKey, certificate: Option<&str>, position: usize) -> PrivateKey {
+    let Some(certificate) = certificate else { return key };
+    match key.with_certificate(certificate) {
+        Ok(certified) => certified,
+        Err(refused) => {
+            let (key, problem) = *refused;
+            tracing::warn!(position, %problem, "a key's certificate was left out");
+            key
+        }
+    }
 }
 
 /// Reads every key before a connection exists, and sets aside the ones that
@@ -520,12 +545,13 @@ fn prepare(credentials: Vec<Credential>) -> (Vec<Offer>, Vec<SkippedKey>) {
         match credential {
             Credential::Password(password) => offers.push(Offer::Password(password)),
             Credential::Interactive(prompter) => offers.push(Offer::Interactive(prompter)),
-            Credential::PrivateKey { pem, passphrase, unlock } => {
+            Credential::DeviceKey(key) => offers.push(Offer::DeviceKey { position, key }),
+            Credential::PrivateKey { pem, passphrase, unlock, certificate } => {
                 let read = PrivateKey::parse(&pem, passphrase.as_deref()).and_then(|key| {
                     if key.needs_passphrase() && unlock.is_none() {
                         Err(KeyError::Locked)
                     } else {
-                        Ok(key)
+                        Ok(certified(key, certificate.as_deref(), position))
                     }
                 });
                 match read {
@@ -561,6 +587,7 @@ async fn attempt(connection: Connection, user: &str, offer: &Offer) -> Result<St
         Offer::Key { key, unlock, .. } => {
             connection.private_key(user, key, unlock.as_deref()).await
         }
+        Offer::DeviceKey { key, .. } => connection.device_key(user, key.as_ref()).await,
         Offer::Interactive(prompter) => {
             // A wrong code ends this round and leaves keyboard-interactive
             // available. Ask again on the same connection instead of

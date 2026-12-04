@@ -15,6 +15,7 @@ use tether_core::ssh::{Endpoint, KeyUnlocker};
 use tether_core::terminal::{Options, ScreenSize};
 use tether_core::{Credential, Dial, Jump, Local, TerminalSession, TetherError};
 use tether_desktop_core::hosts::{self, Confirmation, Host};
+use tether_desktop_core::library::authorization;
 use tether_desktop_core::login;
 
 use self::prompter::{Prompter, Rounds, Unlocker, code_source};
@@ -81,6 +82,54 @@ impl Failure {
     pub fn connection(reason: String) -> Self {
         Self { reason, refused: false, declined: false, sign_in: None, by_source: false }
     }
+
+    /// Nothing answered there: another address, or a tunnel, may. A login
+    /// refused or declined, or a sign-in asked for, would be the same
+    /// anywhere.
+    fn reachable_elsewhere(&self) -> bool {
+        !(self.refused || self.declined || self.sign_in.is_some())
+    }
+}
+
+/// This device's Secure Enclave key, when `host` lets it in: one of its
+/// authorizations is for this key (Decisions/0035).
+pub(crate) fn device_key(host: &Host) -> Option<Arc<dyn tether_core::ssh::DeviceKey>> {
+    let key = crate::platform::device_key::existing()?;
+    let material = authorization::key_material(&key.public_key()).ok()?;
+    host.device_keys.contains(&material).then_some(key)
+}
+
+/// Where OpenSSH looks for a key's certificate: beside it, `-cert.pub`
+/// after its name (Decisions/0036).
+pub fn certificate_path(key: &std::path::Path) -> PathBuf {
+    let mut name = key.as_os_str().to_owned();
+    name.push("-cert.pub");
+    PathBuf::from(name)
+}
+
+/// The certificate beside a key file, unless it has run out: an expired
+/// one is not offered, and the key goes bare.
+fn current_certificate(key: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(certificate_path(key)).ok()?;
+    let expired = tether_core::ssh::read_certificate(&text)
+        .is_ok_and(|info| info.expired_at(std::time::SystemTime::now()));
+    (!expired).then_some(text)
+}
+
+/// The host's own key file's certificate, when it has run out: why the
+/// login is not tried, naming the key and when. The server would refuse
+/// it anyway, less clearly. Only for a key the host names: of the default
+/// keys, another may still do.
+pub fn expired_certificate(host: &Host) -> Option<String> {
+    host.key_path.as_ref()?;
+    let now = std::time::SystemTime::now();
+    key_files(host).into_iter().find_map(|(name, path)| {
+        let text = std::fs::read_to_string(certificate_path(&path)).ok()?;
+        let info = tether_core::ssh::read_certificate(&text).ok()?;
+        let until = info.valid_before.filter(|_| info.expired_at(now))?;
+        let when = tether_desktop_core::config_import::when(until);
+        Some(format!("The certificate for {name} expired on {when}."))
+    })
 }
 
 /// The key files offered, by name: the bound `IdentityFile`, or the default
@@ -171,32 +220,49 @@ pub(crate) struct Login {
     pub refused: Refused,
 }
 
+impl Login {
+    /// The same login, to `host`: one of its addresses, or its tunnel.
+    fn clone_for(&self, host: Host) -> Login {
+        Login {
+            host,
+            jumps: self.jumps.clone(),
+            typed: self.typed.clone(),
+            asker: self.asker.clone(),
+            history: self.history.clone(),
+            refused: self.refused.clone(),
+        }
+    }
+}
+
 /// Logs in and opens a shell. Without a typed password the saved one is
 /// offered, unless the host refused it this run.
 ///
 /// A host listing several addresses ([`Host::addresses`]) is tried at each
 /// in turn until one is reached; a refused or declined login stops there,
-/// since the next node would ask the same.
+/// since the next node would ask the same. A direct host that also names a
+/// tunnel goes through it when no address answers, verified as the host it
+/// is (Decisions/0034).
 pub(crate) async fn dial(login: Login) -> Result<Dialled, Failure> {
+    let fallback = login.host.tunnel_fallback();
+    let tried = dial_addresses(login.clone_for(login.host.clone())).await;
+    match (tried, fallback) {
+        (Err(failure), Some(tunnel)) if failure.reachable_elsewhere() => {
+            dial_at(login.clone_for(tunnel)).await
+        }
+        (tried, _) => tried,
+    }
+}
+
+async fn dial_addresses(login: Login) -> Result<Dialled, Failure> {
     let addresses = login.host.addresses();
     if addresses.len() <= 1 {
         return dial_at(login).await;
     }
     let mut last = None;
     for address in &addresses {
-        let at = Login {
-            host: login.host.at(address),
-            jumps: login.jumps.clone(),
-            typed: login.typed.clone(),
-            asker: login.asker.clone(),
-            history: login.history.clone(),
-            refused: login.refused.clone(),
-        };
-        match dial_at(at).await {
+        match dial_at(login.clone_for(login.host.at(address))).await {
             Ok(dialled) => return Ok(Dialled { node: Some(address.clone()), ..dialled }),
-            Err(failure) if failure.refused || failure.declined || failure.sign_in.is_some() => {
-                return Err(failure);
-            }
+            Err(failure) if !failure.reachable_elsewhere() => return Err(failure),
             Err(failure) => last = Some(failure),
         }
     }
@@ -206,6 +272,9 @@ pub(crate) async fn dial(login: Login) -> Result<Dialled, Failure> {
 async fn dial_at(login: Login) -> Result<Dialled, Failure> {
     if let Some(problem) = login.host.route_problem() {
         return Err(Failure::connection(problem));
+    }
+    if let Some(expired) = expired_certificate(&login.host) {
+        return Err(Failure::connection(expired));
     }
     if openssh::logs_in(&login.host) {
         return openssh::dial(&login).await;
@@ -355,9 +424,11 @@ struct Keys {
 fn keys(host: &Host, asker: &Asker) -> Keys {
     let mut unread = None;
     // This device's key, whatever the other devices use: offered alone.
-    let found: Vec<(String, String)> = match &host.key_secret {
+    let found: Vec<(String, String, Option<String>)> = match &host.key_secret {
         Some(secret) => match secrets::read(secrets::CREDENTIALS, secret) {
-            Ok(pem) => pem.map(|pem| (pem, format!("{} key", host.label))).into_iter().collect(),
+            Ok(pem) => {
+                pem.map(|pem| (pem, format!("{} key", host.label), None)).into_iter().collect()
+            }
             Err(error) => {
                 // The keychain's reason names the item, never what it holds.
                 eprintln!("tether-desktop: keychain: {error}");
@@ -369,18 +440,34 @@ fn keys(host: &Host, asker: &Asker) -> Keys {
         },
         None => key_files(host)
             .into_iter()
-            .filter_map(|(name, path)| Some((std::fs::read_to_string(&path).ok()?, name)))
+            .filter_map(|(name, path)| {
+                let certificate = current_certificate(&path);
+                Some((std::fs::read_to_string(&path).ok()?, name, certificate))
+            })
             .collect(),
     };
-    let offered = found
+    // This device's own key first, when the host lets it in: it never
+    // leaves the device, so nothing else here could stand in for it.
+    let held = device_key(host);
+    let offered = held
         .iter()
-        .map(|(pem, name)| {
+        .map(|key| Credential::DeviceKey(Arc::clone(key)))
+        .chain(found.iter().map(|(pem, name, certificate)| {
             let unlock: Arc<dyn KeyUnlocker> =
                 Arc::new(Unlocker { asker: asker.clone(), name: name.clone() });
-            Credential::PrivateKey { pem: pem.clone(), passphrase: None, unlock: Some(unlock) }
-        })
+            Credential::PrivateKey {
+                pem: pem.clone(),
+                passphrase: None,
+                unlock: Some(unlock),
+                certificate: certificate.clone(),
+            }
+        }))
         .collect();
-    let names = found.into_iter().map(|(_, name)| name).collect();
+    let names = held
+        .map(|_| "this device's key".to_owned())
+        .into_iter()
+        .chain(found.into_iter().map(|(_, name, _)| name))
+        .collect();
     Keys { names, offered, unread }
 }
 

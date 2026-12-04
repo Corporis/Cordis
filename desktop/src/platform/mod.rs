@@ -9,6 +9,8 @@ mod device_code;
 pub use device_code::{CodeProblem, DeviceCode, device_code};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod apple_device_key;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple_keychain;
 #[cfg(target_os = "macos")]
 mod mac;
@@ -251,6 +253,12 @@ pub use unsupported::{
 };
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub use unsupported::{ask, dismiss};
+
+/// This device's own key, in its Secure Enclave (Decisions/0035).
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple_device_key as device_key;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub use unsupported::device_key;
 
 /// This device's secret store: its keychain items, on a Mac and an iPhone.
 #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -16,6 +16,8 @@
 //! [`tether_terminal`]: https://docs.rs/tether-terminal
 
 mod auth;
+mod certificate;
+mod device_key;
 mod error;
 mod greeting;
 mod host;
@@ -25,6 +27,8 @@ mod session;
 mod shell;
 
 pub use auth::{Challenge, KEYBOARD_INTERACTIVE_IS_GENERIC, Method, Prompt, Prompter};
+pub use certificate::{CertificateInfo, read_certificate};
+pub use device_key::{DeviceKey, p256_public_key};
 pub use error::SshError;
 pub use host::{Endpoint, HostKey, HostVerifier, RejectAll, Verdict};
 pub use key::{KeyDescription, KeyError, KeyUnlocker, PASSPHRASE_ATTEMPTS, PrivateKey};

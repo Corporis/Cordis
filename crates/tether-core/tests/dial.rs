@@ -32,6 +32,7 @@ fn a_credential_never_prints_what_it_holds() {
         pem: "PRIVATE MATERIAL".into(),
         passphrase: Some("s".into()),
         unlock: None,
+        certificate: None,
     };
 
     for credential in [&password, &key] {

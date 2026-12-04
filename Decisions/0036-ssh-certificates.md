@@ -1,6 +1,6 @@
 # 0036 — SSH certificates
 
-Status: proposed
+Status: accepted
 Date: 2026-12-04
 Phase: 4 (hosts)
 
@@ -14,7 +14,7 @@ its own files. russh 0.63 does too: `authenticate_openssh_cert` logs in
 with a certificate, and `check_server_key` is handed a host certificate
 (`PublicKeyOrCertificate`) to verify.
 
-## Decision (proposed)
+## Decision
 
 - **User certificates travel with their key.** A certificate is public: a
   host's key may carry one (`<key>-cert.pub`), synced with the key in the
@@ -30,6 +30,32 @@ with a certificate, and `check_server_key` is handed a host certificate
   certificate a listed CA signed for its name is trusted without the
   first-use question. A revoked or expired host certificate is refused,
   as a changed key is.
+
+## As built
+
+- `tether-ssh` reads a certificate (`read_certificate`, `CertificateInfo`)
+  and attaches it to a key (`PrivateKey::with_certificate`, which refuses
+  one for another key). A certified key logs in with
+  `authenticate_openssh_cert`. `tether-core`'s key credential carries the
+  certificate's text, and a certificate that will not do is left out, so
+  the key is offered bare.
+- `HostVerifier::authorities` names the CAs for an endpoint. When there
+  are any, the client advertises certificate host-key algorithms and
+  checks the certificate it is shown: type, signer, dates, principal, no
+  critical options. The verifier then hears either the vouching authority
+  (`HostKey::authority`) or why the certificate was refused
+  (`HostKey::certificate_problem`). With no authority named, nothing
+  changes.
+- The desktop reads `<key>-cert.pub` beside a key file, refuses an expired
+  one before dialling, and shows Certificate (Until / Expired / No Expiry)
+  under a key file on the host page. `known_hosts::authorities` reads
+  `@cert-authority` lines, leaving out revoked ones. A vouched host is
+  trusted without the question, unless `known_hosts` revokes its key.
+- **Not yet:** the certificate is read from beside the key *file*. A key
+  kept in Tether's keychain carries none, so neither syncing a
+  certificate with a library key nor importing one alongside it exists.
+  That needs a field on the record and in the Apple services' payload; it
+  comes next.
 
 ## Consequences
 

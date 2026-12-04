@@ -66,6 +66,8 @@ pub trait KeyUnlocker: Send + Sync {
 pub struct PrivateKey {
     material: Material,
     description: KeyDescription,
+    /// An OpenSSH certificate for this key, offered in its place.
+    certificate: Option<ssh_key::Certificate>,
 }
 
 enum Material {
@@ -106,6 +108,7 @@ impl PrivateKey {
                 None => Ok(Self {
                     material: Material::Opaque(text.to_owned()),
                     description: KeyDescription { fingerprint: None, comment: String::new() },
+                    certificate: None,
                 }),
             },
             Err(error) => Err(KeyError::Unreadable { cause: error.to_string() }),
@@ -127,7 +130,7 @@ impl PrivateKey {
             }
             None => {
                 let description = describe(&key);
-                Ok(Self { material: Material::Sealed(key), description })
+                Ok(Self { material: Material::Sealed(key), description, certificate: None })
             }
         }
     }
@@ -135,7 +138,37 @@ impl PrivateKey {
     fn ready(key: ssh_key::PrivateKey) -> Result<Self, KeyError> {
         supported(key.algorithm())?;
         let description = describe(&key);
-        Ok(Self { material: Material::Ready(key), description })
+        Ok(Self { material: Material::Ready(key), description, certificate: None })
+    }
+
+    /// This key with its certificate (a `*-cert.pub` line), offered in its
+    /// place. A certificate that does not read, or is for another key where
+    /// the key's public half can be read to tell, is refused, and the key
+    /// handed back as it was.
+    pub fn with_certificate(self, text: &str) -> Result<Self, Box<(Self, KeyError)>> {
+        let certificate = match crate::certificate::parse(text) {
+            Ok(certificate) => certificate,
+            Err(problem) => return Err(Box::new((self, problem))),
+        };
+        let public = match &self.material {
+            Material::Ready(key) | Material::Sealed(key) => Some(key.public_key().key_data()),
+            Material::Opaque(_) => None,
+        };
+        if public.is_some_and(|public| public != certificate.public_key()) {
+            let problem =
+                KeyError::Unreadable { cause: "the certificate is for another key".to_owned() };
+            return Err(Box::new((self, problem)));
+        }
+        Ok(Self { certificate: Some(certificate), ..self })
+    }
+
+    /// What this key's certificate says, when it has one.
+    pub fn certificate(&self) -> Option<crate::CertificateInfo> {
+        self.certificate.as_ref().map(crate::certificate::info)
+    }
+
+    pub(crate) fn certificate_data(&self) -> Option<&ssh_key::Certificate> {
+        self.certificate.as_ref()
     }
 
     /// Whether using this key will mean asking for a passphrase.
@@ -162,7 +195,8 @@ impl PrivateKey {
     /// stayed locked.
     pub async fn opened(&self, unlocker: &dyn KeyUnlocker) -> Result<PrivateKey, KeyError> {
         match self.unlock(unlocker).await {
-            Ok(key) => Self::ready(key),
+            Ok(key) => Self::ready(key)
+                .map(|opened| PrivateKey { certificate: self.certificate.clone(), ..opened }),
             Err(Unlocking::Declined) => Err(KeyError::Locked),
             Err(Unlocking::Failed(error)) => Err(error),
         }

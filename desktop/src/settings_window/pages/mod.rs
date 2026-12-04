@@ -8,7 +8,7 @@ mod network;
 mod security;
 
 pub(super) use self::general::{
-    close_label, general_page, history_limit_label, history_page, last_tab_label,
+    HANDOFF_TUNNEL, close_label, general_page, history_limit_label, history_page, last_tab_label,
 };
 pub(crate) use self::host::jump_choices;
 pub(super) use self::host::{authorize_page, host_page};

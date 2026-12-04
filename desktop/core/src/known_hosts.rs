@@ -103,6 +103,29 @@ pub fn verdict(
     }
 }
 
+/// The certificate authorities `system` trusts for this host
+/// (`@cert-authority <patterns> <type> <key>`), as OpenSSH public key
+/// lines, leaving out any key the file also lists as `@revoked`
+/// (Decisions/0036).
+pub fn authorities(system: &str, host: &str, port: u16) -> Vec<String> {
+    let name = if port == 22 { host.to_owned() } else { format!("[{host}]:{port}") };
+    let revoked: Vec<&str> = system
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("@revoked"))
+        .filter_map(|rest| rest.split_whitespace().nth(2))
+        .collect();
+    system
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("@cert-authority"))
+        .filter_map(|rest| {
+            let mut parts = rest.split_whitespace();
+            let (patterns, algorithm, key) = (parts.next()?, parts.next()?, parts.next()?);
+            (names(patterns, &name) && !revoked.contains(&key))
+                .then(|| format!("{algorithm} {key}"))
+        })
+        .collect()
+}
+
 /// For a key that is [`Verdict::Unknown`]: what the system file records for
 /// this host under other algorithms, as a line for the Trust question. As
 /// `ssh` does, a key of a type never seen is new, and said to be beside
@@ -319,6 +342,20 @@ fn glob(pattern: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authorities_are_the_cert_authority_lines_naming_the_host_and_not_revoked() {
+        let system = format!(
+            "@cert-authority *.example ssh-ed25519 {KEY}\n\
+             @cert-authority other.org ssh-rsa AAAAB3NzaC1yc2E\n\
+             h.example ssh-ed25519 {KEY}\n"
+        );
+        assert_eq!(authorities(&system, "lab.example", 22), [format!("ssh-ed25519 {KEY}")]);
+        assert!(authorities(&system, "lab.example", 2222).is_empty(), "[host]:port");
+        assert!(authorities(&system, "lab.other", 22).is_empty());
+        let revoked = format!("{system}@revoked * ssh-ed25519 {KEY}\n");
+        assert!(authorities(&revoked, "lab.example", 22).is_empty());
+    }
 
     #[test]
     fn confirming_a_stale_key_cannot_replace_a_newer_pin() {

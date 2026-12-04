@@ -280,7 +280,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 ## 进度（2026-12-04）
 
-全部未提交。测试、Mac 和 iOS 的 clippy 都过了；检查结果见本节末尾。
+第一批已提交并推送到 dev（84396d6）。之后的改动（15、16、17 的实现）在下一个提交里。
 
 已做：
 
@@ -335,7 +335,19 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 - **27** 端口插件：后台出现新的监听端口、而端口面板没打开时，它的图标会变成一盏亮着的蓝灯，打开面板后灭掉。
 - **28** 广播输入（⌥⌘I，在 Terminal 菜单里）：在这个标签页的一个分屏里打字，会同时送到其他分屏，主机栏会亮一个图标。
 - **29** 设置 ▸ History ▸ Reopen Tabs at Launch：启动时把上次没关的标签页重新打开。默认关闭。
-- **15、16、17** ADR 草稿：`Decisions/0034`（Handoff 走 Tailscale 或隧道）、`0035`（设备绑定密钥）、`0036`（SSH 证书），状态都是 proposed，等你定。
+- **15** Handoff 走 Tailscale 或隧道（`Decisions/0034`，已 accepted）：
+  - Mac 开了 Handoff 时运行 `tailscale status --json`，把 tailnet 名字和局域网地址一起放进 Handoff，手机按顺序试。
+  - 设置 ▸ General ▸ Other Devices 可以填一个隧道主机名。直连都失败、不是被拒时，手机改走这个隧道。
+- **16** 设备绑定的密钥（`Decisions/0035`，已 accepted）：
+  - 主机的 Authorize Another Device 页多了「Install This Device’s Key」。它在 Secure Enclave 里生成一把 P-256 密钥（签名要 Touch ID 或密码，不能导出），然后像别的设备的公钥一样装到服务器上，记录照旧同步、按设备移除。
+  - 主机的授权里有本机这把公钥时，登录先用它签名。取消 Touch ID 就等于取消登录。
+  - Mac 上这类主机改用内置客户端登录，和钥匙串里的密钥一样；没有做给系统 ssh 用的 agent socket，原因写在 ADR 里。
+  - 签名链路用软件密钥代替 Enclave 测过；Enclave 本身要团队签名的版本才能用，没有在测试里碰。FIDO2 没做。
+- **17** SSH 证书（`Decisions/0036`，已 accepted）：
+  - 密钥文件旁边的 `<key>-cert.pub` 会随密钥一起提供给服务器。
+  - 证书过期时，拨号前就拒绝，并说明过期日期；主机页在密钥下显示「Certificate: Until … / Expired … / No Expiry」。
+  - `known_hosts` 里的 `@cert-authority` 行会被读取：主机证书由其中的 CA 签发、名字对得上时，直接信任，不再问；证书有问题就拒绝，并说明原因。
+  - 还没做：钥匙串里保存的密钥没有证书，所以证书随库同步、导入时一并带上都还没有。
 
 没做，原因：
 
@@ -344,7 +356,6 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - 选择手柄：终端画在子渲染面上，子渲染面盖住 GPUI 元素，手柄画不上去。
 - **24** File Provider：要做一个新的 extension，加上同步引擎，工作量大，单独排期。
 - 手机端的查找入口，以及 round-robin DNS 下固定到某个 IP，都还没做。
-- Handoff 里带上 Mac 的 tailnet 名字，等 0034 定了再做。
 
 ## 不做，以及原因
 

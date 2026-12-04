@@ -87,6 +87,12 @@ pub struct Offer {
     pub name: String,
     /// Where it is reached: `<LocalHostName>.local`.
     pub machine: String,
+    /// Further ways to it, tried after `machine` in order: its tailnet
+    /// name, where Tailscale gives it one (Decisions/0034).
+    pub addresses: Vec<String>,
+    /// A tunnel hostname that reaches its server, tried when no address
+    /// answers: one the person serves with their own `cloudflared`.
+    pub tunnel: Option<String>,
     pub port: u16,
     /// The Mac's user, logged in as.
     pub user: String,
@@ -104,7 +110,8 @@ impl Offer {
         json!({
             "name": self.name, "machine": self.machine, "port": self.port.to_string(),
             "user": self.user, "hostKey": self.host_key, "title": self.title,
-            "key": self.key.encode(),
+            "key": self.key.encode(), "addresses": self.addresses.join(","),
+            "tunnel": self.tunnel.clone().unwrap_or_default(),
         })
     }
 
@@ -147,7 +154,27 @@ impl Offer {
             .collect();
         let name = text("name", 128)?;
         let title = title.trim().to_owned();
-        Ok(Self { name, machine, port, user, host_key, title, key })
+        // Added since 0033: an offer from an older Mac has neither.
+        let network_name = |value: &str| {
+            value.len() <= 253 && named(value, ".-") && !value.starts_with(['-', '.'])
+        };
+        let addresses: Vec<String> = info["addresses"]
+            .as_str()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let tunnel = info["tunnel"].as_str().map(str::trim).filter(|tunnel| !tunnel.is_empty());
+        if addresses.len() > MORE_ADDRESSES
+            || !addresses.iter().all(|address| network_name(address))
+            || !tunnel.is_none_or(network_name)
+        {
+            return Err("The offer's addresses are not valid.".into());
+        }
+        let tunnel = tunnel.map(str::to_owned);
+        Ok(Self { name, machine, port, user, host_key, title, key, addresses, tunnel })
     }
 
     /// The question a tap on the offer asks: a title and a verb.
@@ -170,7 +197,7 @@ impl Offer {
         Host {
             id: id.clone(),
             label: self.name.clone(),
-            hostname: self.machine.clone(),
+            hostname: self.addresses().join(", "),
             port: self.port,
             username: self.user.clone(),
             key_path: None,
@@ -184,11 +211,34 @@ impl Offer {
             otp_prompt: None,
             jumps: Vec::new(),
             method: Some(ConnectionMethod::Direct),
-            tunnel: None,
+            tunnel: self.tunnel.clone(),
             tunnel_account: None,
             problem: None,
+            device_keys: Vec::new(),
         }
     }
+
+    /// Every address the Mac is reached at, in the order it is tried.
+    pub fn addresses(&self) -> Vec<String> {
+        std::iter::once(&self.machine).chain(&self.addresses).cloned().collect()
+    }
+}
+
+/// How many addresses an offer may list beyond its machine name.
+const MORE_ADDRESSES: usize = 4;
+
+/// This Mac's tailnet name, from `tailscale status --json`: its own
+/// `DNSName` without the trailing dot, while it is online.
+pub fn tailnet_name(status: &str) -> Option<String> {
+    let status: Value = serde_json::from_str(status).ok()?;
+    let me = &status["Self"];
+    if me["Online"].as_bool() == Some(false) {
+        return None;
+    }
+    let name = me["DNSName"].as_str()?.trim_end_matches('.');
+    let valid =
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c));
+    valid.then(|| name.to_owned())
 }
 
 /// This Mac's host key, made the first time and kept after, readable by this
@@ -293,7 +343,39 @@ mod tests {
             host_key: format!("SHA256:{}", "A".repeat(43)),
             title: "zsh".into(),
             key: LoginKey([9u8; 32]),
+            addresses: Vec::new(),
+            tunnel: None,
         }
+    }
+
+    #[test]
+    fn an_offer_lists_the_tailnet_and_the_tunnel_after_the_machine() {
+        let offer = Offer {
+            addresses: vec!["studio.tail1234.ts.net".into()],
+            tunnel: Some("handoff.example.com".into()),
+            ..offer()
+        };
+        assert_eq!(Offer::from_user_info(&offer.user_info()), Ok(offer.clone()));
+        let host = offer.host();
+        assert_eq!(host.addresses(), ["studio.local", "studio.tail1234.ts.net"]);
+        assert_eq!(host.tunnel.as_deref(), Some("handoff.example.com"));
+        let mut info = offer.user_info();
+        info["addresses"] = json!("ok.ts.net,-oProxyCommand=x");
+        assert!(Offer::from_user_info(&info).is_err());
+        // A Mac from before 0034 sends neither.
+        let mut old = offer.user_info();
+        old.as_object_mut().map(|fields| (fields.remove("addresses"), fields.remove("tunnel")));
+        assert_eq!(Offer::from_user_info(&old).map(|offer| offer.addresses), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_tailnet_name_is_this_macs_while_it_is_online() {
+        let status = |online: bool| {
+            json!({"Self": {"DNSName": "studio.tail1234.ts.net.", "Online": online}}).to_string()
+        };
+        assert_eq!(tailnet_name(&status(true)).as_deref(), Some("studio.tail1234.ts.net"));
+        assert_eq!(tailnet_name(&status(false)), None);
+        assert_eq!(tailnet_name("not json"), None);
     }
 
     #[test]
