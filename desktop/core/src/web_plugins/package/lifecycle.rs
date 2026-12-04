@@ -53,7 +53,9 @@ pub(super) fn recover_updates(root: &Path) -> Result<bool, &'static str> {
         else {
             continue;
         };
-        if uuid::Uuid::parse_str(token).is_err() || !manifest::valid_id(destination) {
+        if uuid::Uuid::parse_str(token).is_err()
+            || !(manifest::valid_id(destination) || uuid::Uuid::parse_str(destination).is_ok())
+        {
             continue;
         }
         let backup = entry.path();
@@ -116,7 +118,7 @@ pub fn install(source: &Path, plugins_root: &Path) -> Result<Arc<dyn Package>, &
 }
 
 /// Replaces only an existing installation of `id`. Preferences and grants live
-/// outside the package and are not changed.
+/// outside the package and are not changed. Legacy UUID directory names work too.
 pub fn update(
     id: &str,
     source: &Path,
@@ -340,21 +342,24 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_updates_are_recovered_before_discovery() {
+    fn interrupted_legacy_updates_are_recovered_before_discovery() {
         let root = scratch();
         let plugins = root.join("plugins");
+        let legacy = plugins.join("EC03423C-D8FD-44BB-A27C-88FF2860AC32");
         let id = "dev.example.jobs";
-        let installed = plugins.join(id);
-        write_package(&installed, &sample_manifest(""), "old");
+        write_package(&legacy, &sample_manifest(""), "old");
         let source = root.join("source");
         write_package(&source, &sample_manifest(""), "new");
         update(id, &source, &plugins).unwrap();
-        assert_eq!(std::fs::read_to_string(installed.join("web/index.html")).unwrap(), "new");
-        let backup = plugins.join(format!("{BACKUP}{id}--{}", uuid::Uuid::new_v4()));
-        std::fs::rename(&installed, &backup).unwrap();
+        assert_eq!(std::fs::read_to_string(legacy.join("web/index.html")).unwrap(), "new");
+        let backup = plugins.join(format!(
+            "{BACKUP}EC03423C-D8FD-44BB-A27C-88FF2860AC32--{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::rename(&legacy, &backup).unwrap();
         assert_eq!(load(&plugins).len(), 1);
         assert!(!backup.exists());
-        assert_eq!(std::fs::read_to_string(installed.join("web/index.html")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(legacy.join("web/index.html")).unwrap(), "new");
         std::fs::remove_dir_all(root).unwrap();
     }
 

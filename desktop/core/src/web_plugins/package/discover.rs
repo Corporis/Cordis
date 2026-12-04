@@ -1,6 +1,7 @@
 //! Finding what is installed: the directory, the ids on disk, and the
 //! packages that validate.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,6 +43,10 @@ pub fn ids_on_disk(dir: &Path) -> Option<BTreeSet<String>> {
         }
         if manifest::valid_id(name) {
             ids.insert(name.to_owned());
+        } else if uuid::Uuid::parse_str(name).is_ok() {
+            // A SwiftUI installation is named at random; its manifest has the id.
+            let text = std::fs::read_to_string(entry.path().join("manifest.json")).ok()?;
+            ids.insert(manifest::parse(&text).ok()?.id);
         }
     }
     Some(ids)
@@ -56,7 +61,11 @@ pub(super) fn installation(root: &Path, id: &str) -> Option<PathBuf> {
         return None;
     }
     let dest = root.join(id);
-    validate(&dest).is_ok_and(|manifest| manifest.id == id).then_some(dest)
+    if validate(&dest).is_ok_and(|manifest| manifest.id == id) {
+        return Some(dest);
+    }
+    // The SwiftUI host stored installed packages in randomly named directories.
+    packages(root).into_iter().find_map(|(manifest, path)| (manifest.id == id).then_some(path))
 }
 
 /// Packages under `dir`, sorted by id. One that does not validate is skipped.
@@ -108,13 +117,14 @@ fn packages(dir: &Path) -> Vec<(Manifest, PathBuf)> {
         if name.starts_with('.') {
             continue;
         }
-        if !manifest::valid_id(name) {
+        let legacy = uuid::Uuid::parse_str(name).is_ok();
+        if !legacy && !manifest::valid_id(name) {
             eprintln!("tether-desktop: plugins: skipped");
             continue;
         }
         match validate(&entry.path()) {
-            Ok(manifest) if manifest.id == name => {
-                plugins.insert(manifest.id.clone(), (manifest, entry.path()));
+            Ok(manifest) if manifest.id == name || legacy => {
+                prefer(&mut plugins, manifest, entry.path(), name);
             }
             Ok(_) => eprintln!("tether-desktop: plugins: {name}: malformed"),
             Err(error) => eprintln!("tether-desktop: plugins: {name}: {error}"),
@@ -123,11 +133,48 @@ fn packages(dir: &Path) -> Vec<(Manifest, PathBuf)> {
     plugins.into_values().collect()
 }
 
+/// Keeps one package for each id: the one in a directory named for it, or
+/// else the SwiftUI host's randomly named one that sorts first.
+fn prefer(
+    plugins: &mut BTreeMap<String, (Manifest, PathBuf)>,
+    manifest: Manifest,
+    path: PathBuf,
+    name: &str,
+) {
+    match plugins.entry(manifest.id.clone()) {
+        Entry::Vacant(entry) => {
+            entry.insert((manifest, path));
+        }
+        Entry::Occupied(mut entry) => {
+            if manifest.id == name
+                || (entry.get().1.file_name().is_none_or(|old| old != manifest.id.as_str())
+                    && path < entry.get().1)
+            {
+                entry.insert((manifest, path));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::web_plugins::fixtures::{sample_manifest, scratch, write_package};
-    use crate::web_plugins::package::install;
+    use crate::web_plugins::package::{install, uninstall};
+
+    #[test]
+    fn swiftui_installations_keep_their_manifest_identity() {
+        let root = scratch();
+        let legacy = root.join("EC03423C-D8FD-44BB-A27C-88FF2860AC32");
+        write_package(&legacy, &sample_manifest(""), "<p>Installed with SwiftUI</p>");
+        let id = "dev.example.jobs";
+        assert_eq!(load(&root)[0].metadata().id, id);
+        assert!(installed_dir(&root, id));
+        assert_eq!(install(&legacy, &root).err(), Some("already installed"));
+        uninstall(id, &root).unwrap();
+        assert!(!legacy.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn reopen_reads_the_installed_files_again() {
@@ -152,13 +199,18 @@ mod tests {
         write_package(&root.join("dev.example.jobs"), &sample_manifest(""), "<p></p>");
         // A package that no longer validates is still there, and keeps what is its.
         std::fs::create_dir(root.join("dev.example.broken")).unwrap();
+        let legacy = root.join("EC03423C-D8FD-44BB-A27C-88FF2860AC32");
+        let other = sample_manifest("").replace("dev.example.jobs", "dev.example.legacy");
+        write_package(&legacy, &other, "<p></p>");
         std::fs::create_dir(root.join(".install-leftover")).unwrap();
-        std::fs::create_dir(root.join("not an id")).unwrap();
         let ids = ids_on_disk(&root).unwrap();
         assert_eq!(
             ids.iter().map(String::as_str).collect::<Vec<_>>(),
-            ["dev.example.broken", "dev.example.jobs"]
+            ["dev.example.broken", "dev.example.jobs", "dev.example.legacy"]
         );
+        std::fs::remove_file(legacy.join("manifest.json")).unwrap();
+        assert_eq!(ids_on_disk(&root), None);
+        std::fs::remove_dir_all(&legacy).unwrap();
         std::fs::create_dir(root.join(format!("{BACKUP}dev.example.jobs--x"))).unwrap();
         assert_eq!(ids_on_disk(&root), None);
         std::fs::remove_dir_all(root).unwrap();
