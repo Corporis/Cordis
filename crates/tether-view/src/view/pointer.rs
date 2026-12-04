@@ -127,18 +127,16 @@ impl TerminalView {
     }
 
     /// A finger pressed and held on the terminal: its menu, over the link
-    /// there if any — a touch screen's right click. A program that has the
-    /// mouse keeps it, as it does a right click.
+    /// there if any — a touch screen's right click. Even while a program
+    /// has the mouse: taps and drags are the program's, and holding is how
+    /// a finger gets back to selecting text (the menu's Select Text).
     pub(super) fn long_pressed(
         &mut self,
         at: WindowPoint<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.bounds.contains(&at)
-            || self.is_covered(at)
-            || self.tracking() != MouseTracking::Off
-        {
+        if !self.bounds.contains(&at) || self.is_covered(at) {
             return false;
         }
         // Not a press: the host is told of the menu alone, and a phone

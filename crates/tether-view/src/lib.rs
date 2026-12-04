@@ -17,6 +17,7 @@
 //! [`ScreenFrame`]: tether_core::ScreenFrame
 
 mod frame;
+mod hints;
 pub mod keys;
 pub mod links;
 mod model;

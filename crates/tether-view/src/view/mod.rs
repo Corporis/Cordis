@@ -24,11 +24,13 @@
 
 mod drawing;
 mod element;
+mod find;
 mod input;
 pub use input::composing_keyboard;
 mod link_tip;
 mod pacing;
 mod pointer;
+mod quick_select;
 mod wheel;
 
 use std::cell::Cell;
@@ -41,7 +43,7 @@ use gpui::{
     FocusHandle, Focusable, Hitbox, IntoElement, MouseButton, Pixels, Render, Subscription, Task,
     Window, div, prelude::*,
 };
-use tether_core::terminal::{Input, Key, Link, Modifiers};
+use tether_core::terminal::{Input, Key, Link, Modifiers, Notice, Progress};
 use tether_core::{Ending, ScreenFrame, TerminalSession};
 
 use self::element::SurfaceSlot;
@@ -65,6 +67,12 @@ pub enum TerminalEvent {
     Changed,
     /// The program set the window title.
     TitleChanged(String),
+    /// The program rang the bell or asked for a notification. Told whether
+    /// or not the view is on screen: a hidden one is the one a person is
+    /// not watching.
+    Notice(Notice),
+    /// The work the program says it is doing changed; `None` once done.
+    Progress(Option<Progress>),
     /// The modifiers held for the next key changed: armed, released, or
     /// spent on a key ([`TerminalView::latch`]).
     Latched(Modifiers),
@@ -85,7 +93,15 @@ pub enum TerminalEvent {
     /// The surface would not start, and why. Said once; not tried again
     /// until the view's size changes.
     SurfaceFailed(String),
+    /// Quick Select picked this text: the host puts it on the clipboard.
+    Picked(String),
+    /// A pinch asked for the text a step bigger (`1`) or smaller (`-1`).
+    /// The size is the host's: every terminal it shows is drawn alike.
+    Zoom(i8),
 }
+
+/// How far a pinch travels for one step of text size.
+const PINCH_STEP: f32 = 0.12;
 
 /// Whole lines of wheel travel over a cell, offered to the host first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,11 +164,19 @@ pub struct TerminalView {
     /// The screen last drawn: what a selection is read from.
     frame: Option<ScreenFrame>,
     title: String,
+    /// The program's progress, as last told to the host.
+    progress: Option<Progress>,
     /// The highlighted cells, if any, and the press or drag in progress.
     selection: Option<Selection>,
     pointer: Pointer,
     /// The screen is a session's that went away (`set_dimmed`).
     dimmed: bool,
+    /// A search is running: its matches are marked as the screen is drawn.
+    finding: bool,
+    /// The pinch under way, not yet a whole step ([`PINCH_STEP`]).
+    pinched: f32,
+    /// Quick Select's labels, while they are up.
+    picking: Option<quick_select::Picking>,
     /// A finger's drag: the wheel, or the program's mouse (`pointer::TouchPan`).
     touch_pan: pointer::TouchPan,
     /// The cell and the openable link under the pointer.
@@ -208,9 +232,13 @@ impl TerminalView {
             mounts: Rc::default(),
             frame: None,
             title: String::new(),
+            progress: None,
             selection: None,
             pointer: Pointer::default(),
             dimmed: false,
+            finding: false,
+            pinched: 0.0,
+            picking: None,
             touch_pan: pointer::TouchPan::default(),
             hover_cell: None,
             hovered: None,
@@ -246,6 +274,14 @@ impl TerminalView {
         if title != self.title {
             self.title = title.clone();
             cx.emit(TerminalEvent::TitleChanged(title));
+        }
+        for notice in self.session.take_notices() {
+            cx.emit(TerminalEvent::Notice(notice));
+        }
+        let progress = self.session.progress();
+        if progress != self.progress {
+            self.progress = progress;
+            cx.emit(TerminalEvent::Progress(progress));
         }
         cx.emit(TerminalEvent::Changed);
     }
@@ -359,10 +395,10 @@ impl TerminalView {
     }
 
     /// Typed input, through the host's router when it set one.
-    /// Sends `key`, as if pressed on a keyboard that has it, with whatever
-    /// is latched.
-    pub fn press_key(&mut self, key: Key, cx: &mut Context<Self>) {
-        self.type_input(Input::Key { key, modifiers: Modifiers::NONE }, cx);
+    /// Sends `key` with `modifiers`, as if pressed on a keyboard that has
+    /// it, and whatever is latched besides.
+    pub fn press_key(&mut self, key: Key, modifiers: Modifiers, cx: &mut Context<Self>) {
+        self.type_input(Input::Key { key, modifiers }, cx);
     }
 
     /// Holds `modifiers` for the next key or typed character, or lets go of
@@ -435,6 +471,7 @@ impl Render for TerminalView {
                 },
             ))
             .on_scroll(cx.listener(Self::scrolled))
+            .on_pinch(cx.listener(Self::pinch))
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, window, cx| {
                 window.focus(&this.focus, cx);
                 cx.emit(TerminalEvent::FilesDropped(dropped.paths().to_vec()));
@@ -442,6 +479,24 @@ impl Render for TerminalView {
             .child(SurfaceSlot::new(cx.entity()))
             .child(long_press(cx.entity()))
             .children(self.link_tip(window, cx))
+    }
+}
+
+impl TerminalView {
+    /// A trackpad's pinch, a step of text size at a time.
+    fn pinch(&mut self, event: &gpui::PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.phase == gpui::TouchPhase::Started {
+            self.pinched = 0.0;
+        }
+        self.pinched += event.delta;
+        while self.pinched.abs() >= PINCH_STEP {
+            let step: i8 = if self.pinched > 0.0 { 1 } else { -1 };
+            self.pinched -= f32::from(step) * PINCH_STEP;
+            cx.emit(TerminalEvent::Zoom(step));
+        }
+        if event.phase == gpui::TouchPhase::Ended {
+            self.pinched = 0.0;
+        }
     }
 }
 

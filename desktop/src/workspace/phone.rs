@@ -54,7 +54,7 @@ impl Desktop {
 
     /// A terminal on any host, chosen from a phone's title: its host becomes
     /// the current one, and it is shown.
-    fn show_pane(&mut self, pane: PaneId, cx: &mut Context<Self>) {
+    pub(super) fn show_pane(&mut self, pane: PaneId, cx: &mut Context<Self>) {
         let Some(host) = self.terminals.host(pane).map(str::to_owned) else { return };
         self.move_to_host(host);
         self.workspaces = self.workspaces.selecting(pane);
@@ -155,6 +155,14 @@ impl Desktop {
         }
     }
 
+    /// A pinch on a phone: the text steps while a terminal is what is shown.
+    pub(crate) fn pinched(&mut self, step: i8, cx: &mut Context<Self>) {
+        let screen = self.chrome.read(cx).phone().map(|phone| phone.screen);
+        if screen == Some(Screen::Terminal) {
+            self.step_text_size(Some(step), cx);
+        }
+    }
+
     /// A host, a terminal, or a new terminal was chosen on a phone.
     pub(crate) fn show_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown().is_none() || !self.on_phone(cx) {
@@ -189,7 +197,7 @@ impl Desktop {
             return;
         };
         view.update(cx, |view, cx| match terminal_key(key) {
-            Some(key) => view.press_key(key, cx),
+            Some((key, modifiers)) => view.press_key(key, modifiers, cx),
             None => view.latch(latch(key), cx),
         });
     }
@@ -217,10 +225,12 @@ impl Desktop {
             left: effective.left.into(),
         };
         let motion = !crate::platform::reduce_motion();
+        let hardware_keyboard = crate::platform::hardware_keyboard();
         self.chrome.update(cx, |view, _| {
             if let tether_ui::Form::Phone(phone) = &mut view.workspace.form {
                 phone.insets = insets;
                 phone.keyboard = keyboard;
+                phone.hardware_keyboard = hardware_keyboard;
             }
             view.phone.motion = motion;
         });
@@ -257,16 +267,21 @@ impl Desktop {
     }
 }
 
-/// The key the terminal is sent for a bar key; `None` for a latch.
-fn terminal_key(key: BarKey) -> Option<Key> {
+/// The key the terminal is sent for a bar key, and what is held with it;
+/// `None` for a latch.
+fn terminal_key(key: BarKey) -> Option<(Key, Modifiers)> {
+    if let Some(character) = key.character() {
+        return Some((Key::Char(character), Modifiers::NONE));
+    }
     Some(match key {
-        BarKey::Escape => Key::Escape,
-        BarKey::Tab => Key::Tab,
-        BarKey::Left => Key::Left,
-        BarKey::Down => Key::Down,
-        BarKey::Up => Key::Up,
-        BarKey::Right => Key::Right,
-        BarKey::Control | BarKey::Option | BarKey::Keyboard => return None,
+        BarKey::Escape => (Key::Escape, Modifiers::NONE),
+        BarKey::Tab => (Key::Tab, Modifiers::NONE),
+        BarKey::BackTab => (Key::Tab, Modifiers::shift()),
+        BarKey::Left => (Key::Left, Modifiers::NONE),
+        BarKey::Down => (Key::Down, Modifiers::NONE),
+        BarKey::Up => (Key::Up, Modifiers::NONE),
+        BarKey::Right => (Key::Right, Modifiers::NONE),
+        _ => return None,
     })
 }
 

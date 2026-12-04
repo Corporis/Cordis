@@ -54,6 +54,12 @@ pub enum Verdict {
 #[async_trait::async_trait]
 pub trait HostVerifier: Send + Sync {
     async fn verify(&self, endpoint: &Endpoint, key: &HostKey) -> Verdict;
+
+    /// The server's banner during the login (RFC 4252 §5.4): a site's
+    /// notice, or a link to sign in at before the login goes on, as
+    /// Tailscale SSH's check mode sends. Remote text, untrusted. The login
+    /// does not wait on this: a question it raises is asked alongside.
+    fn told(&self, _endpoint: &Endpoint, _banner: &str) {}
 }
 
 /// Trusts nothing. The default a caller must consciously replace.

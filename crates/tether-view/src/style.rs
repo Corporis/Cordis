@@ -91,6 +91,12 @@ impl TerminalStyle {
         let accent = rgba(self.accent);
         (Rgba { alpha: TEXT_SELECTION_OPACITY, ..accent }, accent)
     }
+
+    /// A search's matches, and the one a person is on: the find yellow a
+    /// Mac marks found text with, apart from the selection's accent.
+    pub(crate) fn found_colors(&self) -> (Rgba, Rgba) {
+        (Rgba::new(1.0, 0.84, 0.04, 0.32), Rgba::new(1.0, 0.62, 0.04, 0.72))
+    }
 }
 
 fn rgba(color: Rgb) -> Rgba {

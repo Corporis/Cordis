@@ -5,11 +5,12 @@
 //! shell on until authentication has actually succeeded, so the sequence is
 //! not a convention a caller can forget (law: explicit flow).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::auth::{Challenge, Method, Prompt, Prompter};
 use crate::error::SshError;
+use crate::greeting::{Heard, Listening};
 use crate::host::{Endpoint, HostVerifier, Verdict};
 use crate::key::{KeyError, KeyUnlocker, PrivateKey, Unlocking};
 use crate::shell::{Shell, WindowSize};
@@ -32,6 +33,27 @@ struct ClientHandler {
     /// Set when the verifier refused, so the handshake error that follows can
     /// be reported as what it was rather than as a generic protocol failure.
     host_refused: Arc<AtomicBool>,
+    farewell: Farewell,
+}
+
+/// The reason a server gave when it ended the connection
+/// (`SSH_MSG_DISCONNECT`), kept so the failure it causes says it.
+#[derive(Clone, Default)]
+struct Farewell(Arc<Mutex<Option<String>>>);
+
+impl Farewell {
+    fn said(&self) -> Option<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// `error`, as the server's own reason when it gave one: a request
+    /// that fails because the server already said goodbye fails for that.
+    fn explain(&self, error: russh::Error) -> SshError {
+        match self.said() {
+            Some(said) => SshError::Disconnected { cause: format!("the server said: {said}") },
+            None => error.into(),
+        }
+    }
 }
 
 impl russh::client::Handler for ClientHandler {
@@ -50,6 +72,33 @@ impl russh::client::Handler for ClientHandler {
             }
         }
     }
+
+    async fn auth_banner(
+        &mut self,
+        banner: &str,
+        _session: &mut russh::client::Session,
+    ) -> Result<(), Self::Error> {
+        self.verifier.told(&self.endpoint, banner);
+        Ok(())
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: russh::client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            russh::client::DisconnectReason::ReceivedDisconnect(info) => {
+                let said: String = info.message.chars().filter(|c| !c.is_control()).collect();
+                let said = said.trim();
+                if !said.is_empty() {
+                    *self.farewell.0.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(said.chars().take(400).collect());
+                }
+                Ok(())
+            }
+            russh::client::DisconnectReason::Error(error) => Err(error),
+        }
+    }
 }
 
 /// A connection whose host has been verified but which has not authenticated.
@@ -61,6 +110,7 @@ pub struct Connection {
     /// Hops this connection was reached through. They have to outlive the
     /// forwarded channel: dropping one closes every hop beyond it.
     jumps: Vec<Session>,
+    farewell: Farewell,
 }
 
 /// What an authentication attempt produced.
@@ -87,19 +137,16 @@ impl Connection {
         verifier: Arc<dyn HostVerifier>,
         config: Arc<russh::client::Config>,
     ) -> Result<Self, SshError> {
-        let host_refused = Arc::new(AtomicBool::new(false));
-        let handler = ClientHandler {
-            endpoint: endpoint.clone(),
-            verifier,
-            host_refused: Arc::clone(&host_refused),
-        };
-
-        let handle =
-            russh::client::connect(config, (endpoint.host.clone(), endpoint.port), handler)
-                .await
-                .map_err(|error| classify_connect(error, &endpoint, &host_refused))?;
-
-        Ok(Self { handle, endpoint, jumps: Vec::new() })
+        let socket = tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port))
+            .await
+            .map_err(|error| SshError::Unreachable {
+                endpoint: endpoint.to_string(),
+                cause: error.to_string(),
+            })?;
+        if config.nodelay {
+            let _ = socket.set_nodelay(true);
+        }
+        Self::connect_over(endpoint, socket, verifier, config).await
     }
 
     /// Reaches `endpoint` through an authenticated `jump`.
@@ -146,17 +193,20 @@ impl Connection {
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
         let host_refused = Arc::new(AtomicBool::new(false));
+        let farewell = Farewell::default();
         let handler = ClientHandler {
             endpoint: endpoint.clone(),
             verifier,
             host_refused: Arc::clone(&host_refused),
+            farewell: farewell.clone(),
         };
+        let (stream, heard) = Listening::new(stream);
 
         let handle = russh::client::connect_stream(config, stream, handler)
             .await
-            .map_err(|error| classify_connect(error, &endpoint, &host_refused))?;
+            .map_err(|error| classify_connect(error, &endpoint, &host_refused, &heard))?;
 
-        Ok(Self { handle, endpoint, jumps: Vec::new() })
+        Ok(Self { handle, endpoint, jumps: Vec::new(), farewell })
     }
 
     pub fn endpoint(&self) -> &Endpoint {
@@ -168,13 +218,18 @@ impl Connection {
     /// This is how a caller can tell someone "this host wants a key and a
     /// one-time code" before asking them for either.
     pub async fn offered_methods(mut self, user: &str) -> Result<Step, SshError> {
-        let result = self.handle.authenticate_none(user).await?;
-        Ok(self.step_from(result))
+        let result =
+            self.handle.authenticate_none(user).await.map_err(|e| self.farewell.explain(e))?;
+        self.concluded(result)
     }
 
     pub async fn password(mut self, user: &str, password: &str) -> Result<Step, SshError> {
-        let result = self.handle.authenticate_password(user, password).await?;
-        Ok(self.step_from(result))
+        let result = self
+            .handle
+            .authenticate_password(user, password)
+            .await
+            .map_err(|e| self.farewell.explain(e))?;
+        self.concluded(result)
     }
 
     /// Authenticates with a private key.
@@ -214,24 +269,37 @@ impl Connection {
         };
 
         let hash = if matches!(public.algorithm(), russh::keys::Algorithm::Rsa { .. }) {
-            self.handle.best_supported_rsa_hash().await?.flatten()
+            self.handle
+                .best_supported_rsa_hash()
+                .await
+                .map_err(|e| self.farewell.explain(e))?
+                .flatten()
         } else {
             None
         };
         let mut signer = Unlock { key, unlocker };
         match self.handle.authenticate_publickey_with(user, public.clone(), hash, &mut signer).await
         {
-            Ok(result) => Ok(self.step_from(result)),
+            Ok(result) => self.concluded(result),
             Err(UnlockFailure::Unlocking(unlocking)) => Err(unlocking_error(unlocking)),
             Err(UnlockFailure::Signing(cause)) => Err(SshError::protocol(cause)),
-            Err(UnlockFailure::Send) => {
-                Err(SshError::Disconnected { cause: "the connection closed mid-login".to_owned() })
-            }
+            Err(UnlockFailure::Send) => Err(SshError::Disconnected {
+                cause: self
+                    .farewell
+                    .said()
+                    .map(|said| format!("the server said: {said}"))
+                    .unwrap_or_else(|| "the connection closed mid-login".to_owned()),
+            }),
         }
     }
 
     async fn sign_in(mut self, user: &str, key: russh::keys::PrivateKey) -> Result<Step, SshError> {
-        let best_hash = self.handle.best_supported_rsa_hash().await?.flatten();
+        let best_hash = self
+            .handle
+            .best_supported_rsa_hash()
+            .await
+            .map_err(|e| self.farewell.explain(e))?
+            .flatten();
 
         let result = self
             .handle
@@ -239,8 +307,9 @@ impl Connection {
                 user,
                 russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), best_hash),
             )
-            .await?;
-        Ok(self.step_from(result))
+            .await
+            .map_err(|e| self.farewell.explain(e))?;
+        self.concluded(result)
     }
 
     /// Runs a keyboard-interactive exchange to whatever length the server
@@ -252,7 +321,11 @@ impl Connection {
     ) -> Result<Step, SshError> {
         use russh::client::KeyboardInteractiveAuthResponse as Response;
 
-        let mut response = self.handle.authenticate_keyboard_interactive_start(user, None).await?;
+        let mut response = self
+            .handle
+            .authenticate_keyboard_interactive_start(user, None)
+            .await
+            .map_err(|e| self.farewell.explain(e))?;
 
         loop {
             match response {
@@ -260,10 +333,10 @@ impl Connection {
                     return Ok(Step::Authenticated(self.into_session()));
                 }
                 Response::Failure { remaining_methods, partial_success } => {
-                    return Ok(self.step_from(russh::client::AuthResult::Failure {
+                    return self.concluded(russh::client::AuthResult::Failure {
                         remaining_methods,
                         partial_success,
-                    }));
+                    });
                 }
                 Response::InfoRequest { prompts, .. } if prompts.is_empty() => {
                     // A round with no prompts is the server talking, not
@@ -274,8 +347,11 @@ impl Connection {
                     // asked, because there is nothing to answer — and asking
                     // would mistake the message for a question and read the
                     // empty answer as someone declining.
-                    response =
-                        self.handle.authenticate_keyboard_interactive_respond(Vec::new()).await?;
+                    response = self
+                        .handle
+                        .authenticate_keyboard_interactive_respond(Vec::new())
+                        .await
+                        .map_err(|e| self.farewell.explain(e))?;
                 }
                 Response::InfoRequest { name, instructions, prompts } => {
                     let challenge = Challenge {
@@ -295,8 +371,11 @@ impl Connection {
                         return Err(SshError::Declined);
                     };
 
-                    response =
-                        self.handle.authenticate_keyboard_interactive_respond(answers).await?;
+                    response = self
+                        .handle
+                        .authenticate_keyboard_interactive_respond(answers)
+                        .await
+                        .map_err(|e| self.farewell.explain(e))?;
                 }
             }
         }
@@ -308,6 +387,18 @@ impl Connection {
             endpoint: self.endpoint,
             jumps: self.jumps,
             id: next_session_id(),
+        }
+    }
+
+    /// `result`, unless the server has said goodbye: a refusal it sends
+    /// as it disconnects is the end of the connection, in its words, not
+    /// a chance to try again on it.
+    fn concluded(self, result: russh::client::AuthResult) -> Result<Step, SshError> {
+        match (&result, self.farewell.said()) {
+            (russh::client::AuthResult::Failure { .. }, Some(said)) => {
+                Err(SshError::Disconnected { cause: format!("the server said: {said}") })
+            }
+            _ => Ok(self.step_from(result)),
         }
     }
 
@@ -498,9 +589,19 @@ impl std::fmt::Debug for Session {
 /// A refused host key surfaces from russh as an ordinary handshake failure.
 /// The flag the handler set is what tells the two apart, and a person needs
 /// them told apart: one means "check the fingerprint", the other "try again".
-fn classify_connect(error: SshError, endpoint: &Endpoint, host_refused: &AtomicBool) -> SshError {
+/// A server that closed before identifying itself turned the connection
+/// away, in its own words when it sent any: "wait", not "try again".
+fn classify_connect(
+    error: SshError,
+    endpoint: &Endpoint,
+    host_refused: &AtomicBool,
+    heard: &Heard,
+) -> SshError {
     if host_refused.load(Ordering::SeqCst) {
         return SshError::HostRejected { endpoint: endpoint.to_string() };
+    }
+    if !heard.identified() {
+        return SshError::TurnedAway { endpoint: endpoint.to_string(), said: heard.said() };
     }
     match error {
         SshError::Protocol { cause } => {

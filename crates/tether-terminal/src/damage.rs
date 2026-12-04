@@ -47,8 +47,6 @@ pub struct Changes {
     /// How many lines scrolled off the top into history since last time.
     /// A consumer that keeps its own scrollback view needs this to stay put.
     pub scrolled_lines: usize,
-    /// The far side rang the bell.
-    pub bell: bool,
 }
 
 impl Changes {
@@ -60,6 +58,5 @@ impl Changes {
             && self.title.is_none()
             && self.modes.is_none()
             && self.scrolled_lines == 0
-            && !self.bell
     }
 }

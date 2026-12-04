@@ -90,6 +90,17 @@ impl Desktop {
         self.change_appearance(|prefs| appearance_menu::apply(chosen, prefs), cx);
     }
 
+    /// Make Text Bigger or Smaller by a point, or back to the default size,
+    /// as Settings ▸ Appearance ▸ Font Size would set it: every terminal.
+    /// A trackpad's pinch comes here too.
+    pub(crate) fn step_text_size(&mut self, step: Option<i8>, cx: &mut Context<Self>) {
+        let current = Preferences::load().terminal.font_points;
+        let next = tether_desktop_core::appearance_menu::stepped_font_points(current, step);
+        if next != current {
+            self.change_appearance(|prefs| prefs.terminal.font_points = next, cx);
+        }
+    }
+
     /// Saves an Appearance change and shows it: the window, every terminal,
     /// and the page.
     fn change_appearance(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {

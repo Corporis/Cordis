@@ -132,6 +132,50 @@ impl Host {
         self.id == LOCAL_ID
     }
 
+    /// The addresses to try, in order: the hostname may list several,
+    /// comma-separated — a cluster's login nodes, or the LAN name before
+    /// the public one. One that cannot be reached, or turns the login
+    /// away before it starts, gives way to the next.
+    pub fn addresses(&self) -> Vec<String> {
+        self.hostname
+            .split(',')
+            .map(str::trim)
+            .filter(|address| !address.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// This host at one of its [`addresses`](Self::addresses).
+    pub fn at(&self, address: &str) -> Host {
+        Host { hostname: address.to_owned(), ..self.clone() }
+    }
+
+    /// This host with `node` first among its addresses, when it is one of
+    /// them: what a terminal that was on that node reconnects with, so the
+    /// tmux it left there is found again.
+    pub fn preferring(&self, node: Option<&str>) -> Host {
+        let addresses = self.addresses();
+        let Some(node) = node.filter(|node| addresses.iter().any(|address| address == node)) else {
+            return self.clone();
+        };
+        let rest = addresses.iter().map(String::as_str).filter(|address| *address != node);
+        let ordered: Vec<&str> = std::iter::once(node).chain(rest).collect();
+        Host { hostname: ordered.join(","), ..self.clone() }
+    }
+
+    /// Reached over a Tailscale tailnet: a MagicDNS name, or an address in
+    /// the range Tailscale gives out (100.64.0.0/10). Tailscale SSH may
+    /// want no credential at all, so nothing is asked before dialling.
+    pub fn on_tailnet(&self) -> bool {
+        self.addresses().iter().any(|address| {
+            let name = address.trim_end_matches('.').to_ascii_lowercase();
+            name.ends_with(".ts.net")
+                || name
+                    .parse::<std::net::Ipv4Addr>()
+                    .is_ok_and(|ip| ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64)
+        })
+    }
+
     /// Whether a ControlMaster the person's own `ssh` holds may carry this
     /// host's sessions. A one-time code does not stand in the way: the
     /// master already answered it, and the server asks nothing more of a
@@ -414,6 +458,35 @@ mod tests {
         drop(db);
         assert_eq!(crate::library::Library::open(&path).unwrap().hosts().len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hostname_may_list_addresses_to_try_in_order() {
+        let host = Host { hostname: "uan01.lumi.fi, uan02.lumi.fi,,".into(), ..Host::local() };
+        assert_eq!(host.addresses(), ["uan01.lumi.fi", "uan02.lumi.fi"]);
+        assert_eq!(host.at("uan02.lumi.fi").hostname, "uan02.lumi.fi");
+        assert_eq!(host.at("uan02.lumi.fi").id, host.id);
+        assert_eq!(
+            host.preferring(Some("uan02.lumi.fi")).addresses(),
+            ["uan02.lumi.fi", "uan01.lumi.fi"]
+        );
+        assert_eq!(host.preferring(Some("elsewhere")).hostname, host.hostname);
+        assert_eq!(host.preferring(None).hostname, host.hostname);
+        let one = Host { hostname: "lumi.csc.fi".into(), ..Host::local() };
+        assert_eq!(one.addresses(), ["lumi.csc.fi"]);
+    }
+
+    #[test]
+    fn a_tailnet_host_is_known_by_its_name_or_its_address() {
+        let at = |hostname: &str| Host { hostname: hostname.into(), ..Host::local() };
+        assert!(at("mac.tail1234.ts.net").on_tailnet());
+        assert!(at("MAC.tail1234.TS.NET.").on_tailnet());
+        assert!(at("100.101.102.103").on_tailnet());
+        assert!(at("100.127.0.1").on_tailnet());
+        assert!(!at("100.128.0.1").on_tailnet());
+        assert!(!at("100.63.0.1").on_tailnet());
+        assert!(!at("lumi.csc.fi").on_tailnet());
+        assert!(!at("ts.net.example").on_tailnet());
     }
 
     #[test]

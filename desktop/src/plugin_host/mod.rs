@@ -396,10 +396,15 @@ impl Plugins {
             .collect()
     }
 
-    /// Hands the Apple services the plugins at work when that changed: they
-    /// start, update and end the Live Activities to match. A phone's alone.
-    pub(crate) fn publish_living(&mut self) -> Option<Result<(), String>> {
-        let living = self.living();
+    /// Hands the Apple services the plugins at work, and `terminals` at
+    /// work, when that changed: they start, update and end the Live
+    /// Activities to match. A phone's alone.
+    pub(crate) fn publish_living(
+        &mut self,
+        terminals: Vec<tether_desktop_core::live::Live>,
+    ) -> Option<Result<(), String>> {
+        let mut living = self.living();
+        living.extend(terminals);
         if living == self.live {
             return None;
         }

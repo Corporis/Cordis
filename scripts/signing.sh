@@ -20,6 +20,8 @@ TETHER_PROVIDER_ID="${TETHER_PROVIDER_ID:-$TETHER_BUNDLE_ID.CredentialProvider}"
 # The Live Activity extension (live-activity.sh). The app publishes the
 # state; this is what the lock screen and the island draw.
 TETHER_LIVE_ID="${TETHER_LIVE_ID:-$TETHER_BUNDLE_ID.LiveActivity}"
+# The App Intents extension (app-intents.sh): Shortcuts' Connect to Host.
+TETHER_INTENTS_ID="${TETHER_INTENTS_ID:-$TETHER_BUNDLE_ID.Intents}"
 AUTOFILL_ENTITLEMENT=com.apple.developer.authentication-services.autofill-credential-provider
 
 PROFILE_DIRS=(

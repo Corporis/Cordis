@@ -70,12 +70,16 @@ pub enum Icon {
     Minus,
     /// Earlier in a list.
     ChevronUp,
+    /// Find in the terminal.
+    Search,
     /// To the other side.
     ArrowLeftRight,
+    /// What is typed goes to every terminal in the tab.
+    Broadcast,
 }
 
 impl Icon {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 45] = [
         Self::Audio,
         Self::Video,
         Self::Archive,
@@ -118,7 +122,9 @@ impl Icon {
         Self::Copy,
         Self::Minus,
         Self::ChevronUp,
+        Self::Search,
         Self::ArrowLeftRight,
+        Self::Broadcast,
     ];
 
     /// The mark a symbol name stands for, when one is bundled: how a host
@@ -172,7 +178,9 @@ impl Icon {
             Self::Copy => "doc.on.doc",
             Self::Minus => "minus",
             Self::ChevronUp => "chevron.up",
+            Self::Search => "magnifyingglass",
             Self::ArrowLeftRight => "arrow.left.arrow.right",
+            Self::Broadcast => "dot.radiowaves.left.and.right",
         }
     }
 
@@ -220,7 +228,9 @@ impl Icon {
             Self::Copy => "icons/copy.svg",
             Self::Minus => "icons/minus.svg",
             Self::ChevronUp => "icons/chevron-up.svg",
+            Self::Search => "icons/search.svg",
             Self::ArrowLeftRight => "icons/arrow-left-right.svg",
+            Self::Broadcast => "icons/broadcast.svg",
         }
     }
 
@@ -269,7 +279,9 @@ impl Icon {
             Self::Copy => include_bytes!("../icons/copy.svg"),
             Self::Minus => include_bytes!("../icons/minus.svg"),
             Self::ChevronUp => include_bytes!("../icons/chevron-up.svg"),
+            Self::Search => include_bytes!("../icons/search.svg"),
             Self::ArrowLeftRight => include_bytes!("../icons/arrow-left-right.svg"),
+            Self::Broadcast => include_bytes!("../icons/broadcast.svg"),
         }
     }
 }

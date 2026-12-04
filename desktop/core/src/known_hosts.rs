@@ -5,7 +5,8 @@
 //! (`[{endpoint: "host:port", algorithm, fingerprint}]`).
 //! `~/.ssh/known_hosts` is read, never written. Order: a system `@revoked`
 //! line, then the app's pin, then the system file. A new key is a question;
-//! a changed one is refused without one.
+//! so is a changed one, showing the key it replaces; a revoked one is
+//! refused without one.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -25,13 +26,17 @@ pub enum Verdict {
     Trusted,
     /// Refused, with the reason a person is shown.
     Changed(String),
+    /// Another key than the one on record, `was` its fingerprint: the
+    /// person compares the two and decides whether this one replaces it.
+    KeyChanged {
+        was: String,
+    },
     Unknown,
 }
 
 pub const CHANGED_PIN: &str =
     "This host’s key has changed. Forget the old key in Settings to trust the new one.";
-pub const CHANGED_SYSTEM: &str =
-    "This host’s key differs from the one ssh recorded in known_hosts.";
+pub const REVOKED: &str = "This host’s key is revoked in known_hosts.";
 
 pub fn pins_path() -> Option<PathBuf> {
     crate::storage::support_dir().map(|dir| dir.join("known_hosts.json"))
@@ -51,6 +56,21 @@ pub fn fingerprint(blob: &[u8]) -> String {
     format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(blob)))
 }
 
+/// Whether `published` — a fingerprint as a site's documentation prints
+/// it, `SHA256:` and padding optional — names the key `fingerprint` does.
+pub fn same_fingerprint(published: &str, fingerprint: &str) -> bool {
+    let bare = |text: &str| {
+        let text = text.trim();
+        let text = text
+            .get(..7)
+            .filter(|head| head.eq_ignore_ascii_case("sha256:"))
+            .map_or(text, |_| &text[7..]);
+        text.trim().trim_end_matches('=').to_owned()
+    };
+    let published = bare(published);
+    !published.is_empty() && published == bare(fingerprint)
+}
+
 /// The decision for a key, from the app's pins (`pins`, the JSON text) and
 /// the system file (`system`, its text).
 pub fn verdict(
@@ -63,21 +83,21 @@ pub fn verdict(
 ) -> Verdict {
     let records = system_records(system, host, port);
     if records.iter().any(|record| record.revoked && record.fingerprint == print) {
-        return Verdict::Changed(CHANGED_SYSTEM.into());
+        return Verdict::Changed(REVOKED.into());
     }
     let place = endpoint(host, port);
     if let Some(pin) = parse_pins(pins).into_iter().find(|pin| pin["endpoint"] == place) {
         return if pin["fingerprint"] == print && pin["algorithm"] == algorithm {
             Verdict::Trusted
         } else {
-            Verdict::Changed(CHANGED_PIN.into())
+            Verdict::KeyChanged { was: pin["fingerprint"].as_str().unwrap_or_default().to_owned() }
         };
     }
     let known: Vec<&SystemRecord> = records.iter().filter(|record| !record.revoked).collect();
     if known.iter().any(|record| record.fingerprint == print) {
         Verdict::Trusted
-    } else if known.iter().any(|record| record.algorithm == algorithm) {
-        Verdict::Changed(CHANGED_SYSTEM.into())
+    } else if let Some(record) = known.iter().find(|record| record.algorithm == algorithm) {
+        Verdict::KeyChanged { was: record.fingerprint.clone() }
     } else {
         Verdict::Unknown
     }
@@ -158,15 +178,39 @@ pub fn remember(
     algorithm: &str,
     fingerprint: &str,
 ) -> io::Result<()> {
+    pin(path, host, port, algorithm, fingerprint, false)
+}
+
+/// Pins this key for the endpoint in place of the one there: what a person
+/// chose after comparing a changed key with the one it replaces.
+pub fn replace(
+    path: &Path,
+    host: &str,
+    port: u16,
+    algorithm: &str,
+    fingerprint: &str,
+) -> io::Result<()> {
+    pin(path, host, port, algorithm, fingerprint, true)
+}
+
+fn pin(
+    path: &Path,
+    host: &str,
+    port: u16,
+    algorithm: &str,
+    fingerprint: &str,
+    replacing: bool,
+) -> io::Result<()> {
     let _guard = lock(&PIN_WRITES);
     let text = load_pins(path)?;
     let target = endpoint(host, port);
     if let Some(old) = pins(&text).into_iter().find(|pin| pin.endpoint == target) {
-        return if old.algorithm == algorithm && old.fingerprint == fingerprint {
-            Ok(())
-        } else {
-            Err(io::Error::other(CHANGED_PIN))
-        };
+        if old.algorithm == algorithm && old.fingerprint == fingerprint {
+            return Ok(());
+        }
+        if !replacing {
+            return Err(io::Error::other(CHANGED_PIN));
+        }
     }
     write_pins(path, &remembered(&text, host, port, algorithm, fingerprint))
 }
@@ -294,6 +338,32 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn a_published_fingerprint_is_compared_as_sites_print_it() {
+        let key = "SHA256:jS2Uw2Pj+LpBg7nf95M4x4P9lwUcS62ylTbhzR4IJKs";
+        assert!(same_fingerprint(key, key));
+        assert!(same_fingerprint(" jS2Uw2Pj+LpBg7nf95M4x4P9lwUcS62ylTbhzR4IJKs= ", key));
+        assert!(same_fingerprint("sha256:jS2Uw2Pj+LpBg7nf95M4x4P9lwUcS62ylTbhzR4IJKs", key));
+        assert!(!same_fingerprint("SHA256:js2uw2pj+lpbg7nf95m4x4p9lwucs62yltbhzr4ijks", key));
+        assert!(!same_fingerprint("", key));
+        assert!(!same_fingerprint("SHA256:", key));
+    }
+
+    #[test]
+    fn a_changed_key_replaces_the_pin_only_when_chosen() {
+        let dir = std::env::temp_dir().join(format!("tether-pins-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("known_hosts.json");
+        remember(&path, "server", 22, "ssh-ed25519", "SHA256:first").unwrap();
+        replace(&path, "server", 22, "ssh-ed25519", "SHA256:second").unwrap();
+        let now = pins(&load_pins(&path).unwrap());
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].fingerprint, "SHA256:second");
+        std::fs::write(&path, "broken JSON").unwrap();
+        assert!(replace(&path, "server", 22, "ssh-ed25519", "SHA256:third").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "broken JSON");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
     const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIBtE4DtBWLk2l4Ny8FaypNsFNxrjE1j1N3bFvMVtVTXb";
 
@@ -310,7 +380,7 @@ mod tests {
         );
         assert_eq!(
             verdict(&pins, "", "h.example", 22, "ssh-ed25519", &print(OTHER)),
-            Verdict::Changed(CHANGED_PIN.into())
+            Verdict::KeyChanged { was: print(KEY) }
         );
         assert_eq!(
             verdict(&pins, "", "h.example", 2222, "ssh-ed25519", &print(OTHER)),
@@ -331,7 +401,7 @@ mod tests {
         );
         assert_eq!(
             verdict("[]", &system, "h.example", 22, "ssh-ed25519", &print(OTHER)),
-            Verdict::Changed(CHANGED_SYSTEM.into())
+            Verdict::KeyChanged { was: print(KEY) }
         );
         // `ssh-keygen -H` form of `h.example` with a fixed salt.
         let salt = [7u8; 20];
@@ -377,7 +447,7 @@ mod tests {
         let revoked = format!("@revoked h.example ssh-ed25519 {KEY}\n");
         assert_eq!(
             verdict("[]", &revoked, "h.example", 22, "ssh-ed25519", &print(KEY)),
-            Verdict::Changed(CHANGED_SYSTEM.into())
+            Verdict::Changed(REVOKED.into())
         );
         let negated = format!("*.example,!h.example ssh-ed25519 {KEY}\n");
         assert_eq!(

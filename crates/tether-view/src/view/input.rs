@@ -23,6 +23,10 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pick_key(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(input) = keys::input(stroke(&event.keystroke)) {
             self.type_input(input, cx);
             cx.stop_propagation();

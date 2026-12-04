@@ -10,23 +10,28 @@
 
 mod damage;
 mod directory;
+mod find;
 mod ghostty;
 mod history;
 mod input;
 mod link;
+mod notice;
 mod palette;
 mod screen;
 mod scroll;
+mod secret;
 mod shadow;
 mod size;
 mod style;
 mod terminal;
 
 pub use damage::{Changes, RowSpan, ScreenDamage};
+pub use find::{Found, FoundInView, FoundSpan};
 pub use ghostty::{ImagePixels, TerminalImage};
 pub use history::{HistoryEvent, HistoryRow};
 pub use input::{Input, Key, Modifiers, PointerButton, PointerPhase};
 pub use link::{Link, LinkSpan, LinkTarget};
+pub use notice::{Notice, Progress};
 pub use palette::{Palette, Rgb};
 pub use screen::{Cell, Cursor, CursorShape, Modes, MouseEncoding, MouseMotion, Screen};
 pub use scroll::{Scroll, Viewport};

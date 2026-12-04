@@ -246,6 +246,14 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// The field `id` holds `text` now, when it is drawn; one not drawn
+    /// yet starts from its row.
+    pub fn set_field_text(&mut self, id: &str, text: &str, cx: &mut Context<Self>) {
+        if let Some((field, _)) = self.fields.get(id) {
+            field.update(cx, |field, cx| field.set_text(text, cx));
+        }
+    }
+
     pub fn set_ink(&mut self, ink: SettingsInk, cx: &mut Context<Self>) {
         self.ink = ink;
         let chrome = ink.chrome;

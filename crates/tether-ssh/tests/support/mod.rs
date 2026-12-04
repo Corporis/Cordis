@@ -83,6 +83,9 @@ pub struct Policy {
     pub announces_before_accepting: bool,
     /// Refuse `127.0.0.1`. A listener that exists only on `::1` looks like this.
     pub v4_loopback_refused: bool,
+    /// Refusals allowed before the server says goodbye with a reason, as
+    /// `sshd`'s `MaxAuthTries` does. `0` is russh's own default.
+    pub auth_attempts: usize,
 }
 
 /// What the server observed, for tests to assert against.
@@ -510,7 +513,7 @@ pub fn start_forwarding(
 fn start_host(host: FakeHost) -> (tokio::io::DuplexStream, Arc<Mutex<Observed>>) {
     let observed = Arc::clone(&host.observed);
     let (client_side, server_side) = tokio::io::duplex(64 * 1024);
-    let config = server_config();
+    let config = server_config(host.policy.auth_attempts);
 
     tokio::spawn(async move {
         if let Ok(session) = russh::server::run_stream(config, server_side, host).await {
@@ -530,7 +533,7 @@ pub async fn listen(policy: Policy) -> (std::net::SocketAddr, Arc<Mutex<Observed
     let observed = Arc::clone(&host.observed);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a loopback port");
     let address = listener.local_addr().expect("its address");
-    let config = server_config();
+    let config = server_config(host.policy.auth_attempts);
 
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
@@ -549,8 +552,14 @@ pub async fn listen(policy: Policy) -> (std::net::SocketAddr, Arc<Mutex<Observed
     (address, observed)
 }
 
-fn server_config() -> Arc<russh::server::Config> {
+fn server_config(auth_attempts: usize) -> Arc<russh::server::Config> {
+    let defaults = russh::server::Config::default();
     Arc::new(russh::server::Config {
+        max_auth_attempts: if auth_attempts == 0 {
+            defaults.max_auth_attempts
+        } else {
+            auth_attempts
+        },
         inactivity_timeout: None,
         auth_rejection_time: std::time::Duration::ZERO,
         keys: vec![russh::keys::decode_secret_key(HOST_KEY, None).expect("test host key")],

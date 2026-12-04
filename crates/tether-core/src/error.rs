@@ -27,6 +27,13 @@ pub enum TetherError {
     #[error("could not reach {endpoint}: {cause}")]
     Unreachable { endpoint: String, cause: String },
 
+    /// The server closed the connection before the handshake — busy,
+    /// penalising this address, or closed to logins — with the notice it
+    /// sent first, when it sent one. Unlike [`Self::Unreachable`], trying
+    /// again at once does not help.
+    #[error("{endpoint} turned the connection away{}", said.as_ref().map(|said| format!(": {said}")).unwrap_or_default())]
+    TurnedAway { endpoint: String, said: Option<String> },
+
     /// The application's own trust decision, reported back to it. Not a
     /// failure of the connection: nothing was sent.
     #[error("the host key for {endpoint} was not trusted")]
@@ -109,6 +116,7 @@ impl From<SshError> for TetherError {
     fn from(error: SshError) -> Self {
         match error {
             SshError::Unreachable { endpoint, cause } => Self::Unreachable { endpoint, cause },
+            SshError::TurnedAway { endpoint, said } => Self::TurnedAway { endpoint, said },
             SshError::HostRejected { endpoint } => Self::HostRejected { endpoint },
             SshError::Declined => Self::Cancelled,
             SshError::ShellRefused { cause } => Self::ShellRefused { cause },

@@ -262,8 +262,27 @@ impl LayoutCache {
     }
 }
 
-/// Selection and link underlines, as rects under the glyphs.
+/// Search matches, the selection and link underlines, as rects under the glyphs.
 fn push_overlay(list: &mut DrawList, metrics: &FontMetrics, overlay: &Overlay, columns: u32) {
+    let marks = overlay
+        .found
+        .iter()
+        .map(|span| (span, overlay.found_color))
+        .chain(overlay.chosen.iter().map(|span| (span, overlay.chosen_color)));
+    for (span, color) in marks {
+        let end = span.end.min(columns);
+        if end <= span.start {
+            continue;
+        }
+        list.rects.push(BgRect {
+            x: metrics.cell_x(span.start),
+            y: metrics.cell_y(span.row),
+            width: metrics.cells_width(end - span.start),
+            height: metrics.line_height,
+            color,
+        });
+    }
+
     if let Some((anchor, focus)) = overlay.selection {
         for row in selection_rows(anchor, focus) {
             let (start, end) = selection_columns(anchor, focus, row, columns);
@@ -468,5 +487,29 @@ mod tests {
         assert_eq!(rects[0].width, 2.0 * 8.0, "columns 8..end on the first row");
         assert_eq!(rects[1].width, 10.0 * 8.0, "the middle row is whole");
         assert_eq!(rects[2].x, 0.0, "the last row starts at the left edge");
+    }
+
+    #[test]
+    fn matches_are_filled_and_the_chosen_one_over_them() {
+        let frame = one_row(vec![styled("ab ab ab", 10)]);
+        let found = Rgba::new(1.0, 0.8, 0.0, 0.3);
+        let chosen = Rgba::new(1.0, 0.5, 0.0, 0.6);
+        let overlay = Overlay {
+            found: vec![
+                crate::draw::CellSpan { row: 0, start: 0, end: 2 },
+                crate::draw::CellSpan { row: 0, start: 6, end: 12 },
+            ],
+            chosen: vec![crate::draw::CellSpan { row: 0, start: 3, end: 5 }],
+            found_color: found,
+            chosen_color: chosen,
+            ..Overlay::default()
+        };
+        let list = prepare_with_overlay(&frame, &metrics(), &Palette::dark(), &overlay);
+        let marked: Vec<_> =
+            list.rects.iter().filter(|r| r.color == found || r.color == chosen).collect();
+        assert_eq!(marked.len(), 3);
+        assert_eq!(marked[1].width, 4.0 * 8.0, "a span past the last column is cut");
+        assert_eq!(marked[2].color, chosen, "the chosen match is filled last");
+        assert_eq!(marked[2].x, 3.0 * 8.0);
     }
 }

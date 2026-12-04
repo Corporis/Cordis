@@ -410,6 +410,14 @@ async fn login(
     user: &str,
     credentials: Vec<Credential>,
 ) -> Result<tether_ssh::Session, DialError> {
+    // Asked first, as ssh does: a server that wants nothing — Tailscale
+    // SSH, a check-mode sign-in done in the browser — lets the login in
+    // with no credential at all. sshd does not count this against
+    // MaxAuthTries.
+    let connection = match connection.offered_methods(user).await? {
+        Step::Authenticated(session) => return Ok(session),
+        Step::Rejected { retry, .. } | Step::AnotherFactor { next: retry, .. } => retry,
+    };
     if credentials.is_empty() {
         return Err(DialError::NothingToOffer);
     }

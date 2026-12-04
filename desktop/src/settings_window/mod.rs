@@ -460,11 +460,62 @@ impl Desktop {
             });
             return true;
         }
+        // Only a paste is split: typing `host:2` on the way to `host:22` is not.
+        let before = self.draft_mut().map_or(0, |draft| draft.edit.hostname.chars().count());
+        if field == "address"
+            && text.chars().count() > before + 1
+            && let Some(destination) = tether_desktop_core::destination::split(&text)
+        {
+            self.paste_destination(destination, cx);
+            self.draft_changed(cx);
+            return true;
+        }
         if !self.edit_host_form(field, text.clone()) {
             self.edit_draft(field, text);
             self.draft_changed(cx);
         }
         true
+    }
+
+    /// An `ssh://` link: the library's host it names — the address, and the
+    /// user and port when it gives them — or New Host with those filled in.
+    pub(crate) fn open_destination(
+        &mut self,
+        destination: tether_desktop_core::destination::Destination,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::platform::reveal();
+        window.activate_window();
+        let named = self.hosts.iter().find(|host| destination.names(host));
+        if let Some(id) = named.map(|host| host.id.clone()) {
+            self.choose_host(&id, window, cx);
+            return;
+        }
+        let new_host = tether_desktop_core::settings::Page::NewHost;
+        self.open_settings(Some(Route::showing(Some(new_host))), cx);
+        self.paste_destination(destination, cx);
+        self.show_settings(cx);
+    }
+
+    /// `ssh ada@host -p 2222` pasted as an address: each part to its field.
+    fn paste_destination(
+        &mut self,
+        destination: tether_desktop_core::destination::Destination,
+        cx: &mut Context<Self>,
+    ) {
+        let parts = [
+            Some(("address", destination.host)),
+            destination.user.map(|user| ("username", user)),
+            destination.port.map(|port| ("port", port.to_string())),
+        ];
+        let view = self.settings.as_ref().map(|settings| settings.view.clone());
+        for (field, text) in parts.into_iter().flatten() {
+            self.edit_draft(field, text.clone());
+            if let Some(view) = &view {
+                view.update(cx, |view, cx| view.set_field_text(field, &text, cx));
+            }
+        }
     }
 
     /// Another section in the sidebar: its list, with no draft.
@@ -564,6 +615,7 @@ impl Desktop {
     fn settings_toggle(&mut self, id: &str, on: bool, cx: &mut Context<Self>) -> bool {
         match id {
             "open-local" => self.update_window_prefs(|prefs| prefs.open_local = on, cx),
+            "reopen-tabs" => self.update_window_prefs(|prefs| prefs.reopen_tabs = on, cx),
             "handoff" => {
                 self.update_window_prefs(|prefs| prefs.handoff = on, cx);
                 self.follow_handoff(cx);

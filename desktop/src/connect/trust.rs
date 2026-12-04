@@ -1,5 +1,6 @@
 //! A host key, checked against the pins and `known_hosts`: a new one is
-//! asked about, a changed one refused.
+//! asked about, a changed one compared with the one it replaces, a revoked
+//! one refused.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +36,20 @@ impl HostVerifier for Trust {
         } else {
             tether_core::ssh::Verdict::Rejected
         }
+    }
+
+    /// A banner that sends the person to sign in first (Tailscale SSH's
+    /// check mode): Sign In opens its link, and the login, which the server
+    /// holds until then, goes on by itself.
+    fn told(&self, _host: &Endpoint, banner: &str) {
+        let Some(link) = login::sign_in_link(banner) else { return };
+        let asker = self.asker.clone();
+        let place = self.destination.0.clone();
+        self.asker.runtime.spawn(async move {
+            if asker.ask(login::sign_in(&place)).await.is_some() {
+                crate::platform::push_command(crate::platform::Command::OpenUrl(link));
+            }
+        });
     }
 }
 
@@ -75,7 +90,30 @@ impl Trust {
         match verdict {
             Verdict::Trusted => true,
             Verdict::Changed(reason) => self.refuse(reason),
+            Verdict::KeyChanged { was } => self.replace(host, key, &was, pins_path).await,
             Verdict::Unknown => self.trust_new(host, key, &system, pins_path).await,
+        }
+    }
+
+    /// A key other than the one on record: the two compared, and this one
+    /// pinned in its place only if the person says so.
+    async fn replace(
+        &self,
+        host: &Endpoint,
+        key: &HostKey,
+        was: &str,
+        pins_path: Option<PathBuf>,
+    ) -> bool {
+        let question =
+            login::key_changed(&host.host, host.port, &key.algorithm, was, &key.fingerprint);
+        if self.asker.ask(question).await.is_none() {
+            self.declined.store(true, Ordering::Relaxed);
+            return false;
+        }
+        let Some(path) = pins_path else { return true };
+        match known_hosts::replace(&path, &host.host, host.port, &key.algorithm, &key.fingerprint) {
+            Ok(()) => true,
+            Err(error) => self.refuse(format!("Could not save the host key: {error}")),
         }
     }
 
@@ -96,9 +134,12 @@ impl Trust {
                 None => other,
             });
         }
-        if self.asker.ask(question).await.is_none() {
+        let Some(reply) = self.asker.ask(question).await else {
             self.declined.store(true, Ordering::Relaxed);
             return false;
+        };
+        if login::published_differs(&reply, &key.fingerprint) {
+            return self.refuse(login::NOT_PUBLISHED.into());
         }
         let Some(path) = pins_path else { return true };
         match known_hosts::remember(&path, &host.host, host.port, &key.algorithm, &key.fingerprint)

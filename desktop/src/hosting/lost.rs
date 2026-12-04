@@ -3,7 +3,9 @@
 //! A shell that exited has ended, and nothing is asked. A connection that
 //! went away is down: its host's lost-connection question goes up — one
 //! per host at a time, so a sleep that drops ten tabs asks once — and its
-//! Reconnect brings back every terminal of that host that is down.
+//! Reconnect brings back every terminal of that host that is down. One that
+//! went while the app was away — a phone in a pocket — is not asked about:
+//! its host's terminals reconnect when the app is back in front.
 
 use std::sync::Arc;
 
@@ -90,7 +92,13 @@ impl Desktop {
         self.disconnect_plugins(id);
         self.check_history(id, cx);
         if let Stage::Down(reason) = stage {
-            self.ask_lost(id, reason, window, cx);
+            match self.terminals.host(id).map(str::to_owned) {
+                // Nobody to ask: the app is away. It reconnects on its return.
+                Some(host) if !self.foreground => {
+                    self.lost_away.insert(host);
+                }
+                _ => self.ask_lost(id, reason, window, cx),
+            }
         }
         self.sync(cx);
     }
@@ -125,6 +133,20 @@ impl Desktop {
             });
         })
         .detach();
+    }
+
+    /// Back in front: what went down while away reconnects, as Reconnect
+    /// would — a host that needs a password or a code asks now, with the
+    /// person here — and a terminal that showed tmux attaches again.
+    pub(crate) fn reconnect_lost_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.foreground || self.lost_away.is_empty() {
+            return;
+        }
+        let mut hosts: Vec<String> = self.lost_away.drain().collect();
+        hosts.sort();
+        for host in hosts {
+            self.reconnect_host(&host, window, cx);
+        }
     }
 
     /// Every terminal of `host` that is down, on one login.

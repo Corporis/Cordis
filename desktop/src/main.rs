@@ -52,8 +52,8 @@ fn main() {
     if let Some(out) = std::env::var_os("TETHER_SNAPSHOT_DIR") {
         return snapshot::pages(out.into());
     }
-    #[cfg(target_os = "macos")]
-    platform::mac_notifications::install();
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    platform::notifications::install();
     // A launch by a password manager's export: before the scene connects.
     platform::catch_activities();
     let open = open_argument(std::env::args().skip(1));

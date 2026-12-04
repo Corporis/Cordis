@@ -28,6 +28,13 @@ pub(in crate::settings_window) fn history_page(
     problem: Option<String>,
 ) -> Page {
     let mut rows = vec![
+        Row::Toggle {
+            id: "reopen-tabs".into(),
+            label: "Reopen Tabs at Launch".into(),
+            symbol: None,
+            on: Preferences::load().reopen_tabs,
+            help: None,
+        },
         Row::Picker {
             id: "history-lines".into(),
             label: "Lines Saved per Tab".into(),

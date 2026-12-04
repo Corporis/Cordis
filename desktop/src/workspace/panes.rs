@@ -153,8 +153,12 @@ impl Desktop {
     /// The one place a terminal's state goes: everything the window keeps
     /// about it, its session closed, and what the plugins keep for it.
     fn forget(&mut self, id: PaneId) {
+        self.keep_login(id);
         self.detach_plugins(id);
         if let Some(terminal) = self.terminals.remove(id) {
+            if terminal.attention.progress.is_some() {
+                self.show_dock_progress();
+            }
             terminal.close();
         }
         self.renaming = self.renaming.filter(|renamed| *renamed != super::Renaming::Terminal(id));

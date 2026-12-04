@@ -12,6 +12,19 @@ use crate::cache;
 use crate::files_shelf::FileConnection;
 
 impl Desktop {
+    /// Kept logins are let go once their time is up (`hosting::kept`).
+    pub(super) fn expire_kept_on_a_timer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(crate::hosting::kept::CHECK_EVERY).await;
+                if this.update(cx, |this, _| this.expire_kept()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn sweep_cache_on_a_timer(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let mut wait = cache::FIRST_SWEEP;

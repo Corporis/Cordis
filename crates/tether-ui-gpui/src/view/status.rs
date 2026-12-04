@@ -27,7 +27,10 @@ pub(super) fn status(
         .flex_row()
         .items_center()
         .px(px(Chrome::SPACE_INSET))
-        .child(host_button(view, rect.height, cx))
+        .map(|row| match &view.finding {
+            Some(finding) => row.child(super::find::find_bar(view, finding, rect.height, cx)),
+            None => row.child(host_button(view, rect.height, cx)),
+        })
         .children(
             view.accessories
                 .iter()
@@ -67,6 +70,28 @@ pub(super) fn status(
         .child(row)
 }
 
+/// A state the terminal in front is in, lit in the accent, named on hover.
+fn lit_mark(
+    id: &'static str,
+    name: &'static str,
+    mark: Icon,
+    view: &ChromeView,
+    height: f32,
+) -> gpui::AnyElement {
+    let ink = view.ink;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(Chrome::ICON))
+        .h(px(height))
+        .tooltip(tip(name, ink))
+        .child(icon(view.symbols.as_deref(), mark, Style::Symbol, ink.accent, 1.0))
+        .into_any_element()
+}
+
 /// A meter its plugin hid is not drawn; a plain toggle always is.
 fn shown(accessory: &AccessoryButton) -> bool {
     !(accessory.status_meter && accessory.hidden)
@@ -84,6 +109,10 @@ fn status_mark(
         Mark::Connecting => spinner(ink.subtle, ink.subtle_alpha),
         Mark::Asking => icon(symbols, Icon::Key, Style::Symbol, ink.subtle, ink.subtle_alpha),
         Mark::Ended => icon(symbols, Icon::Ended, Style::Symbol, ink.subtle, ink.subtle_alpha),
+        Mark::Guarded => lit_mark("guarded", "Secure Keyboard Entry", Icon::Lock, view, height),
+        Mark::Broadcasting => {
+            lit_mark("broadcasting", "Broadcasting Input", Icon::Broadcast, view, height)
+        }
         Mark::Reconnect | Mark::Disconnected => hit(
             "reconnect",
             "reconnect",

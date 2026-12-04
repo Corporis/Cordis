@@ -1,4 +1,4 @@
-//! Notification Center delivery and activation for the GPUI app bundle.
+//! Notification Center delivery and activation, on a Mac and an iPhone.
 
 use std::cell::OnceCell;
 use std::ptr::NonNull;
@@ -7,13 +7,16 @@ use std::sync::Mutex;
 use block2::{DynBlock, RcBlock};
 use objc2::{AnyThread, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
+#[cfg(target_os = "macos")]
+use objc2_user_notifications::UNNotificationSound;
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
     UNNotificationDefaultActionIdentifier, UNNotificationPresentationOptions,
-    UNNotificationRequest, UNNotificationResponse, UNNotificationSettings, UNNotificationSound,
+    UNNotificationRequest, UNNotificationResponse, UNNotificationSettings,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use tether_desktop_core::sync::lock;
+#[cfg(target_os = "macos")]
 use tether_plugin::Notification;
 use tokio::sync::oneshot;
 
@@ -54,10 +57,15 @@ define_class!(
             // SAFETY: this framework constant lives for the process lifetime.
             if *response.actionIdentifier() == *unsafe { UNNotificationDefaultActionIdentifier } {
                 let identifier = response.notification().request().identifier().to_string();
+                // A plugin's page is a Mac's (`plugin_host::pages`).
+                #[cfg(target_os = "macos")]
                 if let Ok((_, plugin, Some(token))) =
                     serde_json::from_str::<(String, String, Option<String>)>(&identifier)
                 {
                     super::push_command(super::Command::PluginNotification { plugin, token });
+                }
+                if let Ok((_, from)) = serde_json::from_str::<(String, FromTerminal)>(&identifier) {
+                    super::push_command(super::Command::TerminalNotification(from.terminal));
                 }
             }
             finish.call(());
@@ -113,6 +121,32 @@ pub(crate) fn permission(request: bool, reply: oneshot::Sender<bool>) {
     center.getNotificationSettingsWithCompletionHandler(&settings);
 }
 
+/// A terminal's notification: which one clicking it shows.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct FromTerminal {
+    terminal: u64,
+}
+
+/// A terminal's program asked for attention while nobody watched it:
+/// `title` names the terminal. Clicking it brings that terminal forward.
+/// Delivered only once notifications are allowed (`permission`).
+pub(crate) fn deliver_terminal(terminal: u64, title: &str, body: &str) {
+    let Some(center) = install() else { return };
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(title));
+    content.setBody(&NSString::from_str(body));
+    content.setThreadIdentifier(&NSString::from_str(&format!("terminal-{terminal}")));
+    let identifier =
+        serde_json::json!([uuid::Uuid::new_v4(), FromTerminal { terminal }]).to_string();
+    let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+        &NSString::from_str(&identifier),
+        &content,
+        None,
+    );
+    center.addNotificationRequest_withCompletionHandler(&request, None);
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn deliver(plugin: &str, notice: Notification, reply: oneshot::Sender<bool>) {
     let Some(center) = install() else { return };
     let content = UNMutableNotificationContent::new();

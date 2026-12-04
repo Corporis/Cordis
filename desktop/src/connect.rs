@@ -60,6 +60,8 @@ fn options() -> Options {
 pub struct Dialled {
     pub session: Arc<TerminalSession>,
     pub typed: Option<String>,
+    /// Which of the host's addresses was reached, when it lists several.
+    pub node: Option<String>,
 }
 
 /// Why a dial failed, and whether it was the login that was refused.
@@ -70,11 +72,14 @@ pub struct Failure {
     /// The tunnel hostname whose Access asks for a sign-in first: what a
     /// Sign In opens the browser at (Decisions/0026).
     pub sign_in: Option<String>,
+    /// The server may have refused by where the connection comes from:
+    /// Could Not Connect offers to look up this device's address.
+    pub by_source: bool,
 }
 
 impl Failure {
     pub fn connection(reason: String) -> Self {
-        Self { reason, refused: false, declined: false, sign_in: None }
+        Self { reason, refused: false, declined: false, sign_in: None, by_source: false }
     }
 }
 
@@ -169,7 +174,36 @@ pub(crate) struct Login {
 /// Logs in and opens a shell. Without a typed password the saved one is
 /// offered, unless the host refused it this run.
 ///
+/// A host listing several addresses ([`Host::addresses`]) is tried at each
+/// in turn until one is reached; a refused or declined login stops there,
+/// since the next node would ask the same.
 pub(crate) async fn dial(login: Login) -> Result<Dialled, Failure> {
+    let addresses = login.host.addresses();
+    if addresses.len() <= 1 {
+        return dial_at(login).await;
+    }
+    let mut last = None;
+    for address in &addresses {
+        let at = Login {
+            host: login.host.at(address),
+            jumps: login.jumps.clone(),
+            typed: login.typed.clone(),
+            asker: login.asker.clone(),
+            history: login.history.clone(),
+            refused: login.refused.clone(),
+        };
+        match dial_at(at).await {
+            Ok(dialled) => return Ok(Dialled { node: Some(address.clone()), ..dialled }),
+            Err(failure) if failure.refused || failure.declined || failure.sign_in.is_some() => {
+                return Err(failure);
+            }
+            Err(failure) => last = Some(failure),
+        }
+    }
+    Err(last.unwrap_or_else(|| Failure::connection("No address to reach.".into())))
+}
+
+async fn dial_at(login: Login) -> Result<Dialled, Failure> {
     if let Some(problem) = login.host.route_problem() {
         return Err(Failure::connection(problem));
     }
@@ -215,9 +249,11 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
     };
     let typed_in_round = offer.prompter.state.lock().ok().and_then(|state| state.typed.clone());
     match dialled {
-        Ok(session) => {
-            Ok(Dialled { session: Arc::new(session), typed: login.typed.or(typed_in_round) })
-        }
+        Ok(session) => Ok(Dialled {
+            session: Arc::new(session),
+            typed: login.typed.or(typed_in_round),
+            node: None,
+        }),
         Err(error) => Err(failure(host, error, &offer)),
     }
 }
@@ -269,6 +305,7 @@ fn failure(host: &Host, error: TetherError, offer: &Offer) -> Failure {
     };
     Failure {
         refused: login::refused(&error),
+        by_source: login::by_source(&error),
         sign_in: matches!(error, TetherError::SignInRequired { .. })
             .then(|| host.tunnel.clone())
             .flatten(),
@@ -350,10 +387,9 @@ fn keys(host: &Host, asker: &Asker) -> Keys {
 /// Another terminal on a host already logged in to: a second channel on its
 /// lease (`TabSet.open(host, on:)`).
 pub(crate) async fn on_lease(
-    session: Arc<TerminalSession>,
+    connection: tether_core::Connection,
     launch: Option<Launch>,
 ) -> Result<Arc<TerminalSession>, String> {
-    let connection = session.connection().ok_or("The SSH connection has closed.")?;
     let history = launch.and_then(Launch::archive);
     connection
         .shell_recorded(TERM, &environment(), first_size(), options(), history)

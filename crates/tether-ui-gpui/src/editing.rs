@@ -33,6 +33,8 @@ pub(crate) enum Op {
     /// `true` extends the selection.
     Move(Toward, bool),
     Delete(Toward),
+    /// The word the caret is in or after: the touch menu's Select.
+    SelectWord,
     SelectAll,
     Copy,
     Cut,

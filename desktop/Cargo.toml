@@ -46,6 +46,12 @@ raw-window-handle = { version = "0.6" }
 tether-plugin = { path = "plugin-api", features = ["testing"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# Notifications: a terminal's, and a plugin's (`platform/notifications.rs`).
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+    "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
+    "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound",
+    "UNNotificationTrigger", "UNUserNotificationCenter",
+] }
 # The Apple services' loader opens their library (`platform::apple_services`).
 libc = { version = "0.2" }
 # The keychain, on a Mac and an iPhone (`platform::apple_keychain`).
@@ -65,6 +71,7 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSButton",
     "NSCell",
     "NSControl",
+    "NSDockTile",
     "NSEvent",
     "NSColor",
     "NSColorSpace",
@@ -138,11 +145,6 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
     "CFCGTypes",
     "CFPreferences",
 ] }
-objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
-    "std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest",
-    "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound",
-    "UNNotificationTrigger", "UNUserNotificationCenter",
-] }
 # The inspector's web view, on a Mac. Devtools, transparency and fullscreen stay off;
 # those call private WebKit entry points.
 wry = { version = "0.53.5" }
@@ -203,6 +205,8 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
     "UIImage",
     "UIImageConfiguration",
     "UIImageSymbolConfiguration",
+    "UIGestureRecognizer",
+    "UIPinchGestureRecognizer",
     "UIInterface",
     "UIResponder",
     "UIScene",

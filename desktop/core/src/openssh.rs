@@ -131,7 +131,15 @@ pub fn explicit(host: &Host, hops: &[String]) -> Plan {
         args.extend(["-l".to_owned(), host.username.clone()]);
     }
     if let Some(key) = &host.key_path {
-        args.extend(["-i".to_owned(), key.clone()]);
+        // That key alone: an agent holding many (1Password, Bitwarden)
+        // would otherwise offer each until MaxAuthTries ends the login.
+        // The file may be the agent key's `.pub`; ssh signs with the agent.
+        args.extend([
+            "-i".to_owned(),
+            key.clone(),
+            "-o".to_owned(),
+            "IdentitiesOnly=yes".to_owned(),
+        ]);
     }
     Plan { target: host.hostname.clone(), args: with_hops(args, hops) }
 }
@@ -235,7 +243,18 @@ mod tests {
         assert_eq!(plan.target, "10.0.0.4");
         assert_eq!(
             plan.args,
-            ["-p", "2222", "-l", "ada", "-i", "~/.ssh/id_lab", "-J", "ada@gate.example.org"]
+            [
+                "-p",
+                "2222",
+                "-l",
+                "ada",
+                "-i",
+                "~/.ssh/id_lab",
+                "-o",
+                "IdentitiesOnly=yes",
+                "-J",
+                "ada@gate.example.org"
+            ]
         );
         assert_eq!(aliased(&gpu, &["gate".into()]).args, ["-J", "gate"]);
         assert_eq!(aliased(&gpu, &[]).target, "Lab GPU");

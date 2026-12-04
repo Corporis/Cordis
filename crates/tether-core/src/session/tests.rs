@@ -356,3 +356,20 @@ async fn a_second_window_hears_the_session_close() {
     assert_eq!(shared_output(&mut share).await, None);
     assert!(share.write(b"x".to_vec()).is_err(), "nothing is left to type into");
 }
+
+/// The bell, a notification and progress are moved out as the pump feeds,
+/// so a hidden tab's poll gets them without waiting on the parser.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notices_and_progress_reach_the_consumer() {
+    use tether_terminal::{Notice, Progress};
+    let (session, sender, _) = probe();
+    printed(&session, &sender, b"\x07\x1b]9;done\x07\x1b]9;4;1;30\x07").await;
+    assert_eq!(
+        session.take_notices(),
+        [Notice::Bell, Notice::Message { title: String::new(), body: "done".into() }]
+    );
+    assert!(session.take_notices().is_empty(), "taken once");
+    assert_eq!(session.progress(), Some(Progress::Part(30)));
+    printed(&session, &sender, b"\x1b]9;4;0\x07").await;
+    assert_eq!(session.progress(), None);
+}

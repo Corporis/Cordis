@@ -114,8 +114,11 @@ pub(crate) fn build(state: &State, chord: &dyn Fn(Command) -> Option<KeyBinding>
             Spec::Separator,
             items(&[CloseTerminal, CloseTab, CloseWindow, ReopenTab]),
         ),
-        ("Edit", edit_menu(chord)),
+        ("Edit", edit_menu(chord))
+            .then_extend(Spec::Separator, items(&[Find, FindNext, FindPrevious]))
+            .then_extend(Spec::Separator, items(&[CopyLastOutput, QuickSelect])),
         ("View", items(&[Palette, QuickSwitch, ToggleTabs, Inspector]))
+            .then_extend(Spec::Separator, items(&[TextBigger, TextSmaller, TextActualSize]))
             .then_extend(Spec::Separator, items(&[Zen])),
         ("Host", host_menu(state, &items)),
         ("Terminal", terminal_menu(&items)),
@@ -210,10 +213,13 @@ fn terminal_menu(items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec> {
     let mut menu = items(&[NewTerminal, Rename, Reconnect]);
     menu.push(Spec::Separator);
     menu.extend(items(&[PreviousTerminal, NextTerminal]));
+    menu.extend(items(&[PreviousPrompt, NextPrompt]));
     menu.push(Spec::Separator);
     let splits = [Direction::Left, Direction::Right, Direction::Up, Direction::Down].map(Split);
     menu.extend(items(&splits));
     menu.extend(items(&[JoinSplits]));
+    menu.push(Spec::Separator);
+    menu.extend(items(&[Broadcast]));
     menu
 }
 
@@ -493,9 +499,21 @@ mod tests {
                 "Cut Cmd+x",
                 "Copy Cmd+c",
                 "Paste Cmd+v",
-                "Select All Cmd+a"
+                "Select All Cmd+a",
+                "—",
+                "Find… Cmd+f",
+                "Find Next Cmd+g",
+                "Find Previous Shift+Cmd+g",
+                "—",
+                "Copy Last Output Shift+Cmd+a",
+                "Quick Select Shift+Cmd+space"
             ]
         );
+        let view = titles(&bar, "View");
+        for item in ["Make Text Bigger Cmd+=", "Make Text Smaller Cmd+-", "Actual Size Cmd+0"] {
+            assert!(view.contains(&item.to_owned()), "{item} in {view:?}");
+        }
+        assert!(titles(&bar, "Terminal").contains(&"Broadcast Input Alt+Cmd+i".to_owned()));
         assert_eq!(
             &titles(&bar, "Host")[1..],
             [

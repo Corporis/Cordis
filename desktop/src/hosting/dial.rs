@@ -53,9 +53,9 @@ impl Desktop {
             }
             return;
         }
-        if let Some(lease) = self.lease_for(&host) {
+        if let Some((login, route)) = self.login_for(&host) {
             for id in ids {
-                self.open_on_lease(id, host.clone(), lease.clone(), window, cx);
+                self.open_on_lease(id, host.clone(), login.clone(), route.clone(), window, cx);
             }
             return;
         }
@@ -127,11 +127,14 @@ impl Desktop {
         }
     }
 
+    /// Opens `id` on a login already made. One kept after its last
+    /// terminal closed may have gone meanwhile: then `id` logs in afresh.
     fn open_on_lease(
         &mut self,
         id: PaneId,
         host: Host,
-        lease: Arc<TerminalSession>,
+        login: tether_core::Connection,
+        route: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -140,19 +143,16 @@ impl Desktop {
         let history = self.history_launch(id);
         let runtime = self.runtime.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let leader = lease.clone();
             let session = runtime
-                .spawn(connect::on_lease(lease, history))
+                .spawn(connect::on_lease(login, history))
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
             let _ = this.update_in(cx, |this, window, cx| match session {
-                Ok(session) => this.opened_on_lease(id, &host, session, &leader, window, cx),
-                Err(problem) => this.unreachable(
-                    Dial { id, host, password: None, followers: Vec::new() },
-                    &problem,
-                    window,
-                    cx,
-                ),
+                Ok(session) => this.opened_on_lease(id, route, session, window, cx),
+                Err(_) if this.workspaces.containing(id).is_some() => {
+                    this.log_in(vec![id], host, window, cx)
+                }
+                Err(_) => {}
             });
         })
         .detach();
@@ -162,15 +162,14 @@ impl Desktop {
     fn opened_on_lease(
         &mut self,
         id: PaneId,
-        host: &Host,
+        route: Option<String>,
         session: Arc<TerminalSession>,
-        leader: &Arc<TerminalSession>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match ChildSurface::attach(window) {
             Ok(surface) => {
-                self.note_route(id, host, Some(leader));
+                self.note_route(id, route);
                 self.attach(id, session, surface, window, cx);
             }
             Err(error) => {
@@ -210,8 +209,9 @@ impl Desktop {
         self.sync(cx);
         let surface = ChildSurface::attach(window);
         let asker = self.asker(Some(dial.id));
+        let node = self.terminals.get(dial.id).and_then(|terminal| terminal.reach.node.clone());
         let job = self.runtime.spawn(connect::dial(connect::Login {
-            host: dial.host.clone(),
+            host: dial.host.preferring(node.as_deref()),
             jumps,
             typed: dial.password.clone(),
             asker: asker.clone(),
@@ -269,7 +269,15 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Dial { id, host, followers, .. } = dial;
-        self.note_route(id, &host, None);
+        if let Some(terminal) = self.terminals.get_mut(id) {
+            terminal.reach.node = dialled.node.clone();
+        }
+        let route = connect::route_label(&host, &self.hosts);
+        let route = match (dialled.node.clone(), route) {
+            (Some(node), Some(route)) => Some(format!("{node} · {route}")),
+            (node, route) => node.or(route),
+        };
+        self.note_route(id, route);
         self.attach(id, dialled.session, surface, window, cx);
         if self.terminals.live(id).is_some()
             && let Some(typed) = dialled.typed
@@ -345,9 +353,17 @@ async fn settle(failure: &Failure, dial: &Dial, asker: &Asker, keeps_screen: boo
             SignedIn::Failed(why) => reason = why,
         }
     }
-    let question = login::could_not_connect(&name, &reason, keeps_screen);
-    if asker.ask(question).await.is_none() {
-        return Settle::Stop;
+    let mut offers_address = failure.by_source;
+    loop {
+        let question = login::could_not_connect(&name, &reason, keeps_screen, offers_address);
+        let Some(reply) = asker.ask(question).await else { return Settle::Stop };
+        if !(offers_address && reply.action == 1) {
+            break;
+        }
+        // Asked for: the address the server saw, then the same question.
+        let found = asker.runtime.spawn(tether_desktop_core::public_address::look_up()).await;
+        reason = login::with_address(&reason, found.ok().flatten());
+        offers_address = false;
     }
     if !failure.refused {
         return Settle::Retry(dial.password.clone());
@@ -369,13 +385,14 @@ async fn prepare_login(
     refused: &connect::Refused,
 ) -> Option<Option<String>> {
     let (probe, refused) = (host.clone(), refused.clone());
-    let configured =
-        runtime
-            .spawn(async move {
-                connect::can_log_in(&probe, &refused) || connect::openssh::logs_in(&probe)
-            })
-            .await
-            .unwrap_or_default();
+    let configured = runtime
+        .spawn(async move {
+            connect::can_log_in(&probe, &refused)
+                || connect::openssh::logs_in(&probe)
+                || probe.on_tailnet()
+        })
+        .await
+        .unwrap_or_default();
     if configured {
         return Some(None);
     }

@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex};
 use tether_plugin::ui::{Empty, Item, TextStyle, Tone};
 use tether_plugin::{
     Accessory, Attachment, Host, Lease, Metadata, Notice, Panel, PanelEvent, Placement, Plugin,
-    Row, SettingsEvent, Tab,
+    Row, SettingsEvent, Status, Tab,
 };
 
 pub use table::{AUTOMATIC, Cadence, IGNORE, PortRow, Table};
 
 pub const ID: &str = "dev.tether.ports";
 const SYMBOL: &str = "network";
+/// The lamp lit for a port nobody has looked at yet: the system's blue.
+const FRESH: u32 = 0x0A84FF;
 
 /// Terminals on one host share a table, so two of them do not bind one port.
 type Tables = Arc<Mutex<HashMap<String, (Arc<Table>, usize)>>>;
@@ -70,6 +72,22 @@ impl Plugin for Ports {
             symbol: SYMBOL.into(),
             name: "Ports".into(),
             placement: Placement::Inspector,
+        })
+    }
+
+    /// A lamp in place of the button's symbol while a port has begun
+    /// listening that no panel has shown: opening Ports puts it out.
+    fn status(&self) -> Option<Status> {
+        let tables = self.tables.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        tables.values().any(|(table, _)| table.has_fresh()).then(|| Status {
+            label: "New Ports".into(),
+            segments: vec![(FRESH, 1.0)],
+            ribbon_size: None,
+            ribbon_sweep: false,
+            ribbon_transition: false,
+            ribbon_idle_color: None,
+            ribbon_pulses: Vec::new(),
+            hidden: false,
         })
     }
 
@@ -294,6 +312,22 @@ mod tests {
         assert_eq!(lease.forwards(), [8000]);
         block_on(second.scan_once());
         assert_eq!(lease.forwards(), [8000]);
+    }
+
+    #[test]
+    fn a_port_that_starts_listening_unseen_lights_the_lamp_until_ports_is_opened() {
+        let (host, lease) = (automatic(), FakeLease::with(1, "8000\tmolab"));
+        let ports = Ports::default();
+        let table = ports.retain(&tab(&host, &lease), false);
+        block_on(table.scan_once());
+        assert!(ports.status().is_none(), "what was there before anyone looked is not new");
+        lease.say("8000\tmolab\n5173\tvite");
+        block_on(table.scan_once());
+        assert!(ports.status().is_some_and(|status| !status.segments.is_empty()));
+        table.viewer_came();
+        assert!(ports.status().is_none());
+        table.viewer_left();
+        table.shutdown();
     }
 
     #[test]

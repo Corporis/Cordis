@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 source scripts/signing.sh
 source scripts/credential-provider.sh
 source scripts/live-activity.sh
+source scripts/app-intents.sh
 
 usage() {
   cat <<'USAGE'
@@ -170,13 +171,14 @@ cat > "$APP/Info.plist" <<PLIST
         <string>Roy-Kid.Tether.terminal</string>
     </array>
     <!-- A plugin at work shows on the lock screen and in the island
-         (scripts/live-activity.sh); a tap comes back as tether://plugin/<id>. -->
+         (scripts/live-activity.sh); a tap comes back as tether://plugin/<id>.
+         ssh:// links open the host they name, or a new one filled in. -->
     <key>NSSupportsLiveActivities</key><true/>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLName</key><string>$TETHER_BUNDLE_ID</string>
-            <key>CFBundleURLSchemes</key><array><string>tether</string></array>
+            <key>CFBundleURLSchemes</key><array><string>tether</string><string>ssh</string></array>
         </dict>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
@@ -208,6 +210,7 @@ PLIST
 /usr/libexec/PlistBuddy -c "Merge $partial" "$APP/Info.plist"
 
 embed_live_activity "$platform" "$APP" "$TEAM"
+embed_app_intents "$platform" "$APP" "$TEAM"
 
 if [[ -n "$DEVICE" ]]; then
   # The container iCloud sync opens (HostCloudSync reads it on iOS); only a

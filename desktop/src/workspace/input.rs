@@ -101,6 +101,17 @@ impl Desktop {
             }
             Paste => self.paste(window, cx),
             Copy => self.copy(cx),
+            Find => self.begin_find(window, cx),
+            FindNext => self.find_step(true, window, cx),
+            FindPrevious => self.find_step(false, window, cx),
+            PreviousPrompt => self.jump_to_prompt(true, cx),
+            NextPrompt => self.jump_to_prompt(false, cx),
+            CopyLastOutput => self.copy_last_output(cx),
+            TextBigger => self.step_text_size(Some(1), cx),
+            TextSmaller => self.step_text_size(Some(-1), cx),
+            TextActualSize => self.step_text_size(None, cx),
+            Broadcast => self.toggle_broadcast(),
+            QuickSelect => self.quick_select(cx),
             Settings | ManageHosts | ChangeHost | ConnectSsh | ConnectTunnel | Host(_)
             | Palette | QuickSwitch | QuickTerminal | OpenPath => {
                 self.perform_chrome(command, window, cx)
@@ -203,6 +214,27 @@ impl Desktop {
         let shown = self.shown().and_then(|id| self.terminals.live(id));
         if let Some(text) = shown.and_then(|pane| pane.view.read(cx).copy()) {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
+    fn jump_to_prompt(&mut self, older: bool, cx: &mut Context<Self>) {
+        if let Some(pane) = self.shown().and_then(|id| self.terminals.live(id)) {
+            pane.view.update(cx, |view, cx| view.jump_to_prompt(older, cx));
+        }
+    }
+
+    fn copy_last_output(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown().and_then(|id| self.terminals.live(id));
+        if let Some(text) = shown.and_then(|pane| pane.view.read(cx).last_output()) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Quick Select's labels on the terminal in front, or off it.
+    fn quick_select(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown().and_then(|id| self.terminals.live(id));
+        if let Some(view) = shown.map(|pane| pane.view.clone()) {
+            view.update(cx, |view, cx| view.quick_select(cx));
         }
     }
 

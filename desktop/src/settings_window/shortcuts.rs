@@ -67,7 +67,27 @@ impl Desktop {
         true
     }
 
+    /// A key of the phone's bar a place earlier or later, kept and shown.
+    fn move_bar_key(&mut self, name: &str, earlier: bool, cx: &mut Context<Self>) {
+        use tether_ui::phone::{bar_moved, bar_order};
+        let order = bar_order(&tether_desktop_core::quick::Preferences::load().key_bar);
+        let Some(key) = order.iter().copied().find(|key| key.name() == name) else { return };
+        let moved = bar_moved(&order, key, earlier);
+        let names: Vec<String> = moved.iter().map(|key| key.name().to_owned()).collect();
+        self.update_window_prefs(|prefs| prefs.key_bar = names, cx);
+        self.chrome.update(cx, |view, cx| {
+            view.phone.key_order = moved;
+            cx.notify();
+        });
+    }
+
     fn key_action(&mut self, id: &str, cx: &mut Context<Self>) {
+        let bar = [(keys::BAR_EARLIER, true), (keys::BAR_LATER, false)]
+            .into_iter()
+            .find_map(|(prefix, earlier)| id.strip_prefix(prefix).map(|name| (name, earlier)));
+        if let Some((name, earlier)) = bar {
+            return self.move_bar_key(name, earlier, cx);
+        }
         if let Some(rest) = id.strip_prefix(keys::RECORD)
             && let Some((slot, command)) = rest.split_once(':')
             && let Ok(slot) = slot.parse::<usize>()

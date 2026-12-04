@@ -214,9 +214,23 @@ impl TerminalView {
         if dirty.as_ref().is_none_or(|rows| !rows.is_empty()) {
             self.hovered = self.hover_cell.and_then(|cell| self.link_at_cell(cell));
         }
+        // Labels are on the screen they were made for: new text there ends them.
+        if self.picking.is_some()
+            && dirty.as_ref().is_none_or(|rows| !rows.is_empty())
+            && !self.full_redraw
+        {
+            self.picking = None;
+            self.full_redraw = true;
+        }
         let overlay = self.overlay(&frame);
         self.frame = Some(frame.clone());
-        let dirty = if self.full_redraw { None } else { dirty };
+        let frame = match &self.picking {
+            Some(picking) => crate::hints::labelled(&frame, &picking.hints),
+            None => frame,
+        };
+        // Marks of a search move with output and scrolling: all rows are drawn.
+        let dirty =
+            if self.full_redraw || self.finding || self.picking.is_some() { None } else { dirty };
         self.layer.prepare_draw();
         let palette = self.style.render_palette();
         match surface.draw_update(frame, palette, overlay, self.font_pixels(), dirty) {
@@ -253,11 +267,31 @@ impl TerminalView {
                 end: span.end.into(),
             })
             .collect();
-        if selection.is_none() && underlines.is_empty() {
+        if selection.is_none() && underlines.is_empty() && !self.finding && self.picking.is_none() {
             return None;
         }
         let (selection_color, link_color) = self.style.overlay_colors();
-        Some(Overlay { selection, link_underlines: underlines, selection_color, link_color })
+        let mut overlay = Overlay {
+            selection,
+            link_underlines: underlines,
+            selection_color,
+            link_color,
+            ..Overlay::default()
+        };
+        self.mark_found(&mut overlay);
+        if let Some(picking) = &self.picking {
+            overlay.found = picking
+                .hints
+                .iter()
+                .map(|hint| CellSpan {
+                    row: hint.row.into(),
+                    start: hint.start.into(),
+                    end: hint.end.into(),
+                })
+                .collect();
+            (overlay.found_color, _) = self.style.found_colors();
+        }
+        Some(overlay)
     }
 
     /// The cursor's cell, in this view's points from its top left.

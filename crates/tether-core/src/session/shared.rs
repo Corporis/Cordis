@@ -4,7 +4,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use tether_terminal::{Modes, ScreenSize, Scroll, Terminal};
+use tether_terminal::{Modes, Notice, Progress, ScreenSize, Scroll, Terminal};
+
+/// The most notices a session keeps for a consumer that has not taken them.
+const KEPT_NOTICES: usize = 8;
 
 use super::Ending;
 
@@ -71,6 +74,12 @@ pub(super) struct Shared {
     /// as it is fed. A consumer polls for it on every repaint, hidden tabs
     /// included, and that poll should not queue behind the parser.
     pub(super) clipboard: Mutex<Option<String>>,
+    /// The bell and notifications, and the program's progress, moved out
+    /// the same way and for the same reason.
+    pub(super) notices: Mutex<Vec<Notice>>,
+    pub(super) progress: Mutex<Option<Progress>>,
+    /// The cursor waits at a password prompt, as of the last feed.
+    pub(super) asks_secret: AtomicBool,
     /// Second windows on this session (`Share`), each sent every byte fed
     /// after the state it was given. Taken only under the terminal lock,
     /// which is what keeps a share's state and its bytes in step.
@@ -126,6 +135,16 @@ impl Shared {
         if let Some(text) = terminal.take_clipboard() {
             *self.clipboard.lock().expect("clipboard lock poisoned") = Some(text);
         }
+        let notices = terminal.take_notices();
+        if !notices.is_empty() {
+            let mut kept = self.notices.lock().expect("notices lock poisoned");
+            kept.extend(notices);
+            // Nobody took them: the newest few are what matters.
+            let over = kept.len().saturating_sub(KEPT_NOTICES);
+            kept.drain(..over);
+        }
+        *self.progress.lock().expect("progress lock poisoned") = terminal.progress();
+        self.asks_secret.store(terminal.asks_secret(), Ordering::Release);
     }
 
     /// Commits output already parsed, waiting for the disk but never while

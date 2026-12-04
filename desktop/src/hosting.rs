@@ -17,6 +17,7 @@ use crate::platform;
 use crate::workspace::{Desktop, Terminals};
 
 mod dial;
+pub(crate) mod kept;
 mod lost;
 
 /// Where a terminal is in its life (`SessionTab.stage`).
@@ -174,6 +175,10 @@ impl Desktop {
         match stage {
             Some(Stage::Connecting) => (Some(Mark::Connecting), Presence::Idle),
             Some(Stage::Asking) => (Some(Mark::Asking), Presence::Idle),
+            Some(Stage::Connected) if self.guarding => (Some(Mark::Guarded), Presence::Live),
+            Some(Stage::Connected) if self.broadcasts() => {
+                (Some(Mark::Broadcasting), Presence::Live)
+            }
             Some(Stage::Connected) => (None, Presence::Live),
             Some(Stage::Ended | Stage::Down(_))
                 if self.current != tether_desktop_core::hosts::LOCAL_ID =>
@@ -194,25 +199,29 @@ impl Desktop {
         self.is_live(id).then_some(route)?
     }
 
-    /// Records the selected route for a dialled session, or inherits
-    /// the way `lease`'s terminal came, for one on a lease.
-    pub(crate) fn note_route(
+    /// Records the way `id` came: the route its dial chose, or the one its
+    /// lease's login came by.
+    pub(crate) fn note_route(&mut self, id: PaneId, route: Option<String>) {
+        if let Some(terminal) = self.terminals.get_mut(id) {
+            terminal.reach.route = route;
+        }
+    }
+
+    /// A login `host`'s next terminal may open on, and the way it came: a
+    /// live terminal's, or one kept since its last terminal closed.
+    pub(crate) fn login_for(
         &mut self,
-        id: PaneId,
         host: &Host,
-        lease: Option<&Arc<TerminalSession>>,
-    ) {
-        let label = match lease {
-            Some(lease) => self
+    ) -> Option<(tether_core::Connection, Option<String>)> {
+        let live = self.lease_for(host).and_then(|lease| {
+            let route = self
                 .terminals
                 .lives()
-                .find(|(_, pane)| Arc::ptr_eq(&pane.session, lease))
-                .and_then(|(leader, _)| self.terminals.get(leader)?.reach.route.clone()),
-            None => connect::route_label(host, &self.hosts),
-        };
-        if let Some(terminal) = self.terminals.get_mut(id) {
-            terminal.reach.route = label;
-        }
+                .find(|(_, pane)| Arc::ptr_eq(&pane.session, &lease))
+                .and_then(|(leader, _)| self.terminals.get(leader)?.reach.route.clone());
+            Some((lease.connection()?, route))
+        });
+        live.or_else(|| self.take_kept(host))
     }
 
     /// The host `id` is dialled as: what its lease is lent against, and

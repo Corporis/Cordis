@@ -30,6 +30,14 @@ pub enum SshError {
     #[error("the server refused to open a shell: {cause}")]
     ShellRefused { cause: String },
 
+    /// The server closed the connection before the handshake: busy
+    /// (`MaxStartups`), penalising this address, or closed to logins.
+    /// `said` is the notice it sent first, when it sent one — untrusted
+    /// text, already made printable and short. Trying again at once does
+    /// not help, which is why it is not [`Self::Unreachable`].
+    #[error("{endpoint} turned the connection away{}", said.as_ref().map(|said| format!(": {said}")).unwrap_or_default())]
+    TurnedAway { endpoint: String, said: Option<String> },
+
     #[error("the connection was lost: {cause}")]
     Disconnected { cause: String },
 

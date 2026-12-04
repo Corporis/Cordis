@@ -150,9 +150,7 @@ impl Desktop {
                 cx.notify();
             }
         });
-        if let Some(Err(error)) = self.plugins.publish_living() {
-            self.fail("Could Not Show Activity", &error, cx);
-        }
+        self.publish_living(cx);
         self.sync_tab_chips(cx);
     }
 
@@ -301,6 +299,9 @@ impl Desktop {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(key) = tether_desktop_core::live::terminal_key(id) {
+            return self.open_terminal_activity(key, window, cx);
+        }
         if self.enabled(id).is_none() {
             return;
         }

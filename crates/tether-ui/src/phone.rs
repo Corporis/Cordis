@@ -43,6 +43,9 @@ pub struct Phone {
     pub insets: Insets,
     /// The software keyboard is up.
     pub keyboard: bool,
+    /// A keyboard is connected: its own keys stand in for the bar's, which
+    /// is left out while the software keyboard is down.
+    pub hardware_keyboard: bool,
 }
 
 impl Phone {
@@ -70,27 +73,74 @@ pub enum BarKey {
     /// A latch: the next key is sent with Option, which is Meta.
     Option,
     Tab,
+    /// Shift-Tab: back a field, or a mode, in many a program's own UI.
+    BackTab,
     Left,
     Down,
     Up,
     Right,
+    /// Characters a phone's keyboard keeps a page away.
+    Pipe,
+    Tilde,
+    Slash,
+    Dash,
     /// Shows or hides the software keyboard. Pinned at the trailing end.
     Keyboard,
 }
 
 impl BarKey {
     /// The row, the keyboard key last.
-    pub const ROW: [Self; 9] = [
+    pub const ROW: [Self; 14] = [
         Self::Escape,
         Self::Control,
         Self::Option,
         Self::Tab,
+        Self::BackTab,
         Self::Left,
         Self::Down,
         Self::Up,
         Self::Right,
+        Self::Pipe,
+        Self::Tilde,
+        Self::Slash,
+        Self::Dash,
         Self::Keyboard,
     ];
+
+    /// What the key is kept as in a saved order: never shown, never changed.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Escape => "escape",
+            Self::Control => "control",
+            Self::Option => "option",
+            Self::Tab => "tab",
+            Self::BackTab => "backTab",
+            Self::Left => "left",
+            Self::Down => "down",
+            Self::Up => "up",
+            Self::Right => "right",
+            Self::Pipe => "pipe",
+            Self::Tilde => "tilde",
+            Self::Slash => "slash",
+            Self::Dash => "dash",
+            Self::Keyboard => "keyboard",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        Self::ROW.into_iter().find(|key| key.name() == name)
+    }
+
+    /// The character the key types, for the ones that type one.
+    pub fn character(self) -> Option<char> {
+        Some(match self {
+            Self::Pipe => '|',
+            Self::Tilde => '~',
+            Self::Slash => '/',
+            Self::Dash => '-',
+            _ => return None,
+        })
+    }
 
     /// What the key shows: a short name, or an SF Symbol ([`Self::symbol`]).
     pub fn label(self) -> &'static str {
@@ -99,6 +149,11 @@ impl BarKey {
             Self::Control => "ctrl",
             Self::Option => "opt",
             Self::Tab => "tab",
+            Self::BackTab => "⇧tab",
+            Self::Pipe => "|",
+            Self::Tilde => "~",
+            Self::Slash => "/",
+            Self::Dash => "-",
             Self::Left => "Left",
             Self::Down => "Down",
             Self::Up => "Up",
@@ -123,6 +178,31 @@ impl BarKey {
     pub fn latches(self) -> bool {
         matches!(self, Self::Control | Self::Option)
     }
+
+    /// An arrow, which a finger dragged from sends more of.
+    pub fn is_arrow(self) -> bool {
+        matches!(self, Self::Left | Self::Down | Self::Up | Self::Right)
+    }
+}
+
+/// A finger's travel, in points, for each arrow a drag from an arrow key
+/// sends: the cursor follows the finger, as Termius and ShellFish do with
+/// a held space bar.
+pub const ARROW_TRAVEL: f32 = 14.0;
+
+/// The arrows a drag sends going from `from` to `to`, and the point the
+/// next count starts from: travel short of a whole arrow is carried over.
+pub fn arrow_steps(from: (f32, f32), to: (f32, f32)) -> (Vec<BarKey>, (f32, f32)) {
+    let whole = |delta: f32| (delta / ARROW_TRAVEL).trunc();
+    let (across, down) = (whole(to.0 - from.0), whole(to.1 - from.1));
+    let repeat = |count: f32, more: BarKey, less: BarKey| {
+        let key = if count > 0.0 { more } else { less };
+        std::iter::repeat_n(key, count.abs() as usize)
+    };
+    let keys = repeat(across, BarKey::Right, BarKey::Left)
+        .chain(repeat(down, BarKey::Down, BarKey::Up))
+        .collect();
+    (keys, (from.0 + across * ARROW_TRAVEL, from.1 + down * ARROW_TRAVEL))
 }
 
 /// The commands a phone's ⋯ menu holds, in sections, by the id the
@@ -166,6 +246,8 @@ impl Touch {
     /// The key bar's row and the gap around its keys.
     pub const KEY_BAR: f32 = 44.0;
     pub const KEY_GAP: f32 = 6.0;
+    /// The narrowest a bar key gets before the row scrolls instead.
+    pub const KEY_MIN: f32 = 38.0;
     pub const KEY_RADIUS: f32 = 6.0;
     /// A pull-down menu.
     pub const MENU_WIDTH: f32 = 250.0;
@@ -234,36 +316,93 @@ pub(crate) fn layout(width: f32, height: f32, phone: &Phone, plugin: bool) -> Fr
                 );
                 frame.hits.push((Hit::Title, title));
             }
-            let keys_top = (height - insets.bottom - Touch::KEY_BAR).max(bar_bottom);
-            let keys = Rect::new(0.0, keys_top, width, (height - keys_top).max(0.0));
+            let bar = !phone.hardware_keyboard || phone.keyboard;
+            let keys_top = if bar {
+                (height - insets.bottom - Touch::KEY_BAR).max(bar_bottom)
+            } else {
+                (height - insets.bottom).max(bar_bottom)
+            };
             let terminal =
                 Rect::new(insets.left, bar_bottom, inner.width, (keys_top - bar_bottom).max(0.0));
             push(&mut frame, Kind::Terminal, terminal);
-            push(&mut frame, Kind::KeyBar, keys);
+            if bar {
+                let keys = Rect::new(0.0, keys_top, width, (height - keys_top).max(0.0));
+                push(&mut frame, Kind::KeyBar, keys);
+            }
         }
     }
     frame
 }
 
-/// The keys of the bar at `bar`, each with its rect: the row fills the
-/// width inside the safe area, the keyboard key pinned last, and every key
-/// at least a finger wide — on a narrow phone the row is what gives.
-pub fn bar_keys(bar: Rect, insets: Insets) -> Vec<(BarKey, Rect)> {
+/// The bar's keys, laid out ([`bar_keys`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarKeys {
+    /// Where the row is seen: the bar inside the safe area, less the
+    /// keyboard's key. The row scrolls in it when it is longer.
+    pub strip: Rect,
+    /// Every key but the keyboard's, from the strip's leading edge; past
+    /// its end when they do not all fit.
+    pub keys: Vec<(BarKey, Rect)>,
+    /// The keyboard's own key, pinned at the trailing end.
+    pub keyboard: Rect,
+}
+
+impl BarKeys {
+    /// How long the row is: what the strip scrolls over.
+    pub fn row_width(&self) -> f32 {
+        self.keys.last().map_or(0.0, |(_, rect)| rect.x + rect.width - self.strip.x)
+    }
+}
+
+/// The keys of the bar at `bar`: the row shares the width inside the safe
+/// area, each key at least [`Touch::KEY_MIN`] wide — on a narrow phone the
+/// row runs on and scrolls — and the keyboard's key stays put at the end.
+/// The bar's keys in the order a person saved, by [`BarKey::name`]: each
+/// once, the keyboard's key never among them (it stays at the end), and a
+/// key the saved order does not name — one added since — after the rest.
+pub fn bar_order(saved: &[String]) -> Vec<BarKey> {
+    let mut order: Vec<BarKey> = Vec::new();
+    let named = saved.iter().filter_map(|name| BarKey::named(name));
+    for key in named.chain(BarKey::ROW) {
+        if key != BarKey::Keyboard && !order.contains(&key) {
+            order.push(key);
+        }
+    }
+    order
+}
+
+/// `order` with `key` a place earlier, or later.
+pub fn bar_moved(order: &[BarKey], key: BarKey, earlier: bool) -> Vec<BarKey> {
+    let mut order = order.to_vec();
+    let Some(at) = order.iter().position(|other| *other == key) else { return order };
+    let to = if earlier { at.checked_sub(1) } else { Some(at + 1).filter(|to| *to < order.len()) };
+    if let Some(to) = to {
+        order.swap(at, to);
+    }
+    order
+}
+
+pub fn bar_keys(bar: Rect, insets: Insets, order: &[BarKey]) -> BarKeys {
     let gap = Touch::KEY_GAP;
     let left = insets.left + gap;
     let usable = (bar.width - insets.left - insets.right - gap * 2.0).max(0.0);
-    let count = BarKey::ROW.len() as f32;
-    let width = ((usable - gap * (count - 1.0)) / count).max(0.0);
     let top = bar.y + gap;
     let height = (Touch::KEY_BAR - gap * 2.0).max(0.0);
-    BarKey::ROW
+    let count = (order.len() + 1) as f32;
+    let fair = ((usable - gap * (count - 1.0)) / count).max(0.0);
+    let width = fair.max(Touch::KEY_MIN);
+    let keyboard = Rect::new(left + usable - width, top, width, height);
+    let strip = Rect::new(left, bar.y, (usable - width - gap).max(0.0), Touch::KEY_BAR);
+    let keys = order
         .iter()
+        .filter(|key| **key != BarKey::Keyboard)
         .enumerate()
         .map(|(index, key)| {
             let x = left + (width + gap) * index as f32;
             (*key, Rect::new(x, top, width, height))
         })
-        .collect()
+        .collect();
+    BarKeys { strip, keys, keyboard }
 }
 
 fn push(frame: &mut Frame, kind: Kind, rect: Rect) {
@@ -386,7 +525,7 @@ mod tests {
     #[test]
     fn the_keyboard_pushes_the_keys_up_and_the_terminal_gives_way() {
         let insets = Insets { top: 62.0, bottom: 336.0, ..Insets::default() };
-        let phone = Phone { screen: Screen::Terminal, insets, keyboard: true };
+        let phone = Phone { screen: Screen::Terminal, insets, keyboard: true, ..Phone::default() };
         let frame = layout(402.0, 874.0, &phone, false);
         let keys = frame.region(Kind::KeyBar).unwrap();
         // Upright, the bar stays with the keyboard up.
@@ -413,7 +552,7 @@ mod tests {
     #[test]
     fn on_its_side_with_the_keyboard_up_the_bar_gives_way_to_the_terminal() {
         let insets = Insets { top: 0.0, left: 62.0, right: 62.0, bottom: 200.0 };
-        let phone = Phone { screen: Screen::Terminal, insets, keyboard: true };
+        let phone = Phone { screen: Screen::Terminal, insets, keyboard: true, ..Phone::default() };
         let frame = layout(874.0, 402.0, &phone, false);
         assert_eq!(frame.region(Kind::NavBar), None);
         assert_eq!(frame.region(Kind::Terminal).unwrap().y, 0.0);
@@ -421,9 +560,23 @@ mod tests {
     }
 
     #[test]
+    fn a_connected_keyboard_leaves_the_bar_out_until_the_software_one_is_up() {
+        let insets = Insets { top: 62.0, bottom: 34.0, ..Insets::default() };
+        let phone = Phone { screen: Screen::Terminal, insets, ..Phone::default() };
+        let attached = Phone { hardware_keyboard: true, ..phone };
+        let frame = layout(402.0, 874.0, &attached, false);
+        assert_eq!(frame.region(Kind::KeyBar), None);
+        let terminal = frame.region(Kind::Terminal).unwrap();
+        assert_eq!(terminal.y + terminal.height, 874.0 - insets.bottom);
+        let typing = Phone { keyboard: true, ..attached };
+        assert!(layout(402.0, 874.0, &typing, false).region(Kind::KeyBar).is_some());
+        assert!(layout(402.0, 874.0, &phone, false).region(Kind::KeyBar).is_some());
+    }
+
+    #[test]
     fn a_plugin_takes_the_screen_under_its_own_bar() {
         let insets = Insets { top: 62.0, bottom: 34.0, ..Insets::default() };
-        let phone = Phone { screen: Screen::Terminal, insets, keyboard: true };
+        let phone = Phone { screen: Screen::Terminal, insets, keyboard: true, ..Phone::default() };
         let frame = layout(402.0, 874.0, &phone, true);
         let plugin = frame.region(Kind::Plugin).unwrap();
         assert_eq!(plugin.y, frame.region(Kind::NavBar).unwrap().height);
@@ -443,13 +596,27 @@ mod tests {
     fn every_key_is_on_the_row_in_order_and_inside_the_safe_area() {
         let insets = Insets { left: 62.0, right: 62.0, ..Insets::default() };
         let bar = Rect::new(0.0, 300.0, 874.0, Touch::KEY_BAR);
-        let keys = bar_keys(bar, insets);
-        assert_eq!(keys.iter().map(|(key, _)| *key).collect::<Vec<_>>(), BarKey::ROW);
-        let first = keys.first().unwrap().1;
-        let last = keys.last().unwrap().1;
+        let laid = bar_keys(bar, insets, &bar_order(&[]));
+        let mut order: Vec<BarKey> = laid.keys.iter().map(|(key, _)| *key).collect();
+        order.push(BarKey::Keyboard);
+        assert_eq!(order, BarKey::ROW);
+        let first = laid.keys.first().unwrap().1;
+        let last = laid.keys.last().unwrap().1;
         assert!(first.x >= 62.0);
-        assert!(last.x + last.width <= 874.0 - 62.0 + 0.01);
-        assert!(keys.windows(2).all(|pair| pair[0].1.x + pair[0].1.width <= pair[1].1.x));
+        // On its side the whole row fits beside the keyboard's key.
+        assert!(last.x + last.width <= laid.keyboard.x);
+        assert!(laid.keyboard.x + laid.keyboard.width <= 874.0 - 62.0 + 0.01);
+        assert!(laid.keys.windows(2).all(|pair| pair[0].1.x + pair[0].1.width <= pair[1].1.x));
+    }
+
+    #[test]
+    fn a_narrow_phone_scrolls_the_row_and_keeps_the_keyboard_key() {
+        let bar = Rect::new(0.0, 600.0, 390.0, Touch::KEY_BAR);
+        let laid = bar_keys(bar, Insets::default(), &bar_order(&[]));
+        assert!(laid.keys.iter().all(|(_, rect)| rect.width >= Touch::KEY_MIN));
+        assert!(laid.row_width() > laid.strip.width, "the row runs on");
+        assert!(laid.strip.x + laid.strip.width <= laid.keyboard.x);
+        assert!(laid.keyboard.x + laid.keyboard.width <= 390.0);
     }
 
     #[test]
@@ -475,5 +642,30 @@ mod tests {
         assert_eq!(Depth::between(hosts, terminal, f32::NAN), terminal);
         assert_eq!(Depth(1.7).value(), 1.0);
         assert_eq!(Depth(f32::NAN).value(), 0.0);
+    }
+
+    #[test]
+    fn a_drag_from_an_arrow_sends_an_arrow_per_step_and_carries_the_rest() {
+        let (keys, next) = arrow_steps((0.0, 0.0), (ARROW_TRAVEL * 2.5, -ARROW_TRAVEL));
+        assert_eq!(keys, [BarKey::Right, BarKey::Right, BarKey::Up]);
+        assert_eq!(next, (ARROW_TRAVEL * 2.0, -ARROW_TRAVEL));
+        assert!(arrow_steps((0.0, 0.0), (ARROW_TRAVEL * 0.9, 0.0)).0.is_empty());
+        assert_eq!(arrow_steps((10.0, 0.0), (10.0 - ARROW_TRAVEL, 0.0)).0, [BarKey::Left]);
+        assert!(BarKey::Up.is_arrow() && !BarKey::Tab.is_arrow());
+    }
+
+    #[test]
+    fn the_bar_is_in_the_saved_order_with_new_keys_after() {
+        assert_eq!(bar_order(&[]), BarKey::ROW[..13]);
+        let saved = ["up", "escape", "nonsense", "up", "keyboard"].map(String::from);
+        let order = bar_order(&saved);
+        assert_eq!(order[..2], [BarKey::Up, BarKey::Escape]);
+        assert_eq!(order.len(), 13);
+        assert!(!order.contains(&BarKey::Keyboard));
+        let moved = bar_moved(&order, BarKey::Escape, true);
+        assert_eq!(moved[..2], [BarKey::Escape, BarKey::Up]);
+        assert_eq!(bar_moved(&moved, BarKey::Escape, true), moved, "already first");
+        let names: Vec<String> = moved.iter().map(|key| key.name().to_owned()).collect();
+        assert_eq!(bar_order(&names), moved);
     }
 }

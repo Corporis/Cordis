@@ -219,6 +219,18 @@ impl Store {
         &self.closed
     }
 
+    /// The tabs open when the last run ended, taken out of the closed
+    /// ones, in the order they were open: what a launch reopens.
+    pub fn take_left_open(&mut self) -> Vec<Tab> {
+        let open = self.saved.as_ref().map(|manifest| manifest.open.clone()).unwrap_or_default();
+        open.into_iter()
+            .filter_map(|tab| {
+                let at = self.closed.iter().position(|kept| *kept == tab)?;
+                Some(self.closed.remove(at))
+            })
+            .collect()
+    }
+
     pub fn take(&mut self, index: usize) -> Tab {
         self.closed.remove(index)
     }
@@ -320,6 +332,35 @@ mod tests {
             !root.join("GPUI").join(archive.id.to_string()).exists(),
             "one it no longer names goes"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_tabs_left_open_are_taken_apart_from_the_ones_closed() {
+        let root = std::env::temp_dir().join(format!("tether-history-{}", Uuid::new_v4()));
+        let tab = |name: &str| Tab {
+            target: Target::local(),
+            name: name.into(),
+            index: 0,
+            terminals: vec![Terminal {
+                archive: Some(Archive::new()),
+                pinned: None,
+                directory: None,
+                attachments: Vec::new(),
+            }],
+            focused: 0,
+            layout: None,
+        };
+        let (closed, build, logs) = (tab("Closed"), tab("Build"), tab("Logs"));
+        let mut store = Store::open(&root).unwrap();
+        store.remember(closed.clone());
+        store.save(vec![build.clone(), logs.clone()]).unwrap();
+        drop(store);
+        let mut store = Store::open(&root).unwrap();
+        assert_eq!(store.take_left_open(), [build, logs]);
+        assert_eq!(store.closed(), [closed]);
+        assert!(store.take_left_open().is_empty(), "taken once");
+        drop(store);
         fs::remove_dir_all(root).unwrap();
     }
 

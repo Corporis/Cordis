@@ -25,6 +25,7 @@ sha2 = "0.10"
 base64 = "0.22"
 glob = "0.3"
 url = "2"
+percent-encoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 # Create SSH Key: a P-256 key as the Mac app makes one (`library::keygen`).

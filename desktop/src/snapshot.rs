@@ -311,6 +311,7 @@ fn chrome(
                 mark: None,
                 route: None,
                 renaming: None,
+                finding: None,
                 accessories: Vec::new(),
                 picker: Default::default(),
                 dragging: Default::default(),

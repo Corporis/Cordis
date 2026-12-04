@@ -56,8 +56,13 @@ pub struct TextField {
 }
 
 /// The touch Edit menu's verbs, in the order a phone's has them.
-const MENU: [(&str, Op); 4] =
-    [("Cut", Op::Cut), ("Copy", Op::Copy), ("Paste", Op::Paste), ("Select All", Op::SelectAll)];
+const MENU: [(&str, Op); 5] = [
+    ("Cut", Op::Cut),
+    ("Copy", Op::Copy),
+    ("Select", Op::SelectWord),
+    ("Select All", Op::SelectAll),
+    ("Paste", Op::Paste),
+];
 
 impl EventEmitter<FieldEvent> for TextField {}
 
@@ -111,6 +116,16 @@ impl TextField {
 
     pub fn text(&self) -> &str {
         self.line.text()
+    }
+
+    /// Holds `text` now, the caret at its end. Told to nobody: whoever
+    /// sets it already knows.
+    pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.history.settle();
+        let mut line = Line::selected(text);
+        line.end(false);
+        self.line = line;
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -170,7 +185,12 @@ impl TextField {
     }
 
     pub(crate) fn apply(&mut self, op: Op, cx: &mut Context<Self>) {
-        self.menu = None;
+        // Selecting from the touch menu keeps it up, now offering what a
+        // selection can do; anything else puts it away.
+        let menu = self.menu.take();
+        if matches!(op, Op::SelectWord | Op::SelectAll) {
+            self.menu = menu;
+        }
         match op {
             Op::Submit => self.finish(true, cx),
             Op::Cancel => self.finish(false, cx),
@@ -180,6 +200,11 @@ impl TextField {
             }
             Op::Delete(toward) => self.edit(cx, |line| editing::delete(line, toward)),
             Op::SelectAll => self.line.select_all(),
+            Op::SelectWord => {
+                self.history.settle();
+                self.line.word_left(false);
+                self.line.word_right(true);
+            }
             Op::Copy => {
                 if let Some(text) = self.selected_text() {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -242,16 +267,19 @@ impl TextField {
             )
     }
 
-    /// What the touch Edit menu offers now: Cut and Copy for a selection a
-    /// field may give away, Select All while there is text to select.
-    /// Paste always — asking the clipboard whether it holds text would
-    /// tell the person Tether read it.
+    /// What the touch Edit menu offers now, as a phone's does: Cut and Copy
+    /// for a selection a field may give away, Select while nothing is
+    /// selected, Select All while not everything is. Paste always — asking
+    /// the clipboard whether it holds text would tell the person Tether
+    /// read it.
     fn menu_verbs(&self) -> Vec<(&'static str, Op)> {
         let selected = self.selected_text().is_some();
+        let empty = self.line.selection().is_empty() && !self.line.text().is_empty();
         let unselected = self.line.selection().len() < self.line.text().len();
         MENU.into_iter()
             .filter(|(_, op)| match op {
                 Op::Cut | Op::Copy => selected,
+                Op::SelectWord => empty,
                 Op::SelectAll => unselected,
                 _ => true,
             })
@@ -643,6 +671,40 @@ mod input {
         cx.run_until_parked();
         assert_eq!(text(&field, cx), "ssh.example.org");
         assert!(cx.debug_bounds("field-menu-Paste").is_none(), "the menu goes once used");
+    }
+
+    /// Select from the menu takes the word at the caret and leaves the menu
+    /// up, now with Copy: one press and two taps copy a word.
+    #[gpui::test]
+    fn select_keeps_the_menu_up_to_copy_what_it_took(cx: &mut TestAppContext) {
+        let (field, cx) = cx.add_window_view(|_, cx| {
+            TextField::form("ada lovelace", style(), 0xFFFFFF, 0x0A84FF, cx)
+        });
+        cx.simulate_resize(gpui::size(gpui::px(400.0), gpui::px(200.0)));
+        cx.run_until_parked();
+        let at = gpui::point(gpui::px(200.0), gpui::px(10.0));
+        cx.simulate_event(gpui::LongPressEvent {
+            phase: gpui::TouchPhase::Started,
+            start_position: at,
+            position: at,
+        });
+        cx.run_until_parked();
+        field.update(cx, |field, _| field.line.end(false));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("field-menu-Copy").is_none(), "nothing selected yet");
+        let select = cx.debug_bounds("field-menu-Select").expect("Select is offered").center();
+        cx.simulate_click(select, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("field-menu-Select").is_none(), "a word is selected");
+        let copy = cx.debug_bounds("field-menu-Copy").expect("the menu stays up").center();
+        cx.simulate_click(copy, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("lovelace")
+        );
+        assert!(cx.debug_bounds("field-menu-Paste").is_none(), "copying puts it away");
+        assert_eq!(text(&field, cx), "ada lovelace");
     }
 
     /// The Edit menu reaches the focused field.

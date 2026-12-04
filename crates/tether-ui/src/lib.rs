@@ -25,7 +25,8 @@ pub mod phone;
 pub use chrome::Chrome;
 pub use form::{Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, Slot, Tone};
 pub use frame::{
-    Canvas, Form, Frame, Hit, Kind, Placement, Rect, Region, Role, Side, Tab, Workspace, layout,
+    Canvas, Form, Frame, Hit, Kind, Meter, MeterTone, Placement, Rect, Region, Role, Side, Tab,
+    Workspace, layout,
 };
 pub use icon::Icon;
 pub use line::Line;

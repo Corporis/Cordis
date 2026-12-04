@@ -31,6 +31,17 @@ pub(crate) struct Terminal {
     pub(crate) told: Told,
     /// Plugin states kept with it in history, given to its plugins as they attach.
     pub(crate) plugin_states: Vec<(String, Vec<u8>)>,
+    /// What its program asked of a person who was not watching, and the
+    /// work it says it is doing.
+    pub(crate) attention: Attention,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Attention {
+    /// It asked while nobody watched, and has not been seen since: its
+    /// chip says so, and further bells are not notified again.
+    pub(crate) waiting: bool,
+    pub(crate) progress: Option<tether_core::terminal::Progress>,
 }
 
 impl Terminal {
@@ -45,6 +56,7 @@ impl Terminal {
             history: None,
             told: Told::default(),
             plugin_states: Vec::new(),
+            attention: Attention::default(),
         }
     }
 
@@ -76,6 +88,10 @@ pub(crate) struct Reach {
     /// The host as this terminal last dialled it: what a lease is lent
     /// against and a Reconnect is checked against.
     pub(crate) dialled: Option<Host>,
+    /// Which of the host's addresses it reached, when it lists several:
+    /// tried first when it reconnects, so a login node's tmux is found
+    /// again.
+    pub(crate) node: Option<String>,
 }
 
 impl Reach {

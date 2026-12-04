@@ -1,5 +1,8 @@
 //! The visible text, cursor and Kitty images from one Ghostty render state.
 
+mod find;
+mod prompts;
+
 use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 use std::io::Cursor as Reader;
@@ -76,6 +79,10 @@ pub(crate) struct Ghostty {
     display: Rc<RefCell<Display>>,
     /// `None` until a frontend has said how big it draws one.
     cell_size: Option<[u32; 2]>,
+    /// The search a person is running, while they are.
+    search: Option<ghostty_vt::search::Search>,
+    /// The prompt last moved to (`jump_to_prompt`).
+    jumped: Option<prompts::Jumped>,
 }
 
 // The C API requires serial access to a terminal and allows access from the
@@ -140,6 +147,8 @@ impl Ghostty {
                 captured: false,
             })),
             cell_size: None,
+            search: None,
+            jumped: None,
         };
         let display = Rc::clone(&engine.display);
         engine.terminal.set_render_hold(Some(Box::new(move |terminal, held| {
@@ -294,11 +303,7 @@ impl Ghostty {
         if rows.is_empty() || height == 0 {
             return Vec::new();
         }
-        let shown = if self.terminal.is_viewport_active() == Ok(true) {
-            Some(ScrollViewport::Bottom)
-        } else {
-            self.terminal.scrollbar().ok().map(|bar| ScrollViewport::Row(bar.offset as usize))
-        };
+        let shown = self.shown_viewport();
         let mut out = Vec::with_capacity(rows.len());
         let mut top = rows.start;
         while top < rows.end {
@@ -309,8 +314,18 @@ impl Ghostty {
             );
             top += count;
         }
-        self.terminal.scroll_viewport(shown.unwrap_or(ScrollViewport::Bottom));
+        self.terminal.scroll_viewport(shown);
         out
+    }
+
+    /// Where the viewport is, to be put back after paging it over rows.
+    fn shown_viewport(&self) -> ScrollViewport {
+        if self.terminal.is_viewport_active() == Ok(true) {
+            return ScrollViewport::Bottom;
+        }
+        self.terminal
+            .scrollbar()
+            .map_or(ScrollViewport::Bottom, |bar| ScrollViewport::Row(bar.offset as usize))
     }
 
     fn archive_row(&self, columns: u16, space: Space, row: usize) -> Option<HistoryRow> {

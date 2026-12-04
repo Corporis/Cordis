@@ -19,9 +19,11 @@ use tokio::runtime::Runtime;
 
 use crate::palette::Palette;
 
+mod attention;
 mod cache_sweep;
 mod chrome_input;
 mod clipboard;
+mod find;
 mod frames;
 mod input;
 mod panes;
@@ -70,6 +72,17 @@ pub(crate) struct Desktop {
     pub(crate) refused: crate::connect::Refused,
     /// Hosts whose lost-connection question is up: one at a time each.
     pub(crate) lost_asking: std::collections::HashSet<String>,
+    /// Hosts whose connection went while the app was away: their terminals
+    /// reconnect when it is back in front, without asking.
+    pub(crate) lost_away: std::collections::HashSet<String>,
+    /// Logins kept a while after their last terminal closed, by host.
+    pub(crate) kept: std::collections::HashMap<String, crate::hosting::kept::Kept>,
+    /// The keyboard is guarded: the terminal in front waits at a password
+    /// prompt (`platform::guard_keyboard`).
+    pub(crate) guarding: bool,
+    /// Tabs whose typing goes to every terminal in them (Broadcast Input).
+    pub(crate) broadcasting:
+        std::collections::HashSet<tether_desktop_core::workspaces::WorkspaceId>,
     /// Where a login's questions go.
     pub(crate) questions: tokio::sync::mpsc::UnboundedSender<crate::connect::Question>,
     /// A close is being checked or asked; another waits for it.
@@ -78,6 +91,8 @@ pub(crate) struct Desktop {
     frame_expected: bool,
     /// The chip that is a rename field: the name is its, wherever the chip is by then.
     renaming: Option<Renaming>,
+    /// The terminal the host bar's find field searches, while it is up.
+    finding: Option<tether_desktop_core::split::PaneId>,
     /// A terminal's menu open on a phone's screen, waiting on a pick.
     pub(crate) phone_menu: Option<crate::menus::PhoneMenu>,
     /// Whether the window is the active one: a phone's app in front.
@@ -135,10 +150,15 @@ impl Desktop {
             kept_declined: std::collections::HashSet::new(),
             refused: Default::default(),
             lost_asking: std::collections::HashSet::new(),
+            lost_away: std::collections::HashSet::new(),
+            kept: std::collections::HashMap::new(),
+            guarding: false,
+            broadcasting: std::collections::HashSet::new(),
             questions,
             closing: false,
             frame_expected: false,
             renaming: None,
+            finding: None,
             phone_menu: None,
             foreground: window.is_window_active(),
             devices: None,
@@ -208,7 +228,11 @@ impl Desktop {
         self.hosts = self.listed();
         self.set_terminal_appearance(terminal, cx);
         self.restore_column_widths(cx);
-        if !self.open_named_host(window, cx) {
+        let prefs = tether_desktop_core::quick::Preferences::load();
+        let order = tether_ui::phone::bar_order(&prefs.key_bar);
+        self.chrome.update(cx, |view, _| view.phone.key_order = order);
+        let reopen = prefs.reopen_tabs && self.open_at_launch.is_none();
+        if !self.open_named_host(window, cx) && !(reopen && self.reopen_left_open(window, cx)) {
             if self.open_at_launch.is_none() && open_local && crate::platform::LOCAL_SHELL {
                 self.open(None, window, cx);
             } else {
@@ -223,9 +247,16 @@ impl Desktop {
         self.offer_import(cx);
         self.follow_handoff(cx);
         self.sweep_cache_on_a_timer(window, cx);
-        cx.observe_window_activation(window, |this, window, _| {
+        self.expire_kept_on_a_timer(window, cx);
+        #[cfg(target_os = "ios")]
+        crate::platform::install_pinch(window);
+        cx.observe_window_activation(window, |this, window, cx| {
             this.foreground = window.is_window_active();
             this.keep_sessions();
+            this.mark_seen();
+            this.reconnect_lost_away(window, cx);
+            this.sync(cx);
+            this.sync_tab_chips(cx);
         })
         .detach();
     }
@@ -274,6 +305,9 @@ impl Desktop {
             ChromeEvent::NewTab => self.open(None, window, cx),
             ChromeEvent::Renamed(_, name) => self.finish_rename(&name),
             ChromeEvent::RenameCancelled => self.renaming = None,
+            ChromeEvent::Find(text) => self.find_text(&text, cx),
+            ChromeEvent::FindStep { older } => self.find_step(older, window, cx),
+            ChromeEvent::FindEnded => self.end_find(window, cx),
             ChromeEvent::PickHost(index) => {
                 if let Some(id) = self.picker_ids.get(index).cloned() {
                     self.choose_host(&id, window, cx);
@@ -321,6 +355,9 @@ impl Desktop {
         // Every refresh of the list ends here, whoever read it.
         self.release_continued();
         self.leave_missing_hosts();
+        self.follow_find(cx);
+        self.mark_seen();
+        self.guard_keyboard();
         self.persist_history();
         self.name_terminals();
         self.keep_sessions();
@@ -387,6 +424,7 @@ impl Desktop {
             .map(|id| {
                 let mark = self.plugins.mark(id);
                 let indicator = self.plugin_indicator(id).map(|mark| (mark.color, mark.label));
+                let attention = self.terminals.get(id).map(|record| record.attention);
                 tether_ui::Tab {
                     title: mark
                         .as_ref()
@@ -395,6 +433,8 @@ impl Desktop {
                     selected: selected == Some(id),
                     symbol: mark.map(|mark| mark.symbol).unwrap_or_default(),
                     indicator,
+                    waiting: attention.is_some_and(|attention| attention.waiting),
+                    progress: attention.and_then(|attention| attention::meter(attention.progress)),
                 }
             })
             .collect();

@@ -14,8 +14,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tether_terminal::{
-    FrameDelta, Input, Link, Options, Palette, Position, Screen, ScreenSize, Scroll, Terminal,
-    Viewport,
+    Found, FoundInView, FrameDelta, Input, Link, Notice, Options, Palette, Position, Progress,
+    Screen, ScreenSize, Scroll, Terminal, Viewport,
 };
 
 pub use self::share::Share;
@@ -124,6 +124,9 @@ impl TerminalSession {
             modes: Mutex::new(modes),
             scroll_live: AtomicBool::new(false),
             clipboard: Mutex::new(None),
+            notices: Mutex::new(Vec::new()),
+            progress: Mutex::new(None),
+            asks_secret: AtomicBool::new(false),
             shares: Mutex::new(Vec::new()),
             released: std::sync::atomic::AtomicBool::new(false),
             sized_for: AtomicU64::new(OWN),
@@ -237,6 +240,26 @@ impl TerminalSession {
         self.shared.clipboard.lock().expect("clipboard lock poisoned").take()
     }
 
+    /// The bell and the notifications the program asked for since the last
+    /// call, oldest first. A consumer polls on every repaint, hidden tabs
+    /// included: those are the ones a person is not watching.
+    ///
+    /// Does not touch the terminal: the pump moves them out as it feeds.
+    pub fn take_notices(&self) -> Vec<Notice> {
+        std::mem::take(&mut *self.shared.notices.lock().expect("notices lock poisoned"))
+    }
+
+    /// The cursor waits at a password, passphrase or PIN prompt, as of the
+    /// last feed: a frontend guards the keyboard while it does.
+    pub fn asks_secret(&self) -> bool {
+        self.shared.asks_secret.load(Ordering::Acquire)
+    }
+
+    /// The work the program says it is doing (OSC 9;4), as of the last feed.
+    pub fn progress(&self) -> Option<Progress> {
+        *self.shared.progress.lock().expect("progress lock poisoned")
+    }
+
     /// Drops scrollback above `keep` lines for the rest of the session.
     pub fn release_history(&self, keep: usize) {
         {
@@ -269,6 +292,46 @@ impl TerminalSession {
     pub fn scroll(&self, scroll: Scroll) {
         self.shared.lock().scroll(scroll);
         self.shared.announce();
+    }
+
+    /// Shows the previous shell prompt (`older`) or the next at the top of
+    /// the screen; `false` when the far side marks none that way (OSC 133).
+    pub fn jump_to_prompt(&self, older: bool) -> bool {
+        let moved = self.shared.lock().jump_to_prompt(older);
+        if moved {
+            self.shared.announce();
+        }
+        moved
+    }
+
+    /// The output of the command before the prompt in front, as text.
+    pub fn last_output(&self) -> Option<String> {
+        self.shared.lock().last_output()
+    }
+
+    /// Looks for `needle` on the screen and in the history behind it, and
+    /// moves the viewport to the newest match; `None` stops looking.
+    pub fn find(&self, needle: Option<&str>) -> Found {
+        let found = self.shared.lock().find(needle);
+        self.shared.announce();
+        found
+    }
+
+    /// Moves to the next match toward older output, or toward newer.
+    pub fn find_step(&self, older: bool) -> Found {
+        let found = self.shared.lock().find_step(older);
+        self.shared.announce();
+        found
+    }
+
+    /// Where the search stands, counting output written since it began.
+    pub fn found(&self) -> Found {
+        self.shared.lock().found()
+    }
+
+    /// The matches on the rows in view, for marking as they are drawn.
+    pub fn found_in_view(&self) -> FoundInView {
+        self.shared.lock().found_in_view()
     }
 
     /// Where the viewport is, and how much history is behind it.

@@ -19,8 +19,6 @@ mod mac_dialog;
 #[cfg(target_os = "macos")]
 mod mac_menu;
 #[cfg(target_os = "macos")]
-pub(crate) mod mac_notifications;
-#[cfg(target_os = "macos")]
 mod mac_open;
 #[cfg(target_os = "macos")]
 mod mac_page;
@@ -28,6 +26,8 @@ mod mac_page;
 mod mac_page_isolation;
 #[cfg(target_os = "macos")]
 mod mac_quick;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) mod notifications;
 #[cfg(target_os = "macos")]
 pub(crate) use mac_quick::keep_frame;
 #[cfg(target_os = "macos")]
@@ -71,6 +71,13 @@ pub(crate) use mac::{
 pub(crate) fn open_external(_url: &str) -> bool {
     false
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use mac::dock_badge;
+
+/// Only a Mac has a Dock.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn dock_badge(_label: Option<&str>) {}
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn open_folder(_path: &std::path::Path) -> bool {
@@ -184,6 +191,10 @@ mod ios_keep_alive;
 #[cfg(target_os = "ios")]
 mod ios_palette;
 #[cfg(target_os = "ios")]
+mod ios_pinch;
+#[cfg(target_os = "ios")]
+pub use ios_pinch::install as install_pinch;
+#[cfg(target_os = "ios")]
 mod ios_sheet;
 #[cfg(target_os = "ios")]
 mod ios_symbols;
@@ -258,6 +269,25 @@ pub fn hold_sessions(hold: bool) {
 #[cfg(not(target_os = "ios"))]
 pub fn hold_sessions(_hold: bool) {}
 
+/// A keyboard is connected to the phone (`GCKeyboard`): its keys stand
+/// in for the key bar's.
+#[cfg(target_os = "ios")]
+pub fn hardware_keyboard() -> bool {
+    #[link(name = "GameController", kind = "framework")]
+    unsafe extern "C" {}
+    let Some(class) = objc2::runtime::AnyClass::get(c"GCKeyboard") else { return false };
+    // SAFETY: `+[GCKeyboard coalescedKeyboard]` takes nothing and returns
+    // an object or nil.
+    let keyboard: *mut objc2::runtime::AnyObject =
+        unsafe { objc2::msg_send![class, coalescedKeyboard] };
+    !keyboard.is_null()
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn hardware_keyboard() -> bool {
+    false
+}
+
 /// Whether the window can be glass. A phone's is opaque, and has no tab
 /// strip to lay out: Appearance offers neither there.
 pub const GLASS: bool = !cfg!(target_os = "ios");
@@ -304,9 +334,19 @@ pub enum Command {
         plugin: String,
         token: String,
     },
+    /// A terminal's notification, clicked: that terminal, by its pane key.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    TerminalNotification(u64),
     /// `tether://plugin/<id>`: a plugin's Live Activity or notification,
     /// tapped. Its page opens.
     OpenPlugin(String),
+    /// A page to open in the browser, asked for off the window's thread.
+    OpenUrl(String),
+    /// A pinch on a phone: the text a step bigger (`1`) or smaller (`-1`).
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    TextStep(i8),
+    /// An `ssh://` link opened: the host it names, or a new one filled in.
+    OpenDestination(tether_desktop_core::destination::Destination),
     /// A Mac's terminal, offered through Handoff and tapped: its activity's
     /// `userInfo`, asked about before anything connects. An iPhone's.
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -379,6 +419,27 @@ pub fn reveal() {
 }
 #[cfg(not(target_os = "macos"))]
 pub fn reveal() {}
+
+/// Secure keyboard entry, as Terminal's: while on, no other process reads
+/// the keys typed. Called only on a change: the system counts its calls.
+#[cfg(target_os = "macos")]
+pub fn guard_keyboard(on: bool) {
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn EnableSecureEventInput() -> i32;
+        fn DisableSecureEventInput() -> i32;
+    }
+    // SAFETY: both take nothing and only count; calls are paired by the caller.
+    unsafe {
+        if on {
+            EnableSecureEventInput();
+        } else {
+            DisableSecureEventInput();
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn guard_keyboard(_on: bool) {}
 
 #[cfg(target_os = "macos")]
 pub fn apply_preferences() {
@@ -524,8 +585,31 @@ pub(crate) fn reduce_motion() -> bool {
     false
 }
 
+/// How far fingers spread or close before the text steps: a pinch's
+/// scale, from where the last step left it, to a step or none.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn pinch_step(scale: f64) -> Option<i8> {
+    const STEP: f64 = 0.15;
+    if scale >= 1.0 + STEP {
+        Some(1)
+    } else if scale <= 1.0 / (1.0 + STEP) {
+        Some(-1)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pinch_steps_once_it_has_spread_or_closed_far_enough() {
+        assert_eq!(super::pinch_step(1.0), None);
+        assert_eq!(super::pinch_step(1.1), None);
+        assert_eq!(super::pinch_step(1.2), Some(1));
+        assert_eq!(super::pinch_step(0.9), None);
+        assert_eq!(super::pinch_step(0.8), Some(-1));
+    }
+
     use super::windows_path;
 
     #[test]

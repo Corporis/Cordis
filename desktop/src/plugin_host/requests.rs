@@ -253,7 +253,7 @@ fn open_settings(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, url: S
 
 #[cfg(target_os = "macos")]
 fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
-    platform::mac_notifications::deliver(&plugin, notice, reply);
+    platform::notifications::deliver(&plugin, notice, reply);
     true
 }
 
@@ -267,7 +267,7 @@ fn notify(_: String, _: Notification, reply: oneshot::Sender<bool>) -> bool {
 
 fn notification_permission(request: bool, reply: oneshot::Sender<bool>) -> bool {
     #[cfg(target_os = "macos")]
-    platform::mac_notifications::permission(request, reply);
+    platform::notifications::permission(request, reply);
     #[cfg(not(target_os = "macos"))]
     {
         let _ = request;

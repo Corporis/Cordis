@@ -36,7 +36,7 @@ fn phone(
     let insets = Insets { top: 62.0, bottom: 34.0, ..Insets::default() };
     let (view, cx) = cx.add_window_view(|_, _| ChromeView {
         workspace: Workspace {
-            form: Form::Phone(Phone { screen: Screen::Hosts, insets, keyboard: false }),
+            form: Form::Phone(Phone { screen: Screen::Hosts, insets, ..Phone::default() }),
             ..Workspace::mac(WIDTH, HEIGHT)
         },
         hosts: vec![host("build"), host("web")],

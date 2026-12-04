@@ -36,6 +36,14 @@ pub(crate) enum Command {
     CloseWindow,
     Copy,
     Paste,
+    /// Find in the terminal in front, on the host bar.
+    Find,
+    FindNext,
+    FindPrevious,
+    /// The shell prompts the far side marks (OSC 133).
+    PreviousPrompt,
+    NextPrompt,
+    CopyLastOutput,
     ChangeHost,
     ConnectSsh,
     ConnectTunnel,
@@ -59,6 +67,11 @@ pub(crate) enum Command {
     KeepOnTop,
     Minimize,
     FullScreen,
+    TextBigger,
+    TextSmaller,
+    TextActualSize,
+    Broadcast,
+    QuickSelect,
 }
 
 type Slots = [Option<KeyBinding>; 2];
@@ -102,7 +115,18 @@ const GROUPS: &[(&str, &[Definition])] = &[
             command("Close Window", "closeWindow", CloseWindow, "Cmd+Shift+w"),
         ],
     ),
-    ("Edit", &[command("Copy", "copy", Copy, "Cmd+c"), command("Paste", "paste", Paste, "Cmd+v")]),
+    (
+        "Edit",
+        &[
+            command("Copy", "copy", Copy, "Cmd+c"),
+            command("Paste", "paste", Paste, "Cmd+v"),
+            command("Find…", "find", Find, "Cmd+f"),
+            command("Find Next", "findNext", FindNext, "Cmd+g"),
+            command("Find Previous", "findPrevious", FindPrevious, "Cmd+Shift+g"),
+            command("Copy Last Output", "copyLastOutput", CopyLastOutput, "Cmd+Shift+a"),
+            command("Quick Select", "quickSelect", QuickSelect, "Cmd+Shift+space"),
+        ],
+    ),
     (
         "View",
         &[
@@ -111,6 +135,9 @@ const GROUPS: &[(&str, &[Definition])] = &[
             command("Toggle Tab Bar", "toggleTabBar", ToggleTabs, ""),
             command("Inspector", "inspector", Inspector, ""),
             command("Zen Mode", "zen", Zen, "Cmd+Shift+z"),
+            command("Make Text Bigger", "textBigger", TextBigger, "Cmd+="),
+            command("Make Text Smaller", "textSmaller", TextSmaller, "Cmd+-"),
+            command("Actual Size", "textActualSize", TextActualSize, "Cmd+0"),
         ],
     ),
     (
@@ -130,11 +157,14 @@ const GROUPS: &[(&str, &[Definition])] = &[
             command("Reconnect", "reconnect", Reconnect, ""),
             command("Previous Terminal", "previousTerminal", PreviousTerminal, "Cmd+Alt+up"),
             command("Next Terminal", "nextTerminal", NextTerminal, "Cmd+Alt+down"),
+            command("Previous Prompt", "previousPrompt", PreviousPrompt, "Cmd+up"),
+            command("Next Prompt", "nextPrompt", NextPrompt, "Cmd+down"),
             command("Split Left", "splitLeft", Split(Direction::Left), ""),
             command("Split Right", "splitRight", Split(Direction::Right), "Cmd+\\"),
             command("Split Up", "splitUp", Split(Direction::Up), ""),
             command("Split Down", "splitDown", Split(Direction::Down), "Cmd+Shift+\\"),
             command("Join All Splits", "joinGroups", JoinSplits, ""),
+            command("Broadcast Input", "broadcastInput", Broadcast, "Cmd+Alt+i"),
         ],
     ),
     (

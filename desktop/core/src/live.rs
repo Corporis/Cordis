@@ -39,9 +39,38 @@ pub fn living(id: &str, name: &str, status: &Status, accent: u32) -> Option<Live
     })
 }
 
+/// What a terminal's activity is known by. No plugin's id has a `:`, so
+/// a tap on one (`tether://plugin/<id>`) is told apart.
+const TERMINAL: &str = "terminal:";
+
+/// A terminal whose program says how its work is going (OSC 9;4): its
+/// title, how far it is, and the colour its tab's line has.
+pub fn terminal(key: u64, title: &str, done: Option<u8>, tint: u32) -> Live {
+    Live {
+        id: format!("{TERMINAL}{key}"),
+        name: title.chars().take(NAME).collect(),
+        detail: done.map(|done| format!("{done}%")).unwrap_or_default(),
+        tint,
+    }
+}
+
+/// The terminal a tapped activity is, when it is a terminal's.
+pub fn terminal_key(id: &str) -> Option<u64> {
+    id.strip_prefix(TERMINAL)?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminal_at_work_is_its_own_activity() {
+        let live = terminal(12, "make — lumi", Some(40), 0x0A84FF);
+        assert_eq!((live.detail.as_str(), terminal_key(&live.id)), ("40%", Some(12)));
+        assert_eq!(terminal(3, "x", None, 0).detail, "");
+        assert_eq!(terminal_key("nerve.jobs"), None);
+        assert_eq!(terminal_key("terminal:x"), None);
+    }
 
     fn status(sweep: bool, segments: Vec<(u32, f32)>) -> Status {
         Status {

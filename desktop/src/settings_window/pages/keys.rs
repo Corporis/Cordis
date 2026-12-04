@@ -63,12 +63,51 @@ pub(in crate::settings_window) fn key_bindings_page(entries: &[KeyEntry], form: 
             rows: shown.iter().filter(|entry| entry.group == name).map(row).collect(),
         }));
     }
+    groups.extend(key_bar_group());
     Page {
         key: "key-bindings".into(),
         title: Section::KeyBindings.title().into(),
         groups,
         ..Page::default()
     }
+}
+
+/// A key bar key moved a place earlier or later: the action ids.
+pub(in crate::settings_window) const BAR_EARLIER: &str = "keybar-earlier:";
+pub(in crate::settings_window) const BAR_LATER: &str = "keybar-later:";
+
+/// The phone's key bar, in its order, each key moved up or down. A phone's
+/// alone: a Mac has no bar.
+fn key_bar_group() -> Option<Group> {
+    if !cfg!(target_os = "ios") {
+        return None;
+    }
+    use tether_ui::phone::bar_order;
+    let order = bar_order(&tether_desktop_core::quick::Preferences::load().key_bar);
+    let last = order.len().saturating_sub(1);
+    let rows = order
+        .iter()
+        .enumerate()
+        .map(|(at, key)| Row::Actions {
+            label: key.label().into(),
+            value: String::new(),
+            actions: vec![
+                tether_ui::RowAction {
+                    id: format!("{BAR_EARLIER}{}", key.name()),
+                    icon: tether_ui::Icon::ChevronUp,
+                    help: "Move Up".into(),
+                    enabled: at > 0,
+                },
+                tether_ui::RowAction {
+                    id: format!("{BAR_LATER}{}", key.name()),
+                    icon: tether_ui::Icon::ChevronDown,
+                    help: "Move Down".into(),
+                    enabled: at < last,
+                },
+            ],
+        })
+        .collect();
+    Some(Group { header: Some("Key Bar".into()), rows })
 }
 
 fn header_rows(form: &KeysForm, conflicts: bool) -> Vec<Row> {

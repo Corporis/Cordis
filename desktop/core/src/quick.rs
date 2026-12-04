@@ -223,6 +223,13 @@ pub struct Preferences {
     pub frame: Option<Frame>,
     pub open_local: bool,
     pub history_lines: Option<u64>,
+    /// Settings ▸ History: the tabs open when the app last quit are opened
+    /// again at launch, each logging in. Off unless asked for: a dozen
+    /// tabs on a host with one-time codes would ask a dozen times.
+    pub reopen_tabs: bool,
+    /// The phone's key bar, in the order a person put it, by key name
+    /// (`tether_ui::phone::bar_order`); empty is the bar as it comes.
+    pub key_bar: Vec<String>,
     pub key_bindings: Option<KeyBindings>,
     /// Settings ▸ General ▸ When the Last Tab Closes: Quit, rather than
     /// staying with no open terminals (`LastTabPreference`).
@@ -298,6 +305,8 @@ impl Default for Preferences {
             frame: None,
             open_local: true,
             history_lines: Some(crate::history::DEFAULT_LINES),
+            reopen_tabs: false,
+            key_bar: Vec::new(),
             key_bindings: None,
             quit_after_last_tab: false,
             handoff: false,
@@ -400,6 +409,12 @@ impl Preferences {
         prefs.quit_after_last_tab =
             value.get("closeLastTab").and_then(Value::as_str) == Some("quit");
         prefs.handoff = value.get("handoff").and_then(Value::as_bool) == Some(true);
+        prefs.reopen_tabs = value.get("reopenTabs").and_then(Value::as_bool) == Some(true);
+        prefs.key_bar = value
+            .get("keyBar")
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
         if let Some(open_local) = value.get("openLocal").and_then(Value::as_bool) {
             prefs.open_local = open_local;
         }
@@ -456,6 +471,8 @@ impl Preferences {
             "closeLastTab": if self.quit_after_last_tab { "quit" } else { "stay" },
             "handoff": self.handoff,
             "historyLines": self.history_lines,
+            "reopenTabs": self.reopen_tabs,
+            "keyBar": self.key_bar,
             "keyBindings": self.key_bindings,
             "terminal": {
                 "fontPoints": self.terminal.font_points,

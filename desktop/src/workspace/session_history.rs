@@ -241,6 +241,30 @@ impl Desktop {
         self.open_tab_record(tab, host, window, cx);
     }
 
+    /// At launch, when Settings ▸ History asks: the tabs open when the app
+    /// last quit, in their order, each on its host as the library has it
+    /// now. One whose host is gone or changed stays in Reopen Closed Tab.
+    /// `false` when none was opened.
+    pub(crate) fn reopen_left_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(store) = &mut self.history.store else { return false };
+        let left = store.take_left_open();
+        let mut opened = false;
+        for tab in left {
+            match self.history_host(&tab.target).cloned() {
+                Some(host) => {
+                    self.open_tab_record(tab, host, window, cx);
+                    opened = true;
+                }
+                None => {
+                    if let Some(store) = &mut self.history.store {
+                        store.remember(tab);
+                    }
+                }
+            }
+        }
+        opened
+    }
+
     /// A tab from history, its terminals connecting.
     fn open_tab_record(
         &mut self,

@@ -1,11 +1,12 @@
 //! The keys a software keyboard does not have (`KeyBar`), in one row over
-//! it: Escape, the Control and Option latches, Tab, the arrows, and the
-//! keyboard's own show-or-hide. A latch lights while it is armed, so the
-//! next key is seen to carry it.
+//! it: Escape, the Control and Option latches, Tab and Shift-Tab, the
+//! arrows, the symbols a keyboard keeps a page away, and the keyboard's own
+//! show-or-hide, which stays put while the rest scrolls on a narrow phone.
+//! A latch lights while it is armed, so the next key is seen to carry it.
 
 use gpui::{ClickEvent, Context, FontWeight, IntoElement, div, prelude::*, px};
 use tether_ui::Rect;
-use tether_ui::phone::{BarKey, Phone, Touch, bar_keys};
+use tether_ui::phone::{BarKey, Phone, Touch, arrow_steps, bar_keys};
 
 use super::{ChromeEvent, ChromeView, glyph_in};
 use crate::icons::Style;
@@ -18,18 +19,41 @@ pub(super) fn bar(
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     let ink = view.ink;
-    let keys: Vec<gpui::AnyElement> = bar_keys(rect, phone.insets)
-        .into_iter()
+    let order = if view.phone.key_order.is_empty() {
+        tether_ui::phone::bar_order(&[])
+    } else {
+        view.phone.key_order.clone()
+    };
+    let laid = bar_keys(rect, phone.insets, &order);
+    let strip = laid.strip;
+    // Inside the strip, which scrolls: places from its leading edge.
+    let keys: Vec<gpui::AnyElement> = laid
+        .keys
+        .iter()
         .map(|(key, place)| {
-            let place = Rect { y: place.y - rect.y, ..place };
-            key_button(view, key, place, cx).into_any_element()
+            let place = Rect { x: place.x - strip.x, y: place.y - rect.y, ..*place };
+            key_button(view, *key, place, cx).into_any_element()
         })
         .collect();
+    let row =
+        div().relative().flex_none().w(px(laid.row_width())).h(px(strip.height)).children(keys);
+    let keyboard = Rect { y: laid.keyboard.y - rect.y, ..laid.keyboard };
     // The keyboard's own backdrop, as an input view styled `.keyboard` is.
     at(rect)
         .bg(paint(view.phone.colors.keys, 1.0))
         .child(hairline(rect.width, true, paint(ink.separator, ink.separator_alpha)))
-        .children(keys)
+        .child(
+            div()
+                .id("phone-key-strip")
+                .absolute()
+                .left(px(strip.x))
+                .top_0()
+                .w(px(strip.width))
+                .h(px(strip.height))
+                .overflow_x_scroll()
+                .child(row),
+        )
+        .child(key_button(view, BarKey::Keyboard, keyboard, cx))
 }
 
 fn key_button(
@@ -85,6 +109,61 @@ fn key_button(
             this.send(ChromeEvent::Key(key), cx);
         }))
         .child(face)
+        .when(key.is_arrow(), |button| button.child(arrow_drag(key, cx.entity())))
+}
+
+/// Claims a finger that lands on an arrow key, so a drag from it moves the
+/// cursor an arrow per [`tether_ui::phone::ARROW_TRAVEL`] rather than
+/// scrolling the row. Let go without travelling, it was a tap: that arrow.
+fn arrow_drag(key: BarKey, view: gpui::Entity<ChromeView>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let view = view.downgrade();
+            window.on_mouse_event(move |event: &gpui::TouchDragEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let point = (f32::from(event.position.x), f32::from(event.position.y));
+                let _ = view.update(cx, |view, cx| match event.phase {
+                    gpui::TouchPhase::Started => {
+                        if bounds.contains(&event.start_position) && !window.default_prevented() {
+                            window.prevent_default();
+                            view.phone.arrow_drag = Some((key, point, false));
+                        }
+                    }
+                    gpui::TouchPhase::Moved => {
+                        let Some((from, origin, _)) = view.phone.arrow_drag else { return };
+                        if from != key {
+                            return;
+                        }
+                        let (keys, next) = arrow_steps(origin, point);
+                        let sent = !keys.is_empty();
+                        for arrow in keys {
+                            view.send(ChromeEvent::Key(arrow), cx);
+                        }
+                        if let Some(drag) = &mut view.phone.arrow_drag {
+                            drag.1 = next;
+                            drag.2 |= sent;
+                        }
+                    }
+                    gpui::TouchPhase::Ended => {
+                        if let Some((from, _, sent)) = view.phone.arrow_drag
+                            && from == key
+                        {
+                            view.phone.arrow_drag = None;
+                            if !sent {
+                                view.send(ChromeEvent::Key(key), cx);
+                            }
+                        }
+                    }
+                    gpui::TouchPhase::Cancelled => view.phone.arrow_drag = None,
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// What an arrow key shows where no symbol is drawn.

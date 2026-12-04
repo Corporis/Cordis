@@ -17,6 +17,7 @@
 
 mod auth;
 mod error;
+mod greeting;
 mod host;
 mod key;
 mod server;

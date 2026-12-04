@@ -6,10 +6,12 @@ use ghostty_vt::terminal::Event;
 
 use crate::damage::{Changes, RowSpan, ScreenDamage};
 use crate::directory;
+use crate::find::{Found, FoundInView};
 use crate::ghostty::{Ghostty, TerminalImage};
 use crate::history::{Capture, Checkpoint, HistoryEvent, HistoryRow};
 use crate::input::{Input, Modifiers, PointerButton, PointerPhase};
 use crate::link::{self, Link};
+use crate::notice::{self, Notice, Notices, Progress};
 use crate::palette::Palette;
 use crate::screen::{Cell, Cursor, Modes, Screen};
 use crate::scroll::{Scroll, Viewport};
@@ -72,7 +74,14 @@ pub struct Terminal {
     last_cursor: Option<Cursor>,
     last_modes: Option<Modes>,
     title: String,
-    bell: bool,
+    /// The bell and notifications, until taken.
+    notices: Notices,
+    /// The work the program says it is doing (OSC 9;4).
+    progress: Option<Progress>,
+    /// The cursor was on a marked prompt after the last feed.
+    at_prompt: bool,
+    /// When the command now running left its prompt.
+    command_began: Option<std::time::Instant>,
     replies: Vec<u8>,
     clipboard: Option<String>,
     palette: Option<Palette>,
@@ -116,7 +125,10 @@ impl Terminal {
             last_cursor: None,
             last_modes: None,
             title: String::new(),
-            bell: false,
+            notices: Notices::default(),
+            progress: None,
+            at_prompt: false,
+            command_began: None,
             replies: Vec::new(),
             clipboard: None,
             palette: None,
@@ -195,6 +207,27 @@ impl Terminal {
         }
         self.display.cap_viewport(self.scrollback_limit);
         self.collect_events();
+        self.follow_command();
+    }
+
+    /// A marked prompt left is a command begun; one come back to, after
+    /// one began, is that command finished ([`Notice::Finished`]). A full
+    /// screen program is no prompt either way.
+    fn follow_command(&mut self) {
+        if self.display.is_alternate_screen() {
+            return;
+        }
+        let at_prompt = self.display.cursor_at_prompt();
+        match (self.at_prompt, at_prompt) {
+            (true, false) => self.command_began = Some(std::time::Instant::now()),
+            (false, true) => {
+                if let Some(began) = self.command_began.take() {
+                    self.notices.finished(began.elapsed());
+                }
+            }
+            _ => {}
+        }
+        self.at_prompt = at_prompt;
     }
 
     fn feed_recorded(&mut self, mut bytes: &[u8]) {
@@ -272,7 +305,11 @@ impl Terminal {
                 Event::PtyWrite(bytes) if reply_allowed(self.palette, &bytes) => {
                     self.replies.extend(bytes);
                 }
-                Event::Bell => self.bell = true,
+                Event::Bell => self.notices.bell(),
+                Event::DesktopNotification { title, body } => self.notices.message(&title, &body),
+                Event::ProgressReport { state, progress } => {
+                    self.progress = notice::progress(state, progress);
+                }
                 Event::PwdChanged(raw) => {
                     if let Some(directory) = directory::absolute(&raw) {
                         self.directory = Some(directory);
@@ -440,7 +477,6 @@ impl Terminal {
         self.last_modes = Some(modes);
 
         let title = std::mem::take(&mut self.title_changed).then(|| self.title.clone());
-        let bell = std::mem::take(&mut self.bell);
 
         // How much went past since the last time anyone asked. Measured from
         // the history's depth rather than counted during parsing, because the
@@ -461,7 +497,6 @@ impl Terminal {
             title,
             modes: modes_changed.then_some(modes),
             scrolled_lines,
-            bell,
         }
     }
 
@@ -555,11 +590,103 @@ impl Terminal {
                 viewport.offset.saturating_add_signed(lines as isize).min(viewport.history)
             }
         };
+        self.display.forget_jump();
         if offset != viewport.offset {
             self.display.set_viewport(offset);
             self.pending_full_damage = true;
             self.dirty = true;
         }
+    }
+
+    /// Shows the previous shell prompt (`older`) or the next at the top of
+    /// the screen. `false` when there is none that way: the far side marks
+    /// no prompts (OSC 133), a full-screen program is up, or this was the
+    /// last.
+    pub fn jump_to_prompt(&mut self, older: bool) -> bool {
+        if self.display.is_alternate_screen() {
+            return false;
+        }
+        let moved = self.display.jump_to_prompt(older, self.scrollback_limit);
+        if moved {
+            self.moved();
+        }
+        moved
+    }
+
+    /// The output of the command before the prompt the cursor is at, as
+    /// text. `None` when it printed nothing, or the far side marks no
+    /// prompts.
+    pub fn last_output(&mut self) -> Option<String> {
+        if self.display.is_alternate_screen() {
+            return None;
+        }
+        self.display.last_output()
+    }
+
+    /// The line the cursor waits on asks for a password, passphrase or PIN:
+    /// what a frontend guards the keyboard for, since the far side's echo
+    /// cannot be seen from here.
+    pub fn asks_secret(&self) -> bool {
+        let Some(cursor) = self.display.live_cursor() else { return false };
+        let row = usize::from(cursor.row);
+        let Some(line) = self.display.active_rows(self.size.columns, row..row + 1).pop() else {
+            return false;
+        };
+        let mut before = String::new();
+        let mut column = 0;
+        for cell in &line.cells {
+            if column >= cursor.column {
+                break;
+            }
+            before.push_str(&cell.text);
+            column += u16::from(cell.width.max(1));
+        }
+        crate::secret::asks(&before)
+    }
+
+    /// The bell and the notifications the program asked for since the
+    /// last call, oldest first.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        self.notices.take()
+    }
+
+    /// The work the program says it is doing; `None` once it says it is
+    /// done, or never said.
+    pub fn progress(&self) -> Option<Progress> {
+        self.progress
+    }
+
+    /// Looks for `needle` on the screen and in its history, and moves the
+    /// viewport to the newest match. `None` or an empty needle stops
+    /// looking and leaves the viewport where it is.
+    pub fn find(&mut self, needle: Option<&str>) -> Found {
+        let found = self.display.find(needle);
+        self.moved();
+        found
+    }
+
+    /// Moves to the next match toward older output (`older`) or newer,
+    /// wrapping past the last.
+    pub fn find_step(&mut self, older: bool) -> Found {
+        let found = self.display.find_step(older);
+        self.moved();
+        found
+    }
+
+    /// Where the search stands, counting what was written since it began.
+    pub fn found(&mut self) -> Found {
+        self.display.found()
+    }
+
+    /// The matches on the rows in view, for a frontend to mark.
+    pub fn found_in_view(&mut self) -> FoundInView {
+        self.display.found_in_view()
+    }
+
+    /// The viewport may have moved under the frontend: everything is drawn again.
+    fn moved(&mut self) {
+        self.pending_full_damage = true;
+        self.dirty = true;
     }
 
     /// A snapshot of the visible screen.

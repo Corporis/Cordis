@@ -25,6 +25,14 @@ pub(crate) fn open_external(url: &str) -> bool {
         .is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
 }
 
+/// The Dock icon's badge: the work under way in a terminal, or none.
+pub(crate) fn dock_badge(label: Option<&str>) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let tile = objc2_app_kit::NSApplication::sharedApplication(mtm).dockTile();
+    let label = label.map(NSString::from_str);
+    tile.setBadgeLabel(label.as_deref());
+}
+
 fn companion(plugin: &str, raw: &str) -> Option<Retained<objc2_foundation::NSBundle>> {
     use objc2_foundation::NSBundle;
     let url = NSURL::URLWithString(&NSString::from_str(raw))?;

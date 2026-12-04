@@ -39,6 +39,18 @@ pub enum Choice {
 pub type Entry = (String, Choice, bool);
 
 /// The menu behind `id`, or `None` when `id` is not one of these pickers.
+/// The font sizes Appearance offers, in points.
+const FONT_POINTS: std::ops::RangeInclusive<u8> = 10..=24;
+
+/// `current` a point bigger or smaller, within what Appearance offers, or
+/// the default size for `None`.
+pub fn stepped_font_points(current: u8, step: Option<i8>) -> u8 {
+    let Some(step) = step else { return crate::quick::TerminalAppearance::default().font_points };
+    let next = i16::from(current) + i16::from(step);
+    u8::try_from(next.clamp(i16::from(*FONT_POINTS.start()), i16::from(*FONT_POINTS.end())))
+        .unwrap_or(current)
+}
+
 pub fn entries(id: &str, prefs: &Preferences, faces: &[Face]) -> Option<Vec<Entry>> {
     let terminal = prefs.terminal;
     let entries = match id {
@@ -61,7 +73,7 @@ pub fn entries(id: &str, prefs: &Preferences, faces: &[Face]) -> Option<Vec<Entr
                 (name.into(), Choice::Vertical(vertical), vertical == terminal.vertical_tabs)
             })
             .to_vec(),
-        FONT_SIZE => (10..=24)
+        FONT_SIZE => FONT_POINTS
             .map(|size| (points(size), Choice::FontSize(size), size == terminal.font_points))
             .collect(),
         PADDING => (0..=40)
@@ -194,6 +206,10 @@ mod tests {
             (Scheme::Dark, Theme::Frosted, 80)
         );
         assert_eq!((terminal.vertical_tabs, terminal.font_points, terminal.padding), (true, 16, 4));
+        assert_eq!(stepped_font_points(13, Some(1)), 14);
+        assert_eq!(stepped_font_points(24, Some(1)), 24);
+        assert_eq!(stepped_font_points(10, Some(-1)), 10);
+        assert_eq!(stepped_font_points(18, None), 13);
         assert_eq!(prefs.fonts, crate::appearance::TerminalFonts::default());
         assert!(prefs.open_local);
     }

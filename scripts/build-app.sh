@@ -112,6 +112,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
+    <!-- ssh:// links open the host they name, or a new one filled in. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>$TETHER_BUNDLE_ID.ssh</string>
+            <key>CFBundleURLSchemes</key><array><string>ssh</string></array>
+        </dict>
+    </array>
     <!-- A password manager's export arrives as this activity (CredentialImport).
          The documentation names it ASCredentialExchangeActivityType; the
          constant's value is ASCredentialExchangeActivity. Both are declared. -->

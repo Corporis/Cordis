@@ -88,7 +88,7 @@ async fn attach(
     let history = history.and_then(Launch::archive);
     ssh.connect_recorded(TERM, &environment(), first_size(), options(), history)
         .await
-        .map(|session| Dialled { session: Arc::new(session), typed })
+        .map(|session| Dialled { session: Arc::new(session), typed, node: None })
         .map_err(|error| {
             let error = TetherError::ShellRefused { cause: error.cause };
             Failure::connection(login::describe(&error, &[]))
@@ -122,6 +122,7 @@ async fn log_in(request: &Login, ssh: SshClient) -> Option<Result<Dialled, Failu
         Ok(()) => attach(ssh, request.history.clone(), typed).await,
         Err(error) => Err(Failure {
             refused: login::refused(&error),
+            by_source: login::by_source(&error),
             reason: login::describe(&error, &[]),
             declined: questions.declined.load(Ordering::Relaxed),
             sign_in: None,
@@ -224,7 +225,9 @@ impl Questions {
         // A jump host's key is asked about too: name the one `ssh` names.
         let (host, port) = host_of(prompt).unwrap_or_else(|| self.place.clone());
         let question = login::trust(&host, port, &algorithm, &fingerprint);
-        self.asker.ask(question).await.map(|_| "yes".to_owned())
+        let reply = self.asker.ask(question).await?;
+        // Another key than the one published: `ssh` is told no.
+        (!login::published_differs(&reply, &fingerprint)).then(|| "yes".to_owned())
     }
 
     async fn unlock(&self, key: &str) -> Option<String> {

@@ -123,6 +123,13 @@ pub struct Overlay {
     pub selection_color: Rgba,
     /// What to underline a link with.
     pub link_color: Rgba,
+    /// Matches of a search on the rows in view, filled under the glyphs.
+    pub found: Vec<CellSpan>,
+    /// The match a person is on, filled over the others.
+    pub chosen: Vec<CellSpan>,
+    /// What to fill a match with, and the one a person is on.
+    pub found_color: Rgba,
+    pub chosen_color: Rgba,
 }
 
 /// Everything one frame needs painted, in paint order.

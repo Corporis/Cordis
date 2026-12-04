@@ -29,11 +29,19 @@ pub fn run(open: Option<String>) -> Result<(), String> {
     // The Dock, when the window is ordered out. A visible summon is not this:
     // that click activates the app, and the panel puts the main window back.
     app.on_reopen(|_| platform::reveal());
-    // A tap on a plugin's Live Activity: `tether://plugin/<id>`.
+    // A tap on a plugin's Live Activity: `tether://plugin/<id>`. An
+    // `ssh://` link: the host it names.
     app.on_open_urls(|urls| {
-        for plugin in urls.iter().filter_map(|url| tether_desktop_core::plugin_return::plugin(url))
-        {
-            platform::push_command(platform::Command::OpenPlugin(plugin));
+        for url in &urls {
+            if let Some(plugin) = tether_desktop_core::plugin_return::plugin(url) {
+                platform::push_command(platform::Command::OpenPlugin(plugin));
+            } else if let Some(destination) = url
+                .starts_with("ssh://")
+                .then(|| tether_desktop_core::destination::split(url))
+                .flatten()
+            {
+                platform::push_command(platform::Command::OpenDestination(destination));
+            }
         }
     });
     app.run(move |cx: &mut App| {
@@ -91,6 +99,7 @@ fn chrome_view(window: &Window) -> ChromeView {
         mark: None,
         route: None,
         renaming: None,
+        finding: None,
         accessories: Vec::new(),
         picker: Default::default(),
         dragging: Default::default(),
@@ -185,10 +194,19 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
             let alive = this.update_in(cx, |this, window, cx| match command {
                 platform::Command::Quit => this.request_quit(window, cx),
                 platform::Command::OpenPlugin(plugin) => this.open_plugin(&plugin, window, cx),
+                platform::Command::OpenUrl(url) => cx.open_url(&url),
+                platform::Command::TextStep(step) => this.pinched(step, cx),
+                platform::Command::OpenDestination(destination) => {
+                    this.open_destination(destination, window, cx)
+                }
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
                 #[cfg(target_os = "macos")]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)
+                }
+                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                platform::Command::TerminalNotification(key) => {
+                    this.activate_terminal_notification(key, window, cx)
                 }
             });
             if alive.is_err() {

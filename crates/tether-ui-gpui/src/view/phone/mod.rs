@@ -42,6 +42,9 @@ pub struct PhoneChrome {
     pub groups: Vec<TerminalGroup>,
     /// The modifiers the key bar holds for the next key.
     pub held: Held,
+    /// The bar's keys in the order a person put them, the keyboard's key
+    /// apart; empty is the bar as it comes.
+    pub key_order: Vec<tether_ui::phone::BarKey>,
     /// The library is being brought up to date: the sync button turns.
     pub syncing: bool,
     /// The system's surfaces, as the host resolved them.
@@ -52,6 +55,9 @@ pub struct PhoneChrome {
     menu: Option<Menu>,
     search: Option<(Entity<TextField>, Subscription)>,
     query: String,
+    /// A finger dragging from an arrow key: the key it started on, the
+    /// point the next arrow is counted from, and whether any was sent.
+    arrow_drag: Option<(tether_ui::phone::BarKey, (f32, f32), bool)>,
     /// The host row swiped open to its action.
     swiped: Option<usize>,
     /// A host row under a horizontal pan: its index, and how far the

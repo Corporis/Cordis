@@ -10,7 +10,7 @@ use super::tab_shape::{Opening, selected_tab};
 use super::{ChromeEvent, ChromeView};
 use crate::icons::{Icon, Style, icon, named_symbol};
 use crate::paint::{HOVER_OPACITY, TITLE_LINE, hit, paint, rule};
-use tether_ui::{Chrome, Tab};
+use tether_ui::{Chrome, Meter, MeterTone, Tab};
 
 /// The horizontal strip. The chips stand on its bottom line, a fillet in
 /// from either end so the selected one's curves are not clipped. The strip
@@ -109,7 +109,8 @@ fn chip(
         .gap(px(Chrome::SPACE_INLINE))
         .children(ground)
         .child(tab_face(view, tab, index, horizontal, cx))
-        .child(close_slot(view, index, row, tab.selected, cx));
+        .child(close_slot(view, index, row, tab.selected, cx))
+        .children(tab.progress.map(|meter| meter_line(view, meter)));
     if horizontal {
         return chip.pl(px(Chrome::SPACE_INSET)).pr(px(Chrome::SPACE_INLINE));
     }
@@ -204,7 +205,33 @@ fn tab_face(
     };
     // A chip being renamed keeps the pointer for its field.
     let face = if editing.is_some() { face } else { chip_source(face, index, view.ink.accent) };
-    if horizontal { face.child(title) } else { face.flex_1().min_w(px(0.0)).child(title) }
+    let face =
+        if horizontal { face.child(title) } else { face.flex_1().min_w(px(0.0)).child(title) };
+    face.when(tab.waiting, |face| {
+        face.child(div().flex_none().size(px(WAITING_DOT)).rounded_full().bg(rgb(view.ink.accent)))
+    })
+}
+
+/// The dot after a title whose program asked for attention unwatched.
+const WAITING_DOT: f32 = 6.0;
+/// The thickness of a chip's progress line.
+const METER_LINE: f32 = 2.0;
+
+/// A program's progress along the chip's foot: as long as the part done,
+/// or the whole chip, faint, when it gives no measure. Red when it failed,
+/// amber while paused.
+fn meter_line(view: &ChromeView, meter: Meter) -> gpui::Div {
+    let ink = view.ink;
+    let color = match meter.tone {
+        MeterTone::Working => ink.accent,
+        MeterTone::Failed => ink.danger,
+        MeterTone::Paused => ink.warning,
+    };
+    let line = div().absolute().left_0().bottom_0().h(px(METER_LINE)).rounded_full();
+    match meter.done {
+        Some(done) => line.w(gpui::relative(f32::from(done.min(100)) / 100.0)).bg(rgb(color)),
+        None => line.w_full().bg(rgb(color).opacity(0.4)),
+    }
 }
 
 fn title_text(title: &str, color: u32, alpha: f32, medium: bool) -> gpui::Div {

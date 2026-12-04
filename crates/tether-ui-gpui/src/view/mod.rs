@@ -13,6 +13,7 @@
 //! Only the host picker's open state is the view's own.
 
 mod drag;
+mod find;
 mod host_picker;
 mod notes;
 mod phone;
@@ -134,6 +135,14 @@ pub enum ChromeEvent {
     Renamed(usize, String),
     /// A chip's rename was abandoned.
     RenameCancelled,
+    /// The find field holds this text now; empty looks for nothing.
+    Find(String),
+    /// The next match: toward older output, or toward newer.
+    FindStep {
+        older: bool,
+    },
+    /// The find field was put away.
+    FindEnded,
     /// The status bar's reconnect button: the selected terminal is down.
     Reconnect,
     /// Chip `from` dropped beside chip `to`, before it or after it.
@@ -197,6 +206,10 @@ pub enum Mark {
     Connecting,
     /// A question is waiting on the person.
     Asking,
+    /// Secure keyboard entry is on: the terminal waits at a password prompt.
+    Guarded,
+    /// What is typed goes to every terminal in the tab.
+    Broadcasting,
     /// Down: a button that reconnects ("Restart" on this machine).
     Reconnect,
     /// A remote session ended or lost its connection; clicking reconnects.
@@ -300,6 +313,8 @@ pub struct ChromeView {
     pub route: Option<String>,
     /// The chip whose name is being edited. Set by [`ChromeView::begin_rename`].
     pub renaming: Option<Rename>,
+    /// A search on the host bar. Set by [`ChromeView::begin_find`].
+    pub finding: Option<find::Finding>,
     /// Plugins' inspector toggles, beside Settings.
     pub accessories: Vec<AccessoryButton>,
     /// The host picker's search and highlight, while it is open.

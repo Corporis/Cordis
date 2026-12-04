@@ -43,6 +43,7 @@ pub(super) fn sample() -> ChromeView {
         mark: None,
         route: None,
         renaming: None,
+        finding: None,
         accessories: vec![AccessoryButton {
             symbol: "network".into(),
             name: "Ports".into(),
@@ -578,4 +579,42 @@ fn notes_stack_at_the_top_right_and_open_their_plugin(cx: &mut TestAppContext) {
         [ChromeEvent::OpenNote("ports".into(), Some("port-Forwarded 8080".into()))]
     );
     cx.update(|_, cx| assert!(view.read(cx).notes.is_empty()));
+}
+
+/// The find field reports as it is typed; Return goes on to the next match,
+/// older, and Escape puts the bar back.
+#[gpui::test]
+fn find_reports_as_typed_and_ends_on_escape(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| sample());
+    cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    cx.run_until_parked();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &ChromeEvent, _| sink.borrow_mut().push(event.clone()))
+            .detach();
+    });
+
+    cx.update(|window, cx| view.update(cx, |view, cx| view.begin_find("", window, cx)));
+    cx.run_until_parked();
+    cx.simulate_input("ab");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.set_find_count(Some((2, 5)), cx)));
+    cx.update(|_, cx| {
+        assert_eq!(view.read(cx).finding.as_ref().and_then(|finding| finding.count), Some((2, 5)))
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    assert_eq!(
+        *seen.borrow(),
+        [
+            ChromeEvent::Find("a".into()),
+            ChromeEvent::Find("ab".into()),
+            ChromeEvent::FindStep { older: true },
+            ChromeEvent::FindEnded,
+        ]
+    );
+    cx.update(|_, cx| assert!(view.read(cx).finding.is_none()));
 }

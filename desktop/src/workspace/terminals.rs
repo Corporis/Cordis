@@ -72,7 +72,11 @@ impl Desktop {
                     window.request_virtual_keyboard();
                 }
             }
-            TerminalEvent::Changed => self.terminal_changed(id, cx),
+            TerminalEvent::Changed => {
+                self.terminal_changed(id, cx);
+                self.found_changed(id, cx);
+                self.guard_changed(id, cx);
+            }
             TerminalEvent::Ended(_) => self.stopped(id, session, window, cx),
             TerminalEvent::LinkActivated(link) => self.open_link(id, link, cx),
             TerminalEvent::ContextMenu(link) => {
@@ -90,6 +94,12 @@ impl Desktop {
             // A chip is named from the program in front and the directory
             // (`refreshLabels`), not from the title a program sets.
             TerminalEvent::TitleChanged(_) => {}
+            TerminalEvent::Notice(notice) => self.terminal_notice(id, notice, cx),
+            TerminalEvent::Progress(progress) => self.terminal_progress(id, *progress, cx),
+            TerminalEvent::Zoom(step) => self.step_text_size(Some(*step), cx),
+            TerminalEvent::Picked(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            }
             TerminalEvent::Latched(held) => self.show_latch(*held, cx),
         }
     }
@@ -158,7 +168,22 @@ impl Desktop {
 
     /// Typed input for terminal `id`, through the plugins' queue: sent now
     /// when it is idle and the shell is at its prompt.
+    /// What was typed in `id`: to it, and while its tab broadcasts, to
+    /// every other terminal there that is live, as if typed in each.
     pub(crate) fn send_to(&self, id: PaneId, input: Input) {
+        let others: Vec<PaneId> = self
+            .workspaces
+            .containing(id)
+            .filter(|page| self.broadcasting.contains(&page.id))
+            .map(|page| page.terminals.iter().copied().filter(|other| *other != id).collect())
+            .unwrap_or_default();
+        for other in others {
+            self.send_one(other, input.clone());
+        }
+        self.send_one(id, input);
+    }
+
+    fn send_one(&self, id: PaneId, input: Input) {
         if !self.is_live(id) {
             return;
         }

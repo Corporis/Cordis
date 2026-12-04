@@ -7984,6 +7984,7 @@ dependencies = [
  "glob",
  "hmac 0.12.1",
  "p256",
+ "percent-encoding",
  "poly1305",
  "rusqlite",
  "salsa20",
