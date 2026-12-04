@@ -25,6 +25,7 @@
 mod drawing;
 mod element;
 mod find;
+mod handles;
 mod input;
 pub use input::composing_keyboard;
 mod link_tip;

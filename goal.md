@@ -302,6 +302,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - iPhone 上双指捏合调字号：在 GPUI 的视图上挂了 UIKit 的 `UIPinchGestureRecognizer`（`platform/ios_pinch.rs`），只在终端页生效，和 ⌘= / ⌘- 走同一个命令。
   - 按键栏的方向键可以按住拖动：每拖 14 pt 发一次方向键；没拖动就是普通的一下。
   - 程序接管鼠标时，长按仍然弹出菜单，可以从菜单里「选择文字」。
+  - 选择手柄：手机上有选区时，渲染器在选区两端画出竖条和圆点（上端在第一格上方，下端在最后一格下方）。手指从圆点开始拖动，就移动那一端，另一端不动；从别处拖动仍是滚动。手柄画在终端自己的渲染层里，所以不受子渲染面遮挡。渲染位置和命中判断用的是同一个函数（`tether_render::handle_knobs`）。有单元测试，模拟器里没有用手指实际拖过。
 - **10** 按键栏：
   - 加了 ⇧Tab 和 `| ~ / -`。放不下时这一排横向滚动，键盘键固定在最右边。
   - 接了外接键盘、又没弹出软键盘时，按键栏收起来，终端一直铺到底部。
@@ -355,7 +356,6 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 - **9** 的后半：
   - 拖空格键移动光标：键盘的触控板模式只能通过 `setSelectedTextRange:` 移动光标，而终端交给输入法的文档只有一个锚点字符，没有可移动的位置。
-  - 选择手柄：终端画在子渲染面上，子渲染面盖住 GPUI 元素，手柄画不上去。
 - **24** File Provider：要做一个新的 extension，加上同步引擎，工作量大，单独排期。
 - 手机端的查找入口，以及 round-robin DNS 下固定到某个 IP，都还没做。
 

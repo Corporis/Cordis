@@ -299,6 +299,10 @@ fn push_overlay(list: &mut DrawList, metrics: &FontMetrics, overlay: &Overlay, c
         }
     }
 
+    if let (Some((anchor, focus)), Some(color)) = (overlay.selection, overlay.handles) {
+        push_handles(list, metrics, anchor, focus, color);
+    }
+
     // A 1px rule at each row's baseline, the same for every kind of link.
     for span in &overlay.link_underlines {
         list.rects.push(BgRect {
@@ -307,6 +311,39 @@ fn push_overlay(list: &mut DrawList, metrics: &FontMetrics, overlay: &Overlay, c
             width: metrics.cells_width(span.end.saturating_sub(span.start)),
             height: 1.0,
             color: overlay.link_color,
+        });
+    }
+}
+
+/// A bar at each end of the selection, and a knob on it: above the first
+/// cell, below the last.
+fn push_handles(
+    list: &mut DrawList,
+    metrics: &FontMetrics,
+    anchor: Cell,
+    focus: Cell,
+    color: Rgba,
+) {
+    let reversed = (focus.row, focus.column) < (anchor.row, anchor.column);
+    let (first, last) = if reversed { (focus, anchor) } else { (anchor, focus) };
+    let bar = (metrics.cell_width * 0.15).round().max(2.0);
+    let knob = crate::draw::knob_size(metrics);
+    let rows = [first.row, last.row];
+    for ((x, knob_y), row) in crate::draw::handle_knobs(metrics, first, last).into_iter().zip(rows)
+    {
+        list.rects.push(BgRect {
+            x: x - bar / 2.0,
+            y: metrics.cell_y(row),
+            width: bar,
+            height: metrics.line_height,
+            color,
+        });
+        list.rects.push(BgRect {
+            x: x - knob / 2.0,
+            y: knob_y - knob / 2.0,
+            width: knob,
+            height: knob,
+            color,
         });
     }
 }
@@ -487,6 +524,30 @@ mod tests {
         assert_eq!(rects[0].width, 2.0 * 8.0, "columns 8..end on the first row");
         assert_eq!(rects[1].width, 10.0 * 8.0, "the middle row is whole");
         assert_eq!(rects[2].x, 0.0, "the last row starts at the left edge");
+    }
+
+    #[test]
+    fn handles_mark_the_selection_s_ends_above_the_first_and_below_the_last() {
+        let frame = one_row(vec![styled("select me", 10)]);
+        let handle = Rgba::new(0.0, 0.5, 1.0, 1.0);
+        let overlay = Overlay {
+            // Given end first: the handles still go in reading order.
+            selection: Some((cell(5, 0), cell(2, 0))),
+            handles: Some(handle),
+            ..Overlay::default()
+        };
+        let metrics = metrics();
+        let list = prepare_with_overlay(&frame, &metrics, &Palette::dark(), &overlay);
+        let marks: Vec<_> = list.rects.iter().filter(|r| r.color == handle).collect();
+        assert_eq!(marks.len(), 4, "a bar and a knob at each end");
+        let [start, end] = crate::draw::handle_knobs(&metrics, cell(2, 0), cell(5, 0));
+        assert_eq!(start.0, 2.0 * 8.0, "the first knob on the first cell's left edge");
+        assert!(start.1 < 0.0, "above the row");
+        assert_eq!(end.0, 6.0 * 8.0, "the last knob on the last cell's right edge");
+        assert!(end.1 > metrics.line_height, "below the row");
+        let without = Overlay { handles: None, ..overlay };
+        let plain = prepare_with_overlay(&frame, &metrics, &Palette::dark(), &without);
+        assert!(plain.rects.iter().all(|r| r.color != handle));
     }
 
     #[test]

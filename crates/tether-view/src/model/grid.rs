@@ -98,7 +98,7 @@ impl Grid {
     }
 
     /// The grid's top left on the surface, in pixels.
-    fn origin(&self, metrics: &FontMetrics) -> (f32, f32) {
+    pub(crate) fn origin(&self, metrics: &FontMetrics) -> (f32, f32) {
         let (columns, rows) = self.size;
         let inset = self.padding * self.scale;
         let spare = self.pixels.0 as f32 - 2.0 * inset - f32::from(columns) * metrics.cell_width;

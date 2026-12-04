@@ -9,12 +9,12 @@ use std::sync::Arc;
 use gpui::{Bounds, Context, Hitbox, Pixels, Window};
 use tether_core::ScreenFrame;
 use tether_core::terminal::ScreenSize;
-use tether_render::{Cell, CellSpan, FontMetrics, Overlay, RenderError};
+use tether_render::{CellSpan, FontMetrics, Overlay, RenderError};
 
 use super::{TerminalEvent, TerminalView};
 use crate::model::grid::Area;
 use crate::model::screen::{apply_update, selection_holds};
-use crate::{Fonts, RenderSurface, selection};
+use crate::{Fonts, RenderSurface};
 
 impl TerminalView {
     /// Lays the surface over `bounds`, in window points. Starts a surface
@@ -248,15 +248,7 @@ impl TerminalView {
     /// The selection, as the renderer tints it (`TerminalSurface.renderOverlay`),
     /// and the hovered link's underline.
     fn overlay(&self, frame: &ScreenFrame) -> Option<Overlay> {
-        let spans =
-            self.selection.map(|chosen| selection::spans(chosen, frame)).unwrap_or_default();
-        let selection = match (spans.first(), spans.last()) {
-            (Some(first), Some(last)) => Some((
-                Cell { column: first.start as u32, row: first.row as u32 },
-                Cell { column: (last.end - 1) as u32, row: last.row as u32 },
-            )),
-            _ => None,
-        };
+        let selection = self.selection.and_then(|chosen| super::handles::ends(chosen, frame));
         let underlines: Vec<CellSpan> = self
             .hovered
             .iter()
@@ -271,11 +263,15 @@ impl TerminalView {
             return None;
         }
         let (selection_color, link_color) = self.style.overlay_colors();
+        // On a touch screen a selection is changed by its handles.
+        let handles =
+            (super::handles::TOUCH && selection.is_some()).then(|| selection_color.with_alpha(1.0));
         let mut overlay = Overlay {
             selection,
             link_underlines: underlines,
             selection_color,
             link_color,
+            handles,
             ..Overlay::default()
         };
         self.mark_found(&mut overlay);

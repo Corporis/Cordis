@@ -63,6 +63,8 @@ pub(super) enum TouchPan {
     Pointer { x: f32, y: f32 },
     /// A pointer drag let go: the fling after it moves nothing.
     Released,
+    /// A selection handle, held.
+    Handle(super::handles::Grab),
 }
 
 impl TouchPan {
@@ -254,7 +256,10 @@ impl TerminalView {
         let press = Press { clicks: 1, ..Press::default() };
         if event.touch_phase == TouchPhase::Started {
             let start = self.local(event.position);
-            self.touch_pan = TouchPan::set_off(self.tracking(), start, dx, dy);
+            self.touch_pan = match self.grab_handle(start) {
+                Some(grab) => TouchPan::Handle(grab),
+                None => TouchPan::set_off(self.tracking(), start, dx, dy),
+            };
             if let TouchPan::Pointer { x, y } = self.touch_pan {
                 self.press(PointerButton::Left, x, y, press);
             }
@@ -262,6 +267,12 @@ impl TerminalView {
         match self.touch_pan {
             TouchPan::Wheel => false,
             TouchPan::Released => true,
+            TouchPan::Handle(grab) => {
+                let held = self.drag_handle(grab, dx, dy);
+                let done = matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled);
+                self.touch_pan = if done { TouchPan::Released } else { TouchPan::Handle(held) };
+                true
+            }
             TouchPan::Pointer { x, y } => {
                 let (x, y) = (x + dx, y + dy);
                 if matches!(event.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
@@ -374,7 +385,7 @@ impl TerminalView {
         self.copy()
     }
 
-    fn highlight(&mut self, kind: Kind, from: Point, to: Point) {
+    pub(super) fn highlight(&mut self, kind: Kind, from: Point, to: Point) {
         let chosen = self.frame.as_ref().and_then(|frame| selection::select(kind, from, to, frame));
         self.set_selection(chosen);
     }

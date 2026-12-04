@@ -130,6 +130,30 @@ pub struct Overlay {
     /// What to fill a match with, and the one a person is on.
     pub found_color: Rgba,
     pub chosen_color: Rgba,
+    /// The selection's two ends marked for a finger, in this colour: a bar
+    /// at each end, a knob above the first cell and below the last — what a
+    /// touch screen drags to change it. `None` draws none.
+    pub handles: Option<Rgba>,
+}
+
+/// Where the selection's handles are drawn, in pixels from the grid's top
+/// left: the knob above `first` and the knob below `last`, each as its
+/// centre. What a touch view hit-tests against, so the two cannot drift.
+pub fn handle_knobs(metrics: &crate::FontMetrics, first: Cell, last: Cell) -> [(f32, f32); 2] {
+    let knob = knob_size(metrics);
+    [
+        (metrics.cell_x(first.column), metrics.cell_y(first.row) - knob / 2.0),
+        (
+            metrics.cell_x(last.column + 1),
+            metrics.cell_y(last.row) + metrics.line_height + knob / 2.0,
+        ),
+    ]
+}
+
+/// A knob's side: big enough to see under a fingertip, in proportion to
+/// the text.
+pub(crate) fn knob_size(metrics: &crate::FontMetrics) -> f32 {
+    (metrics.line_height * 0.45).round().max(6.0)
 }
 
 /// Everything one frame needs painted, in paint order.
