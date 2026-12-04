@@ -21,7 +21,9 @@ embed_file_provider() {
   local application=application-identifier debug=get-task-allow sandbox="" minimum section=()
   case "$sdk" in
     macos)
-      rust="$(uname -m)-apple-darwin"; target="$(uname -m)-apple-macos26.0"; sdk=macosx
+      # Rust calls this Mac's arm64 aarch64.
+      rust="$(uname -m | sed 's/^arm64$/aarch64/')-apple-darwin"
+      target="$(uname -m)-apple-macos26.0"; sdk=macosx
       appex="$app/Contents/PlugIns/TetherFiles.appex"; contents="$appex/Contents"
       binary="$contents/MacOS/TetherFiles"; prefix="$team"
       application=com.apple.application-identifier; debug=com.apple.security.get-task-allow
