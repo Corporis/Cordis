@@ -280,7 +280,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 ## 进度（2026-12-04）
 
-第一批已提交并推送到 dev（84396d6）。之后的改动（15、16、17 的实现）在下一个提交里。
+已提交并推送到 dev：84396d6、522e963、32c5577、7ccbf63，以及这次的 ADR 0037。
 
 已做：
 
@@ -354,9 +354,10 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 没做，原因：
 
-- **9** 的后半：
-  - 拖空格键移动光标：键盘的触控板模式只能通过 `setSelectedTextRange:` 移动光标，而终端交给输入法的文档只有一个锚点字符，没有可移动的位置。
-- **24** File Provider：要做一个新的 extension，加上同步引擎，工作量大，单独排期。
+- **24** File Provider，以及 22 里「把输出交回快捷指令」和 Upload / Download：都需要在 App 之外登录主机。设计写在 `Decisions/0037`（proposed，等你看）：
+  - 快捷指令放在 App 进程里跑，密钥不出 App。
+  - 「文件」App 的扩展只读一份主机快照，再从共享钥匙串组读密钥；遇到要提问的情况就提示「Open Tether」。
+- **9** 拖空格键移动光标：按你的决定不做，按键栏方向键的拖动已经覆盖这个需求。
 - 手机端的查找入口，以及 round-robin DNS 下固定到某个 IP，都还没做。
 
 ## 不做，以及原因
