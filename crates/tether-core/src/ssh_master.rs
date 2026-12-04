@@ -111,7 +111,17 @@ mod tests {
 
         assert_eq!(socket_at(&path("none")).await, Socket::Absent);
         drop(UnixListener::bind(path("stale")).unwrap());
-        assert_eq!(socket_at(&path("stale")).await, Socket::Stale);
+        // A process another test forks holds the listener until it execs,
+        // and while it does the socket is listened on: wait that out.
+        let mut stale = socket_at(&path("stale")).await;
+        for _ in 0..100 {
+            if stale != Socket::Listening {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            stale = socket_at(&path("stale")).await;
+        }
+        assert_eq!(stale, Socket::Stale);
         let _live = UnixListener::bind(path("live")).unwrap();
         assert_eq!(socket_at(&path("live")).await, Socket::Listening);
         std::fs::write(path("file"), "").unwrap();
