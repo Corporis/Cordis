@@ -27,7 +27,7 @@ struct ConnectToHost: AppIntent {
 }
 
 struct RunCommand: AppIntent {
-  static let title: LocalizedStringResource = "Run Command"
+  static let title: LocalizedStringResource = "Run in Terminal"
   static let description = IntentDescription(
     "Opens a terminal on a host in Tether running a command, once you confirm it.")
 
@@ -57,8 +57,8 @@ struct TetherShortcuts: AppShortcutsProvider {
     )
     AppShortcut(
       intent: RunCommand(),
-      phrases: ["Run a command with \(.applicationName)"],
-      shortTitle: "Run Command",
+      phrases: ["Run a command in \(.applicationName)"],
+      shortTitle: "Run in Terminal",
       systemImageName: "apple.terminal"
     )
   }

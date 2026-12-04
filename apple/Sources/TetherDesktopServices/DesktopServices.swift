@@ -161,6 +161,7 @@ private final class DesktopServices {
     result["syncing"] = store.syncing
     result["lastSynced"] = store.lastSynced?.timeIntervalSince1970
     result["keyBindingsPending"] = bindings.pending.count
+    result["intents"] = IntentQueue.shared.count
     result.merge(deviceState()) { _, new in new }
     result["credentialProblem"] = credentialProblem
     if let pending, pending.scope == store.scope {
@@ -225,6 +226,10 @@ private final class DesktopServices {
       try adopt(request)
     case "takeLibraryChanges":
       return store.take()
+    case "takeIntents":
+      return IntentQueue.shared.take()
+    case "intentResult":
+      try IntentQueue.shared.answer(request)
     case "takeKeyBindingChanges":
       return try bindings.takeDelivered().map { id, change -> [String: Any] in
         ["id": id, "bindings": try object(change) ]

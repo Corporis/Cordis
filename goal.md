@@ -329,7 +329,13 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - 真机要给 `<bundle>.Intents` 配描述文件，没有就不打包这个扩展。
   - 「Run Command」：给主机和命令，打开 `tether://run?host=…&command=…`。App 先问「Run on <主机>?」并显示整条命令，按 Run 才在新终端里运行，像 `ssh -t host 命令` 那样替代 shell，命令结束终端也结束；重连回来的是普通 shell。SDK 的 `Dial::command`、`Connection::shell_recorded`、`SshClient::connect_recorded` 和 `Session::shell` 都能接一条命令。Mac 也注册了 `tether://`。
   - 模拟器里打开这种链接会先出现系统的「Open in "Tether"?」；之后的点按没有驱动（需要 XCUITest），由单元测试覆盖。
-  - 没做：把命令的输出交回快捷指令，以及 Upload / Download。这两件都要求扩展自己登录主机（共享钥匙串和主机库），和 24 是同一个前提。
+  - 原来开终端的那个动作改名为「Run in Terminal」。
+  - 新增在 App 进程里运行的三个动作（`Decisions/0037` 第 1 部分）：
+    - 「Run Command」：不开终端跑一次命令，把输出交回快捷指令；退出码不为 0 时动作失败，并带上 stderr。
+    - 「Upload File」：把文件传到主机上的某个目录，同名文件不覆盖。
+    - 「Download File」：从主机取回一个文件。
+  - 这三个动作优先用已有的终端登录或保留的登录；都没有时自己登录，用完后保留 10 分钟。窗口不在前台时不弹任何问题，需要提问的登录会提示「Open Tether to log in to …」。iPhone 上运行时把 App 调到前台。
+  - 已验证：元数据写进了 Mac 和 iPhone 的包里；加载服务库后（包括 release 剥离后），系统能按名字找到这三个类型；本机连接上的运行、上传和下载都有测试。还没有在快捷指令 App 里实际点过。
 - **23** 终端里有 OSC 9;4 进度时，在 iPhone 上显示为 Live Activity；点它就回到那个终端。
 - **25** 原本就有：自动隐藏、菜单栏图标、记住大小；「钉住」就是把自动隐藏关掉。
 - **26** Quick Select（⇧⌘Space，在 Edit 菜单里）：
@@ -355,9 +361,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 没做，原因：
 
-- **24** File Provider，以及 22 里「把输出交回快捷指令」和 Upload / Download：都需要在 App 之外登录主机。设计写在 `Decisions/0037`（proposed，等你看）：
-  - 快捷指令放在 App 进程里跑，密钥不出 App。
-  - 「文件」App 的扩展只读一份主机快照，再从共享钥匙串组读密钥；遇到要提问的情况就提示「Open Tether」。
+- **24** File Provider：按 `Decisions/0037` 第 2 部分在做（主机快照、共享钥匙串组、扩展）。
 - **9** 拖空格键移动光标：按你的决定不做，按键栏方向键的拖动已经覆盖这个需求。
 
 ## 不做，以及原因

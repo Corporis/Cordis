@@ -17,6 +17,7 @@ pub mod foreground;
 pub mod handoff;
 pub mod history;
 pub mod hosts;
+pub mod intents;
 pub mod keys;
 pub mod known_hosts;
 pub mod labels;

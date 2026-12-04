@@ -19,6 +19,13 @@ struct Services {
 
 static SERVICE: OnceLock<Option<Services>> = OnceLock::new();
 
+/// Loads the services now: a Shortcut's action is one of their types, and
+/// the system looks it up by name as soon as the app has launched for it
+/// (Decisions/0037), before anything here has asked them anything.
+pub fn load_apple_services() {
+    let _ = SERVICE.get_or_init(load);
+}
+
 /// One request to the services; `None` when this build carries none.
 pub fn apple_service(request: &Value) -> Option<Result<Value, String>> {
     let services = SERVICE.get_or_init(load).as_ref()?;

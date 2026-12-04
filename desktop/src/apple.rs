@@ -94,6 +94,9 @@ impl Desktop {
         if state["keyBindingChanges"].as_u64().unwrap_or(0) > 0 {
             self.take_key_bindings(cx);
         }
+        if state["intents"].as_u64().unwrap_or(0) > 0 {
+            self.take_intents(cx);
+        }
         if self.apple.state == state && !applied {
             return true;
         }

@@ -8,6 +8,7 @@ source scripts/signing.sh
 source scripts/credential-provider.sh
 source scripts/live-activity.sh
 source scripts/app-intents.sh
+source scripts/services-intents.sh
 
 usage() {
   cat <<'USAGE'
@@ -211,6 +212,7 @@ PLIST
 
 embed_live_activity "$platform" "$APP" "$TEAM"
 embed_app_intents "$platform" "$APP" "$TEAM"
+embed_services_intents iOS "$platform" "$swift_triple" "$APP"
 
 if [[ -n "$DEVICE" ]]; then
   # The container iCloud sync opens (HostCloudSync reads it on iOS); only a

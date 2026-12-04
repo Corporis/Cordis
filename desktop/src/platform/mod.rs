@@ -50,7 +50,7 @@ mod mac_symbols;
 #[cfg(target_os = "macos")]
 mod mac_titlebar;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use apple_services::apple_service;
+pub use apple_services::{apple_service, load_apple_services};
 #[cfg(target_os = "macos")]
 pub(crate) use mac_services::coordinate_file_write;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]

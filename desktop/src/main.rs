@@ -21,6 +21,7 @@ mod files_shelf;
 mod handoff;
 mod host_library;
 mod hosting;
+mod intents;
 mod menu_bar;
 mod menus;
 mod open_path;
@@ -52,6 +53,8 @@ fn main() {
     if let Some(out) = std::env::var_os("TETHER_SNAPSHOT_DIR") {
         return snapshot::pages(out.into());
     }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    platform::load_apple_services();
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     platform::notifications::install();
     // A launch by a password manager's export: before the scene connects.

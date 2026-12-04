@@ -111,9 +111,16 @@ pub fn run_request(url: &str) -> Option<(Destination, String)> {
     if command.is_empty() {
         return None;
     }
-    let destination = split(&format!("ssh://{}", host.replace('%', "%25")))
-        .or_else(|| (!host.is_empty()).then_some(Destination { host, user: None, port: None }))?;
-    Some((destination, command))
+    Some((named(&host)?, command))
+}
+
+/// A host as a Shortcut names it: `lab`, `ada@lab`, `lab:2222`, read as an
+/// `ssh://` link reads it, or the bare name. `None` for nothing at all.
+pub fn named(host: &str) -> Option<Destination> {
+    let host = host.trim();
+    split(&format!("ssh://{}", host.replace('%', "%25"))).or_else(|| {
+        (!host.is_empty()).then(|| Destination { host: host.to_owned(), user: None, port: None })
+    })
 }
 
 /// Asked before a link's command runs on `place`: anything on this device

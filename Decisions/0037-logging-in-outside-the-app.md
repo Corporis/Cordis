@@ -1,6 +1,6 @@
 # 0037 — Logging in outside the app
 
-Status: proposed
+Status: accepted
 Date: 2026-12-04
 Phase: 4 (hosts)
 Touches: 0029 (one writer), 0035 (device keys)
@@ -29,7 +29,7 @@ the background when it is not running. A File Provider extension is
 always its own process. It is started by Files when Files wants it,
 whether or not the app runs, and it must answer without a window.
 
-## Decision (proposed)
+## Decision
 
 **1. Shortcuts run in the app, and no secret moves.** Run Command (with
 output), Upload and Download are declared in the Apple services
@@ -95,3 +95,31 @@ Provider, as one without an Intents profile ships no Intents extension.
   small enough that it needs none.
 - Whether Files' offline cache is the system's alone, or Tether keeps its
   own, as `~/.cache/tether` holds previews.
+
+## As built
+
+**Shortcuts (part 1).** Run Command, Upload File and Download File are
+App Intents types of the Apple services library
+(`apple/Sources/TetherDesktopServices/HostIntents.swift`), described by a
+`Metadata.appintents` in the app's bundle (`scripts/services-intents.sh`).
+The app loads the library first thing at launch, so the system finds the
+types when it launches the app for one. Each waits in `IntentQueue` until
+the desktop's 750 ms poll takes it (`takeIntents`); the desktop runs it
+over a terminal's login, a kept one, or a login of its own, which it keeps
+afterwards as a closed terminal's is kept, and answers (`intentResult`).
+The request and its answer are `tether_desktop_core::intents`; the work is
+`desktop/src/intents.rs`.
+
+- A command runs once without a terminal, for up to 150 seconds; its
+  output comes back, and a status other than 0 fails the action with
+  what the command said on stderr.
+- An upload keeps the file's name and never replaces a file already
+  there; a download lands in the action's own temporary folder.
+- Nothing asks unless the window is in front. On an iPhone the actions
+  bring the app to the front (`openAppWhenRun`), which settles the
+  background-launch question for now: a login that needs a question can
+  ask it. On a Mac the app runs them where it is; one that would ask while
+  the window is not in front fails with "Open Tether to log in to …".
+- The extension's terminal-opening action is now **Run in Terminal**; it
+  still asks before it runs anything, because a link can come from
+  anywhere, where an action is one the person put in their own Shortcut.

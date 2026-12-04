@@ -133,7 +133,10 @@ impl Connection {
         self.execute_within(command, ANSWER_TIMEOUT).await
     }
 
-    async fn execute_within(
+    /// [`execute`](Self::execute), waiting up to `timeout`: for a command
+    /// a person runs and waits on — a Shortcut's — rather than one asked
+    /// for an answer.
+    pub async fn execute_within(
         &self,
         command: &str,
         timeout: Duration,

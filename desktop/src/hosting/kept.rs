@@ -38,15 +38,25 @@ impl Desktop {
         else {
             return;
         };
+        let others = self.terminals.on_host(&host).any(|other| other != id && self.is_live(other));
+        if !others {
+            self.keep_connection(dialled, connection, route);
+        }
+    }
+
+    /// Keeps `connection`, a login to `dialled` nothing holds now, for
+    /// whatever opens on that host next. One OpenSSH keeps itself.
+    pub(crate) fn keep_connection(
+        &mut self,
+        dialled: Host,
+        connection: Connection,
+        route: Option<String>,
+    ) {
         if !matches!(connection, Connection::Remote(_)) || !dialled.allows_reuse() {
             return;
         }
-        let others = self.terminals.on_host(&host).any(|other| other != id && self.is_live(other));
-        if others {
-            return;
-        }
         let until = Instant::now() + KEPT_FOR;
-        self.kept.insert(host, Kept { dialled, connection, route, until });
+        self.kept.insert(dialled.id.clone(), Kept { dialled, connection, route, until });
     }
 
     /// A kept login `host` may be lent, taken out of keeping: the terminal

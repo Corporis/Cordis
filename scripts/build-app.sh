@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/signing.sh
 source scripts/credential-provider.sh
+source scripts/services-intents.sh
 
 usage() {
   cat <<'USAGE'
@@ -85,6 +86,8 @@ if ! xcrun nm -gU "$embedded_services" |
   echo "The Apple services library is missing a v1 entry point." >&2
   exit 1
 fi
+
+embed_services_intents macOS macosx arm64-apple-macos26.0 "$APP/Contents/Resources"
 
 partial="$stage/asset-info.plist"
 xcrun actool apple/Assets.xcassets \
