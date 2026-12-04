@@ -67,7 +67,7 @@ impl RenderSurface {
     /// Capture the host-owned CAMetalLayer on the native main thread.
     /// No device work is performed until initialize() is awaited.
     pub fn from_metal_layer(layer: u64) -> Result<Arc<Self>, RenderError> {
-        // SAFETY: the native facade retains its layer through initialization
+        // SAFETY: the host retains its layer through initialization
         // cancellation and until close() has dropped all render state.
         let attachment = unsafe { tether_render::NativeAttachment::metal_layer(layer) }?;
         Ok(Self::attached(attachment))

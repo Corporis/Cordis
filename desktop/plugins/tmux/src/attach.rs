@@ -57,7 +57,7 @@ impl Core {
     }
 
     /// Reads the list, then attaches the session a dropped connection or a
-    /// Handoff left to come back to. That is tried once, on this read.
+    /// restored tab left to come back to. That is tried once, on this read.
     pub(crate) async fn sync(self: &Arc<Self>, lease: Arc<dyn Lease>) -> Result<(), String> {
         let resume = self.lock().resume.take();
         self.reload(lease).await?;
@@ -707,12 +707,12 @@ mod tests {
     }
 
     #[test]
-    fn a_handoff_comes_back_to_its_session_on_the_first_read() {
+    fn a_restored_tab_comes_back_to_its_session_on_the_first_read() {
         let host = Arc::new(FakeHost::default());
         let surface = Blank::at_prompt();
         let lease = redialled();
         let (_, mut tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
-        tab.accept_handoff(br#"{"sessionID":"$2","sessionName":"ops"}"#);
+        tab.restore_state(br#"{"sessionID":"$2","sessionName":"ops"}"#);
         tab.core.finish(Ok(()));
         assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert_eq!(*surface.lines.lock().unwrap(), ["tmux attach-session -t 'ops'"]);

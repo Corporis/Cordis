@@ -27,12 +27,12 @@ pub struct Empty {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextStyle {
-    /// `UIStyle.detail`.
+    /// Detail text.
     #[default]
     Body,
-    /// `UIStyle.detail`, monospaced: a port, a path.
+    /// Detail text, monospaced: a port, a path.
     Mono,
-    /// `UIStyle.detail` in `Theme.subtle`.
+    /// Detail text in the subtle colour.
     Subtle,
 }
 

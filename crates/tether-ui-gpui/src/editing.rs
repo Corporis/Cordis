@@ -2,7 +2,7 @@
 //!
 //! The Mac text field's keys: arrows, ⌥ for words, ⌘ for the line, ⌘Z and
 //! ⇧⌘Z, the clipboard chords, and the Emacs keys AppKit gives every field.
-//! On top, the Readline aliases the Mac app adds (`UnixTextEditing`): ⌥B,
+//! On top, the Readline aliases a terminal user expects: ⌥B,
 //! ⌥F and ⌥D, ⌃W, ⌃U, ⌃_, ⌃G for Escape and ⌃M or ⌃J for Return.
 
 use gpui::Keystroke;

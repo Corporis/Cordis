@@ -35,7 +35,7 @@ pub(crate) use self::launch::Launch;
 pub(crate) use self::refused::Refused;
 pub(crate) use self::route::{route_label, tunnel_proxy};
 
-/// What the far side is told it is talking to; the Mac app's.
+/// What the far side is told it is talking to.
 pub const TERM: &str = "xterm-256color";
 
 /// What a shell is told beside `TERM`, here and on a host: the embedded

@@ -188,7 +188,7 @@ fn tab_face(
         });
     let editing = view.renaming.as_ref().filter(|rename| rename.index == index);
     let title = match editing {
-        // The field is the title, in the title's face (`UIStyle.title`, medium in the strip).
+        // The field is the title, in the title's face (medium in the strip).
         Some(rename) => div()
             .flex_none()
             .text_size(px(Chrome::TITLE))

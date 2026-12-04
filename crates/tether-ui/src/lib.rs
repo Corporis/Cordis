@@ -2,8 +2,8 @@
 //!
 //! Three layers, and this crate is only the first:
 //!
-//! - **UI.** [`layout`] is the geometry of the workspace the Mac app already
-//!   shows; panels, forms and icons are what is drawn there, named.
+//! - **UI.** [`layout`] is the geometry of the workspace; panels, forms
+//!   and icons are what is drawn there, named.
 //!   `tether-ui-gpui` paints them. This crate links no UI toolkit.
 //! - **Terminal.** The cell grid is a hole ([`Role::Terminal`]). `tether-render`
 //!   draws it. This crate does not depend on that renderer, and that renderer

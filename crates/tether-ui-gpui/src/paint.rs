@@ -154,9 +154,9 @@ pub(crate) fn paint(color: u32, alpha: f32) -> gpui::Rgba {
 
 pub(crate) const TITLE_LINE: f32 = 16.0;
 pub(crate) const DETAIL_LINE: f32 = 14.0;
-/// `UIStyle.hoverOpacity`.
+/// How much a hovered control is washed.
 pub(crate) const HOVER_OPACITY: f32 = 0.06;
-/// `UIStyle.rowHeight` on a Mac.
+/// A row's height on a Mac.
 pub(crate) const UI_ROW: f32 = 22.0;
 /// GPUI's portable name for the platform UI font: SF on a Mac, Segoe on Windows.
 pub(crate) const SYSTEM_FONT: &str = ".SystemUIFont";

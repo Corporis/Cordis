@@ -2,8 +2,8 @@
 //!
 //! `tether-terminal` produces screen state and damage; this crate turns a
 //! frame into pixels. It sits beside the core, never inside it (spec §14), so
-//! the same core serves a SwiftUI view, a WinUI view, a web view, a headless
-//! test and a renderer that does not exist yet.
+//! the core is tested headless and drawn by whatever holds this crate: the
+//! GPUI view in `tether-view`.
 //!
 //! What is composed (spec §4): [`wgpu`] for GPU submission, [`cosmic-text`]
 //! for shaping and font fallback, [`glyphon`] for the glyph atlas. What is

@@ -3,13 +3,12 @@
 //! The colours are one choice (`Palette.chosen`): what the grid is drawn
 //! with is what the far side is told it is drawn with, so a program that
 //! asks "what is your background?" paints itself for the window it is in.
-// What turns a style into a drawing is the `gpui` view's.
-#![cfg_attr(not(feature = "gpui"), allow(dead_code))]
+// What turns a style into a drawing is the view's.
 
 use tether_core::terminal::{Palette, Rgb};
 use tether_render::Rgba;
 
-/// `UIStyle.textSelectionOpacity`: over glyphs, and still readable.
+/// A selection over glyphs: still readable.
 const TEXT_SELECTION_OPACITY: f32 = 0.40;
 
 /// The faces a terminal is drawn in, by family name. Empty is the

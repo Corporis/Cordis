@@ -1,6 +1,6 @@
 //! The chrome's symbols.
 //!
-//! On a Mac they are SF Symbols, the same ones the Mac app draws, rendered
+//! On a Mac they are SF Symbols, rendered
 //! by the host through [`Symbols`] — this crate calls no platform API. A
 //! host that renders none gets the bundled SVG stand-ins, drawn by GPUI in
 //! the label's colour; it installs [`Assets`] with `Application::with_assets`.
@@ -34,19 +34,19 @@ impl AssetSource for Assets {
     }
 }
 
-/// The Mac app's symbol fonts (`UIStyle`, `Chrome.tabClose`).
+/// The symbols' fonts, by where they stand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
-    /// `UIStyle.symbol`: 11pt, medium.
+    /// A control's symbol: 11pt, medium.
     Symbol,
-    /// `UIStyle.symbol` in a sidebar badge, where a Mac list draws it at
+    /// A control's symbol in a sidebar badge, where a Mac list draws it at
     /// the large scale.
     Badge,
-    /// `UIStyle.accessory`: 10pt, semibold.
+    /// An accessory's: 10pt, semibold.
     Accessory,
-    /// `Chrome.tabClose`: 9pt, semibold.
+    /// A tab's close button: 9pt, semibold.
     TabClose,
-    /// `QuietMark`: `UIStyle.Mark.tileWidth`, medium.
+    /// A quiet mark, a tile's width: medium.
     Tile,
     /// A phone's bar button: UIKit's 17pt, regular.
     Bar,

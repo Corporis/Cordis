@@ -23,7 +23,6 @@ mod cache_sweep;
 mod chrome_input;
 mod clipboard;
 mod frames;
-mod handoff;
 mod input;
 mod panes;
 mod phone;
@@ -104,8 +103,6 @@ pub(crate) struct Desktop {
     pub(crate) plugins: crate::plugin_host::Plugins,
     pub(crate) history: session_history::History,
     pub(crate) apple: crate::apple::Apple,
-    /// The handed-over workspace being opened, page by page.
-    handoff: handoff::Progress,
     /// The menu bar as installed, replaced when the window's state changes it.
     pub(crate) menu_bar: Option<crate::menu_bar::MenuBar>,
     /// `--open NAME`, until the host is listed or the wait for it is over.
@@ -158,7 +155,6 @@ impl Desktop {
             plugins,
             history: session_history::History::open(preferences.history_lines),
             apple: Default::default(),
-            handoff: Default::default(),
             menu_bar: None,
             open_at_launch: open.map(|name| (name, std::time::Instant::now())),
             _chrome_events: events,

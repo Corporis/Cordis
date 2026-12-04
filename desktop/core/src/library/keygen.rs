@@ -1,4 +1,4 @@
-//! Create SSH Key: the key the Mac app makes (`DeviceCredentialStore.generateSSHKey`).
+//! Create SSH Key: the key a host without one gets.
 //!
 //! A P-256 key, kept as PKCS#8 PEM — what CryptoKit's `pemRepresentation`
 //! writes and what a login reads — with its public half in OpenSSH's

@@ -1,6 +1,6 @@
-//! The menus a terminal has, as the Mac app builds them.
+//! The menus a terminal has.
 //!
-//! A chip's (`WorkspaceChrome.tabMenu`): New Terminal; the tab's terminals,
+//! A chip's: New Terminal; the tab's terminals,
 //! the focused one checked; the four splits and Join All Splits; Rename
 //! Terminal; Close Terminal. The terminal's own, on a right click
 //! (`TabSet.terminalMenu`, `KeyCaptureView.menu`): Switch Terminal; New

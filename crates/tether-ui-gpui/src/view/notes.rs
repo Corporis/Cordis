@@ -24,7 +24,7 @@ use tether_ui::{Chrome, Rect};
 const KEPT: usize = 4;
 /// How long one stays (`PluginNoteStack.stays`).
 const STAYS: Duration = Duration::from_secs(6);
-/// `UIStyle.menuWidth`.
+/// A menu's width.
 const WIDTH: f32 = 340.0;
 /// The body wraps to this many lines before it is cut short.
 const BODY_LINES: usize = 2;

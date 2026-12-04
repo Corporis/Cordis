@@ -123,8 +123,6 @@ pub(super) struct Record {
     #[serde(default)]
     pub(super) editor: Option<EditorApplication>,
     #[serde(default)]
-    pub(super) legacy: bool,
-    #[serde(default)]
     pub(super) opened: Option<Uuid>,
     /// The SHA-256 of the copy when it last matched the far side, so an edit
     /// that leaves the stamp as it was still shows. A record from before has none.
@@ -135,18 +133,6 @@ pub(super) struct Record {
     pub(super) edited: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) aside: Option<Aside>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct LegacyRecord {
-    pub(super) path: String,
-    pub(super) folder: String,
-    pub(super) local_name: String,
-    pub(super) size: u64,
-    pub(super) modified: Option<u64>,
-    pub(super) local_size: u64,
-    pub(super) local_modified: f64,
 }
 
 pub(super) fn file_name(name: &str) -> bool {
@@ -177,7 +163,6 @@ impl Record {
             local,
             remote,
             editor: None,
-            legacy: false,
             opened: None,
             hash,
             edited: false,
@@ -202,7 +187,7 @@ impl Record {
 
     /// The copy, as `stamp`, holds something the far side has not been sent.
     pub(super) fn unsent(&self, stamp: LocalVersion) -> bool {
-        self.legacy || self.edited || self.aside == Some(Aside::Offered) || stamp != self.local
+        self.edited || self.aside == Some(Aside::Offered) || stamp != self.local
     }
 
     /// What the copy held at the last sync, when the record knows.
@@ -227,7 +212,6 @@ impl Record {
         self.local = local;
         self.remote = remote;
         self.hash = hash;
-        self.legacy = false;
         self.edited = false;
     }
 

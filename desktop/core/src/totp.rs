@@ -1,6 +1,6 @@
-//! A one-time code from a seed this device keeps: the Mac `TOTP` (RFC 6238).
+//! A one-time code from a seed this device keeps: TOTP (RFC 6238).
 //!
-//! The keychain holds the seed as the Mac app's JSON — `secret` (base64),
+//! The keychain holds the seed as JSON — `secret` (base64),
 //! `algorithm`, `digits`, `period` — checked again on the way in: what
 //! arrives from elsewhere is not trusted.
 

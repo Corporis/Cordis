@@ -54,7 +54,7 @@ fn removal_drops_everything() {
     terminals.mark_shown(id);
     if let Some(terminal) = terminals.get_mut(id) {
         terminal.names.pinned = Some("build".into());
-        terminal.handoff = vec![("plugin".into(), b"state".to_vec())];
+        terminal.plugin_states = vec![("plugin".into(), b"state".to_vec())];
     }
     let removed = terminals.remove(id).expect("it was there");
     assert_eq!(removed.names.pinned.as_deref(), Some("build"));

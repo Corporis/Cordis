@@ -205,8 +205,6 @@ pub fn glass(theme: Theme, percent: u8, opaque_required: bool) -> Option<f32> {
 
 /// "System Default" in either face picker.
 pub const SYSTEM_FONT: &str = "system";
-/// What "System Default" meant for wide characters before it had a name.
-const LEGACY_SYSTEM_WIDE: &str = "PingFang SC";
 /// Font files larger than this are refused, as the renderer refuses them.
 pub const MAX_FONT_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -224,11 +222,9 @@ impl Default for TerminalFonts {
 }
 
 impl TerminalFonts {
-    /// A stored choice; an empty one is the system's, and so is the wide
-    /// face "System Default" was saved as before it had a name.
+    /// A stored choice; an empty one is the system's.
     pub fn new(primary: &str, wide: &str) -> Self {
         let chosen = |name: &str| if name.trim().is_empty() { SYSTEM_FONT } else { name }.into();
-        let wide = if wide == LEGACY_SYSTEM_WIDE { SYSTEM_FONT } else { wide };
         Self { primary: chosen(primary), wide: chosen(wide) }
     }
 
@@ -324,9 +320,9 @@ mod tests {
     #[test]
     fn the_system_faces_are_the_renderers_own() {
         assert_eq!(TerminalFonts::default().render_names(), (String::new(), String::new()));
-        let legacy = TerminalFonts::new("Menlo-Regular", "PingFang SC");
-        assert_eq!(legacy.render_names(), ("Menlo-Regular".into(), String::new()));
-        assert_eq!(legacy.wide, SYSTEM_FONT);
+        let menlo = TerminalFonts::new("Menlo-Regular", "");
+        assert_eq!(menlo.render_names(), ("Menlo-Regular".into(), String::new()));
+        assert_eq!(menlo.wide, SYSTEM_FONT);
         assert_eq!(TerminalFonts::new(" ", ""), TerminalFonts::default());
         let chosen = TerminalFonts::new("abc:0", "Heiti SC");
         assert_eq!(chosen.render_names(), ("abc:0".into(), "Heiti SC".into()));

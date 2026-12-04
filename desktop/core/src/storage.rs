@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// The folder's name under application support, shared with the Mac app.
+/// The folder's name under application support.
 const SUPPORT_FOLDER: &str = "Tether";
 /// What a staged write is called until it is renamed over its target.
 const STAGED_PREFIX: &str = ".staged-";

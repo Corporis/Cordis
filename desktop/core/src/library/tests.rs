@@ -150,7 +150,7 @@ fn a_kept_password_is_saved_over_the_host_as_it_stands() {
     keep.password = Some("typed".into());
     library.save(&keep, &keychain).unwrap();
     let host = library.hosts().into_iter().next().unwrap();
-    assert_ne!(host.password_id, id, "a binding of its own, as the Mac app makes");
+    assert_ne!(host.password_id, id, "a binding of its own");
     assert_eq!(keychain.password(&host.password_id).unwrap().as_deref(), Some("typed"));
     assert_eq!(host.key_path.as_deref(), Some("~/.ssh/work"));
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -236,7 +236,7 @@ fn letting_go_of_a_saved_password_withdraws_it_everywhere() {
 
 #[test]
 fn digests_and_names_match_swift() {
-    // `nameBasedUUID("host:lab")`, as the Mac app computes it.
+    // `nameBasedUUID("host:lab")`, as the Apple services compute it.
     assert_eq!(name_based_uuid("host:lab"), "4327C403-623F-501E-9AA7-49BFB1F52E09");
     let profile = json!({"id": "A", "label": "x", "hostname": "h/1", "port": 22, "tags": ["t"], "modified": 1.5});
     let mut text = String::new();
@@ -325,7 +325,7 @@ fn a_set_up_tunnel_is_kept_with_its_identifiers_and_approved() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
-/// `TunnelRoute` as the Mac app encodes it (`IdentityTests`, the same text):
+/// `TunnelRoute` as the Apple services encode it:
 /// part of the route, and so of the digest; absent when there is none.
 #[test]
 fn a_tunnel_is_encoded_and_checked_as_swift_does() {

@@ -30,7 +30,6 @@ pub(super) fn editor(root: &Path) -> Editor {
     Editor {
         root: root.to_owned(),
         older: Mutex::default(),
-        legacy_root: None,
         local: false,
         label: "Test host".into(),
         ui: EditUi::closed(),
@@ -465,20 +464,9 @@ async fn editor_saves_use_sftp_versions_and_a_conflict_can_be_saved_beside_the_o
     let mut record =
         Record { path, local: LocalVersion::read(&local).unwrap(), remote, ..Record::blank() };
     fs::write(&local, b"edited by the user").unwrap();
-    // An imported draft always asks, even if the original server version
-    // is still there and the user has not opened the migrated copy yet.
-    record.legacy = true;
-    let editor = editor(&root.0);
-    let mut held = Held::default();
-    // Nobody could be asked: nothing is done, and nothing is put off.
-    assert!(editor.sync(&files, &root.0, &mut record, &mut held).await.is_err());
-    assert!(held.deferred.is_empty());
-    assert_eq!(fs::read(&local).unwrap(), b"edited by the user");
-    assert_eq!(fs::read(&original).unwrap(), b"original");
     publish(&files, &root.0, &mut record, LocalVersion::read(&local).unwrap(), remote)
         .await
         .unwrap();
-    assert!(!record.legacy);
     assert_eq!(fs::read(&original).unwrap(), b"edited by the user");
 
     fs::write(&original, b"independent server revision").unwrap();

@@ -16,7 +16,7 @@ Options:
   --output-dir <dir>       directory for the assembled Tether.app (default: build)
   --config debug|release   cargo profile (default: debug)
   --team <TEAMID>          sign as Tether with this team's development profile,
-                           so the keychain items the Mac app saved are readable
+                           so the keychain items saved before are readable
                            (or TETHER_TEAM; default: ad-hoc, no saved secrets)
   -h, --help               show this help
 USAGE
@@ -124,13 +124,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
         <string>Roy-Kid.Tether.terminal</string>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Tether finds another of your devices nearby to open the terminals you have open here.</string>
+    <string>Tether connects to SSH servers on this network, and serves the terminal in front to your other devices.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Tether selects a Terminal window when you jump to a job running there.</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_tether-handoff._tcp</string>
-    </array>
     <!-- Preserve the type used by TetherPluginKit's DroppedPath. -->
     <key>UTExportedTypeDeclarations</key>
     <array>

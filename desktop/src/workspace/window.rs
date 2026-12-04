@@ -176,7 +176,7 @@ fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
     poll_apple(window, cx);
 }
 
-/// What the platform asks of the window: quit, a Handoff, a notification clicked.
+/// What the platform asks of the window: quit, a Handoff offer tapped, a notification clicked.
 fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
     cx.spawn_in(window, async move |this, cx| {
         loop {
@@ -184,7 +184,6 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
             let quit = matches!(command, platform::Command::Quit);
             let alive = this.update_in(cx, |this, window, cx| match command {
                 platform::Command::Quit => this.request_quit(window, cx),
-                platform::Command::AcceptHandoff => this.accept_handoff(window, cx),
                 platform::Command::OpenPlugin(plugin) => this.open_plugin(&plugin, window, cx),
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
                 #[cfg(target_os = "macos")]

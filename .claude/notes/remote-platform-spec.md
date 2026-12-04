@@ -344,9 +344,8 @@ Requirements on the view:
   host draws over it); the host's own key bindings win by the toolkit's own
   dispatch order, not by a hook;
 - it names no application type: no plugin, chrome, preference or platform
-  service of the app that ships beside it;
-- without the `gpui` feature it links no toolkit, so a headless consumer and a
-  measurement tool take it with nothing extra.
+  service of the app that ships beside it. It is a GPUI view, as every
+  surface of the app is: there is no other toolkit to serve.
 
 `aws-lc-rs` compiles native code; that it builds from `cargo` alone, with no
 CMake in a consumer's path, was a Phase 0 gate and stays one.

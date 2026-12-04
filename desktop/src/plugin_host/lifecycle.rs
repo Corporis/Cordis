@@ -14,9 +14,9 @@ use super::edit::EditUi;
 use super::surface::{SessionSurface, lease};
 use crate::workspace::Desktop;
 
-/// The most one plugin hands to another device with a terminal (Handoff),
-/// and the most a received one may carry: the one limit for both directions.
-pub(crate) const MAX_HANDOFF_STATE: usize = 16 * 1024;
+/// The most state one plugin keeps with a terminal in history, and the most
+/// one read back may carry: the one limit for both directions.
+pub(crate) const MAX_PLUGIN_STATE: usize = 16 * 1024;
 
 /// A plugin's ask to bring its terminal's session back. `false` when the window is gone.
 pub(super) fn answer_reconnect(
@@ -125,11 +125,13 @@ impl Desktop {
                 self.plugins.attachments.insert(pane, &id, attached, |id| registry.rank(id));
             }
         }
-        let states =
-            self.terminals.get_mut(pane).map(|terminal| std::mem::take(&mut terminal.handoff));
+        let states = self
+            .terminals
+            .get_mut(pane)
+            .map(|terminal| std::mem::take(&mut terminal.plugin_states));
         for (plugin, state) in states.unwrap_or_default() {
             if let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin) {
-                attachment.accept_handoff(&state);
+                attachment.restore_state(&state);
             }
         }
     }
@@ -173,9 +175,9 @@ impl Desktop {
         self.plugins.attachments.connection_changed(pane, None);
     }
 
-    /// Each plugin's state for this terminal, for Handoff. A state larger
-    /// than `MAX_HANDOFF_STATE` is left out rather than cut.
-    pub(crate) fn plugin_handoff(&self, pane: PaneId) -> Vec<serde_json::Value> {
+    /// Each plugin's state for this terminal, kept with it in history. A
+    /// state larger than `MAX_PLUGIN_STATE` is left out rather than cut.
+    pub(crate) fn plugin_states(&self, pane: PaneId) -> Vec<serde_json::Value> {
         use base64::Engine;
         use base64::engine::general_purpose::STANDARD;
         self.plugins
@@ -183,8 +185,8 @@ impl Desktop {
             .iter()
             .filter_map(|plugin| {
                 let id = plugin.metadata().id;
-                let state = self.plugins.attachments.get(pane, &id)?.handoff_state()?;
-                (state.len() <= MAX_HANDOFF_STATE)
+                let state = self.plugins.attachments.get(pane, &id)?.saved_state()?;
+                (state.len() <= MAX_PLUGIN_STATE)
                     .then(|| serde_json::json!({ "pluginID": id, "state": STANDARD.encode(state) }))
             })
             .collect()

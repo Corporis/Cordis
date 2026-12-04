@@ -95,8 +95,7 @@ impl Ink {
         }
     }
 
-    /// A tone's colour and opacity, as the Swift `Theme` draws it:
-    /// `.secondary`, `.green`, `.orange` and `.red`.
+    /// A tone's colour and opacity: secondary, green, orange and red.
     pub fn tone(&self, tone: tether_ui::Tone) -> (u32, f32) {
         use tether_ui::Tone;
         match tone {

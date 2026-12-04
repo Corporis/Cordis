@@ -1,12 +1,12 @@
 //! A plugin still at work, as a phone's Live Activity shows it: on the lock
 //! screen and in the island while its lamp's light sweeps, gone when it
 //! stops. The system draws it; this is only what it is told — the plugin's
-//! name, its own words and its colour (the Swift app's `PluginLive`).
+//! name, its own words and its colour (`PluginLive` in the Apple services).
 
 use serde::Serialize;
 use tether_plugin::Status;
 
-/// What a plugin's name and words are cut to, as the Swift app cut them.
+/// What a plugin's name and words are cut to.
 const NAME: usize = 40;
 const DETAIL: usize = 80;
 

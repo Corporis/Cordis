@@ -245,7 +245,7 @@ struct WebAttachment {
     offers: Vec<Offer>,
     /// The inspector has been on screen: the page may run.
     started: Arc<AtomicBool>,
-    /// The headless runner. A Mac app shows the page instead, so it has no thread.
+    /// The headless runner. A Mac shows the page instead, so it has no thread.
     #[cfg(not(target_os = "macos"))]
     page_tx: Option<std::sync::mpsc::Sender<super::page::Event>>,
 }

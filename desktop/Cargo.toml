@@ -19,7 +19,7 @@ tether-plugin-draw = { path = "plugin-draw" }
 tether-ui = { path = "../crates/tether-ui" }
 tether-core = { path = "../crates/tether-core" }
 # Each terminal's view: `TerminalView`, the SDK's GPUI embedding.
-tether-view = { path = "../crates/tether-view", features = ["gpui"] }
+tether-view = { path = "../crates/tether-view" }
 # Which proxy a tunnel goes through: the SDK's rules (curl's), not a copy.
 tether-tunnel = { path = "../crates/tether-tunnel" }
 tether-plugin = { path = "plugin-api" }

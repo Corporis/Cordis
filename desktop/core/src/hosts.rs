@@ -44,7 +44,7 @@ pub struct Host {
     /// The Cloudflare account the tunnel was made in (`tunnel.accountID`):
     /// the one this device's service token is sent to (Decisions/0026).
     pub tunnel_account: Option<String>,
-    /// `connectionProblem`: a conflict the Mac app has to resolve first.
+    /// A conflict between devices' edits, resolved before it is dialled.
     pub problem: Option<String>,
 }
 
@@ -72,7 +72,8 @@ impl ConnectionMethod {
         if let Some(method) = profile.get("connectionMethod") {
             return serde_json::from_value(method.clone()).ok();
         }
-        // A legacy tunnel profile had multiple routes. Its owner must choose.
+        // None chosen: the route the profile describes. A tunnel, or a proxy
+        // the import could not follow, is a choice its owner makes.
         let unresolved_proxy = profile["unsupported"].as_array().is_some_and(|fields| {
             fields.iter().any(|field| matches!(field.as_str(), Some("proxyjump" | "proxycommand")))
         });

@@ -14,8 +14,8 @@ crates (`russh`, `aws-lc-rs`, `libghostty-vt`, `wgpu`, `cosmic-text`).
 
 The defining document is `.claude/notes/remote-platform-spec.md`. Read it
 before touching architecture. A consumer embeds the SDK as Rust crates:
-`tether-core` for sessions, and `tether-view`, whose `gpui` feature gives any
-GPUI program the same `TerminalView` the desktop shows (`Decisions/0031`).
+`tether-core` for sessions, and `tether-view`, which gives any GPUI program
+the same `TerminalView` the desktop shows (`Decisions/0031`).
 
 ## Where things live
 
@@ -66,17 +66,17 @@ GPUI program the same `TerminalView` the desktop shows (`Decisions/0031`).
 - **What paints is GPUI; the rest is core.** No feature switches the
   toolkit off. A crate either paints with GPUI unconditionally —
   `tether-desktop`, `tether-ui-gpui`, `tether-plugin-draw`,
-  `tether-plugin-files` — or links no toolkit at all: the SDK,
-  `tether-ui`, `tether-desktop-core`, the plugin contract, tmux, ports and
-  `tether-plugin-files-core`. Logic goes in the core, where CI and fuzz
-  test it. `tether-view`'s `gpui` feature is the one switch, for a
-  consumer that draws otherwise (a phone).
+  `tether-plugin-files`, `tether-view` — or links no toolkit at all: the
+  SDK's core, `tether-ui`, `tether-desktop-core`, the plugin contract,
+  tmux, ports and `tether-plugin-files-core`. Logic goes in the core,
+  where CI and fuzz test it. There is no other toolkit to be compatible
+  with: the Mac, Windows and the iPhone are all GPUI.
 - **No UI toolkit types in the frontend contract** (spec §14).
 - **Chrome, cells, and platform services stay apart.** On Windows and Mac
   GPUI owns the window (ADR 0022). `tether-ui` lays out the chrome as
   data and `tether-ui-gpui` paints it; neither opens a window or calls a
   platform API. `tether-render` draws the terminal into a child surface
-  and does not link GPUI. `tether-view`, behind its `gpui` feature, is the
+  and does not link GPUI. `tether-view` is the
   terminal any GPUI program embeds (`TerminalView`): it owns its child
   surface and places it at its own bounds, and knows no plugin, chrome or
   desktop. What belongs to a platform — Keychain, iCloud,
@@ -145,11 +145,10 @@ cargo tree -p tether-local       # must show no russh either
 cargo tree -p tether-ui          # must show no gpui, wgpu or tether-render
 cargo tree -p tether-desktop-core  # must show no gpui: what the app decides draws nothing
 cargo tree -p tether-render      # must show no gpui
-cargo tree -p tether-view        # must show no gpui: the toolkit is --features gpui
-cargo tree -p tether-view --features gpui  # no tether-ui, tether-plugin or tether-desktop
+cargo tree -p tether-view        # no tether-ui, tether-plugin or tether-desktop
 cargo tree -p tether-plugin-ports  # the contract only: no gpui, tokio or tether-core
 cargo test -p tether-ui-gpui --features test-support   # the chrome's click tests
-cargo build -p tether-view --features gpui --examples  # the embedding proof (spec §27)
+cargo build -p tether-view --examples  # the embedding proof (spec §27)
 cargo run -p tether-desktop                       # the GPUI host
 python scripts/bump-gpui.py                       # GPUI to Zed's latest stable tag
 
@@ -209,8 +208,8 @@ binding seam and artifact shape it decided served the Swift and C# apps,
 which are gone (`Decisions/0027`), and so is the facade they were bound
 through. `tether-core` is the one public API a consumer imports — one
 `TerminalSession`, its leases and files, `TetherError` and the frontend
-contract — and `tether-view` draws it with `tether-render`. Behind its
-`gpui` feature, `tether_view::TerminalView` is one session shown and driven
+contract — and `tether-view` draws it with `tether-render`.
+`tether_view::TerminalView` is one session shown and driven
 in any GPUI program: keys, the input method, the pointer, selection, the
 wheel and links are its own, and it tells its host what happened through
 one `TerminalEvent`. The desktop is one consumer, a view per pane; its

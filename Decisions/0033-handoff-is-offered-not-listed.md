@@ -57,5 +57,7 @@ The Mac offers the terminal in front; it is never a host in the library.
   its synced key no longer logs in.
 - Only an iPhone continues. A Mac's Apple services catch activities too;
   continuing on another Mac is one more case there, not done.
-- The old snapshot Handoff (`workspace/handoff.rs`, `HandoffService`) is
-  still superseded, and goes once this is proven on a device.
+- The old snapshot Handoff (`workspace/handoff.rs`, `HandoffService`, Take
+  Over, Open Received Workspace) is gone, now that this has worked on a
+  device. A plugin's state still goes with a closed tab
+  (`Attachment::saved_state`), so Restore Tab gives it back.

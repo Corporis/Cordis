@@ -1,7 +1,7 @@
-//! The two menus a terminal has, opened as the Mac app opens them, and what
+//! The two menus a terminal has, where they open, and what
 //! their items do. A chip's: a right click, or a second click on the
-//! selected chip (`handleTabClick`). The terminal's: a right click on it
-//! when no program has the mouse, or with Shift (`KeyCaptureView.menu`).
+//! selected chip. The terminal's: a right click on it
+//! when no program has the mouse, or with Shift.
 
 use gpui::{ClipboardItem, Context, Window};
 use tether_core::terminal::Link;

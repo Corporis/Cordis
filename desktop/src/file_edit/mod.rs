@@ -3,7 +3,6 @@
 
 mod conflict;
 mod install;
-mod legacy;
 mod record;
 mod remote;
 mod roots;
@@ -29,7 +28,6 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 
 use self::conflict::{conflict_dialog, settle};
-use self::legacy::recover_legacy;
 use self::record::{
     Aside, Content, EditorApplication, LocalVersion, Record, RemoteVersion, private_dir,
 };
@@ -123,7 +121,6 @@ pub(crate) struct Editor {
     /// Roots an earlier build named for a host's whole profile. A change of
     /// port or user gave the host another, and their copies are still its own.
     older: Mutex<Vec<PathBuf>>,
-    legacy_root: Option<PathBuf>,
     local: bool,
     label: String,
     ui: EditUi,
@@ -161,13 +158,9 @@ impl Editor {
             drop(known);
             return Some(editor);
         }
-        let legacy_root = Uuid::parse_str(&target.host)
-            .ok()
-            .map(|host| support.join("Editing").join(host.to_string().to_ascii_uppercase()));
         let editor = Arc::new(Self {
             root: root.clone(),
             older: Mutex::new(vec![older]),
-            legacy_root,
             local: target.host == LOCAL_ID,
             label,
             ui,
@@ -231,9 +224,6 @@ impl Editor {
         }
         {
             let _changes = self.changes.lock().await;
-            if let Some(problem) = self.recover_legacy().await {
-                self.set_problem(Some(problem));
-            }
             let (directory, mut record) = match self.kept(&entry.path)? {
                 Some((directory, mut record)) => {
                     self.refresh_kept(&files, &directory, &mut record).await?;
@@ -354,10 +344,7 @@ impl Editor {
 
     fn watch(self: &Arc<Self>) {
         let mut connections = self.connections.lock().unwrap();
-        if connections.watching
-            || (!self.roots().iter().any(|root| root.is_dir())
-                && !self.legacy_root.as_ref().is_some_and(|root| root.is_dir()))
-        {
+        if connections.watching || !self.roots().iter().any(|root| root.is_dir()) {
             return;
         }
         connections.watching = true;
@@ -369,10 +356,6 @@ impl Editor {
         let mut held = Held::default();
         // How many times in a row the file channel would not open.
         let mut refused = 0;
-        let recovery_problem = {
-            let _changes = self.changes.lock().await;
-            self.recover_legacy().await
-        };
         loop {
             let (source, tabs) = {
                 let mut connections = self.connections.lock().unwrap();
@@ -392,19 +375,19 @@ impl Editor {
                 {
                     self.set_problem(Some("Editing changes are waiting for a connection.".into()));
                 } else {
-                    self.set_problem(recovery_problem);
+                    self.set_problem(None);
                 }
                 return;
             };
             // With nothing to watch, no file channel is opened to watch it.
-            if self.idle(&recovery_problem).await {
+            if self.idle().await {
                 return;
             }
             let mut pause = POLL;
             match source.files().await {
                 Ok(files) => {
                     refused = 0;
-                    if !self.look(&source, &files, &mut held, &recovery_problem).await {
+                    if !self.look(&source, &files, &mut held).await {
                         return;
                     }
                 }
@@ -428,13 +411,13 @@ impl Editor {
 
     /// Ends the watch when the host has no copy left. Asked under the lock
     /// an open takes, so a copy made meanwhile starts the watch again.
-    async fn idle(&self, recovery_problem: &Option<String>) -> bool {
+    async fn idle(&self) -> bool {
         let _changes = self.changes.lock().await;
         if !self.records().is_empty() {
             return false;
         }
         self.connections.lock().unwrap().watching = false;
-        self.set_problem(recovery_problem.clone());
+        self.set_problem(None);
         true
     }
 
@@ -444,13 +427,12 @@ impl Editor {
         source: &FileConnection,
         files: &Arc<RemoteFiles>,
         held: &mut Held,
-        recovery_problem: &Option<String>,
     ) -> bool {
         let _changes = self.changes.lock().await;
         let records = self.records();
         if records.is_empty() {
             self.connections.lock().unwrap().watching = false;
-            self.set_problem(recovery_problem.clone());
+            self.set_problem(None);
             return false;
         }
         let applications = if records.iter().any(|(_, record)| record.editor.is_some()) {
@@ -461,7 +443,7 @@ impl Editor {
         } else {
             None
         };
-        let mut problem = recovery_problem.clone();
+        let mut problem = None;
         let mut failed = false;
         for (directory, mut record) in records {
             match self.sync(files, &directory, &mut record, held).await {
@@ -509,16 +491,6 @@ impl Editor {
             {
                 eprintln!("tether-desktop: edit copies: {error}");
             }
-        }
-    }
-
-    async fn recover_legacy(&self) -> Option<String> {
-        let root = self.legacy_root.clone()?;
-        let roots = self.roots();
-        match tokio::task::spawn_blocking(move || recover_legacy(&root, &roots)).await {
-            Ok(Ok(())) => None,
-            Ok(Err(error)) => Some(format!("Could not recover an older editing copy. {error}")),
-            Err(error) => Some(format!("Could not recover older editing copies. {error}")),
         }
     }
 
@@ -592,14 +564,14 @@ impl Editor {
         // Bytes a pull wrote over are asked about before anything else moves.
         let offered = record.aside == Some(Aside::Offered);
         let edited = record.edited || stamp != record.local;
-        if !offered && !record.legacy && current == Some(record.remote) {
+        if !offered && current == Some(record.remote) {
             deferred.remove(directory);
             if edited {
                 return publish(files, directory, record, stamp, record.remote).await;
             }
             return Ok(());
         }
-        if !offered && !record.legacy && !edited {
+        if !offered && !edited {
             deferred.remove(directory);
             let Some(current) = current else { return Ok(()) };
             let expected = record.content();

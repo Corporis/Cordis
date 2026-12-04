@@ -102,7 +102,7 @@ impl Desktop {
             Paste => self.paste(window, cx),
             Copy => self.copy(cx),
             Settings | ManageHosts | ChangeHost | ConnectSsh | ConnectTunnel | Host(_)
-            | Palette | QuickSwitch | QuickTerminal | OpenPath | TakeOver => {
+            | Palette | QuickSwitch | QuickTerminal | OpenPath => {
                 self.perform_chrome(command, window, cx)
             }
             Zen | ToggleTabs | Inspector | KeepOnTop | CloseWindow | Quit | Minimize
@@ -232,8 +232,6 @@ impl Desktop {
             }
             QuickTerminal => platform::toggle_quick_terminal(),
             OpenPath => self.ask_open_path(window, cx),
-            // This workspace, sent to a nearby device (`offerTakeOver`).
-            TakeOver => self.send_handoff(cx),
             _ => {}
         }
     }

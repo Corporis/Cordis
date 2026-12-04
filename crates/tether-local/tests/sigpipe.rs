@@ -4,9 +4,9 @@
 //! to end the process. A Rust binary never sees that — the standard library
 //! ignores the signal before `main` — so every test here passed while an
 //! application embedding this crate, which starts with the default, was one
-//! exited child away from vanishing. Measured: the Swift suite died with
-//! signal 13 in three runs out of ten, when a tmux client had exited before
-//! the newline that detaches it was written.
+//! exited child away from vanishing. Measured: an embedding test process
+//! died with signal 13 in three runs out of ten, when a tmux client had
+//! exited before the newline that detaches it was written.
 //!
 //! Its own test binary, because restoring the default is process-wide and a
 //! failure here is the process ending.

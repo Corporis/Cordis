@@ -1,5 +1,4 @@
-//! The questions a login asks, worded as the Mac app words them
-//! (`HandshakeQuestion`, `ConnectionDialog`). A title is the action; the
+//! The questions a login asks, and their words. A title is the action; the
 //! verb is the button; a prompt the server sent is shown, never parsed for
 //! meaning beyond whether it asks for the account password.
 
@@ -116,8 +115,8 @@ pub fn lost_because(cause: &str) -> String {
     format!("The connection was lost. {sentence}")
 }
 
-/// Why a connection failed, in the words a person is shown (the Swift
-/// facade's `errorDescription`). `keys` names the credentials offered, by
+/// Why a connection failed, in the words a person is shown. `keys` names
+/// the credentials offered, by
 /// position, so a key that was left out is named.
 pub fn describe(error: &tether_core::TetherError, keys: &[String]) -> String {
     use tether_core::TetherError as E;

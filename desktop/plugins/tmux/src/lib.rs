@@ -135,7 +135,7 @@ impl Attachment for TmuxTab {
         self.core.claim_terminal(terminal)
     }
 
-    fn handoff_state(&self) -> Option<Vec<u8>> {
+    fn saved_state(&self) -> Option<Vec<u8>> {
         let attached = self.core.attached()?;
         serde_json::to_vec(
             &serde_json::json!({"sessionID":attached.id,"sessionName":attached.name}),
@@ -145,7 +145,7 @@ impl Attachment for TmuxTab {
 
     /// The session comes back as after a dropped connection: on the first
     /// list read, if it is still there and no other tab shows it.
-    fn accept_handoff(&mut self, data: &[u8]) {
+    fn restore_state(&mut self, data: &[u8]) {
         let Ok(saved) = serde_json::from_slice::<serde_json::Value>(data) else { return };
         let (Some(id), Some(name)) = (saved["sessionID"].as_str(), saved["sessionName"].as_str())
         else {

@@ -180,11 +180,7 @@ cat > "$APP/Info.plist" <<PLIST
         </dict>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Tether finds your other devices nearby to open the terminals you have open there.</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_tether-handoff._tcp</string>
-    </array>
+    <string>Tether connects to SSH servers on this network, and to your Mac to continue the terminal in front there.</string>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key><false/>

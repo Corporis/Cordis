@@ -29,8 +29,8 @@ pub(crate) struct Terminal {
     pub(crate) history: Option<HistoryRecord>,
     /// Problems said once for this terminal, not on every frame.
     pub(crate) told: Told,
-    /// Plugin states handed over with it, given to its plugins as they attach.
-    pub(crate) handoff: Vec<(String, Vec<u8>)>,
+    /// Plugin states kept with it in history, given to its plugins as they attach.
+    pub(crate) plugin_states: Vec<(String, Vec<u8>)>,
 }
 
 impl Terminal {
@@ -44,7 +44,7 @@ impl Terminal {
             reach: Reach::default(),
             history: None,
             told: Told::default(),
-            handoff: Vec::new(),
+            plugin_states: Vec::new(),
         }
     }
 

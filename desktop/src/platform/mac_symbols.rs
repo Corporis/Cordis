@@ -1,5 +1,5 @@
-//! The chrome's marks as the Mac app draws them: SF Symbols at the
-//! `UIStyle` sizes, rendered once per colour into a PNG GPUI can show.
+//! The chrome's marks on a Mac: SF Symbols at the chrome's sizes,
+//! rendered once per colour into a PNG GPUI can show.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

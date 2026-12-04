@@ -22,8 +22,8 @@ pub fn prepare(frame: &Frame, metrics: &FontMetrics, palette: &Palette) -> DrawL
 /// rebuild only damaged rows with these same layout functions.
 ///
 /// The overlay is the pointer's own marks: a selection and link underlines.
-/// Both are just rects under the glyphs: what
-/// `UIStyle.selectionOpacity` tints, and a 1px rule per row of a link.
+/// Both are just rects under the glyphs: what the selection's opacity
+/// tints, and a 1px rule per row of a link.
 pub fn prepare_with_overlay(
     frame: &Frame,
     metrics: &FontMetrics,

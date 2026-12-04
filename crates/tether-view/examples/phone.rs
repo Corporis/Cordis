@@ -3,8 +3,8 @@
 //! on a Mac too, which is how the gate builds it.
 //!
 //! ```text
-//! cargo run -p tether-view --features gpui --example phone
-//! IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build -p tether-view --features gpui \
+//! cargo run -p tether-view --example phone
+//! IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo build -p tether-view \
 //!     --example phone --target aarch64-apple-ios-sim
 //! ```
 

@@ -1,6 +1,6 @@
 //! Where a tap on a plugin's notification or Live Activity goes:
-//! `tether://plugin/<id>`, the address the Swift app and its widget used
-//! (`PluginReturn`), so one already on a lock screen still lands.
+//! `tether://plugin/<id>`, the address its widget uses, so one already on
+//! a lock screen still lands.
 
 const SCHEME: &str = "tether";
 const HOST: &str = "plugin";

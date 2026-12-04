@@ -9,7 +9,7 @@ use tether_core::history::HistoryArchive;
 #[derive(Clone)]
 pub(crate) struct Launch {
     pub(crate) directory: Option<String>,
-    archive: Option<(PathBuf, bool)>,
+    archive: Option<PathBuf>,
     lines: Option<u64>,
     /// Where an archive that would not open is reported.
     problem: Arc<Mutex<Option<String>>>,
@@ -18,7 +18,7 @@ pub(crate) struct Launch {
 impl Launch {
     pub(crate) fn new(
         directory: Option<String>,
-        archive: Option<(PathBuf, bool)>,
+        archive: Option<PathBuf>,
         lines: Option<u64>,
         problem: Arc<Mutex<Option<String>>>,
     ) -> Self {
@@ -28,8 +28,8 @@ impl Launch {
     /// The archive, opened; `None` without one, or when it would not open,
     /// which is reported.
     pub(crate) fn archive(self) -> Option<HistoryArchive> {
-        let (path, legacy) = self.archive?;
-        let reopening = legacy || path.join("history.sqlite").is_file();
+        let path = self.archive?;
+        let reopening = path.join("history.sqlite").is_file();
         let opened = if reopening {
             HistoryArchive::reopen(&path, self.lines)
         } else {

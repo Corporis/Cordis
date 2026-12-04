@@ -23,7 +23,7 @@ use crate::paint::{UI_ROW, named, paint, tip};
 use crate::picking::{movement, navigate, reconcile};
 use tether_ui::{Chrome, Rect};
 
-/// `UIStyle.pickerWidth`.
+/// The host picker's width.
 const PICKER_WIDTH: f32 = 280.0;
 /// The search field's prompt (`HostPicker`).
 const PROMPT: &str = "Find a host…";
@@ -146,7 +146,7 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
         })
         .collect();
     let search = view.picker.search.as_ref().map(|(field, _)| search_row(ink, field));
-    // `UIStyle.pickerWidth`. Sits on the terminal hole, just above the host bar.
+    // Sits on the terminal hole, just above the host bar.
     // The terminal's surface covers this rect; `host_picker_frame` is the hole it leaves.
     let frame = host_picker_frame(view.workspace.height, &view.hosts);
     menu_frame(ink, view.popover_fill())

@@ -68,13 +68,13 @@ class GateTests(unittest.TestCase):
     @staticmethod
     def trees(painted="gpui v0.2.2", core="plain", view=None, crate=None, tree=None):
         """`cargo tree` as the gate sees it: what paints reaches `painted`,
-        the featured view `view` (`painted` by default), the rest `core`;
+        the embeddable view `view` (`painted` by default), the rest `core`;
         `crate`, when named, answers `tree` instead."""
         def command(*args, **kwargs):
             if crate is not None and crate in args:
                 return tree
-            if "--features" in args:
-                return painted if view is None else view
+            if view is not None and "tether-view" in args:
+                return view
             return painted if any(name in args for name in gate.GPUI_CRATES) else core
         return command
 
@@ -99,7 +99,7 @@ class GateTests(unittest.TestCase):
 
     def test_the_embeddable_terminal_reaches_no_plugin_contract(self):
         with patch.object(gate, "run", side_effect=self.trees(view="gpui v0.2.2\ntether-plugin v0.1.0")):
-            with self.assertRaisesRegex(RuntimeError, "tether-view gpui feature reaches tether-plugin"):
+            with self.assertRaisesRegex(RuntimeError, "tether-view reaches tether-plugin"):
                 gate.dependency_boundaries()
 
     def test_a_layer_reaching_a_forbidden_backend_blocks(self):

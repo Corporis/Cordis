@@ -1,4 +1,4 @@
-//! The menu bar, laid out as the Mac app's `WorkspaceCommands`: every item
+//! The menu bar: every item
 //! sends a [`Command`] to the same dispatcher the keyboard and the palette
 //! use, so the menus are not a second set of buttons. The Plugins menu has a
 //! submenu per plugin with its panel and the commands its attachment offers
@@ -207,7 +207,7 @@ fn host_menu(state: &State, items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec
 
 fn terminal_menu(items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec> {
     use Command::*;
-    let mut menu = items(&[NewTerminal, Rename, Reconnect, TakeOver]);
+    let mut menu = items(&[NewTerminal, Rename, Reconnect]);
     menu.push(Spec::Separator);
     menu.extend(items(&[PreviousTerminal, NextTerminal]));
     menu.push(Spec::Separator);
@@ -217,7 +217,7 @@ fn terminal_menu(items: &dyn Fn(&[Command]) -> Vec<Spec>) -> Vec<Spec> {
     menu
 }
 
-/// The plugin's panel, then its commands (`WorkspaceCommands`' Plugins menu).
+/// The plugin's panel, then its commands: its submenu of the Plugins menu.
 fn plugin_menu(plugin: &PluginMenu) -> Spec {
     let item = |title: &str, command: Option<String>, chord: Option<KeyBinding>| Spec::Item {
         title: title.into(),
@@ -507,7 +507,6 @@ mod tests {
             ]
         );
         assert!(titles(&bar, "Terminal").contains(&"Restart".to_owned()));
-        assert!(titles(&bar, "Terminal").contains(&"Take Over".to_owned()));
         assert!(titles(&bar, "View").contains(&"Hide Tab Bar".to_owned()));
         assert!(titles(&bar, "Window").contains(&"Keep Window on Top".to_owned()));
         assert!(!bar.0.iter().any(|(name, _)| *name == "Plugins"));

@@ -1,7 +1,6 @@
-//! The toolkit-free half of the terminal view: grid geometry, the screen
-//! kept between draws, wheel travel, and a surface that would not start.
-//! Compiled and tested without GPUI; only the `gpui` view uses it.
-#![cfg_attr(not(feature = "gpui"), allow(dead_code))]
+//! What the terminal view decides without drawing: grid geometry, the
+//! screen kept between draws, wheel travel, and a surface that would not
+//! start. Tested without a window.
 
 pub(crate) mod grid;
 pub(crate) mod retry;

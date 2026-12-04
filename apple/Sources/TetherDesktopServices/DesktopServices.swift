@@ -22,7 +22,6 @@ private final class DesktopServices {
   private var importing: UUID?
   private var pending: Pending?
   private var credentialProblem: String?
-  private var recoveredHandoff = HandoffArchive().load()
   /// One-time codes asked of another device, by request: Rust collects each.
   private var codeRequests: [UUID: CodeRequest] = [:]
   #if os(macOS)
@@ -58,10 +57,9 @@ private final class DesktopServices {
     guard let raw = request["view"] else { throw IdentityError.invalidConfiguration }
     let view = try JSONDecoder().decode(LibraryView.self, from: JSONSerialization.data(withJSONObject: raw))
     store.adopt(view, credentialService: request["credentialService"] as? String)
-    store.handoff.start(store)
     guard !syncStarted else { return }
     syncStarted = true
-    Task { await store.startSync(); store.handoff.start(store) }
+    Task { await store.startSync() }
   }
 
   #if os(macOS)
@@ -152,8 +150,6 @@ private final class DesktopServices {
       "localMachine": LocalMachine.name,
       "computerName": Self.deviceName,
       "sync": store.syncStatus,
-      "handoffReceived": store.handoff.received != nil || recoveredHandoff != nil,
-      "nearby": store.handoff.nearby.map { ["id": $0.id.uuidString, "name": $0.name] },
       "trusted": store.continuity?.peers.filter { !$0.revoked }.map { ["id": $0.id.uuidString, "name": $0.card.name] } ?? [],
       "discovered": store.continuity?.discovered.map { card in
         ["id": card.id.uuidString, "name": card.name,
@@ -165,8 +161,6 @@ private final class DesktopServices {
     result["syncing"] = store.syncing
     result["lastSynced"] = store.lastSynced?.timeIntervalSince1970
     result["keyBindingsPending"] = bindings.pending.count
-    result["handoffToken"] = store.handoff.receivedToken.uuidString
-    result["handoffSaved"] = recoveredHandoff != nil
     result.merge(deviceState()) { _, new in new }
     result["credentialProblem"] = credentialProblem
     if let pending, pending.scope == store.scope {
@@ -238,13 +232,12 @@ private final class DesktopServices {
     case "sync":
       Task { await store.syncEverything() }
     case "devices":
-      Task { await store.continuity?.refresh(); store.handoff.start(store) }
+      Task { await store.continuity?.refresh() }
     case "setUpDevices":
       Task { await store.startSync() }
     case "enableDevice":
       let named = (request["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       store.continuity?.enable(name: named.isEmpty ? Self.deviceName : named)
-      store.handoff.start(store)
       Task { await store.continuity?.refresh() }
     case "reviewDevice", "trustDevice", "respond":
       return try deviceCall(action, request)
@@ -262,21 +255,8 @@ private final class DesktopServices {
         fingerprint == self.fingerprint(card)
       else { throw IdentityError.untrustedDevice }
       store.continuity?.pair(card)
-      store.handoff.refresh()
     case "revoke":
-      if let id = uuid(request["id"]) { store.continuity?.revoke(id); store.handoff.refresh() }
-    case "handoffSend":
-      guard let peer = uuid(request["peer"]), store.handoff.nearby.contains(where: { $0.id == peer }),
-        let raw = request["snapshot"] else { throw IdentityError.untrustedDevice }
-      let snapshot = try JSONDecoder().decode(HandoffSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
-      store.handoff.send(snapshot, to: peer)
-    case "handoffPeek":
-      guard let snapshot = store.handoff.received ?? recoveredHandoff else { return NSNull() }
-      return try object(snapshot)
-    case "handoffConsume":
-      _ = store.handoff.takeReceived()
-      recoveredHandoff = nil
-      HandoffArchive().consume()
+      if let id = uuid(request["id"]) { store.continuity?.revoke(id) }
     case "credentialCancel":
       if pending?.id == uuid(request["id"]) { pending = nil }
     case "credentialImport":
@@ -366,7 +346,6 @@ private final class DesktopServices {
       let card = try DeviceCard.parse(request["code"] as? String ?? "")
       guard request["fingerprint"] as? String == fingerprint(card) else { throw IdentityError.untrustedDevice }
       center.pair(card)
-      store.handoff.refresh()
     default:
       guard let id = uuid(request["id"]), let approve = request["approve"] as? Bool,
         let pending = center.requests.first(where: { $0.id == id }) else { throw IdentityError.expired }

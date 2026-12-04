@@ -36,8 +36,8 @@ apple/                  the Apple services the desktop embeds on a Mac
 
 A Rust application imports `tether-core` — sessions, their leases and
 files, the error model and the frontend contract — and `tether-view` to
-draw them. A GPUI application turns on `tether-view`'s `gpui` feature and
-places a `TerminalView` in its own layout (Decisions/0031).
+draw them: a GPUI application places a `TerminalView` in its own layout
+(Decisions/0031).
 
 `tether-terminal` links no SSH symbol. That is not a convention — it is how the
 byte-stream boundary is proved by the build graph rather than asserted in a
@@ -73,7 +73,7 @@ For a first team-signed installation, pass `--team <TEAMID>`.
 
 `.claude/notes/remote-platform-spec.md` is the defining specification.
 `crates/tether-view/examples/embed.rs` is the smallest GPUI program that
-embeds a terminal: `cargo run -p tether-view --features gpui --example embed`.
+embeds a terminal: `cargo run -p tether-view --example embed`.
 
 The workspace uses GPUI with built-in Files, Ports and tmux plugins and
 installable web extensions. See [frontend extensions and tmux](docs/plugins.md).

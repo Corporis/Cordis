@@ -67,8 +67,6 @@ final class LibraryMirror {
   private(set) var credentials: DeviceCredentialStore
   private(set) var keyBindings: KeyBindingStore?
   private(set) var continuity: ContinuityService?
-  /// Nearby handoff. A listener belongs to a window that has appeared.
-  let handoff = HandoffService()
   private var cloud: HostCloudSync?
   private let allowCloud: Bool
 
@@ -98,7 +96,6 @@ final class LibraryMirror {
       keyBindings?.switchAccount(next.scope)
       if cloud != nil { attachContinuity() }
     }
-    handoff.refresh()
     cloud?.libraryArrived()
   }
 
@@ -178,20 +175,5 @@ final class LibraryMirror {
     syncing = true
     defer { syncing = false }
     if cloud == nil { await startSync() } else { await cloud?.resynchronize() }
-  }
-
-  /// This device's signing key, for a handoff that does not go through
-  /// iCloud. Nil when the identity is missing or has been revoked.
-  func handoffLocal() -> HandoffPrincipal? {
-    guard !trust.localRevoked, let card = trust.local, let secretID = trust.secretID,
-      let stored = try? credentials.read(secretID),
-      let keys = try? JSONDecoder().decode(DeviceKeyMaterial.self, from: Data(stored.utf8)) else { return nil }
-    return HandoffPrincipal(card: card, keys: keys, peers: trust.peers)
-  }
-
-  /// A paired device that has not been revoked. This device is not its own peer.
-  func handoffPeer(_ id: UUID) -> TrustedPeer? {
-    guard id != trust.local?.id, let peer = trust.peers[id], !peer.revoked else { return nil }
-    return peer
   }
 }

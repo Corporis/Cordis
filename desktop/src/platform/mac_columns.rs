@@ -1,6 +1,5 @@
-//! The workspace's side columns keep the width they were dragged to, where
-//! the SwiftUI app keeps it (`@AppStorage` in `WorkspaceView`), so either
-//! app opens with the width left in the other.
+//! The workspace's side columns keep the width they were dragged to, in
+//! the app's user defaults.
 
 use objc2_foundation::{NSString, NSUserDefaults};
 use tether_ui::Side;

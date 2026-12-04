@@ -1,11 +1,9 @@
 //! Metrics the shared chrome matches.
 //!
-//! The numbers are the macOS workspace, as the SwiftUI app measured it
-//! (`Chrome` and `UIStyle`). Windows passes a zero
-//! leading reserve; its caption is the window's, outside this layout.
+//! The numbers are the macOS workspace's. Windows passes a zero leading
+//! reserve; its caption is the window's, outside this layout.
 
-/// Shared chrome metrics. A change here has to land in the Mac `Chrome` and
-/// `UIStyle` it is copied from, or the two UIs stop being the same strip.
+/// Shared chrome metrics: one strip, the same on every platform.
 pub struct Chrome;
 
 impl Chrome {
@@ -49,9 +47,9 @@ impl Chrome {
     pub const STATUS_LAMP_HEIGHT: f32 = 7.0;
     pub const STATUS_LAMP_WIDTH: f32 = 25.6;
 
-    /// `UIStyle.rowRadius`. A selected chip washes the accent through this rect.
+    /// A row's corners. A selected chip washes the accent through this rect.
     pub const ROW_RADIUS: f32 = 4.0;
-    /// A popover's corners (`UIStyle.panelRadius`) — the host picker, a
+    /// A popover's corners — the host picker, a
     /// note: the window's own rounding, so what floats over the terminal reads as the window's.
     pub const POPOVER_RADIUS: f32 = 10.0;
     /// The strip above the selected horizontal tab: the tab rises out of
@@ -66,10 +64,10 @@ impl Chrome {
     /// How much of the text colour washes the strip around the selected tab:
     /// the tab is the terminal's own fill, the strip a shade off it.
     pub const TAB_STRIP_WASH: f32 = 0.045;
-    /// `UIStyle.selectionOpacity`.
+    /// How much of the accent a selected row is washed with.
     pub const SELECTION_OPACITY: f32 = 0.12;
-    /// `UIStyle.title` on a Mac. Horizontal chips draw it at medium weight.
+    /// A title's size on a Mac. Horizontal chips draw it at medium weight.
     pub const TITLE: f32 = 12.0;
-    /// `UIStyle.detail` on a Mac.
+    /// A detail's size on a Mac.
     pub const DETAIL: f32 = 11.0;
 }

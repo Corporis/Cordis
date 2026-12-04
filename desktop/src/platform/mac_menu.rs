@@ -1,5 +1,5 @@
-//! A menu at the pointer, as AppKit draws one (the Mac app's tab menu is an
-//! `NSMenu`). Blocks while it is open and returns the chosen entry's index.
+//! A menu at the pointer, as AppKit draws one: an `NSMenu`.
+//! Blocks while it is open and returns the chosen entry's index.
 
 use std::cell::Cell;
 

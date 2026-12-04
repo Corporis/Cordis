@@ -12,7 +12,7 @@ use super::{ChromeEvent, ChromeView};
 use crate::paint::{at, paint};
 use tether_ui::{Chrome, Frame, Hit, Kind, Rect, Side};
 
-/// Swift's drag image: 88 by 24, the accent at a third.
+/// The drag image: 88 by 24, the accent at a third.
 const GHOST: (f32, f32) = (88.0, 24.0);
 const GHOST_OPACITY: f32 = 0.35;
 

@@ -1,6 +1,6 @@
 //! A key as a toolkit names it, to what the terminal is sent.
 //!
-//! The rules are the Mac app's (`KeyCaptureMac.input(for:)`): a control
+//! The rules: a control
 //! chord is built from the base letter, Option is Meta, and Command is the
 //! application's. The engine encodes the result against the far side's modes.
 

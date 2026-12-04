@@ -134,7 +134,7 @@ impl BarKey {
 /// is anything that needs a keyboard or a second column (palettes, splits,
 /// the inspector). Close is the last section, alone.
 pub const COMMANDS: &[&[&str]] =
-    &[&["renameTerminal", "reconnect", "takeOver"], &["manageHosts"], &["closeTerminal"]];
+    &[&["renameTerminal", "reconnect"], &["manageHosts"], &["closeTerminal"]];
 
 /// The id among [`COMMANDS`] drawn as destructive.
 pub const DESTRUCTIVE: &str = "closeTerminal";

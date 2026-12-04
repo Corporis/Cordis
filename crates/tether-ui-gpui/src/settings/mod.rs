@@ -42,7 +42,7 @@ pub const SIDEBAR: f32 = 168.0;
 /// `Chrome.settingsMinWidth` and `settingsMinHeight`.
 pub const MIN_WIDTH: f32 = 660.0;
 pub const MIN_HEIGHT: f32 = 500.0;
-/// `UIStyle.Mark.icon`: the app's icon in the sidebar's footer.
+/// The app's icon in the sidebar's footer.
 pub const APP_ICON: f32 = 18.0;
 /// The window as it first opens.
 pub const WIDTH: f32 = 820.0;
@@ -126,7 +126,7 @@ const SIDEBAR_TOP: f32 = 52.0;
 const SIDEBAR_ROW: f32 = 35.0;
 const SIDEBAR_INSET: f32 = 10.0;
 const SIDEBAR_RADIUS: f32 = 8.0;
-/// `UIStyle.Mark.badge` and `badgeRadius`.
+/// A sidebar badge, and its corners.
 const BADGE: f32 = 23.0;
 const BADGE_RADIUS: f32 = 5.0;
 /// The title bar's row over the form: as tall as the sidebar's top, so the

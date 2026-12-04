@@ -1,6 +1,6 @@
 //! Placing the surface, starting it, fitting the grid, and drawing.
 //!
-//! The order is the Swift `TerminalGPUView`'s: capture the layer on the main
+//! The order: capture the layer on the main
 //! thread, initialize the device asynchronously, then measure, fit and draw.
 //! Sizes handed to the renderer are physical pixels.
 

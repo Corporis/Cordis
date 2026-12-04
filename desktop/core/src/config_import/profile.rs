@@ -106,7 +106,7 @@ impl Importer<'_> {
         unsupported(self.config.import_limitations(&entry.alias), entry, &self.links())
     }
 
-    /// `HostStore.importedProfile`: every identifier from the stanza's name,
+    /// An imported profile: every identifier from the stanza's name,
     /// so two machines adding the same stanza add the same host — unless that
     /// name belonged to a deleted host, whose tombstone it must not reuse.
     pub(super) fn imported_profile(&self, entry: &Entry) -> Value {
@@ -165,7 +165,7 @@ impl Importer<'_> {
 
 /// The library ids of the hosts `entry` is reached through, by the links
 /// its hops' stanzas have. `None` while any hop is not a library host: a
-/// route through it cannot be named yet (`HostStore+Import.jumpIDs`).
+/// route through it cannot be named yet.
 pub(super) fn jump_ids(entry: &Entry, links: &BTreeMap<String, Link>) -> Option<Vec<String>> {
     entry.jumps.iter().map(|alias| links.get(alias).map(|link| link.id.clone())).collect()
 }

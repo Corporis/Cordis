@@ -1,8 +1,8 @@
-//! Whether a host key is the one expected: the Mac `KnownHosts` and
-//! `SystemKnownHosts`.
+//! Whether a host key is the one expected: the app's pins and the
+//! system's `known_hosts`.
 //!
-//! The app's own pins are `known_hosts.json` beside the library, shared
-//! with the Mac app (`[{endpoint: "host:port", algorithm, fingerprint}]`).
+//! The app's own pins are `known_hosts.json` beside the library
+//! (`[{endpoint: "host:port", algorithm, fingerprint}]`).
 //! `~/.ssh/known_hosts` is read, never written. Order: a system `@revoked`
 //! line, then the app's pin, then the system file. A new key is a question;
 //! a changed one is refused without one.
@@ -100,7 +100,7 @@ pub fn other_keys(system: &str, host: &str, port: u16, algorithm: &str) -> Optio
 }
 
 /// The pins with this one in place of any earlier pin for the endpoint,
-/// written the way the Mac app writes them: pretty, keys sorted.
+/// written pretty, keys sorted.
 pub fn remembered(pins: &str, host: &str, port: u16, algorithm: &str, print: &str) -> String {
     let place = endpoint(host, port);
     let mut list: Vec<Value> =
@@ -399,7 +399,7 @@ mod tests {
             list,
             [json!({"algorithm": "ssh-ed25519", "endpoint": "a:22", "fingerprint": "SHA256:y"})]
         );
-        // The Mac app's own file escapes slashes; it reads the same.
+        // A file that escapes slashes reads the same.
         let mac = r#"[{"algorithm":"ssh-ed25519","endpoint":"a:22","fingerprint":"SHA256:a\/b"}]"#;
         assert_eq!(verdict(mac, "", "a", 22, "ssh-ed25519", "SHA256:a/b"), Verdict::Trusted);
     }

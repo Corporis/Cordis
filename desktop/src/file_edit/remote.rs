@@ -30,7 +30,6 @@ pub(super) async fn cleanup(
             record.save(directory).map_err(describe)?;
         }
     } else if editor.seen
-        && !record.legacy
         // A file removed on the far side leaves nothing to keep in step with.
         && version(files, &record.path).await?.is_none_or(|current| current == record.remote)
         && !record.unsent(LocalVersion::read(&record.copy(directory)).map_err(describe)?)

@@ -27,7 +27,7 @@ pub use serve::{
     page_url, read_asset, unavailable,
 };
 
-/// The headless runner. The Mac app shows the page in a web view instead,
+/// The headless runner. On a Mac the page shows in a web view instead,
 /// so this module stays out of that compile.
 #[cfg(not(target_os = "macos"))]
 mod page;

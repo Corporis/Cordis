@@ -5,7 +5,7 @@
 //! direct-tcpip channel on an authenticated session, `ssh -W` through a
 //! ControlMaster, and nothing at all when the shell is already here.
 //! Listening and the copy stay here, in the core: a page loaded through the
-//! tunnel is not a stream of calls across the facade.
+//! tunnel is not a stream of calls into the app.
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;

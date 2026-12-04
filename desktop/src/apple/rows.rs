@@ -1,6 +1,6 @@
 //! What Settings ▸ Identities shows of the Apple services: iCloud
-//! (`SyncSettings`), Trusted Devices (`DeviceSettings`), Handoff, and a
-//! password manager's export waiting to be given hosts.
+//! (`SyncSettings`), Trusted Devices (`DeviceSettings`), and a password
+//! manager's export waiting to be given hosts.
 
 use serde_json::Value;
 use tether_ui::{Group, Row, Tone};
@@ -18,7 +18,6 @@ impl Desktop {
         let mut groups = vec![
             Group { header: Some("iCloud".into()), rows: cloud_rows(&apple.state, hosts) },
             Group { header: Some("Trusted Devices".into()), rows: device_rows(apple) },
-            Group { header: Some("Handoff".into()), rows: handoff_rows(&apple.state) },
         ];
         if !apple.credential.is_null() {
             groups.insert(0, self.credential_group());
@@ -196,20 +195,6 @@ fn request_rows(request: &Value) -> Vec<Row> {
     ]
 }
 
-pub(super) fn handoff_rows(state: &Value) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if !array(&state["nearby"]).is_empty() {
-        rows.push(button("send", "Send Workspace…"));
-    }
-    if state["handoffReceived"] == true {
-        rows.push(button("receive", "Open Received Workspace"));
-    }
-    if rows.is_empty() {
-        rows.push(Row::Value { label: "Nearby Trusted Devices".into(), value: "None".into() });
-    }
-    rows
-}
-
 fn button(id: &str, title: &str) -> Row {
     Row::Button { id: format!("apple/{id}"), title: title.into(), destructive: false }
 }
@@ -308,12 +293,5 @@ mod tests {
                 "apple/reject/R1",
             ]
         );
-    }
-
-    #[test]
-    fn a_received_workspace_waits_in_settings_only_until_it_is_opened() {
-        assert_eq!(ids(&handoff_rows(&json!({}))), ["Nearby Trusted Devices"]);
-        let waiting = json!({"handoffReceived": true, "nearby": [{"id": "P", "name": "Phone"}]});
-        assert_eq!(ids(&handoff_rows(&waiting)), ["apple/send", "apple/receive"]);
     }
 }

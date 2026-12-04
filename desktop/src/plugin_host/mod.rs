@@ -50,7 +50,7 @@ mod surface;
 
 #[cfg(target_os = "macos")]
 pub(crate) use edit::{EditAction, EditUi};
-pub(crate) use lifecycle::MAX_HANDOFF_STATE;
+pub(crate) use lifecycle::MAX_PLUGIN_STATE;
 pub(crate) use routing::{FileLink, PluginShortcut};
 
 use host::{DesktopHost, PluginTasks};

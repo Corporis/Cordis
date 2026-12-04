@@ -17,18 +17,15 @@ enum Action {
     Nothing,
 }
 
-/// The choice of three, and the older switch from before there was one.
+/// The choice Desktop & Dock writes.
 const ACTION_KEY: &str = "AppleActionOnDoubleClick";
-const LEGACY_MINIMIZE_KEY: &str = "AppleMiniaturizeOnDoubleClick";
 
 /// "Fill" has no public call; zoom is the nearest a window can do by itself.
 /// Unset is the system's default, which is zoom.
-fn action(setting: Option<&str>, legacy_minimize: Option<bool>) -> Action {
+fn action(setting: Option<&str>) -> Action {
     match setting {
         Some("Minimize") => Action::Minimize,
         Some("None") => Action::Nothing,
-        Some("Maximize" | "Fill") => Action::Zoom,
-        _ if legacy_minimize == Some(true) => Action::Minimize,
         _ => Action::Zoom,
     }
 }
@@ -36,9 +33,7 @@ fn action(setting: Option<&str>, legacy_minimize: Option<bool>) -> Action {
 fn chosen() -> Action {
     let defaults = NSUserDefaults::standardUserDefaults();
     let setting = defaults.stringForKey(&NSString::from_str(ACTION_KEY)).map(|s| s.to_string());
-    let legacy_key = NSString::from_str(LEGACY_MINIMIZE_KEY);
-    let legacy = defaults.objectForKey(&legacy_key).map(|_| defaults.boolForKey(&legacy_key));
-    action(setting.as_deref(), legacy)
+    action(setting.as_deref())
 }
 
 /// Zooms, minimizes or leaves `window`, as chosen. On the next turn: a
@@ -71,13 +66,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_choice_wins_and_the_old_switch_answers_when_there_is_none() {
-        assert_eq!(action(Some("Minimize"), None), Action::Minimize);
-        assert_eq!(action(Some("None"), Some(true)), Action::Nothing);
-        assert_eq!(action(Some("Fill"), None), Action::Zoom);
-        assert_eq!(action(Some("Maximize"), Some(true)), Action::Zoom);
-        assert_eq!(action(None, Some(true)), Action::Minimize);
-        assert_eq!(action(None, Some(false)), Action::Zoom);
-        assert_eq!(action(None, None), Action::Zoom);
+    fn the_choice_is_followed_and_unset_zooms() {
+        assert_eq!(action(Some("Minimize")), Action::Minimize);
+        assert_eq!(action(Some("None")), Action::Nothing);
+        assert_eq!(action(Some("Fill")), Action::Zoom);
+        assert_eq!(action(Some("Maximize")), Action::Zoom);
+        assert_eq!(action(None), Action::Zoom);
     }
 }

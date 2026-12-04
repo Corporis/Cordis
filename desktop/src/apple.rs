@@ -3,9 +3,9 @@
 mod library;
 mod rows;
 
-use gpui::{Context, Window};
+use gpui::Context;
 use serde_json::{Value, json};
-use tether_desktop_core::dialog::{Action, Dialog, Role};
+use tether_desktop_core::dialog::{Dialog, Role};
 use tether_desktop_core::keys::KeyBindings;
 use tether_desktop_core::settings::Route;
 use tether_desktop_core::tab_menu::Entry;
@@ -24,9 +24,6 @@ pub(crate) struct Apple {
     candidate: Option<Value>,
     /// Bumped to start Identities' fields over from what the page says.
     pub(crate) serial: u64,
-    /// The workspace about to open was saved, not just handed over: a
-    /// library without its hosts yet leaves it for later, unsaid.
-    resume_quietly: bool,
     /// Which write of the library the services were last handed.
     pushed: Option<u64>,
     /// The failure last said, so a poll that keeps failing says it once.
@@ -107,7 +104,6 @@ impl Desktop {
         }
         self.tell_credential_problem(&old, cx);
         let imported = self.take_credential(&old);
-        self.receive_handoff(&old, applied, cx);
         if imported {
             self.open_settings(Some(Route::showing(None)), cx);
         } else {
@@ -137,23 +133,6 @@ impl Desktop {
         }
         self.apple.credential = state["credential"].clone();
         !self.apple.credential.is_null()
-    }
-
-    /// `WorkspaceView`: a workspace handed over opens at once while this
-    /// window is in front; one saved from before opens at launch, or once
-    /// iCloud brought the library its hosts. Otherwise it waits in Settings.
-    fn receive_handoff(&mut self, old: &Value, applied: bool, cx: &mut Context<Self>) {
-        let state = &self.apple.state;
-        let launched = old.is_null() || applied;
-        let saved = launched && state["handoffSaved"] == true;
-        let arrived = !old.is_null()
-            && old["handoffToken"] != state["handoffToken"]
-            && state["handoffReceived"] == true;
-        let in_front = cx.active_window().and_then(|window| window.downcast::<Desktop>()).is_some();
-        if saved || (arrived && in_front) {
-            self.apple.resume_quietly = saved && !arrived;
-            platform::push_command(platform::Command::AcceptHandoff);
-        }
     }
 
     pub(crate) fn apple_event(&mut self, event: &SettingsEvent, cx: &mut Context<Self>) -> bool {
@@ -202,8 +181,6 @@ impl Desktop {
             }
             "review" => self.review_device(cx),
             "trust" => self.trust_device(cx),
-            "send" => self.send_handoff(cx),
-            "receive" => platform::push_command(platform::Command::AcceptHandoff),
             "cancel" => {
                 let request = json!({"action":"credentialCancel","id":self.apple.credential["id"]});
                 self.apple_action(request, cx);
@@ -346,50 +323,6 @@ impl Desktop {
         .detach();
     }
 
-    /// Take Over, run on the device being left (`offerTakeOver`): one
-    /// nearby device is handed this workspace at once; several are named,
-    /// and Cancel keeps it here. Receiving stays automatic.
-    pub(crate) fn send_handoff(&mut self, cx: &mut Context<Self>) {
-        let peers = array(&self.apple.state["nearby"]).to_vec();
-        let snapshot = self.handoff_snapshot();
-        if peers.is_empty() || array(&snapshot["pages"]).is_empty() {
-            return;
-        }
-        if let [peer] = peers.as_slice() {
-            self.hand_off(&peer["id"], snapshot, cx);
-            return;
-        }
-        let dialog = Dialog::new("Take Over", None, Vec::new(), take_over_actions(&peers));
-        let asker = self.asker(None);
-        cx.spawn(async move |this, cx| {
-            let Some(reply) = asker.ask(dialog).await else { return };
-            // The actions are Cancel, then one per device in order.
-            let Some(peer) = reply.action.checked_sub(1).and_then(|index| peers.get(index)) else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| this.hand_off(&peer["id"], snapshot, cx));
-        })
-        .detach();
-    }
-
-    fn hand_off(&mut self, peer: &Value, snapshot: Value, cx: &mut Context<Self>) {
-        self.apple_action(json!({"action":"handoffSend","peer":peer,"snapshot":snapshot}), cx);
-    }
-
-    /// Opens the workspace this device was handed — or, at launch, the one
-    /// it was handed before — and lets go of it once it has opened. What
-    /// Open Received Workspace and an arrival in front call.
-    pub(crate) fn accept_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let quiet = std::mem::take(&mut self.apple.resume_quietly);
-        if let Some(Ok(snapshot)) = platform::apple_service(&json!({"action":"handoffPeek"}))
-            && !snapshot.is_null()
-            && self.open_handoff(&snapshot, quiet, window, cx)
-        {
-            let _ = platform::apple_service(&json!({"action":"handoffConsume"}));
-        }
-        self.poll_apple(cx);
-    }
-
     /// Tells iCloud which shortcuts changed, as `window.json` now has them.
     pub(crate) fn sync_apple_bindings(
         &self,
@@ -430,12 +363,6 @@ fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-/// Take Over's question: Cancel, then each nearby device by name.
-fn take_over_actions(peers: &[Value]) -> Vec<Action> {
-    let named = peers.iter().map(|peer| Action::confirm(string(&peer["name"])));
-    std::iter::once(Action::cancel("Cancel")).chain(named).collect()
-}
-
 fn menu_items<'a>(titles: impl Iterator<Item = &'a str>) -> Vec<Entry> {
     titles
         .enumerate()
@@ -446,19 +373,4 @@ fn menu_items<'a>(titles: impl Iterator<Item = &'a str>) -> Vec<Entry> {
             choice,
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn take_over_names_each_device_after_cancel() {
-        let peers = [json!({"id":"A","name":"iPad"}), json!({"id":"B","name":"Mac mini"})];
-        let actions = take_over_actions(&peers);
-        let titles: Vec<&str> = actions.iter().map(|action| action.title.as_str()).collect();
-        assert_eq!(titles, ["Cancel", "iPad", "Mac mini"]);
-        assert_eq!(actions[0].role, Role::Cancel);
-        assert!(actions[1..].iter().all(|action| action.role != Role::Cancel));
-    }
 }

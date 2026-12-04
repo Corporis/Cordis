@@ -160,7 +160,7 @@ pub(super) fn holds_unsent(directory: &Path, record: &Record) -> bool {
     match LocalVersion::read(&record.copy(directory)) {
         Ok(stamp) => record.unsent(stamp),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            record.legacy || record.aside == Some(Aside::Offered)
+            record.aside == Some(Aside::Offered)
         }
         Err(_) => true,
     }

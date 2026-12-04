@@ -1,6 +1,5 @@
 //! What iCloud, a password manager and device trust hand the library
-//! through the Apple services (Decisions/0029). The Swift `HostStore` tests
-//! these replace said the same things of the writer that is gone.
+//! through the Apple services (Decisions/0029).
 
 use serde_json::{Value, json};
 
@@ -9,7 +8,7 @@ use super::tests::{Memory, edit, scratch};
 use super::*;
 
 const PEM: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n";
-/// Twenty bytes, 1 to 20: the seed the Swift tests used.
+/// Twenty bytes, 1 to 20.
 const SEED: &str =
     r#"{"algorithm":"SHA1","digits":6,"period":30,"secret":"AQIDBAUGBwgJCgsMDQ4PEBESExQ="}"#;
 
@@ -430,10 +429,10 @@ fn the_view_names_each_host_its_approval_and_its_secrets() {
     done(&library);
 }
 
-/// A library an older writer left without device trust, or a host without
+/// A library without device trust, or a host without
 /// a label, is still handed over in the shape the services read.
 #[test]
-fn the_view_fills_what_an_older_library_left_out() {
+fn the_view_fills_what_a_library_left_out() {
     let (mut library, keys) = open("cloud-view-gaps");
     let id = library.save(&edit("lab", KeyChoice::None, None), &keys).unwrap();
     library

@@ -1,4 +1,4 @@
-//! Each page drawn off screen to a PNG, to set beside the Mac app's:
+//! Each page drawn off screen to a PNG, to compare with a reference:
 //! `TETHER_SNAPSHOT_DIR=<dir> [TETHER_SNAPSHOT_LIBRARY=<copy of identity.sqlite>]
 //! [TETHER_SNAPSHOT_HEIGHT=<points>] cargo run -p tether-desktop --features snapshot`.
 //! On the main thread, as the Mac platform must be, so not a test.

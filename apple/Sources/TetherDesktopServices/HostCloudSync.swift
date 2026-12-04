@@ -126,7 +126,6 @@ final class HostCloudSync: CKSyncEngineDelegate {
     // zone must also be created when upgrading those installations.
     engine?.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: KeyBindingCloudRecords.zone))])
     store.attachContinuity()
-    store.handoff.start(store)
     enqueue()
   }
 

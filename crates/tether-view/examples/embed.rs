@@ -6,7 +6,7 @@
 //! asks for neither and tells it what happened.
 //!
 //! ```text
-//! cargo run -p tether-view --features gpui --example embed
+//! cargo run -p tether-view --example embed
 //! ```
 
 use std::sync::Arc;

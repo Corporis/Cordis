@@ -194,7 +194,7 @@ def common():
     # Clippy over every target compiles the core at once (what once caught
     # two calls to functions that no longer existed); the tests build what
     # they link. The GPUI crates are the `desktop` job's: this one, CI's,
-    # compiles no UI toolkit, and `tether-view` builds without its feature.
+    # compiles no UI toolkit.
     core = ["--workspace", *(arg for crate in GPUI_CRATES for arg in ("--exclude", crate))]
     run("cargo", "clippy", "--locked", *core, "--all-targets", "--", "-D", "warnings")
     run("cargo", "test", "--locked", *core)
@@ -202,7 +202,8 @@ def common():
 
 
 # What paints with GPUI. Everything else in the workspace links no UI toolkit.
-GPUI_CRATES = ("tether-ui-gpui", "tether-plugin-draw", "tether-plugin-files", "tether-desktop")
+GPUI_CRATES = ("tether-ui-gpui", "tether-plugin-draw", "tether-plugin-files", "tether-view",
+               "tether-desktop")
 
 
 def dependency_boundaries():
@@ -218,10 +219,6 @@ def dependency_boundaries():
                            # Chrome as data: no toolkit, renderer or SSH.
                            ("tether-ui", "gpui"), ("tether-ui", "wgpu"), ("tether-ui", "russh"),
                            ("tether-ui", "tether-render"), ("tether-ui", "tether-terminal"),
-                           # The view layer draws; its toolkit is its `gpui` feature,
-                           # so a consumer without GPUI embeds it too.
-                           ("tether-view", "gpui"), ("tether-view", "tether-ui"),
-                           ("tether-view", "tether-plugin"), ("tether-view", "tether-desktop"),
                            # What the desktop decides draws nothing.
                            ("tether-desktop-core", "gpui"), ("tether-desktop-core", "tether-view"),
                            ("tether-desktop-core", "tether-render"),
@@ -252,18 +249,19 @@ def dependency_boundaries():
         require("gpui v" in painted, f"{crate} does not reach its UI toolkit")
         for backend in (*forbidden, "gpui_platform", "gpui_macos", "gpui_windows", "gpui_linux"):
             require(backend not in painted, f"{crate} reaches {backend}")
-    # The embeddable terminal reaches GPUI with its feature, and still no
-    # chrome, no plugin contract and no host: any GPUI program can take it.
-    view = run("cargo", "tree", "--locked", "-p", "tether-view", "--features", "gpui",
-               capture=True)
-    require("gpui v" in view, "tether-view gpui feature does not reach its UI toolkit")
+    # The embeddable terminal reaches GPUI, and no chrome, no plugin
+    # contract and no host: any GPUI program can take it.
+    view = run("cargo", "tree", "--locked", "-p", "tether-view", capture=True)
+    require("gpui v" in view, "tether-view does not reach its UI toolkit")
     for backend in ("tether-ui", "tether-plugin", "tether-desktop"):
-        require(backend not in view, f"tether-view gpui feature reaches {backend}")
+        require(backend not in view, f"tether-view reaches {backend}")
 
 
 def desktop():
     # The GPUI crates, which the `linux` job leaves out: the app, its
-    # painted chrome and plugins. A GPUI release that moved an API breaks here.
+    # painted chrome and plugins, and the embeddable terminal with its
+    # example GPUI programs (Decisions/0031). A GPUI release that moved an
+    # API breaks here.
     painted = [arg for crate in GPUI_CRATES for arg in ("-p", crate)]
     run("cargo", "clippy", "--locked", *painted, "--all-targets", "--", "-D", "warnings")
     run("cargo", "test", "--locked", *painted)
@@ -272,11 +270,6 @@ def desktop():
     # contract change from breaking them unseen.
     run("cargo", "clippy", "--locked", "-p", "tether-desktop", "--features", "snapshot",
         "--all-targets", "--", "-D", "warnings")
-    # The embeddable view, its example GPUI program included: what another
-    # application builds against (Decisions/0031).
-    run("cargo", "clippy", "--locked", "-p", "tether-view", "--features", "gpui",
-        "--all-targets", "--", "-D", "warnings")
-    run("cargo", "test", "--locked", "-p", "tether-view", "--features", "gpui")
 
 
 def gpui_release():

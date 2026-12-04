@@ -79,7 +79,7 @@ impl Desktop {
         let store = store?;
         let launch = Launch::new(
             history.terminal.directory.clone(),
-            history.terminal.archive.map(|archive| (store.path(archive), archive.legacy)),
+            history.terminal.archive.map(|archive| store.path(archive)),
             self.history.lines,
             self.history.problem.clone(),
         );
@@ -169,7 +169,7 @@ impl Desktop {
                 .live(id)
                 .and_then(|pane| pane.directory.clone())
                 .or_else(|| history.terminal.directory.clone()),
-            attachments: if plugins { self.plugin_handoff(id) } else { Vec::new() },
+            attachments: if plugins { self.plugin_states(id) } else { Vec::new() },
         }
     }
 
@@ -238,23 +238,21 @@ impl Desktop {
         };
         let Some(store) = &mut self.history.store else { return };
         let tab = store.take(index);
-        self.open_tab_record(tab, host, false, window, cx);
+        self.open_tab_record(tab, host, window, cx);
     }
 
-    /// A tab from history or from another device, its terminals connecting.
-    /// One `handed` over starts new archives: another device's are not here.
-    pub(super) fn open_tab_record(
+    /// A tab from history, its terminals connecting.
+    fn open_tab_record(
         &mut self,
         tab: Tab,
         host: Host,
-        handed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> PaneId {
+    ) {
         let ids: Vec<_> = tab
             .terminals
             .into_iter()
-            .map(|terminal| self.restored_terminal(&host, &tab.target, terminal, handed))
+            .map(|terminal| self.restored_terminal(&host, &tab.target, terminal))
             .collect();
         let focused = ids.get(tab.focused).copied().unwrap_or(ids[0]);
         let layout = tab
@@ -266,7 +264,6 @@ impl Desktop {
             self.workspaces.reopening(tab.index, tab.name, ids.clone(), focused, layout);
         self.persist_history();
         self.connect_terminals(ids, host, window, cx);
-        focused
     }
 
     /// A terminal of a tab reopened: its name, its history, and the plugin
@@ -276,19 +273,15 @@ impl Desktop {
         host: &Host,
         target: &Target,
         mut terminal: Terminal,
-        handed: bool,
     ) -> PaneId {
         let id = self.terminals.create(&host.id);
-        if handed {
-            terminal.archive = self.history.store.as_ref().map(|_| Archive::new());
-        }
-        let states = super::handoff::plugin_states(&std::mem::take(&mut terminal.attachments));
+        let states = plugin_states(&std::mem::take(&mut terminal.attachments));
         let pinned = terminal.pinned.clone();
         let history = HistoryRecord { target: target.clone(), terminal, restored: true };
         if let Some(record) = self.terminals.get_mut(id) {
             record.names.pinned = pinned;
             record.history = Some(history);
-            record.handoff = states;
+            record.plugin_states = states;
         }
         id
     }
@@ -320,5 +313,42 @@ impl Desktop {
             .iter()
             .find(|candidate| Some(candidate.id.as_str()) == host)
             .map_or_else(|| host.unwrap_or_default().to_owned(), Host::display_name)
+    }
+}
+
+/// The plugin states kept for a terminal, checked as anything read back
+/// from disk is: so many, each named, and none larger than a plugin may keep.
+fn plugin_states(attachments: &[serde_json::Value]) -> Vec<(String, Vec<u8>)> {
+    use base64::Engine;
+    let limit = crate::plugin_host::MAX_PLUGIN_STATE;
+    attachments
+        .iter()
+        .take(32)
+        .filter_map(|item| {
+            let id = item["pluginID"].as_str()?.to_owned();
+            let text = item["state"].as_str()?;
+            if id.len() > 128 || text.len() > limit.div_ceil(3) * 4 {
+                return None;
+            }
+            let data = base64::engine::general_purpose::STANDARD.decode(text).ok()?;
+            (data.len() <= limit).then_some((id, data))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plugin_state_larger_than_a_plugin_may_keep_is_left_out() {
+        use base64::Engine;
+        let encode = |n| base64::engine::general_purpose::STANDARD.encode(vec![7u8; n]);
+        let limit = crate::plugin_host::MAX_PLUGIN_STATE;
+        let kept = serde_json::json!({"pluginID":"tmux","state":encode(limit)});
+        let large = serde_json::json!({"pluginID":"files","state":encode(limit + 1)});
+        let states = plugin_states(&[kept, large]);
+        assert_eq!(states.len(), 1);
+        assert_eq!(states[0].0, "tmux");
     }
 }

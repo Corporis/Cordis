@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-/// The database as the Mac app opens it: private to this account, WAL,
+/// The database, opened private to this account, WAL,
 /// every commit synchronous.
 pub(super) fn connect(path: &Path) -> Result<rusqlite::Connection, String> {
     if let Some(dir) = path.parent() {

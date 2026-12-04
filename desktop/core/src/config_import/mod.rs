@@ -1,5 +1,4 @@
-//! This machine's SSH configuration, read into the library: the Mac
-//! `ConfigImport` and `HostStore+Import`.
+//! This machine's SSH configuration, read into the library.
 //!
 //! The library is the one source of truth; the configuration is where hosts
 //! come from. A quiet read (`reconcile`) adds a stanza the library has not
@@ -66,7 +65,7 @@ pub fn default_user() -> String {
     std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default()
 }
 
-/// A configuration and the library, together: what `HostStore+Import` reads.
+/// A configuration and the library, together: what an import reads.
 pub struct Importer<'a> {
     pub library: &'a mut Library,
     pub keychain: &'a dyn Keychain,

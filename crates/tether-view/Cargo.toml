@@ -4,51 +4,35 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "The view layer an application embeds: a session's screen drawn by tether-render, and behind `gpui` a terminal view any GPUI program can show."
+description = "The terminal any GPUI program embeds: a session's screen drawn by tether-render, shown and driven as a GPUI view."
 
 [features]
 default = []
 # Per-frame timings from the renderer, for evaluation builds only.
 diagnostics = ["tether-render/diagnostics"]
-# `TerminalView`: one session, shown and driven inside a GPUI program. Off by
-# default, like tether-ui's, so the commit gate and a headless consumer link
-# no UI toolkit. GPUI's platform crate comes with it: the example opens its
-# own window with it, and any GPUI program already links it.
-gpui = [
-    "dep:gpui",
-    "dep:gpui_platform",
-    "dep:raw-window-handle",
-    "dep:tokio",
-    "dep:objc2",
-    "dep:objc2-app-kit",
-    "dep:objc2-ui-kit",
-    "dep:objc2-foundation",
-    "dep:objc2-quartz-core",
-    "dep:objc2-core-foundation",
-    "dep:objc2-core-graphics",
-    "dep:windows-sys",
-]
 
 # tether-view → { tether-render, tether-core } (spec §3). The surface takes a
 # native layer or window handle, never a toolkit type (spec §14); the GPUI
-# view is a layer on top of it, behind its feature.
+# view is a layer on top of it.
 [dependencies]
 tether-core = { path = "../tether-core" }
 tether-render = { path = "../tether-render" }
 # Which printed addresses open as web pages (`links`).
 url = "2"
-gpui = { workspace = true, optional = true }
-# `font-kit` is the Mac text system. Without it GPUI installs one that draws no glyphs.
-gpui_platform = { workspace = true, optional = true, features = ["font-kit"] }
-raw-window-handle = { version = "0.6", optional = true }
+gpui = { workspace = true }
+# `font-kit` is the Mac text system. Without it GPUI installs one that draws
+# no glyphs. GPUI's platform crate: the example opens its own window with
+# it, and any GPUI program already links it.
+gpui_platform = { workspace = true, features = ["font-kit"] }
+raw-window-handle = "0.6"
 # The view's redraw loop waits for a frame or a clock; no runtime is used.
-tokio = { workspace = true, optional = true }
+tokio = { workspace = true }
 
 # The child surface on a Mac and an iPhone: a `CAMetalLayer` under GPUI's
 # view. On a Mac, the input method's composing text over it too. The
 # versions the desktop builds.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
     "NSAttributedString",
     "NSColor",
     "NSFont",
@@ -62,7 +46,7 @@ objc2-app-kit = { version = "=0.3.2", optional = true, default-features = false,
 ] }
 # On an iPhone, UIKit's font, colours and measuring for the composing text.
 [target.'cfg(target_os = "ios")'.dependencies]
-objc2-ui-kit = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
     "std",
     "NSAttributedString",
     "NSStringDrawing",
@@ -75,8 +59,8 @@ objc2-ui-kit = { version = "=0.3.2", optional = true, default-features = false, 
     "objc2-core-graphics",
 ] }
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2 = { version = "0.6" }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "NSAttributedString",
     "NSDictionary",
     "NSGeometry",
@@ -85,7 +69,7 @@ objc2-foundation = { version = "=0.3.2", optional = true, default-features = fal
     "NSValue",
     "objc2-core-foundation",
 ] }
-objc2-quartz-core = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
     "std",
     "CALayer",
     "CAMetalLayer",
@@ -95,28 +79,24 @@ objc2-quartz-core = { version = "=0.3.2", optional = true, default-features = fa
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
-objc2-core-graphics = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = [
     "CGColor",
     "CGPath",
     "objc2",
 ] }
-objc2-core-foundation = { version = "=0.3.2", optional = true, default-features = false, features = [
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
     "CFCGTypes",
 ] }
 
 # The child surface on Windows: a child window of GPUI's that takes no
 # input, presented through DirectComposition.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = [
+windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[dev-dependencies]
-# The example's shell runs on a runtime of its own: tether-core's sessions do.
-tokio = { workspace = true }
 
 # What a frame costs on this side of the renderer. Phase 4 chose a GPU stack
 # by measurement (spec §23), so the measurement is a command, not a memory.
@@ -128,10 +108,8 @@ path = "src/bin/frame-cost.rs"
 # terminal embeds (spec §27).
 [[example]]
 name = "embed"
-required-features = ["gpui"]
 
 # The same view on an iPhone, over a shell in the process that echoes what
 # is typed. Builds on a Mac too.
 [[example]]
 name = "phone"
-required-features = ["gpui"]

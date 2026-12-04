@@ -91,7 +91,7 @@ impl Prompter {
             return Some(password.clone());
         }
         let (wanted, code) = self.code.as_ref()?;
-        // Trimmed, as the Mac app compares them: a server's `Verification
+        // Trimmed before they are compared: a server's `Verification
         // code: ` is the profile's `Verification code:`.
         if !alone || prompt.echo || prompt.text.trim() != wanted.trim() {
             return None;
@@ -261,7 +261,7 @@ mod prompter_tests {
     }
 
     /// The server's `Verification code: ` is the profile's
-    /// `Verification code:` — the Mac app trims both, and so does this.
+    /// `Verification code:`: both are trimmed.
     #[test]
     fn a_seed_answers_its_prompt_whatever_space_follows_it() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();

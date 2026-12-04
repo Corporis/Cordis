@@ -153,7 +153,7 @@ impl Dialog {
         self.actions.iter().position(|action| action.role == Role::Cancel)
     }
 
-    /// The order buttons are added in (`DialogSurfaceMac.buttonOrder`): the
+    /// The order buttons are added in: the
     /// primary action, then Cancel, then the rest.
     pub fn button_order(&self) -> Vec<usize> {
         let primary = self

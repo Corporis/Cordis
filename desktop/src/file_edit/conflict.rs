@@ -49,16 +49,7 @@ pub(super) fn conflict_dialog(record: &Record, label: &str, exists: bool) -> Dia
             },
         })
         .collect();
-    Dialog::new(
-        if record.legacy {
-            format!("Recover “{}” on {label}?", record.name)
-        } else {
-            format!("“{}” Changed on {label}", record.name)
-        },
-        record.legacy.then(|| record.path.clone()),
-        Vec::new(),
-        actions,
-    )
+    Dialog::new(format!("“{}” Changed on {label}", record.name), None, Vec::new(), actions)
 }
 
 /// Does what was chosen. Only Later puts the question off: a choice that

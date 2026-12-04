@@ -266,11 +266,13 @@ pub trait Attachment: Send {
         false
     }
 
-    fn handoff_state(&self) -> Option<Vec<u8>> {
+    /// What this plugin keeps with the terminal when its tab closes, given
+    /// back by [`Self::restore_state`] when Restore Tab reopens it.
+    fn saved_state(&self) -> Option<Vec<u8>> {
         None
     }
 
-    fn accept_handoff(&mut self, _state: &[u8]) {}
+    fn restore_state(&mut self, _state: &[u8]) {}
 
     /// What the inspector shows for this terminal, on the data path.
     /// A plugin that paints leaves this empty: the host mounts [`Self::canvas`]

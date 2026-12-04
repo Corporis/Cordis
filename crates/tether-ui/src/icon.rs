@@ -1,4 +1,4 @@
-//! The chrome's marks, named as the Mac app names them. Pure data: the
+//! The chrome's marks, named. Pure data: the
 //! bundled SVGs are bytes, and drawing is `icons`.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -127,7 +127,7 @@ impl Icon {
         Self::ALL.into_iter().find(|icon| !name.is_empty() && icon.system_name() == name)
     }
 
-    /// The SF Symbol the Mac app draws for this mark.
+    /// The SF Symbol a Mac draws for this mark.
     pub fn system_name(self) -> &'static str {
         match self {
             Self::Audio => "music.note",

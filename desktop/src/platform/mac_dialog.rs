@@ -1,4 +1,4 @@
-//! A `Dialog` as the Mac app shows one (`DialogSurfaceMac`): an alert sheet
+//! A `Dialog` on a Mac: an alert sheet
 //! on the window. The primary action first, then Cancel. A destructive
 //! verb is marked and has no Return; Cancel has Escape (Return too when it
 //! is the only button); a confirmation that is the default has Return. A
@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 
 use super::mac::content_view;
 
-/// `UIStyle.panelWidth` and `controlHeight`; fields stack `Space.inline` apart.
+/// A panel's width; fields stack a control's height and an inline space apart.
 const FIELD_WIDTH: f64 = 420.0;
 const FIELD_HEIGHT: f64 = 22.0;
 const FIELD_GAP: f64 = 6.0;
@@ -103,7 +103,7 @@ pub fn dismiss(window: &gpui::Window) {
 }
 
 /// One box per field, stacked in the alert's accessory view; the first has
-/// the keyboard (`DialogSurfaceMac.box`).
+/// the keyboard.
 fn fields(
     alert: &NSAlert,
     dialog: &Dialog,
@@ -165,7 +165,7 @@ fn fields(
     boxes
 }
 
-/// A field as `DialogSurfaceMac.box` makes one: the system's size, one
+/// A field: the system's size, one
 /// line that scrolls, and its content named. A code is a one-time code, so
 /// AutoFill offers the code a message brought rather than every saved login.
 fn style(text: &NSTextField, kind: FieldKind) {
@@ -190,7 +190,7 @@ fn detail_height(text: &str) -> f64 {
     (lines * DETAIL_LINE + DETAIL_INSET * 2.0).clamp(FIELD_HEIGHT * 2.0, DETAIL_MAX)
 }
 
-/// `DialogSurfaceMac.diffScroll`: the diff, selectable, in small monospaced
+/// The diff, selectable, in small monospaced
 /// type, added lines green and removed ones red.
 fn diff(
     text: &str,

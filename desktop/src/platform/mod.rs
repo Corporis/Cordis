@@ -299,7 +299,6 @@ pub enum CloseDecision {
 #[cfg_attr(target_os = "ios", allow(dead_code))]
 pub enum Command {
     Quit,
-    AcceptHandoff,
     #[cfg(target_os = "macos")]
     PluginNotification {
         plugin: String,
