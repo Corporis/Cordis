@@ -30,6 +30,8 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   inspector a plugin paints, and `desktop/plugins/` the built-in plugins,
   which use them and nothing else (`Decisions/0023`); the file browser's
   logic is `desktop/plugins/files-core`, its view `desktop/plugins/files`.
+  `desktop/file-provider` is the Files extension's library, linked into
+  `apple/Extensions/FileProvider`.
   `desktop/core/src/web_plugins` is the web plugin host. Everything tmux the
   app shows is in `desktop/plugins/tmux`.
 - `apple/` — `TetherDesktopServices`, the Apple services the desktop embeds
@@ -393,6 +395,15 @@ P-256 key in its Secure Enclave, Touch ID to sign, never exported. It is
 installed and removed as Remote Authorization installs any device's key,
 and a host that lets it in is logged in to with it, by the built-in client
 (`Decisions/0035`).
+
+Shortcuts run a command and give back its output, upload and download, in
+the app's own process: App Intents of the Apple services, taken and answered
+by the desktop over a terminal's login, a kept one, or one of its own
+(`desktop/src/intents.rs`). In Finder a host is a location: the Files
+extension (`apple/Extensions/FileProvider`, its Rust `desktop/file-provider`)
+reads a snapshot of the hosts the desktop keeps in the app's keychain group
+and asks nothing; what would need a question says to open Tether
+(`Decisions/0037`).
 
 A consumer can hand its palette down, and the engine answers the far side's
 colour queries from it. Cells still report colour *names* —

@@ -8004,6 +8004,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tether-file-provider"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tether-core",
+ "tether-desktop-core",
+ "tokio",
+]
+
+[[package]]
 name = "tether-files"
 version = "0.1.0"
 dependencies = [

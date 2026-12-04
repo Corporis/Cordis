@@ -6,7 +6,7 @@
 # account a person is already signed into. So this writes a throwaway project
 # that declares the same identifiers and capabilities, and lets Xcode register
 # them — the bundle ID, the iCloud container, the credential provider
-# extension and its AutoFill capability, this Mac —
+# extension and its AutoFill capability, the Files extension, this Mac —
 # and download the profiles into its own store, where signing.sh finds them.
 # Nothing of the project is kept.
 set -euo pipefail
@@ -40,8 +40,29 @@ command -v xcodegen >/dev/null || { echo "xcodegen not found: brew install xcode
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/src" "$work/provider"
+mkdir -p "$work/src" "$work/provider" "$work/files"
 echo 'print("provision")' >"$work/src/main.swift"
+# Only its identifier is registered: the extension itself is built by
+# file-provider.sh.
+echo 'import Foundation' >"$work/files/Files.swift"
+cat >"$work/files/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundlePackageType</key><string>XPC!</string>
+    <key>CFBundleShortVersionString</key><string>0.0.0</string>
+    <key>CFBundleVersion</key><string>0</string>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key><string>com.apple.fileprovider-nonui</string>
+        <key>NSExtensionPrincipalClass</key><string>NSObject</string>
+    </dict>
+</dict>
+</plist>
+EOF
 cp apple/Extensions/CredentialProvider/*.swift "$work/provider/"
 cat >"$work/provider/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -72,6 +93,7 @@ target() {
     sources: [src]
     dependencies:
       - target: Provider$1
+      - target: Files$1
     entitlements:
       path: $1.entitlements
       properties:
@@ -93,6 +115,22 @@ target() {
       properties:
         $AUTOFILL_ENTITLEMENT: true
         com.apple.security.app-sandbox: true
+  Files$1:
+    type: app-extension
+    platform: $2
+    deploymentTarget: "26.0"
+    sources: [files]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $TETHER_FILES_ID
+        INFOPLIST_FILE: files/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    entitlements:
+      path: Files$1.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        keychain-access-groups: [$TEAM.$TETHER_BUNDLE_ID]
 EOF
 }
 
@@ -129,3 +167,4 @@ provision TetherMac "platform=macOS,arch=$(uname -m)"
 
 echo "macOS: $(signing_profile macos "$TEAM" "$TETHER_BUNDLE_ID" icloud+autofill)"
 echo "       $(signing_profile macos "$TEAM" "$TETHER_PROVIDER_ID" autofill)"
+echo "       $(signing_profile macos "$TEAM" "$TETHER_FILES_ID" none)"

@@ -22,6 +22,8 @@ TETHER_PROVIDER_ID="${TETHER_PROVIDER_ID:-$TETHER_BUNDLE_ID.CredentialProvider}"
 TETHER_LIVE_ID="${TETHER_LIVE_ID:-$TETHER_BUNDLE_ID.LiveActivity}"
 # The App Intents extension (app-intents.sh): Shortcuts' Connect to Host.
 TETHER_INTENTS_ID="${TETHER_INTENTS_ID:-$TETHER_BUNDLE_ID.Intents}"
+# The Files extension (file-provider.sh): a host's files in Finder.
+TETHER_FILES_ID="${TETHER_FILES_ID:-$TETHER_BUNDLE_ID.FileProvider}"
 AUTOFILL_ENTITLEMENT=com.apple.developer.authentication-services.autofill-credential-provider
 
 PROFILE_DIRS=(

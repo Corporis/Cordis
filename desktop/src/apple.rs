@@ -28,6 +28,12 @@ pub(crate) struct Apple {
     pushed: Option<u64>,
     /// The failure last said, so a poll that keeps failing says it once.
     reported: Option<String>,
+    /// The hosts last shared with the Files app's extension, as written.
+    pub(crate) shared: Option<String>,
+    /// The hosts the Files app was last told to list, as id and name.
+    pub(crate) domains: Option<Vec<(String, String)>>,
+    /// When the hosts were last looked at for the Files app.
+    pub(crate) shared_at: Option<std::time::Instant>,
 }
 
 impl Desktop {
@@ -97,6 +103,7 @@ impl Desktop {
         if state["intents"].as_u64().unwrap_or(0) > 0 {
             self.take_intents(cx);
         }
+        self.share_hosts();
         if self.apple.state == state && !applied {
             return true;
         }

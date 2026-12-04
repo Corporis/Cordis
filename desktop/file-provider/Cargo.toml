@@ -1,0 +1,22 @@
+[package]
+name = "tether-file-provider"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The Files app's extension: a host's files, logged in to with what this device keeps"
+
+# A static library the extension links (`scripts/file-provider.sh`), and a
+# Rust library for its tests.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+tether-core = { path = "../../crates/tether-core" }
+tether-desktop-core = { path = "../core" }
+tokio = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

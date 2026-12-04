@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/signing.sh
 source scripts/credential-provider.sh
+source scripts/file-provider.sh
 source scripts/services-intents.sh
 
 usage() {
@@ -159,6 +160,8 @@ if [[ -n "$TEAM" ]]; then
     profile=$(signing_profile macos "$TEAM")
     echo "No credential provider profile for $TEAM. Credential Exchange requires that profile." >&2
   fi
+  embed_file_provider "$APP" "$TEAM" \
+    || echo "No File Provider profile for $TEAM. Hosts in Finder require that profile." >&2
   identity=$(signing_identity "$profile")
   entitlements="$stage/entitlements.plist"
   signing_entitlements macos "$TEAM" "$entitlements" $autofill

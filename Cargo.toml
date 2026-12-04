@@ -24,6 +24,7 @@ members = [
     "desktop/plugins/tmux",
     "desktop/plugins/files-core",
     "desktop/plugins/files",
+    "desktop/file-provider",
 ]
 
 [workspace.package]

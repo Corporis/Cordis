@@ -114,6 +114,18 @@ def source_checks():
         require(not re.search(r"UIAlertController|NSAlert\b", path.read_text(encoding="utf-8")),
                 f"Dialog boundary violation: {path}")
     ui_boundaries(ROOT)
+    one_files_entry_point(ROOT)
+
+
+def one_files_entry_point(root=ROOT):
+    # The Files extension reaches its Rust through one C entry point, and the
+    # free for its reply (Decisions/0037): nothing else is exported.
+    exported = set()
+    for path in (root / "desktop/file-provider").rglob("*.rs"):
+        exported |= set(re.findall(r"no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\s+(\w+)",
+                                   path.read_text(encoding="utf-8")))
+    require(exported <= {"tether_file_provider_v1", "tether_file_provider_free"},
+            f"Files extension exports more than its entry point: {sorted(exported)}")
 
 
 def ui_boundaries(root=ROOT):
@@ -222,6 +234,8 @@ def dependency_boundaries():
                            # What the desktop decides draws nothing.
                            ("tether-desktop-core", "gpui"), ("tether-desktop-core", "tether-view"),
                            ("tether-desktop-core", "tether-render"),
+                           # The Files extension's library paints nothing.
+                           ("tether-file-provider", "gpui"), ("tether-file-provider", "wgpu"),
                            # The plugin contract is data: no toolkit, no runtime, no SDK.
                            ("tether-plugin", "gpui"), ("tether-plugin", "tokio"),
                            ("tether-plugin", "tether-core"),

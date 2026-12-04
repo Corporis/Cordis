@@ -31,6 +31,7 @@ pub mod plugins;
 pub mod public_address;
 pub mod quick;
 pub mod settings;
+pub mod shared_hosts;
 pub mod shell_tty;
 pub mod split;
 pub mod ssh_config;

@@ -361,7 +361,12 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 没做，原因：
 
-- **24** File Provider：按 `Decisions/0037` 第 2 部分在做（主机快照、共享钥匙串组、扩展）。
+- **24** File Provider（`Decisions/0037` 第 2 部分）：Mac 上的代码已写完，还没实际运行过。
+  - 桌面端把可以直连的主机写成一份快照，存进 App 自己的钥匙串组。快照里有地址、密钥文件、已信任的主机密钥，以及密码和验证码种子所在的钥匙串条目。
+  - 扩展 `apple/Extensions/FileProvider` 签进同一个钥匙串组。它对主机做的所有事都在 Rust 静态库 `desktop/file-provider` 里，经一个 C 入口调用。
+  - 遇到需要提问的情况（新的主机密钥、存下来的答案答不了的问题、登录被拒）就提示「Open Tether to log in to …」。
+  - 卡住的地方：要先在开发者账号里同意新的许可协议，Xcode 才能给 `Roy-Kid.Tether.FileProvider` 生成签名文件。没有这个文件，构建时不会带上扩展。
+  - 还没做：iPhone 上的扩展。
 - **9** 拖空格键移动光标：按你的决定不做，按键栏方向键的拖动已经覆盖这个需求。
 
 ## 不做，以及原因

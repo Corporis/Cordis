@@ -85,17 +85,12 @@ pub(super) struct Rounds {
 
 impl Prompter {
     async fn saved_answer(&self, prompt: &Prompt, alone: bool) -> Option<String> {
-        if let Some(password) = &self.password
-            && login::is_account_password(prompt)
-        {
-            return Some(password.clone());
+        let wanted = self.code.as_ref().map(|(wanted, _)| wanted.as_str());
+        match login::saved_for(prompt, alone, self.password.is_some(), wanted)? {
+            login::Saved::Password => return self.password.clone(),
+            login::Saved::Code => {}
         }
-        let (wanted, code) = self.code.as_ref()?;
-        // Trimmed before they are compared: a server's `Verification
-        // code: ` is the profile's `Verification code:`.
-        if !alone || prompt.echo || prompt.text.trim() != wanted.trim() {
-            return None;
-        }
+        let (_, code) = self.code.as_ref()?;
         let answered = match code {
             Code::Seed(seed) => Ok(seed.now()),
             Code::Unreadable => Err(MANUALLY),

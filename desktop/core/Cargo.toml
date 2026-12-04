@@ -10,6 +10,9 @@ publish = false
 [dependencies]
 tether-ui = { path = "../../crates/tether-ui" }
 tether-core = { path = "../../crates/tether-core" }
+# What another process logs in with implements the SDK's verifier and
+# prompter (`shared_hosts`).
+async-trait = { workspace = true }
 # Handoff's pump waits on a terminal and a client at once (`handoff::attach`).
 tokio = { workspace = true, features = ["macros", "sync"] }
 # Which proxy a tunnel goes through: the SDK's rules (curl's), not a copy.

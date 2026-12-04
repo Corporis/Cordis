@@ -123,3 +123,35 @@ The request and its answer are `tether_desktop_core::intents`; the work is
 - The extension's terminal-opening action is now **Run in Terminal**; it
   still asks before it runs anything, because a link can come from
   anywhere, where an action is one the person put in their own Shortcut.
+
+**The Files app (part 2), on a Mac.** `apple/Extensions/FileProvider`
+is an `NSFileProviderReplicatedExtension`, one domain per host, the
+login's home its root; everything it does to a host is
+`desktop/file-provider`, a static library behind
+`tether_file_provider_v1` (`check.py` keeps it to that and its free).
+Two things changed from the decision above, each to one path fewer:
+
+- *The snapshot is a keychain item, not an app group file.* The desktop
+  writes it (`tether_desktop_core::shared_hosts`, `desktop/src/shared_hosts.rs`)
+  into the app's own keychain group, beside the secrets it names, and
+  the extension is signed into that group. So no secret moves, no
+  shared group is made, and there is no app group to provision. A key
+  file, which a sandboxed extension cannot open, travels in the
+  snapshot. Only hosts dialled directly at one address are shared.
+- *Device keys stay the app's.* An Enclave key is not offered by the
+  extension; a host that only lets it in says to open Tether.
+
+What needs the person fails as `notAuthenticated` with "Open Tether to
+log in to …": a host key not already trusted here, a question the saved
+password and code do not answer, a refused login. The saved-answer rule
+is one function both logins use (`login::saved_for`). A save in an
+editor replaces the far side's file; a file made in Finder never does.
+A folder is listed whole each time it is asked for; SFTP says nothing
+of changes, so the working set is empty and a change made on the host
+shows when the folder is listed again.
+
+The extension's identifier, `Roy-Kid.Tether.FileProvider`, is in
+`--provision`; a build without its profile carries no extension, and
+then the desktop lists no domain. Not yet: the iPhone's extension, and
+a run in Finder — the profile could not be made until the developer
+account's new license agreement is accepted.

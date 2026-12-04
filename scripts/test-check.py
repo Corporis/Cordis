@@ -51,6 +51,17 @@ class GateTests(unittest.TestCase):
         path.write_text("import QuartzCore\nlet layer = CAMetalLayer()")
         gate.renderer_boundaries(self.root)
 
+    def test_the_files_extension_exports_one_entry_point(self):
+        library = self.root / "desktop/file-provider/src/lib.rs"
+        library.parent.mkdir(parents=True)
+        entry = '#[unsafe(no_mangle)]\npub unsafe extern "C" fn tether_file_provider_v1() {}\n'
+        library.write_text(entry, encoding="utf-8")
+        gate.one_files_entry_point(self.root)
+        library.write_text(entry + '#[unsafe(no_mangle)]\npub extern "C" fn another() {}\n',
+                           encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "another"):
+            gate.one_files_entry_point(self.root)
+
     def test_cjk_preflight_uses_a_supported_language_tag(self):
         def command(*args, **kwargs):
             if args[0] == "fc-match":

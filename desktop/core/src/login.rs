@@ -308,9 +308,51 @@ pub fn is_account_password(prompt: &Prompt) -> bool {
     trimmed == "password" || trimmed.starts_with("password ") || trimmed.ends_with(" password")
 }
 
+/// What a device may answer for itself, without asking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// The account password it has.
+    Password,
+    /// A one-time code: the prompt is the very one its seed is kept for.
+    Code,
+}
+
+/// Which saved answer fills `prompt`, if any (`AuthenticationCoordinator`):
+/// the account password, when there is one and that is what is asked; or
+/// a code, for the exact prompt `code_prompt` names, hidden and alone in
+/// its round. Anything else is the person's to answer.
+pub fn saved_for(
+    prompt: &Prompt,
+    alone: bool,
+    has_password: bool,
+    code_prompt: Option<&str>,
+) -> Option<Saved> {
+    if has_password && is_account_password(prompt) {
+        return Some(Saved::Password);
+    }
+    // Trimmed before they are compared: a server's `Verification code: `
+    // is the profile's `Verification code:`.
+    let wanted = code_prompt?;
+    (alone && !prompt.echo && prompt.text.trim() == wanted.trim()).then_some(Saved::Code)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_answer_fills_only_what_it_is_for() {
+        let password = Prompt { text: "Password: ".into(), echo: false };
+        let code = Prompt { text: "Verification code: ".into(), echo: false };
+        assert_eq!(saved_for(&password, true, true, None), Some(Saved::Password));
+        assert_eq!(saved_for(&password, true, false, None), None);
+        let wanted = Some("Verification code:");
+        assert_eq!(saved_for(&code, true, true, wanted), Some(Saved::Code));
+        assert_eq!(saved_for(&code, false, true, wanted), None, "alone in its round");
+        assert_eq!(saved_for(&code, true, true, Some("Token:")), None);
+        let shown = Prompt { echo: true, ..code };
+        assert_eq!(saved_for(&shown, true, true, wanted), None);
+    }
 
     #[test]
     fn a_lost_connection_says_why_in_a_sentence_of_its_own() {

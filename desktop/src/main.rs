@@ -31,6 +31,7 @@ mod platform;
 mod plugin_host;
 mod settings_extensions;
 mod settings_window;
+mod shared_hosts;
 #[cfg(feature = "snapshot")]
 mod snapshot;
 mod workspace;

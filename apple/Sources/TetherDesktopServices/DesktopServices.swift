@@ -230,6 +230,8 @@ private final class DesktopServices {
       return IntentQueue.shared.take()
     case "intentResult":
       try IntentQueue.shared.answer(request)
+    case "fileProviderDomains":
+      FileProviderDomains.set(FileProviderDomains.wanted(request))
     case "takeKeyBindingChanges":
       return try bindings.takeDelivered().map { id, change -> [String: Any] in
         ["id": id, "bindings": try object(change) ]

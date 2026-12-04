@@ -121,7 +121,7 @@ pub fn certificate_path(key: &std::path::Path) -> PathBuf {
 
 /// The certificate beside a key file, unless it has run out: an expired
 /// one is not offered, and the key goes bare.
-fn current_certificate(key: &std::path::Path) -> Option<String> {
+pub(crate) fn current_certificate(key: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(certificate_path(key)).ok()?;
     let expired = tether_core::ssh::read_certificate(&text)
         .is_ok_and(|info| info.expired_at(std::time::SystemTime::now()));
