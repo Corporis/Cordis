@@ -81,10 +81,6 @@ struct State {
     interval: Duration,
     /// A panel came on screen: scan now rather than at the end of the wait.
     nudged: bool,
-    /// A scan has answered: what it found was there before anyone looked.
-    scanned: bool,
-    /// Ports that began listening since a panel was last on screen.
-    fresh: BTreeSet<u16>,
 }
 
 pub struct Table {
@@ -157,7 +153,6 @@ impl Table {
         let restart = {
             let mut state = self.state();
             state.viewers += 1;
-            state.fresh.clear();
             state.interval = Cadence::QUICKEST;
             state.nudged = true;
             !state.polling
@@ -165,11 +160,6 @@ impl Table {
         if restart {
             self.start_polling();
         }
-    }
-
-    /// Whether a port began listening that no panel has shown yet.
-    pub fn has_fresh(&self) -> bool {
-        !self.state().fresh.is_empty()
     }
 
     pub fn viewer_left(&self) {
@@ -289,17 +279,6 @@ impl Table {
             }
         }
         next.sort_by_key(|row| row.port);
-        let unseen = state.scanned && state.viewers == 0;
-        let added: Vec<u16> = next
-            .iter()
-            .map(|row| row.port)
-            .filter(|port| !state.rows.iter().any(|row| row.port == *port))
-            .collect();
-        state.fresh.retain(|port| next.iter().any(|row| row.port == *port));
-        if unseen {
-            state.fresh.extend(added);
-        }
-        state.scanned = true;
         let changed = next != state.rows;
         if changed {
             state.rows = next;
