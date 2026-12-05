@@ -325,6 +325,11 @@ impl Connection {
 /// without the profile, a program the person installed themselves is simply
 /// not found, and the failure reads as "you have no tmux" to someone looking
 /// at tmux.
+///
+/// The remote arm is not wrapped the same way, on purpose: there the
+/// environment is what `ssh host command` gets, the one every SSH tool sees
+/// and the person configures on that host. A login profile per command would
+/// slow every poll and let a profile's banner into output that is parsed.
 fn shell_command(command: &str) -> Command {
     Command::through_shell(command)
 }

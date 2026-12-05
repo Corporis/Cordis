@@ -62,10 +62,14 @@ impl Command {
     /// The dialect is the shell's: `-c` is sh, `/c` is `cmd`, `-Command` is
     /// PowerShell. Getting this wrong is how `tmux -V` becomes an error
     /// message instead of a version.
+    ///
+    /// On Unix it is a login shell, as `login_shell` is: an app opened from
+    /// the Dock inherits only the system `PATH`, and without the profile a
+    /// program the person installed — Homebrew's tmux — is not found.
     pub fn through_shell(command: &str) -> Self {
         let shell = login_shell_path();
         if cfg!(unix) {
-            Self::new(shell).arg("-c").arg(command)
+            Self::new(shell).arg("-l").arg("-c").arg(command)
         } else if is_powershell(&shell) {
             Self::new(shell).arg("-NoProfile").arg("-Command").arg(command)
         } else {

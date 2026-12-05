@@ -363,6 +363,29 @@ mod tests {
         assert_eq!(captured.stdout, b"set");
     }
 
+    /// A launched app inherits almost no `PATH`; what the person installed
+    /// is found through their profile, which only a login shell reads.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn a_command_through_the_shell_sees_what_the_profile_sets() {
+        let home = std::env::temp_dir().join(format!("tether-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&home).expect("a home for the probe");
+        for profile in [".profile", ".bash_profile", ".zprofile"] {
+            std::fs::write(home.join(profile), "export TETHER_PROFILE=read\n")
+                .expect("a profile for the probe");
+        }
+        let home_text = home.to_string_lossy().into_owned();
+
+        let captured = Command::through_shell("printf %s \"$TETHER_PROFILE\"")
+            .env("HOME", home_text.clone())
+            .env("ZDOTDIR", home_text)
+            .capture(1024)
+            .await;
+        let _ = std::fs::remove_dir_all(&home);
+
+        assert_eq!(captured.expect("the shell should have run").stdout, b"read");
+    }
+
     /// A daemon left holding the streams does not hold up the wait.
     #[tokio::test]
     async fn status_returns_when_the_program_exits_though_its_child_lives_on() {
