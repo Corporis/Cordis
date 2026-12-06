@@ -14,7 +14,7 @@ Phase 4 has since measured the *existing* path (Decisions/0006): the SwiftUI
 `Canvas` renderer draws an ordinary terminal well inside a 60Hz frame and
 stays on Apple. That decision does not transfer to Windows. There is no
 CoreGraphics there and no SwiftUI `Canvas` to keep, so Windows needs
-`tether-render` — the component the spec always named — and with it a GPU
+`cordis-render` — the component the spec always named — and with it a GPU
 text stack.
 
 Two candidates were on the table, and one that looked like a shortcut:
@@ -69,7 +69,7 @@ Two candidates were on the table, and one that looked like a shortcut:
 
 ## Decision
 
-`tether-render` composes `wgpu` + `cosmic-text` + `glyphon`. What we write is
+`cordis-render` composes `wgpu` + `cosmic-text` + `glyphon`. What we write is
 the terminal-specific part only (spec §14): grid layout, damage-driven
 partial redraw, cursor, selection, the theming surface.
 
@@ -82,7 +82,7 @@ in an ADR — not by reaching for whatever is adjacent.
 > Superseded by ADR 0021. The ceilings below are the 2026-09-23 measurement record. They are not a CI gate.
 
 0006's third decision transfers in full: *the measurement is a test, not a
-memory*. `tether-render` carries the same three shapes and four sizes, and
+memory*. `cordis-render` carries the same three shapes and four sizes, and
 the same rate ceilings:
 
 | Shape | Meaning |
@@ -100,7 +100,7 @@ deletion: an ordinary frame under **60ms**, and the worst case asserted as
 CoreGraphics numbers (893ms at 400x100). Those numbers describe the path
 this replaces on Windows; asserting them would be asserting the problem.
 
-### Measured, `cargo test -p tether-render --release` (2026-09-23)
+### Measured, `cargo test -p cordis-render --release` (2026-09-23)
 
 Prepare-only (frame → draw list), the half 0006 called "drawing":
 
@@ -125,15 +125,15 @@ such in the test's stdout.
 
 > Superseded by ADR 0021. Apple no longer keeps a Canvas or CoreGraphics painter. The public surface is the screen frame and the shared GPU renderer, not a draw list a consumer paints itself. The glyphon choice in the Decision section stands.
 
-> Since 2026-11: `tether-render`'s cost test and `RenderCostTests` are gone;
+> Since 2026-11: `cordis-render`'s cost test and `RenderCostTests` are gone;
 > `frame-cost` is the remaining measurement.
 
-- `cargo run --release -p tether-ffi --bin frame-cost` stays as the
-  frame-production half. `tether-render`'s cost test is the drawing half,
+- `cargo run --release -p cordis-ffi --bin frame-cost` stays as the
+  frame-production half. `cordis-render`'s cost test is the drawing half,
   the way `RenderCostTests` was on Swift.
-- Apple keeps `TetherUI.TerminalView` and `RenderCostTests` until 0006's
+- Apple keeps `CordisUI.TerminalView` and `RenderCostTests` until 0006's
   triggers fire. Nothing here replaces CoreGraphics on macOS or iOS.
 - Backend confinement extends: `wgpu`, `glyphon` and `cosmic-text` types
-  stop inside `tether-render` the way `alacritty_terminal` stops inside
-  `tether-terminal` (spec §8). The public surface is draw lists and metrics,
+  stop inside `cordis-render` the way `alacritty_terminal` stops inside
+  `cordis-terminal` (spec §8). The public surface is draw lists and metrics,
   not GPU objects.

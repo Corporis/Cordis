@@ -1295,6 +1295,284 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordis-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "cordis-files",
+ "cordis-local",
+ "cordis-ssh",
+ "cordis-terminal",
+ "cordis-tunnel",
+ "futures-util",
+ "rusqlite",
+ "russh",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "cordis-desktop"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "block2 0.6.2",
+ "chrono",
+ "cordis-core",
+ "cordis-desktop-core",
+ "cordis-plugin",
+ "cordis-plugin-draw",
+ "cordis-plugin-files",
+ "cordis-plugin-ports",
+ "cordis-plugin-tmux",
+ "cordis-tunnel",
+ "cordis-ui",
+ "cordis-ui-gpui",
+ "cordis-view",
+ "core-foundation",
+ "dirs",
+ "dispatch2",
+ "gpui",
+ "gpui_ios",
+ "gpui_platform",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-avf-audio",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit",
+ "objc2-user-notifications",
+ "objc2-web-kit",
+ "raw-window-handle",
+ "security-framework",
+ "security-framework-sys",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+ "uuid",
+ "wry",
+]
+
+[[package]]
+name = "cordis-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "boa_engine",
+ "chrono",
+ "cordis-core",
+ "cordis-plugin",
+ "cordis-tunnel",
+ "cordis-ui",
+ "curve25519-dalek",
+ "dirs",
+ "flate2",
+ "getrandom 0.4.3",
+ "glob",
+ "hmac 0.12.1",
+ "p256",
+ "percent-encoding",
+ "poly1305",
+ "rusqlite",
+ "salsa20",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "cordis-file-provider"
+version = "0.1.0"
+dependencies = [
+ "cordis-core",
+ "cordis-desktop-core",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "cordis-files"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "russh-sftp",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "cordis-local"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "portable-pty",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "cordis-plugin"
+version = "0.1.0"
+dependencies = [
+ "cordis-ui",
+]
+
+[[package]]
+name = "cordis-plugin-draw"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
+name = "cordis-plugin-files"
+version = "0.1.0"
+dependencies = [
+ "cordis-plugin",
+ "cordis-plugin-draw",
+ "cordis-plugin-files-core",
+ "cordis-ui",
+ "cordis-ui-gpui",
+ "gpui",
+]
+
+[[package]]
+name = "cordis-plugin-files-core"
+version = "0.1.0"
+dependencies = [
+ "cordis-plugin",
+ "cordis-ui",
+]
+
+[[package]]
+name = "cordis-plugin-ports"
+version = "0.1.0"
+dependencies = [
+ "cordis-plugin",
+]
+
+[[package]]
+name = "cordis-plugin-tmux"
+version = "0.1.0"
+dependencies = [
+ "cordis-plugin",
+ "serde_json",
+]
+
+[[package]]
+name = "cordis-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "glyphon",
+ "objc2-core-foundation",
+ "objc2-core-text",
+ "raw-window-handle",
+ "sha2 0.11.0",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "ttf-parser",
+ "unicode-script",
+ "unicode-segmentation",
+ "wgpu 30.0.1",
+ "write-fonts",
+]
+
+[[package]]
+name = "cordis-ssh"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "p256",
+ "rand 0.10.2",
+ "russh",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "cordis-terminal"
+version = "0.1.0"
+dependencies = [
+ "ghostty-vt",
+ "image",
+ "serde",
+ "tracing",
+]
+
+[[package]]
+name = "cordis-tunnel"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "httparse",
+ "rustls",
+ "rustls-platform-verifier",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "cordis-ui"
+version = "0.1.0"
+
+[[package]]
+name = "cordis-ui-gpui"
+version = "0.1.0"
+dependencies = [
+ "cordis-ui",
+ "gpui",
+ "tracing",
+]
+
+[[package]]
+name = "cordis-view"
+version = "0.1.0"
+dependencies = [
+ "cordis-core",
+ "cordis-render",
+ "gpui",
+ "gpui_platform",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit",
+ "raw-window-handle",
+ "tokio",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7898,284 +8176,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
-]
-
-[[package]]
-name = "tether-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "futures-util",
- "rusqlite",
- "russh",
- "serde",
- "serde_json",
- "tether-files",
- "tether-local",
- "tether-ssh",
- "tether-terminal",
- "tether-tunnel",
- "thiserror 2.0.20",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tether-desktop"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "block2 0.6.2",
- "chrono",
- "core-foundation",
- "dirs",
- "dispatch2",
- "gpui",
- "gpui_ios",
- "gpui_platform",
- "libc",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-avf-audio",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
- "objc2-ui-kit",
- "objc2-user-notifications",
- "objc2-web-kit",
- "raw-window-handle",
- "security-framework",
- "security-framework-sys",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tether-core",
- "tether-desktop-core",
- "tether-plugin",
- "tether-plugin-draw",
- "tether-plugin-files",
- "tether-plugin-ports",
- "tether-plugin-tmux",
- "tether-tunnel",
- "tether-ui",
- "tether-ui-gpui",
- "tether-view",
- "tokio",
- "url",
- "uuid",
- "wry",
-]
-
-[[package]]
-name = "tether-desktop-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "boa_engine",
- "chrono",
- "curve25519-dalek",
- "dirs",
- "flate2",
- "getrandom 0.4.3",
- "glob",
- "hmac 0.12.1",
- "p256",
- "percent-encoding",
- "poly1305",
- "rusqlite",
- "salsa20",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "tether-core",
- "tether-plugin",
- "tether-tunnel",
- "tether-ui",
- "tokio",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "tether-file-provider"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "tether-core",
- "tether-desktop-core",
- "tokio",
-]
-
-[[package]]
-name = "tether-files"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "russh-sftp",
- "thiserror 2.0.20",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "tether-local"
-version = "0.1.0"
-dependencies = [
- "libc",
- "portable-pty",
- "thiserror 2.0.20",
- "tokio",
-]
-
-[[package]]
-name = "tether-plugin"
-version = "0.1.0"
-dependencies = [
- "tether-ui",
-]
-
-[[package]]
-name = "tether-plugin-draw"
-version = "0.1.0"
-dependencies = [
- "gpui",
-]
-
-[[package]]
-name = "tether-plugin-files"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "tether-plugin",
- "tether-plugin-draw",
- "tether-plugin-files-core",
- "tether-ui",
- "tether-ui-gpui",
-]
-
-[[package]]
-name = "tether-plugin-files-core"
-version = "0.1.0"
-dependencies = [
- "tether-plugin",
- "tether-ui",
-]
-
-[[package]]
-name = "tether-plugin-ports"
-version = "0.1.0"
-dependencies = [
- "tether-plugin",
-]
-
-[[package]]
-name = "tether-plugin-tmux"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "tether-plugin",
-]
-
-[[package]]
-name = "tether-render"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "glyphon",
- "objc2-core-foundation",
- "objc2-core-text",
- "raw-window-handle",
- "sha2 0.11.0",
- "thiserror 2.0.20",
- "tokio",
- "tracing",
- "ttf-parser",
- "unicode-script",
- "unicode-segmentation",
- "wgpu 30.0.1",
- "write-fonts",
-]
-
-[[package]]
-name = "tether-ssh"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "p256",
- "rand 0.10.2",
- "russh",
- "thiserror 2.0.20",
- "tokio",
-]
-
-[[package]]
-name = "tether-terminal"
-version = "0.1.0"
-dependencies = [
- "ghostty-vt",
- "image",
- "serde",
- "tracing",
-]
-
-[[package]]
-name = "tether-tunnel"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "futures-util",
- "httparse",
- "rustls",
- "rustls-platform-verifier",
- "thiserror 2.0.20",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "tether-ui"
-version = "0.1.0"
-
-[[package]]
-name = "tether-ui-gpui"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "tether-ui",
- "tracing",
-]
-
-[[package]]
-name = "tether-view"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "gpui_platform",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-foundation 0.3.2",
- "objc2-quartz-core 0.3.2",
- "objc2-ui-kit",
- "raw-window-handle",
- "tether-core",
- "tether-render",
- "tokio",
- "url",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

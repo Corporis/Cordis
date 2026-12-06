@@ -4,12 +4,12 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use cordis_desktop_core::quick::{self, CloseAction};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use tether_desktop_core::quick::{self, CloseAction};
 
 use super::{Follow, Quick, save_frames, try_with_mut, with_mut};
 use crate::platform::mac::later;
@@ -19,7 +19,7 @@ define_class!(
     // implements no Drop. The process keeps the one instance alive.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "TetherQuickNotes"]
+    #[name = "CordisQuickNotes"]
     pub(super) struct Notes;
 
     unsafe impl NSObjectProtocol for Notes {}

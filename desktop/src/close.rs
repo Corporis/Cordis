@@ -9,12 +9,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cordis_core::TerminalSession;
+use cordis_desktop_core::activity::{self, Activity};
+use cordis_desktop_core::dialog::{Dialog, Role, Shortcut};
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::workspaces::WorkspaceId;
 use gpui::{Context, Window};
-use tether_core::TerminalSession;
-use tether_desktop_core::activity::{self, Activity};
-use tether_desktop_core::dialog::{Dialog, Role, Shortcut};
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::workspaces::WorkspaceId;
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -174,14 +174,14 @@ impl Desktop {
             return;
         }
         let live = self.terminals.lives().filter(|(id, _)| self.is_live(*id)).count();
-        let Some(message) = tether_desktop_core::quick::quit_message(live) else {
+        let Some(message) = cordis_desktop_core::quick::quit_message(live) else {
             self.quit_now(cx);
             return;
         };
         self.closing = true;
         platform::present_for_question();
         let dialog = Dialog::confirm(
-            "Quit Tether?",
+            "Quit Cordis?",
             Some(message),
             "Quit",
             Role::Destructive,
@@ -209,7 +209,7 @@ impl Desktop {
     /// Nothing live is left to ask about.
     pub(crate) fn quit_if_emptied(&mut self, cx: &mut Context<Self>) {
         if self.workspaces.pages().is_empty()
-            && tether_desktop_core::quick::Preferences::load().quit_after_last_tab
+            && cordis_desktop_core::quick::Preferences::load().quit_after_last_tab
         {
             self.quit_now(cx);
         }

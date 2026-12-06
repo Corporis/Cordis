@@ -16,7 +16,7 @@ define_class!(
     // implements no Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "TetherPinchTarget"]
+    #[name = "CordisPinchTarget"]
     struct PinchTarget;
 
     unsafe impl NSObjectProtocol for PinchTarget {}

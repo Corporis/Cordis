@@ -3,13 +3,13 @@
 mod library;
 mod rows;
 
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::keys::KeyBindings;
+use cordis_desktop_core::settings::Route;
+use cordis_desktop_core::tab_menu::Entry;
+use cordis_ui::SettingsEvent;
 use gpui::Context;
 use serde_json::{Value, json};
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::keys::KeyBindings;
-use tether_desktop_core::settings::Route;
-use tether_desktop_core::tab_menu::Entry;
-use tether_ui::SettingsEvent;
 
 use crate::{platform, workspace::Desktop};
 
@@ -130,7 +130,7 @@ impl Desktop {
             && *problem != old["credentialProblem"]
         {
             let dialog =
-                tether_desktop_core::dialog::Dialog::notice("Could Not Import Credentials", text);
+                cordis_desktop_core::dialog::Dialog::notice("Could Not Import Credentials", text);
             self.tell(dialog, cx);
         }
     }

@@ -124,13 +124,13 @@ def one_files_entry_point(root=ROOT):
     for path in (root / "desktop/file-provider").rglob("*.rs"):
         exported |= set(re.findall(r"no_mangle\)\]\s*pub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\s+(\w+)",
                                    path.read_text(encoding="utf-8")))
-    require(exported <= {"tether_file_provider_v1", "tether_file_provider_free"},
+    require(exported <= {"cordis_file_provider_v1", "cordis_file_provider_free"},
             f"Files extension exports more than its entry point: {sorted(exported)}")
 
 
 def ui_boundaries(root=ROOT):
     # Chrome paints no window and no platform service: neither its data
-    # (`crates/tether-ui`) nor its painter (`crates/tether-ui-gpui`) names
+    # (`crates/cordis-ui`) nor its painter (`crates/cordis-ui-gpui`) names
     # the window and platform APIs below. `desktop/` owns both (Decisions/0022).
     forbidden = (
         "open_window",
@@ -142,14 +142,14 @@ def ui_boundaries(root=ROOT):
         "UIAlertController",
         "NSAlert",
     )
-    chrome = [*(root / "crates/tether-ui").rglob("*.rs"),
-              *(root / "crates/tether-ui-gpui").rglob("*.rs")]
+    chrome = [*(root / "crates/cordis-ui").rglob("*.rs"),
+              *(root / "crates/cordis-ui-gpui").rglob("*.rs")]
     for path in chrome:
         source = path.read_text(encoding="utf-8")
         for word in forbidden:
             require(word not in source, f"UI boundary violation: {path}: {word}")
     # The host names no plugin: the built-in ones are registered in one
-    # file and reach the window through `tether-plugin` like any other.
+    # file and reach the window through `cordis-plugin` like any other.
     builtins = root / "desktop/src/builtins.rs"
     host = [*(root / "desktop/src").rglob("*.rs"), *(root / "desktop/core/src").rglob("*.rs")]
     for path in host:
@@ -157,9 +157,9 @@ def ui_boundaries(root=ROOT):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             require(not re.search(
-                r"tether_plugin_ports|\bPorts\b|dev\.tether\.ports"
-                r"|tether_plugin_tmux|dev\.tether\.tmux"
-                r"|tether_plugin_files|dev\.tether\.files", line),
+                r"cordis_plugin_ports|\bPorts\b|dev\.cordis\.ports"
+                r"|cordis_plugin_tmux|dev\.cordis\.tmux"
+                r"|cordis_plugin_files|dev\.cordis\.files", line),
                     f"Plugin boundary violation: {path}:{number}")
     web_host_names_no_plugin(root)
     # Outside `desktop/src/platform/` the host names no AppKit or Win32 API:
@@ -175,11 +175,11 @@ def ui_boundaries(root=ROOT):
             require(word not in source, f"platform API outside desktop/src/platform: {path}: {word}")
 
 
-# Schemes the system, the network or Tether itself answer. Any other scheme
+# Schemes the system, the network or Cordis itself answer. Any other scheme
 # in the web host is a package's own, and the host serves every package
 # alike (Decisions/0030); tests use `example…` and `test` for one.
 HOST_SCHEMES = {"about", "data", "file", "ftp", "http", "https", "javascript", "plugin", "smb",
-                "ssh", "tether", "ws", "wss"}
+                "ssh", "cordis", "ws", "wss"}
 
 
 def web_host_names_no_plugin(root=ROOT):
@@ -214,61 +214,61 @@ def common():
 
 
 # What paints with GPUI. Everything else in the workspace links no UI toolkit.
-GPUI_CRATES = ("tether-ui-gpui", "tether-plugin-draw", "tether-plugin-files", "tether-view",
-               "tether-desktop")
+GPUI_CRATES = ("cordis-ui-gpui", "cordis-plugin-draw", "cordis-plugin-files", "cordis-view",
+               "cordis-desktop")
 
 
 def dependency_boundaries():
     # The core links no UI toolkit; only the GPUI crates paint. The pairs
     # fail if a layer reaches into another: chrome into the renderer, the
     # renderer into chrome, a plugin past its contract.
-    for crate, backend in (("tether-terminal", "russh"), ("tether-local", "russh"),
-                           ("tether-ssh", "portable-pty"),
-                           ("tether-render", "gpui"), ("tether-render", "tether-ui"),
-                           ("tether-terminal", "gpui"), ("tether-terminal", "tether-ui"),
-                           ("tether-core", "gpui"), ("tether-core", "tether-ui"),
-                           ("tether-core", "tether-render"), ("tether-core", "wgpu"),
+    for crate, backend in (("cordis-terminal", "russh"), ("cordis-local", "russh"),
+                           ("cordis-ssh", "portable-pty"),
+                           ("cordis-render", "gpui"), ("cordis-render", "cordis-ui"),
+                           ("cordis-terminal", "gpui"), ("cordis-terminal", "cordis-ui"),
+                           ("cordis-core", "gpui"), ("cordis-core", "cordis-ui"),
+                           ("cordis-core", "cordis-render"), ("cordis-core", "wgpu"),
                            # Chrome as data: no toolkit, renderer or SSH.
-                           ("tether-ui", "gpui"), ("tether-ui", "wgpu"), ("tether-ui", "russh"),
-                           ("tether-ui", "tether-render"), ("tether-ui", "tether-terminal"),
+                           ("cordis-ui", "gpui"), ("cordis-ui", "wgpu"), ("cordis-ui", "russh"),
+                           ("cordis-ui", "cordis-render"), ("cordis-ui", "cordis-terminal"),
                            # What the desktop decides draws nothing.
-                           ("tether-desktop-core", "gpui"), ("tether-desktop-core", "tether-view"),
-                           ("tether-desktop-core", "tether-render"),
+                           ("cordis-desktop-core", "gpui"), ("cordis-desktop-core", "cordis-view"),
+                           ("cordis-desktop-core", "cordis-render"),
                            # The Files extension's library paints nothing.
-                           ("tether-file-provider", "gpui"), ("tether-file-provider", "wgpu"),
+                           ("cordis-file-provider", "gpui"), ("cordis-file-provider", "wgpu"),
                            # The plugin contract is data: no toolkit, no runtime, no SDK.
-                           ("tether-plugin", "gpui"), ("tether-plugin", "tokio"),
-                           ("tether-plugin", "tether-core"),
+                           ("cordis-plugin", "gpui"), ("cordis-plugin", "tokio"),
+                           ("cordis-plugin", "cordis-core"),
                            # A plugin reaches the host only through the contract.
-                           ("tether-plugin-ports", "gpui"), ("tether-plugin-ports", "tokio"),
-                           ("tether-plugin-ports", "tether-core"), ("tether-plugin-ports", "russh"),
-                           ("tether-plugin-ports", "tether-desktop"),
-                           ("tether-plugin-tmux", "gpui"), ("tether-plugin-tmux", "tokio"),
-                           ("tether-plugin-tmux", "tether-core"), ("tether-plugin-tmux", "russh"),
-                           ("tether-plugin-tmux", "tether-desktop"),
-                           ("tether-plugin-files-core", "gpui"), ("tether-plugin-files-core", "tokio"),
-                           ("tether-plugin-files-core", "tether-core"),
-                           ("tether-plugin-files-core", "russh"),
-                           ("tether-plugin-files-core", "tether-desktop")):
+                           ("cordis-plugin-ports", "gpui"), ("cordis-plugin-ports", "tokio"),
+                           ("cordis-plugin-ports", "cordis-core"), ("cordis-plugin-ports", "russh"),
+                           ("cordis-plugin-ports", "cordis-desktop"),
+                           ("cordis-plugin-tmux", "gpui"), ("cordis-plugin-tmux", "tokio"),
+                           ("cordis-plugin-tmux", "cordis-core"), ("cordis-plugin-tmux", "russh"),
+                           ("cordis-plugin-tmux", "cordis-desktop"),
+                           ("cordis-plugin-files-core", "gpui"), ("cordis-plugin-files-core", "tokio"),
+                           ("cordis-plugin-files-core", "cordis-core"),
+                           ("cordis-plugin-files-core", "russh"),
+                           ("cordis-plugin-files-core", "cordis-desktop")):
         require(backend not in run("cargo", "tree", "--locked", "-p", crate, capture=True),
                 f"{crate} reaches forbidden backend {backend}")
     # What paints reaches GPUI, and still opens no window: not the platform
     # crates, the terminal renderer, SSH or the host.
     for crate, forbidden in (
-            ("tether-ui-gpui", ("wgpu", "russh", "tether-render", "tether-terminal",
+            ("cordis-ui-gpui", ("wgpu", "russh", "cordis-render", "cordis-terminal",
                                 "portable-pty")),
-            ("tether-plugin-draw", ("tether-core", "tether-desktop")),
-            ("tether-plugin-files", ("russh", "tether-core", "tether-desktop"))):
+            ("cordis-plugin-draw", ("cordis-core", "cordis-desktop")),
+            ("cordis-plugin-files", ("russh", "cordis-core", "cordis-desktop"))):
         painted = run("cargo", "tree", "--locked", "-p", crate, capture=True)
         require("gpui v" in painted, f"{crate} does not reach its UI toolkit")
         for backend in (*forbidden, "gpui_platform", "gpui_macos", "gpui_windows", "gpui_linux"):
             require(backend not in painted, f"{crate} reaches {backend}")
     # The embeddable terminal reaches GPUI, and no chrome, no plugin
     # contract and no host: any GPUI program can take it.
-    view = run("cargo", "tree", "--locked", "-p", "tether-view", capture=True)
-    require("gpui v" in view, "tether-view does not reach its UI toolkit")
-    for backend in ("tether-ui", "tether-plugin", "tether-desktop"):
-        require(backend not in view, f"tether-view reaches {backend}")
+    view = run("cargo", "tree", "--locked", "-p", "cordis-view", capture=True)
+    require("gpui v" in view, "cordis-view does not reach its UI toolkit")
+    for backend in ("cordis-ui", "cordis-plugin", "cordis-desktop"):
+        require(backend not in view, f"cordis-view reaches {backend}")
 
 
 def desktop():
@@ -279,10 +279,10 @@ def desktop():
     painted = [arg for crate in GPUI_CRATES for arg in ("-p", crate)]
     run("cargo", "clippy", "--locked", *painted, "--all-targets", "--", "-D", "warnings")
     run("cargo", "test", "--locked", *painted)
-    run("cargo", "test", "--locked", "-p", "tether-ui-gpui", "--features", "test-support")
+    run("cargo", "test", "--locked", "-p", "cordis-ui-gpui", "--features", "test-support")
     # The off-screen snapshots are run by hand; compiling them here keeps a
     # contract change from breaking them unseen.
-    run("cargo", "clippy", "--locked", "-p", "tether-desktop", "--features", "snapshot",
+    run("cargo", "clippy", "--locked", "-p", "cordis-desktop", "--features", "snapshot",
         "--all-targets", "--", "-D", "warnings")
 
 
@@ -293,9 +293,8 @@ def gpui_release():
 
 
 def require_test_report(output: str) -> None:
-    """The exit status alone is not the verdict. The app's test process has
-    ended mid-run with status 0 — 398 tests started, no summary, a failure
-    already printed — and the gate passed it."""
+    """The exit status alone is not the verdict: a Swift test process can end
+    mid-run with status 0, a failure already printed and no summary."""
     failed = re.search(r"^\s*✘ |Executed \d+ tests?, with [1-9]\d* failures?", output, re.M)
     require(not failed, "A test failed: " + (failed.group(0).strip() if failed else ""))
     started = "◇ Test " in output
@@ -316,8 +315,8 @@ def swift_test(*args: str, env: dict) -> None:
 
 
 def require_pinned_xcode():
-    """A pass on another compiler proves nothing: CI's Xcode 26.6 could not
-    type-check a test that Xcode 27.1 compiled. CI selects the same file."""
+    """A pass on another compiler proves nothing: one Xcode has failed to
+    type-check a test another compiled."""
     pinned = (ROOT / ".xcode-version").read_text(encoding="utf-8").strip()
     selected = run("xcodebuild", "-version", capture=True).splitlines()[0].removeprefix("Xcode ").strip()
     require(selected == pinned,
@@ -346,16 +345,16 @@ def apple():
 
 
 def fuzz():
-    """Every recorded crash replayed, then a short pass per target. The night's
-    long run sets TETHER_FUZZ_SECONDS; finding something new is its job."""
-    seconds = os.environ.get("TETHER_FUZZ_SECONDS", "10")
+    """Every recorded crash replayed, then a short pass per target. A longer
+    run sets CORDIS_FUZZ_SECONDS; finding something new is its job."""
+    seconds = os.environ.get("CORDIS_FUZZ_SECONDS", "10")
     run("bash", "scripts/fuzz-targets.sh", "--seconds", seconds)
 
 
 # A CI job is one of these, and runs nothing else (test-check.py holds the
 # workflows to it). A commit runs the job that is one workspace build.
 # `apple` (the Apple services), `desktop` (the GPUI host) and `gpui-release`
-# run on the Mac before a push; CI runs by hand.
+# run on the Mac before a push; CI runs `linux` only (CI_JOBS).
 JOBS = {
     "linux": lambda: common(),
     "apple": lambda: apple(),

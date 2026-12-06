@@ -54,7 +54,7 @@ pub trait Keychain {
     fn password(&self, id: &str) -> Result<Option<String>, String>;
     /// A key or one-time-code seed this device keeps; `None` when it has none.
     fn credential(&self, id: &str) -> Result<Option<String>, String>;
-    /// Creates or replaces a saved password, labelled `Tether — <address>`.
+    /// Creates or replaces a saved password, labelled `Cordis — <address>`.
     fn remember(&self, id: &str, label: &str, password: &str) -> Result<(), String>;
     fn forget_password(&self, id: &str) -> Result<(), String>;
     /// A key or one-time-code seed.
@@ -63,7 +63,7 @@ pub trait Keychain {
     fn keep_credential(&self, id: &str, label: &str, value: &str) -> Result<(), String>;
 }
 
-/// `IdentityError.storage` and friends, worded as the Mac app words them.
+/// What a failed library write tells the person.
 pub const CHANGED_WHILE_OPEN: &str =
     "This host changed while it was open. Reopen its settings before saving.";
 pub const DELETED: &str = "This host was deleted. Create a new host to restore it.";
@@ -424,7 +424,7 @@ fn save_password(
             ..Host::local()
         }
         .address();
-        keychain.remember(password_id, &format!("Tether — {address}"), password)?;
+        keychain.remember(password_id, &format!("Cordis — {address}"), password)?;
         remove(record, "forgetSharedPassword");
     }
     let bound = (!password.is_empty()).then(|| json!(password_id));

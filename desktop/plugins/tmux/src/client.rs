@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tether_plugin::Lease;
+use cordis_plugin::Lease;
 
 use crate::state::Core;
 use crate::{clients, sessions, wheel};
@@ -128,7 +128,7 @@ pub(crate) async fn client_of(lease: &dyn Lease, tty: &str) -> Result<Option<Str
 
 #[cfg(test)]
 mod tests {
-    use tether_plugin::testing::{Blank, FakeHost};
+    use cordis_plugin::testing::{Blank, FakeHost};
 
     use super::*;
     use crate::SYMBOL;

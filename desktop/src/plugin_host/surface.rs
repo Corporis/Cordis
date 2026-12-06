@@ -4,13 +4,13 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use cordis_core::terminal::{Input, Key, Modifiers, Scroll};
+use cordis_core::{Connection, Forwards, MouseTracking, TerminalSession};
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::sync::lock;
+use cordis_desktop_core::working_directory;
+use cordis_plugin::{BoxFuture, Forwarded, Lease, Output, Surface};
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_core::terminal::{Input, Key, Modifiers, Scroll};
-use tether_core::{Connection, Forwards, MouseTracking, TerminalSession};
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::sync::lock;
-use tether_desktop_core::working_directory;
-use tether_plugin::{BoxFuture, Forwarded, Lease, Output, Surface};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -177,8 +177,8 @@ impl Surface for SessionSurface {
 
     fn report_wheel(&self, lines: i32, column: u16, row: u16) {
         let Some(session) = self.session.borrow().clone() else { return };
-        if let Err(error) = tether_view::report_wheel(&session, lines, column, row) {
-            eprintln!("tether-desktop: wheel: {error}");
+        if let Err(error) = cordis_view::report_wheel(&session, lines, column, row) {
+            eprintln!("cordis-desktop: wheel: {error}");
         }
     }
 
@@ -355,12 +355,12 @@ pub(super) fn answer_deliver(
             if guarded
                 && crate::platform::shell_waits(target.session.local_process_id()) == Some(false)
             {
-                eprintln!("tether-desktop: a plugin's line was not typed: a program is in front");
+                eprintln!("cordis-desktop: a plugin's line was not typed: a program is in front");
                 return;
             }
             for input in inputs {
                 if let Err(error) = target.session.send(&input) {
-                    eprintln!("tether-desktop: input: {error}");
+                    eprintln!("cordis-desktop: input: {error}");
                 }
             }
         }

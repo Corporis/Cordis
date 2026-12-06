@@ -3,19 +3,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use cordis_plugin_draw::DraggedPaths;
+use cordis_ui::{Chrome, Icon};
+use cordis_ui_gpui::{Ink, TextField, tip};
 use gpui::{
     Context, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FocusHandle, IntoElement,
     MouseButton, ParentElement, Render, Role, SharedString, Styled, Window, div, prelude::*, px,
     svg, uniform_list,
 };
-use tether_plugin_draw::DraggedPaths;
-use tether_ui::{Chrome, Icon};
-use tether_ui_gpui::{Ink, TextField, tip};
 
 use super::{color, hairline};
-use tether_plugin_files_core::actions::Click;
-use tether_plugin_files_core::model::{Face, Inner, Row};
-use tether_plugin_files_core::transfers::{Direction, TransferRow};
+use cordis_plugin_files_core::actions::Click;
+use cordis_plugin_files_core::model::{Face, Inner, Row};
+use cordis_plugin_files_core::transfers::{Direction, TransferRow};
 
 const ROW_HEIGHT: f32 = 22.0;
 
@@ -30,7 +30,7 @@ pub(super) fn body(
     let inner = Arc::clone(inner);
     let focus = focus.clone();
     uniform_list("files-list", face.count, move |range, _, cx| {
-        let symbols = tether_ui_gpui::panel_symbols(cx);
+        let symbols = cordis_ui_gpui::panel_symbols(cx);
         let first = range.start;
         inner
             .rows(range)
@@ -55,7 +55,7 @@ fn row_view(
     field: Option<Entity<TextField>>,
     focus: &FocusHandle,
     ink: Ink,
-    symbols: Option<&dyn tether_ui_gpui::Symbols>,
+    symbols: Option<&dyn cordis_ui_gpui::Symbols>,
 ) -> gpui::Stateful<gpui::Div> {
     let (open, menu) = (Arc::clone(inner), Arc::clone(inner));
     let (path, menu_path) = (row.path.clone(), row.path.clone());
@@ -86,7 +86,7 @@ fn row_view(
             .into_any_element()
     } else {
         let (symbol, portable) = file_mark(Path::new(&row.path));
-        let glyph = tether_ui_gpui::panel_mark(symbols, symbol, Some(portable), true, ink);
+        let glyph = cordis_ui_gpui::panel_mark(symbols, symbol, Some(portable), true, ink);
         div()
             .flex_none()
             .size(px(ROW_HEIGHT))

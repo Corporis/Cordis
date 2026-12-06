@@ -1,10 +1,10 @@
 //! Settings ▸ Identities: the host list, and the page any route is on.
 
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::library::Library;
-use tether_desktop_core::settings::{Page as Route_, Route, Section};
-use tether_desktop_core::ssh_config::abbreviate;
-use tether_ui::{Group, Icon, Page, Row, Tone};
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::library::Library;
+use cordis_desktop_core::settings::{Page as Route_, Route, Section};
+use cordis_desktop_core::ssh_config::abbreviate;
+use cordis_ui::{Group, Icon, Page, Row, Tone};
 
 use super::general::{appearance_page, general_page};
 use super::host::{authorize_page, host_page, new_host_page};
@@ -23,7 +23,7 @@ pub(crate) fn page(library: Option<&Library>, draft: Option<&Draft>, route: &Rou
         None if section == Section::Security => security_page(&Ok(Vec::new()), &[]),
         None if section == Section::Files => files_page(None),
         None if section == Section::Network => {
-            let network = tether_desktop_core::network::Network::load();
+            let network = cordis_desktop_core::network::Network::load();
             let known = super::Known { hosts: &[], here: &[] };
             super::network_page(&network, &super::in_use(&network), &Default::default(), &known)
         }
@@ -86,7 +86,7 @@ fn identities_page(library: Option<&Library>) -> Page {
 /// `SyncSettings`' SSH Configuration: the file, Import, and the hosts it
 /// names that cannot be dialled from here.
 fn config_group(library: Option<&Library>, hosts: &[Host]) -> Group {
-    let location = tether_desktop_core::config_import::location();
+    let location = cordis_desktop_core::config_import::location();
     let path = location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default();
     let mut rows = vec![if library.is_some() {
         Row::Command {
@@ -103,7 +103,7 @@ fn config_group(library: Option<&Library>, hosts: &[Host]) -> Group {
         Some(Row::Value { label: host.label.clone(), value: host.route_problem()? })
     }));
     rows.push(Row::Note {
-        text: "Import copies the hosts it names. Tether never changes this file.".into(),
+        text: "Import copies the hosts it names. Cordis never changes this file.".into(),
         tone: Tone::Secondary,
     });
     Group { header: Some("SSH Config".into()), rows }
@@ -130,7 +130,7 @@ fn keys_group(library: Option<&Library>) -> Option<Group> {
 
 #[cfg(test)]
 mod tests {
-    use tether_desktop_core::library::HostEdit;
+    use cordis_desktop_core::library::HostEdit;
 
     use super::super::host::jump_choices;
     use super::*;
@@ -163,7 +163,7 @@ mod tests {
         let hosts = [Host::local(), host("B", "bastion"), host("C", "inner"), host("A", "box")];
         let mut edit = HostEdit {
             id: Some("A".into()),
-            method: Some(tether_desktop_core::hosts::ConnectionMethod::JumpHosts),
+            method: Some(cordis_desktop_core::hosts::ConnectionMethod::JumpHosts),
             ..Draft::blank().edit
         };
         let shown = |edit: &HostEdit| {

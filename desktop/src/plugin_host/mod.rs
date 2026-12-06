@@ -1,4 +1,4 @@
-//! The host side of `tether-plugin`: what a plugin may ask, answered here,
+//! The host side of `cordis-plugin`: what a plugin may ask, answered here,
 //! and where its panel goes.
 //!
 //! A plugin's [`Host`] runs its work on the session runtime and sends what
@@ -11,23 +11,23 @@
 //! page the attachment names covers that column.
 //! Nothing here names a plugin.
 //!
-//! [`Lease`]: tether_plugin::Lease
-//! [`Surface`]: tether_plugin::Surface
+//! [`Lease`]: cordis_plugin::Lease
+//! [`Surface`]: cordis_plugin::Surface
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use cordis_core::TerminalSession;
+use cordis_core::terminal::Input;
+use cordis_desktop_core::plugins::{Attachments, Registry, Store};
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::status_bar::{Move, Side};
+use cordis_desktop_core::sync::lock;
+use cordis_desktop_core::web_plugins::Package;
+use cordis_plugin::{Host, Plugin};
+use cordis_ui::panel::PanelEvent;
+use cordis_ui_gpui::{AccessoryButton, MenuView, PanelView};
 use gpui::{AnyView, AppContext, Context, Entity, Subscription, Window};
-use tether_core::TerminalSession;
-use tether_core::terminal::Input;
-use tether_desktop_core::plugins::{Attachments, Registry, Store};
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::status_bar::{Move, Side};
-use tether_desktop_core::sync::lock;
-use tether_desktop_core::web_plugins::Package;
-use tether_plugin::{Host, Plugin};
-use tether_ui::panel::PanelEvent;
-use tether_ui_gpui::{AccessoryButton, MenuView, PanelView};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{oneshot, watch};
@@ -64,7 +64,7 @@ pub(crate) struct Plugins {
     sessions: HashMap<PaneId, watch::Sender<Option<Arc<TerminalSession>>>>,
     files: HashMap<PaneId, Arc<crate::files_shelf::SessionFiles>>,
     #[cfg(target_os = "macos")]
-    editors: HashMap<tether_desktop_core::history::Target, Arc<crate::file_edit::Editor>>,
+    editors: HashMap<cordis_desktop_core::history::Target, Arc<crate::file_edit::Editor>>,
     reconnects: HashMap<PaneId, Vec<oneshot::Sender<bool>>>,
     /// The panel the host draws, when the open plugin did not paint its own.
     pub(crate) panel: Entity<PanelView>,
@@ -72,17 +72,17 @@ pub(crate) struct Plugins {
     pub(crate) menu: Entity<MenuView>,
     /// The plugin's own view, when the open inspector is one it painted.
     pub(crate) drawn: Option<AnyView>,
-    drawn_canvas: Option<Arc<tether_plugin_draw::Canvas>>,
+    drawn_canvas: Option<Arc<cordis_plugin_draw::Canvas>>,
     drawn_for: Option<(PaneId, String)>,
     /// The plugin the inspector is open on (`inspectorPlugin`).
     inspector: Option<String>,
-    popup_anchor: Option<tether_ui::Rect>,
+    popup_anchor: Option<cordis_ui::Rect>,
     /// The popup shows the list the open plugin's status contribution
     /// handed the host, this tall unless it was dragged to a size.
     #[cfg(target_os = "macos")]
     status_panel: Option<f32>,
     popup_sizes: HashMap<String, (f32, f32)>,
-    popup_drag: Option<(gpui::Point<gpui::Pixels>, tether_ui::Rect)>,
+    popup_drag: Option<(gpui::Point<gpui::Pixels>, cordis_ui::Rect)>,
     /// The pages covering the inspector and running behind it.
     #[cfg(target_os = "macos")]
     pages: pages::PageState,
@@ -98,7 +98,7 @@ pub(crate) struct Plugins {
     request_task: Option<gpui::Task<()>>,
     pub(crate) shutting_down: bool,
     /// The Live Activities last handed to the Apple services.
-    live: Vec<tether_desktop_core::live::Live>,
+    live: Vec<cordis_desktop_core::live::Live>,
     _events: [Subscription; 2],
 }
 
@@ -176,13 +176,13 @@ impl Plugins {
         let store = open_store(&registry);
         let panel = cx.new(|_| {
             PanelView::new(
-                tether_ui_gpui::Ink::for_appearance(window.appearance()),
+                cordis_ui_gpui::Ink::for_appearance(window.appearance()),
                 platform::symbols(),
             )
         });
         let menu = cx.new(|_| {
             MenuView::new(
-                tether_ui_gpui::Ink::for_appearance(window.appearance()),
+                cordis_ui_gpui::Ink::for_appearance(window.appearance()),
                 platform::symbols(),
             )
         });
@@ -232,7 +232,7 @@ impl Plugins {
         }
     }
 
-    pub(crate) fn mark(&self, pane: PaneId) -> Option<tether_plugin::Mark> {
+    pub(crate) fn mark(&self, pane: PaneId) -> Option<cordis_plugin::Mark> {
         self.attachments.mark(pane)
     }
 
@@ -243,16 +243,16 @@ impl Plugins {
     pub(crate) fn claim_wheel(
         &mut self,
         pane: PaneId,
-        wheel: tether_plugin::Wheel,
-    ) -> tether_plugin::WheelClaim {
+        wheel: cordis_plugin::Wheel,
+    ) -> cordis_plugin::WheelClaim {
         self.attachments.claim_wheel(pane, wheel)
     }
 
     pub(crate) fn link_actions(
         &self,
         pane: PaneId,
-        pointed: &tether_plugin::Pointed,
-    ) -> Vec<(String, tether_plugin::LinkAction)> {
+        pointed: &cordis_plugin::Pointed,
+    ) -> Vec<(String, cordis_plugin::LinkAction)> {
         self.attachments.link_actions(pane, pointed)
     }
 
@@ -383,7 +383,7 @@ impl Plugins {
     }
 
     /// Every enabled plugin still at work, as its Live Activity shows it.
-    fn living(&self) -> Vec<tether_desktop_core::live::Live> {
+    fn living(&self) -> Vec<cordis_desktop_core::live::Live> {
         /// The system's blue, for a plugin whose bands carry no colour.
         const ACCENT: u32 = 0x0A84FF;
         self.enabled()
@@ -391,7 +391,7 @@ impl Plugins {
             .filter_map(|plugin| {
                 let metadata = plugin.metadata();
                 let status = plugin.status()?;
-                tether_desktop_core::live::living(&metadata.id, &metadata.name, &status, ACCENT)
+                cordis_desktop_core::live::living(&metadata.id, &metadata.name, &status, ACCENT)
             })
             .collect()
     }
@@ -401,7 +401,7 @@ impl Plugins {
     /// Activities to match. A phone's alone.
     pub(crate) fn publish_living(
         &mut self,
-        terminals: Vec<tether_desktop_core::live::Live>,
+        terminals: Vec<cordis_desktop_core::live::Live>,
     ) -> Option<Result<(), String>> {
         let mut living = self.living();
         living.extend(terminals);
@@ -465,7 +465,7 @@ impl Plugins {
                         hidden: status.as_ref().is_some_and(|status| status.hidden),
                         segments: status.map_or_else(Vec::new, |status| status.segments),
                         leading: false,
-                        shell: accessory.placement == tether_plugin::Placement::Shell,
+                        shell: accessory.placement == cordis_plugin::Placement::Shell,
                     },
                 ))
             })
@@ -481,15 +481,15 @@ impl Plugins {
 
 /// The plugins' store, with what a removed package left behind dropped.
 fn open_store(registry: &Registry) -> Store {
-    let mut store = tether_desktop_core::plugins::store_path()
+    let mut store = cordis_desktop_core::plugins::store_path()
         .map_or_else(Store::in_memory, |path| Store::open(&path));
     // At launch, with no window to tell: what was not written stays as
     // it was on disk, and the next change writes the whole store again.
-    let unwritten = |error: std::io::Error| eprintln!("tether-desktop: plugins: {error}");
+    let unwritten = |error: std::io::Error| eprintln!("cordis-desktop: plugins: {error}");
     // A package removed from the command line, or by hand, left its strings
     // and grants here. One that is on disk but did not load keeps them.
-    if let Some(on_disk) = tether_desktop_core::web_plugins::directory()
-        .and_then(|dir| tether_desktop_core::web_plugins::ids_on_disk(&dir))
+    if let Some(on_disk) = cordis_desktop_core::web_plugins::directory()
+        .and_then(|dir| cordis_desktop_core::web_plugins::ids_on_disk(&dir))
     {
         store
             .retain(|id| registry.find(id).is_some() || on_disk.contains(id))

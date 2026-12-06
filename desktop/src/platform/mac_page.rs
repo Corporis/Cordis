@@ -11,8 +11,8 @@ use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-use tether_desktop_core::web_plugins::PageCall;
-use tether_ui::Rect;
+use cordis_desktop_core::web_plugins::PageCall;
+use cordis_ui::Rect;
 use wry::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use wry::http::{Request, Response};
 
@@ -34,14 +34,14 @@ impl PageView {
     /// Main thread only, which is where the window draws.
     pub fn open(
         window: &gpui::Window,
-        page: &tether_desktop_core::web_plugins::WebPage,
+        page: &cordis_desktop_core::web_plugins::WebPage,
         rect: Rect,
         background: bool,
         popup: bool,
     ) -> Result<Self, String> {
         let mtm = objc2::MainThreadMarker::new().ok_or("off the main thread")?;
         let url =
-            tether_desktop_core::web_plugins::page_url(&page.root, &page.entry).ok_or("missing")?;
+            cordis_desktop_core::web_plugins::page_url(&page.root, &page.entry).ok_or("missing")?;
         let (post, requests) = mpsc::sync_channel::<String>(IPC_CAPACITY);
         let (replies, pending) = mpsc::sync_channel(IPC_CAPACITY);
         let call = Arc::clone(&page.call);
@@ -49,14 +49,14 @@ impl PageView {
         let active = Arc::new(AtomicBool::new(true));
         let worker_active = active.clone();
         std::thread::Builder::new()
-            .name("tether-web-plugin".into())
+            .name("cordis-web-plugin".into())
             .spawn(move || {
                 while let Ok(body) = requests.recv() {
                     if !worker_active.load(Ordering::Acquire) {
                         break;
                     }
                     if let Some(script) =
-                        tether_desktop_core::web_plugins::dispatch(&body, worker.as_ref())
+                        cordis_desktop_core::web_plugins::dispatch(&body, worker.as_ref())
                     {
                         if !worker_active.load(Ordering::Acquire) || replies.send(script).is_err() {
                             // Drop owns page shutdown. This worker can finish after a
@@ -79,7 +79,7 @@ impl PageView {
         let load_active = active.clone();
         let root = page.root.clone();
         let script =
-            tether_desktop_core::web_plugins::bridge_script(call.as_ref(), background, popup);
+            cordis_desktop_core::web_plugins::bridge_script(call.as_ref(), background, popup);
         let webview =
             // No URL: nothing loads until the content rule list is on the view.
             wry::WebViewBuilder::new()
@@ -98,7 +98,7 @@ impl PageView {
                 })
                 .with_drag_drop_handler(|_| true)
                 .with_navigation_handler(|url| {
-                    tether_desktop_core::web_plugins::navigation_allowed(&url)
+                    cordis_desktop_core::web_plugins::navigation_allowed(&url)
                 })
                 .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
                 .with_download_started_handler(|_url, _path| false)
@@ -110,18 +110,18 @@ impl PageView {
                         return;
                     }
                     let body = request.into_body();
-                    if body == "tether.ready" {
+                    if body == "cordis.ready" {
                         ipc_ready.set(true);
                         ipc_call.wake();
                         return;
                     }
-                    if body.len() > tether_desktop_core::web_plugins::MAX_IPC {
+                    if body.len() > cordis_desktop_core::web_plugins::MAX_IPC {
                         return;
                     }
                     if let Err(
                         mpsc::TrySendError::Full(body) | mpsc::TrySendError::Disconnected(body),
                     ) = post.try_send(body)
-                        && let Some(script) = tether_desktop_core::web_plugins::unavailable(&body)
+                        && let Some(script) = cordis_desktop_core::web_plugins::unavailable(&body)
                         && let Some(view) = ipc_target.borrow().upgrade()
                     {
                         let _ = view.evaluate_script(&script);
@@ -146,7 +146,7 @@ impl PageView {
         if !self.background {
             let on = rect.width > 0.0 && rect.height > 0.0;
             self.call.call(
-                tether_desktop_core::web_plugins::PAGE_SHOWN,
+                cordis_desktop_core::web_plugins::PAGE_SHOWN,
                 if on { "true" } else { "false" },
             );
         }
@@ -180,7 +180,7 @@ impl PageView {
             let _ = self.webview.evaluate_script(&script);
         }
         for message in events {
-            let script = tether_desktop_core::web_plugins::event_script(&message);
+            let script = cordis_desktop_core::web_plugins::event_script(&message);
             let _ = self.webview.evaluate_script(&script);
         }
     }
@@ -195,7 +195,7 @@ impl Drop for PageView {
 
 fn asset(root: &Path, request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri().to_string();
-    match tether_desktop_core::web_plugins::read_asset(root, &uri) {
+    match cordis_desktop_core::web_plugins::read_asset(root, &uri) {
         Some((mime, bytes)) => respond(200, mime, bytes),
         None => respond(404, "text/plain; charset=utf-8", Vec::new()),
     }

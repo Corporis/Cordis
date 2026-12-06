@@ -28,7 +28,7 @@ the accessory: a glyph, a name, and a view. Which plugin is open is
 remembered for the window, so the next tab shows the same kind of thing.
 Turning one off detaches it from every tab.
 
-Files is that plugin (`dev.tether.files`), the same id as on Mac. A drop
+Files is that plugin (`dev.cordis.files`), the same id as on Mac. A drop
 on a remote terminal, and on WSL, is uploaded to where the shell is and
 the path it will recognise is typed. A drop on a local Windows shell is
 typed as a path, which is what 0014 says this machine needs. A path in the

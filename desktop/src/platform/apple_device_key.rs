@@ -7,6 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use cordis_core::ssh::{DeviceKey, KeyError};
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
@@ -25,11 +26,10 @@ use security_framework_sys::item::{
     kSecAttrKeyTypeECSECPrimeRandom, kSecAttrLabel, kSecAttrTokenID, kSecAttrTokenIDSecureEnclave,
     kSecPrivateKeyAttrs,
 };
-use tether_core::ssh::{DeviceKey, KeyError};
 
 /// The key's one name in this device's keychain, fixed as the passwords'
 /// is, so a build signed under another bundle identifier finds it.
-const LABEL: &str = "Roy-Kid.Tether.device-key";
+const LABEL: &str = "Roy-Kid.Cordis.device-key";
 /// `errSecItemNotFound`.
 const NOT_FOUND: i32 = -25300;
 /// `errSecUserCanceled`: the Touch ID or passcode sheet dismissed.
@@ -52,7 +52,7 @@ pub fn existing() -> Option<Arc<dyn DeviceKey>> {
     let key = match find() {
         Ok(key) => key?,
         Err(error) => {
-            eprintln!("tether-desktop: device key: {error}");
+            eprintln!("cordis-desktop: device key: {error}");
             return None;
         }
     };
@@ -71,7 +71,7 @@ pub fn made() -> Result<Arc<dyn DeviceKey>, String> {
 fn remembered(key: SecKey) -> Result<Arc<EnclaveKey>, String> {
     let public = key.public_key().ok_or("the Secure Enclave key has no public half")?;
     let point = public.external_representation().ok_or("its public half could not be read")?;
-    let public = tether_core::ssh::p256_public_key(point.bytes(), "").map_err(|e| e.to_string())?;
+    let public = cordis_core::ssh::p256_public_key(point.bytes(), "").map_err(|e| e.to_string())?;
     let known = Arc::new(EnclaveKey { key, public });
     if let Ok(mut slot) = KNOWN.lock() {
         *slot = Some(Arc::clone(&known));

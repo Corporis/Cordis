@@ -12,11 +12,11 @@
 //! the size of the client showing them, are left out. What cannot be told
 //! apart is not guessed.
 
-use tether_plugin::terminal_name;
+use cordis_plugin::terminal_name;
 
 /// Its own pid, then the process table, between markers a banner cannot
 /// forge into a pid line.
-pub const LIST_COMMAND: &str = "printf '%s\\n' \"TETHER-TTY $$\"; ps -ax -o pid= -o ppid= -o tty=; printf '%s\\n' TETHER-TTY-END";
+pub const LIST_COMMAND: &str = "printf '%s\\n' \"CORDIS-TTY $$\"; ps -ax -o pid= -o ppid= -o tty=; printf '%s\\n' CORDIS-TTY-END";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
@@ -30,16 +30,16 @@ struct Row {
 /// tty from a banner is worse than none.
 pub fn candidates(text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let Some(start) = lines.iter().position(|line| line.starts_with("TETHER-TTY ")) else {
+    let Some(start) = lines.iter().position(|line| line.starts_with("CORDIS-TTY ")) else {
         return Vec::new();
     };
-    let Some(end) = lines.iter().position(|line| *line == "TETHER-TTY-END") else {
+    let Some(end) = lines.iter().position(|line| *line == "CORDIS-TTY-END") else {
         return Vec::new();
     };
     if start >= end {
         return Vec::new();
     }
-    let Ok(pid) = lines[start]["TETHER-TTY ".len()..].trim().parse::<u32>() else {
+    let Ok(pid) = lines[start]["CORDIS-TTY ".len()..].trim().parse::<u32>() else {
         return Vec::new();
     };
     let rows: Vec<Row> = lines[start + 1..end].iter().filter_map(|line| parse(line)).collect();
@@ -192,7 +192,7 @@ mod tests {
     #[test]
     fn the_sibling_pty_on_this_connection_is_the_shell() {
         let text = "last login: somewhere\n\
-                    TETHER-TTY 3002\n\
+                    CORDIS-TTY 3002\n\
                     1     0 ?\n\
                     2000  1000 ?\n\
                     2001  2000 ?\n\
@@ -200,9 +200,9 @@ mod tests {
                     3001  2000 ?\n\
                     3002  3001 ??\n\
                     3003  3002 ?\n\
-                    TETHER-TTY-END\n";
+                    CORDIS-TTY-END\n";
         assert_eq!(candidates(text), ["/dev/pts/5"]);
-        assert!(candidates("TETHER-TTY 9\n1 0 pts/1\nTETHER-TTY-END\n").is_empty());
+        assert!(candidates("CORDIS-TTY 9\n1 0 pts/1\nCORDIS-TTY-END\n").is_empty());
         assert!(candidates("no markers").is_empty());
     }
 

@@ -3,7 +3,7 @@
 //! `|` and not a tab: tmux 3.2 rewrites C0 in `-F` output to `_`, so a
 //! tab-separated listing arrives as one field and parses as no sessions.
 
-use tether_plugin::{BoxFuture, Lease, Output};
+use cordis_plugin::{BoxFuture, Lease, Output};
 
 use crate::commands::{self, quote};
 
@@ -350,11 +350,11 @@ mod tests {
                 Box::pin(async move { Ok(created) }) as BoxFuture<_>
             }
         };
-        let error = tether_plugin::testing::block_on(
+        let error = cordis_plugin::testing::block_on(
             creation.perform("dev", fail, |_| Box::pin(async { Err("attach".into()) })),
         );
         assert!(error.is_err());
-        let again = tether_plugin::testing::block_on(creation.perform(
+        let again = cordis_plugin::testing::block_on(creation.perform(
             "dev",
             |_| Box::pin(async { panic!("created twice") }),
             |_| Box::pin(async { Ok(()) }),

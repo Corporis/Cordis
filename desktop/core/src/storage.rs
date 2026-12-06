@@ -9,11 +9,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// The folder's name under application support.
-const SUPPORT_FOLDER: &str = "Tether";
+const SUPPORT_FOLDER: &str = "Cordis";
 /// What a staged write is called until it is renamed over its target.
 const STAGED_PREFIX: &str = ".staged-";
 
-/// `Tether` under this account's application support, which the system
+/// `Cordis` under this account's application support, which the system
 /// never empties; `None` when the platform names no such folder.
 pub fn support_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|dir| support_dir_in(&dir))
@@ -45,7 +45,7 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Err(error) = fs::remove_file(&staged)
             && error.kind() != io::ErrorKind::NotFound
         {
-            eprintln!("tether-desktop: {} was left behind: {error}", staged.display());
+            eprintln!("cordis-desktop: {} was left behind: {error}", staged.display());
         }
     }
     result
@@ -89,7 +89,7 @@ mod tests {
     use super::*;
 
     fn scratch() -> PathBuf {
-        std::env::temp_dir().join(format!("tether-storage-{}", uuid::Uuid::new_v4()))
+        std::env::temp_dir().join(format!("cordis-storage-{}", uuid::Uuid::new_v4()))
     }
 
     fn staged_left(dir: &Path) -> usize {
@@ -102,10 +102,10 @@ mod tests {
     }
 
     #[test]
-    fn the_support_folder_is_tether_under_application_support() {
-        assert_eq!(support_dir_in(Path::new("/data")), Path::new("/data/Tether"));
+    fn the_support_folder_is_cordis_under_application_support() {
+        assert_eq!(support_dir_in(Path::new("/data")), Path::new("/data/Cordis"));
         if let (Some(data), Some(support)) = (dirs::data_dir(), support_dir()) {
-            assert_eq!(support, data.join("Tether"));
+            assert_eq!(support, data.join("Cordis"));
         }
     }
 

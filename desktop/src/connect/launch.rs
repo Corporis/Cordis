@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use tether_core::history::HistoryArchive;
+use cordis_core::history::HistoryArchive;
 
 #[derive(Clone)]
 pub(crate) struct Launch {
@@ -41,7 +41,7 @@ impl Launch {
         match opened {
             Ok(archive) => Some(archive),
             Err(error) => {
-                eprintln!("tether-desktop: history: {error}");
+                eprintln!("cordis-desktop: history: {error}");
                 if let Ok(mut problem) = self.problem.lock() {
                     *problem = Some(error.to_string());
                 }

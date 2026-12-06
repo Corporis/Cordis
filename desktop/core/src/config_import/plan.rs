@@ -150,7 +150,7 @@ fn linked(
         return vec![Step::Forget(entry.alias.clone()), Step::Add(entry.clone())];
     };
     if deleted(found) {
-        // Deleted in Tether: it stays deleted until the stanza is edited.
+        // Deleted in Cordis: it stays deleted until the stanza is edited.
         if link.seen.as_ref() != Some(face) {
             return vec![Step::Forget(entry.alias.clone()), Step::Add(entry.clone())];
         }
@@ -271,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_deleted_in_tether_is_not_brought_back_by_its_stanza() {
+    fn a_host_deleted_in_cordis_is_not_brought_back_by_its_stanza() {
         let gone = record("lab", "10.0.0.4", None, true);
         let lab = entry("lab", "10.0.0.4");
         assert!(

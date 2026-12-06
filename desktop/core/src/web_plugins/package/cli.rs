@@ -37,7 +37,7 @@ pub fn from_args(
                 // As Settings does: a later install of this id starts with nothing.
                 if let Some(store) = store {
                     crate::plugins::Store::open(store).forget(id).map_err(|error| {
-                        eprintln!("tether-desktop: plugins: {error}");
+                        eprintln!("cordis-desktop: plugins: {error}");
                         "unwritable"
                     })?;
                 }
@@ -65,7 +65,7 @@ fn allow_declared(
     crate::plugins::Store::open(store)
         .grant_network(&package.metadata().id, &package.declared().addresses())
         .map_err(|error| {
-            eprintln!("tether-desktop: plugins: {error}");
+            eprintln!("cordis-desktop: plugins: {error}");
             "unwritable"
         })
 }

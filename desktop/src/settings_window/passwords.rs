@@ -9,7 +9,7 @@ use crate::platform::{DeviceKeychain, secrets};
 use crate::workspace::Desktop;
 
 impl Desktop {
-    pub(super) fn security_settings_page(&self) -> tether_ui::Page {
+    pub(super) fn security_settings_page(&self) -> cordis_ui::Page {
         security_page(&secrets::saved(secrets::PASSWORDS), &self.hosts)
     }
 

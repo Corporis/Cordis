@@ -24,14 +24,5 @@ Cargo.lock.orig
 # The gate's Python dependencies (scripts/install-hooks.py).
 /.check-deps/
 
-# Isolated font-fix application build used while the main executable is open.
-/artifacts/font-preview/
 # Python bytecode caches from the corpus helpers; never source.
 __pycache__/
-
-# Font-render diagnostics.
-/artifacts/han-*.png
-/artifacts/han-*.ppm
-
-# Local shared-renderer build logs, screenshots and device evidence.
-/artifacts/render-unification/

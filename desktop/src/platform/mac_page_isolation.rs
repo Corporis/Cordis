@@ -48,9 +48,9 @@ pub(super) const ISOLATE: &str = r#"
 /// The content rule list a plugin page runs under. It names the network
 /// schemes; `plugin:`, `about:`, `data:` and `blob:` match none.
 const RULES: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#;
-const RULES_ID: &str = "TetherPluginNetworkIsolation-v1";
+const RULES_ID: &str = "CordisPluginNetworkIsolation-v1";
 
-const LOG: &str = "tether-desktop: plugin page";
+const LOG: &str = "cordis-desktop: plugin page";
 
 /// One compilation a process, and whoever is waiting on it.
 #[derive(Debug, PartialEq)]

@@ -6,8 +6,8 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use tether_core::files::{Error as FileError, Kind as FileKind};
-use tether_core::{CancellationToken, RemoteFiles};
+use cordis_core::files::{Error as FileError, Kind as FileKind};
+use cordis_core::{CancellationToken, RemoteFiles};
 
 use super::install::{Installed, install};
 use super::record::{

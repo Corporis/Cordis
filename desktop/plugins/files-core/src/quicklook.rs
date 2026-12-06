@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use tether_plugin::{FileEntry, FileKind, text};
+use cordis_plugin::{FileEntry, FileKind, text};
 
 use crate::model::Inner;
 use crate::transfers::Direction;

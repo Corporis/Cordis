@@ -2,16 +2,16 @@ import AppIntents
 import ExtensionFoundation
 import Foundation
 
-/// Shortcuts' way into Tether. The extension knows no host: it hands the
+/// Shortcuts' way into Cordis. The extension knows no host: it hands the
 /// name on as a link, and the app — the library's one reader here — opens
 /// the host it names, or a new one filled in, and asks before it runs a
 /// command there.
 @main
-struct TetherIntents: AppIntentsExtension {}
+struct CordisIntents: AppIntentsExtension {}
 
 struct ConnectToHost: AppIntent {
   static let title: LocalizedStringResource = "Connect to Host"
-  static let description = IntentDescription("Opens a terminal on a host in Tether.")
+  static let description = IntentDescription("Opens a terminal on a host in Cordis.")
 
   @Parameter(title: "Host", requestValueDialog: "Which host?")
   var host: String
@@ -29,7 +29,7 @@ struct ConnectToHost: AppIntent {
 struct RunCommand: AppIntent {
   static let title: LocalizedStringResource = "Run in Terminal"
   static let description = IntentDescription(
-    "Opens a terminal on a host in Tether running a command, once you confirm it.")
+    "Opens a terminal on a host in Cordis running a command, once you confirm it.")
 
   @Parameter(title: "Command", requestValueDialog: "Which command?")
   var command: String
@@ -47,7 +47,7 @@ struct RunCommand: AppIntent {
   }
 }
 
-struct TetherShortcuts: AppShortcutsProvider {
+struct CordisShortcuts: AppShortcutsProvider {
   static var appShortcuts: [AppShortcut] {
     AppShortcut(
       intent: ConnectToHost(),
@@ -75,10 +75,10 @@ enum HostLink {
     return URL(string: "ssh://\(escaped)")
   }
 
-  /// `tether://run?host=<name>&command=<line>`, both escaped whole.
+  /// `cordis://run?host=<name>&command=<line>`, both escaped whole.
   static func run(_ command: String, on name: String) -> URL? {
     guard let host = escaped(name), let line = escaped(command) else { return nil }
-    return URL(string: "tether://run?host=\(host)&command=\(line)")
+    return URL(string: "cordis://run?host=\(host)&command=\(line)")
   }
 
   /// Everything but the unreserved characters escaped: a `&`, `=` or `%`

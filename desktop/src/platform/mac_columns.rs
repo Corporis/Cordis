@@ -1,8 +1,8 @@
 //! The workspace's side columns keep the width they were dragged to, in
 //! the app's user defaults.
 
+use cordis_ui::Side;
 use objc2_foundation::{NSString, NSUserDefaults};
-use tether_ui::Side;
 
 fn key(side: Side) -> &'static str {
     match side {

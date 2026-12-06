@@ -1,15 +1,15 @@
 //! Settings ▸ Network's two controls: the proxy menu and the manual address.
 
+use cordis_desktop_core::cloudflare::API_TOKEN_ITEM;
+use cordis_desktop_core::cloudflare::api::{Client, Curl};
+use cordis_desktop_core::network::{Network, Proxy, system_rules};
 use gpui::Context;
-use tether_desktop_core::cloudflare::API_TOKEN_ITEM;
-use tether_desktop_core::cloudflare::api::{Client, Curl};
-use tether_desktop_core::network::{Network, Proxy, system_rules};
 
 use crate::platform::secrets;
 use crate::workspace::Desktop;
 
 /// What the keychain item is called where a person can see it.
-const TOKEN_LABEL: &str = "Tether — Cloudflare API token";
+const TOKEN_LABEL: &str = "Cordis — Cloudflare API token";
 
 impl Desktop {
     /// Automatic, Manual or None. Manual keeps the address typed before.
@@ -35,9 +35,9 @@ impl Desktop {
 
     /// The SSH client the person chose for direct connections.
     pub(super) fn pick_ssh_client(&mut self, cx: &mut Context<Self>) {
-        use tether_desktop_core::openssh::{self, Engine};
+        use cordis_desktop_core::openssh::{self, Engine};
         let network = Network::load();
-        let available = openssh::available(&tether_core::SshClient::system_program());
+        let available = openssh::available(&cordis_core::SshClient::system_program());
         let current = Engine::chosen(network.ssh, available);
         let entries = Engine::ALL
             .iter()
@@ -51,12 +51,12 @@ impl Desktop {
     }
 
     /// Changes what is on disk and writes it back. One that cannot be
-    /// written is said where Tether logs, and the page shows what is there.
+    /// written is said where Cordis logs, and the page shows what is there.
     pub(super) fn save_network(&mut self, change: impl FnOnce(&mut Network)) {
         let mut network = Network::load();
         change(&mut network);
         if let Err(error) = network.save() {
-            eprintln!("tether-desktop: network settings: {error}");
+            eprintln!("cordis-desktop: network settings: {error}");
         }
     }
 
@@ -74,7 +74,7 @@ impl Desktop {
         }
         settings.cloudflare.checking = true;
         settings.cloudflare.problem = None;
-        let environment = tether_tunnel::ProxyRules::from_environment();
+        let environment = cordis_tunnel::ProxyRules::from_environment();
         let proxy = Network::load()
             .proxy_for("api.cloudflare.com", &environment, &system_rules)
             .ok()

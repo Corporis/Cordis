@@ -10,6 +10,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use block2::RcBlock;
+use cordis_desktop_core::dialog::{Dialog, FieldKind, Reply, Role, Shortcut};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly};
@@ -22,7 +23,6 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString,
 };
-use tether_desktop_core::dialog::{Dialog, FieldKind, Reply, Role, Shortcut};
 use tokio::sync::oneshot;
 
 use super::mac::content_view;

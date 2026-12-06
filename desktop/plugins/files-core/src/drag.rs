@@ -1,5 +1,5 @@
 //! A row dragged out of the browser. Into a terminal it is the row's path
-//! (`tether_plugin_draw::DraggedPaths`). Out of the window it can only be
+//! (`cordis_plugin_draw::DraggedPaths`). Out of the window it can only be
 //! a file already on this machine: GPUI hands the platform real paths when
 //! the pointer leaves, and has no file promise to fetch after the drop
 //! (`FilePromise`). So a drag starts fetching a small file at once, and a
@@ -13,7 +13,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tether_plugin::{FileKind, Transfer};
+use cordis_plugin::{FileKind, Transfer};
 
 use crate::model::{Inner, lock};
 use crate::paths::{join, parent};

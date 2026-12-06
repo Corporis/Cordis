@@ -2,8 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
-use tether_plugin::testing::block_on;
-use tether_plugin::{FileKind, MenuItem};
+use cordis_plugin::testing::block_on;
+use cordis_plugin::{FileKind, MenuItem};
 
 use super::{entry, names, open_on, rows};
 use crate::actions::{Click, RowAction};

@@ -2,11 +2,11 @@
 //! saves each change a moment after it is made — and the host-level
 //! confirmations around it.
 
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::known_hosts;
+use cordis_desktop_core::library::{HostEdit, KeyChoice};
+use cordis_desktop_core::settings::{Page as Route_, Route};
 use gpui::Context;
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::known_hosts;
-use tether_desktop_core::library::{HostEdit, KeyChoice};
-use tether_desktop_core::settings::{Page as Route_, Route};
 
 use crate::platform::{self, DeviceKeychain, secrets};
 use crate::workspace::Desktop;
@@ -113,7 +113,7 @@ impl Draft {
                 identity: None,
                 confirmation: None,
                 otp_prompt: None,
-                method: Some(tether_desktop_core::hosts::ConnectionMethod::Direct),
+                method: Some(cordis_desktop_core::hosts::ConnectionMethod::Direct),
                 jumps: None,
                 tunnel: None,
             },
@@ -177,7 +177,7 @@ impl Draft {
     /// What keeps the connection from being saved, said as what to do.
     pub(super) fn missing(&self) -> Option<&'static str> {
         let blank = |text: &str| text.trim_matches([' ', '\t']).is_empty();
-        let tunnel = self.edit.method == Some(tether_desktop_core::hosts::ConnectionMethod::Tunnel);
+        let tunnel = self.edit.method == Some(cordis_desktop_core::hosts::ConnectionMethod::Tunnel);
         if tunnel
             && !super::tunnel::valid_hostname(
                 self.edit.tunnel.as_deref().unwrap_or_default().trim(),
@@ -221,7 +221,7 @@ impl Desktop {
             Route_::NewHost => Some(Draft::blank()),
             Route_::NewTunnelHost => {
                 let mut draft = Draft::blank();
-                draft.edit.method = Some(tether_desktop_core::hosts::ConnectionMethod::Tunnel);
+                draft.edit.method = Some(cordis_desktop_core::hosts::ConnectionMethod::Tunnel);
                 Some(draft)
             }
             Route_::Host(id) => {
@@ -433,8 +433,8 @@ impl Desktop {
         edit.password = draft.password_to_save();
         let mut written = None;
         if let (true, Some(pem)) = (draft.key, draft.picked.clone()) {
-            let id = tether_desktop_core::library::new_id();
-            let label = format!("Tether — credential@{}", edit.label);
+            let id = cordis_desktop_core::library::new_id();
+            let label = format!("Cordis — credential@{}", edit.label);
             if let Err(error) = secrets::write(secrets::CREDENTIALS, &id, &label, &pem) {
                 draft.problem = Some(error);
                 self.show_settings(cx);

@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use tether_plugin::LinkLocation;
+use cordis_plugin::LinkLocation;
 
 use crate::commands;
 

@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::web_plugins::Package;
+use cordis_plugin::Tab;
 use gpui::{AsyncWindowContext, Context, WeakEntity};
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::web_plugins::Package;
-use tether_plugin::Tab;
 use tokio::sync::{oneshot, watch};
 
 #[cfg(target_os = "macos")]
@@ -83,7 +83,7 @@ impl Desktop {
                 .plugins
                 .files
                 .get(&pane)
-                .map(|shelf| shelf.clone() as Arc<dyn tether_plugin::FileShelf>),
+                .map(|shelf| shelf.clone() as Arc<dyn cordis_plugin::FileShelf>),
         })
     }
 
@@ -102,7 +102,7 @@ impl Desktop {
         #[cfg(target_os = "macos")]
         let editor = self.file_editor(pane, &connection);
         let on_this_machine = crate::platform::REVEALS_FILES
-            && self.terminals.host(pane) == Some(tether_desktop_core::hosts::LOCAL_ID);
+            && self.terminals.host(pane) == Some(cordis_desktop_core::hosts::LOCAL_ID);
         self.plugins.files.entry(pane).or_insert_with(|| {
             Arc::new(crate::files_shelf::SessionFiles {
                 connection,
@@ -208,7 +208,7 @@ impl Desktop {
     /// Settings ▸ Extensions: off closes it on every terminal; on attaches
     /// it to every open one.
     pub(crate) fn set_plugin_enabled(&mut self, id: &str, on: bool, cx: &mut Context<Self>) {
-        let switched = tether_desktop_core::sync::lock(&self.plugins.store).set_enabled(id, on);
+        let switched = cordis_desktop_core::sync::lock(&self.plugins.store).set_enabled(id, on);
         if let Err(error) = switched {
             let title = if on { "Could Not Turn On" } else { "Could Not Turn Off" };
             self.settings_notice(title, &error.to_string(), cx);
@@ -233,7 +233,7 @@ impl Desktop {
     /// would not go is attached again, as it was.
     pub(crate) fn uninstall_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
         self.plugins.stop_plugin(id);
-        if let Err(error) = tether_desktop_core::web_plugins::remove_installed(id) {
+        if let Err(error) = cordis_desktop_core::web_plugins::remove_installed(id) {
             self.attach_plugins_everywhere();
             self.report_package_error("Could Not Uninstall", error, cx);
             self.sync_plugins(cx);

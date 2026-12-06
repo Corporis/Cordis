@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 /// Lists the user's own TCP listeners: `ss`, else `/proc`, else `lsof`.
-/// `TETHER_PROC_ROOT` points it at a fixture, and only a test sets it.
+/// `CORDIS_PROC_ROOT` points it at a fixture, and only a test sets it.
 pub const COMMAND: &str = include_str!("scan.sh");
 
 pub const LIMIT: usize = 64;
@@ -58,10 +58,10 @@ pub fn ignored(text: &str) -> BTreeSet<u16> {
         .collect()
 }
 
-/// A process name fit to show (`tether_plugin::text::display`), at most
+/// A process name fit to show (`cordis_plugin::text::display`), at most
 /// `NAME_LIMIT` characters.
 fn clean(raw: &str) -> String {
-    let shown = tether_plugin::text::display(raw);
+    let shown = cordis_plugin::text::display(raw);
     let text = shown.trim();
     if text.is_empty() { "?".to_owned() } else { text.chars().take(NAME_LIMIT).collect() }
 }
@@ -102,7 +102,7 @@ mod tests {
     #[test]
     fn only_a_socket_this_user_can_see_and_not_a_privileged_one() {
         use std::os::unix::fs::symlink;
-        let root = std::env::temp_dir().join(format!("tether-ports-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("cordis-ports-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for dir in ["net", "10/fd", "11/fd"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
@@ -121,7 +121,7 @@ mod tests {
         symlink("socket:[333]", root.join("10/fd/4")).unwrap();
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", COMMAND])
-            .env("TETHER_PROC_ROOT", &root)
+            .env("CORDIS_PROC_ROOT", &root)
             .output()
             .unwrap();
         let _ = std::fs::remove_dir_all(&root);

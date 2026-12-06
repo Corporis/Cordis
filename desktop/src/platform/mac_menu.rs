@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 
+use cordis_desktop_core::tab_menu::Entry;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -12,7 +13,6 @@ use objc2_app_kit::{
     NSMenuItem,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSObject, NSObjectProtocol, NSString};
-use tether_desktop_core::tab_menu::Entry;
 
 pub(crate) fn about() {
     let Some(marker) = MainThreadMarker::new() else { return };
@@ -26,7 +26,7 @@ pub(crate) fn about() {
             &[NSFontAttributeName, NSForegroundColorAttributeName],
             &values,
         );
-        let text = NSString::from_str(&tether_core::composition().join("\n"));
+        let text = NSString::from_str(&cordis_core::composition().join("\n"));
         let credits = NSAttributedString::new_with_attributes(&text, &attributes);
         let options =
             NSDictionary::from_slices(&[NSAboutPanelOptionCredits], &[&*credits as &AnyObject]);
@@ -67,7 +67,7 @@ pub(crate) fn add_character_palette() {
     edit.addItem(&item);
 }
 
-/// Tether ▸ Hide Tether (⌘H), AppKit's `hide:`. A summoned quick terminal
+/// Cordis ▸ Hide Cordis (⌘H), AppKit's `hide:`. A summoned quick terminal
 /// is put away instead, as its shortcut would: the app hidden under a
 /// summon would leave the summon with nothing to come back to.
 pub(crate) fn hide_app() {
@@ -88,7 +88,7 @@ define_class!(
     // implements no Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "TetherMenuTarget"]
+    #[name = "CordisMenuTarget"]
     struct MenuTarget;
 
     unsafe impl NSObjectProtocol for MenuTarget {}

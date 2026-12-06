@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use tether_plugin::{FileEntry, FileKind, MenuItem, text};
+use cordis_plugin::{FileEntry, FileKind, MenuItem, text};
 
 use crate::model::{Ask, Inner, Reach, lock};
 use crate::paths::{join, parent};

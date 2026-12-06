@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tether_plugin::{
+use cordis_plugin::{
     Accessory, Attachment, Command, Metadata, Offer, Panel, PanelEvent, Plugin, Row, SettingsEvent,
     Status, Tab, TabIndicator, TerminalTarget,
 };
@@ -58,7 +58,7 @@ impl WebPlugin {
     }
 
     /// A page's calls, publishing into the current activation.
-    fn bridge(&self, host: Arc<dyn tether_plugin::Host>, tab: Option<&Tab>) -> Arc<Bridge> {
+    fn bridge(&self, host: Arc<dyn cordis_plugin::Host>, tab: Option<&Tab>) -> Arc<Bridge> {
         let published = self.published();
         Bridge::open(&self.manifest, host, tab, published.status, published.indicators)
     }
@@ -82,7 +82,7 @@ impl Plugin for WebPlugin {
             .then(|| Accessory {
                 symbol: self.manifest.symbol.clone(),
                 name: self.manifest.name.clone(),
-                placement: tether_plugin::Placement::Inspector,
+                placement: cordis_plugin::Placement::Inspector,
             })
     }
 
@@ -135,7 +135,7 @@ impl Plugin for WebPlugin {
         lock(&self.status_page).take();
     }
 
-    fn settings(&self, _host: &dyn tether_plugin::Host) -> Vec<Row> {
+    fn settings(&self, _host: &dyn cordis_plugin::Host) -> Vec<Row> {
         let mut rows = Vec::new();
         if self.manifest.settings_url.is_some() {
             rows.push(Row::Button {
@@ -152,7 +152,7 @@ impl Plugin for WebPlugin {
         rows
     }
 
-    fn setting(&self, host: &dyn tether_plugin::Host, event: &SettingsEvent) {
+    fn setting(&self, host: &dyn cordis_plugin::Host, event: &SettingsEvent) {
         if matches!(event, SettingsEvent::Button(id) if id == "settings")
             && let Some(url) = &self.manifest.settings_url
         {
@@ -197,7 +197,7 @@ impl Package for WebPlugin {
     }
 
     #[cfg(target_os = "macos")]
-    fn background_page(&self, host: Arc<dyn tether_plugin::Host>) -> Option<super::WebPage> {
+    fn background_page(&self, host: Arc<dyn cordis_plugin::Host>) -> Option<super::WebPage> {
         if !self
             .manifest
             .contributions
@@ -222,7 +222,7 @@ impl Package for WebPlugin {
     }
 
     #[cfg(target_os = "macos")]
-    fn status_page(&self, host: Arc<dyn tether_plugin::Host>) -> Option<super::WebPage> {
+    fn status_page(&self, host: Arc<dyn cordis_plugin::Host>) -> Option<super::WebPage> {
         if !self.manifest.standalone_status_panel {
             return None;
         }
@@ -284,7 +284,7 @@ impl WebAttachment {
         let entry = self.root.join(&self.entry);
         let bridge = Arc::clone(&self.bridge);
         let spawned =
-            std::thread::Builder::new().name("tether-web-plugin".into()).spawn(move || {
+            std::thread::Builder::new().name("cordis-web-plugin".into()).spawn(move || {
                 super::page::serve(&root, &entry, bridge, rx);
             });
         if spawned.is_err() {
@@ -337,7 +337,7 @@ impl Attachment for WebAttachment {
         self.shutdown();
     }
 
-    fn connection_changed(&mut self, lease: Option<Arc<dyn tether_plugin::Lease>>) {
+    fn connection_changed(&mut self, lease: Option<Arc<dyn cordis_plugin::Lease>>) {
         self.bridge.set_connected(lease.is_some());
     }
 
@@ -367,8 +367,8 @@ impl Attachment for WebAttachment {
 mod tests {
     use std::sync::Arc;
 
-    use tether_plugin::Tab;
-    use tether_plugin::testing::{Blank, FakeHost};
+    use cordis_plugin::Tab;
+    use cordis_plugin::testing::{Blank, FakeHost};
 
     use super::*;
     use crate::web_plugins::package::{install, sample_manifest, scratch, write_package};
@@ -461,7 +461,7 @@ mod tests {
         let root = scratch();
         let source = root.join("src");
         let html =
-            r#"<script>tether.call("panel.set", {rows:[[{type:"text", text:"ran"}]]});</script>"#;
+            r#"<script>cordis.call("panel.set", {rows:[[{type:"text", text:"ran"}]]});</script>"#;
         write_package(&source, &sample_manifest(""), html);
         let plugin = install(&source, &root.join("plugins")).unwrap();
         let host = Arc::new(FakeHost::default());

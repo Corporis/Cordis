@@ -42,7 +42,7 @@ pub(super) fn recover_updates(root: &Path) -> Result<bool, &'static str> {
         let name = entry.file_name();
         if stale_staging(&entry) {
             if let Err(error) = std::fs::remove_dir_all(entry.path()) {
-                eprintln!("tether-desktop: plugin staging cleanup: {error}");
+                eprintln!("cordis-desktop: plugin staging cleanup: {error}");
             }
             continue;
         }
@@ -53,9 +53,7 @@ pub(super) fn recover_updates(root: &Path) -> Result<bool, &'static str> {
         else {
             continue;
         };
-        if uuid::Uuid::parse_str(token).is_err()
-            || !(manifest::valid_id(destination) || uuid::Uuid::parse_str(destination).is_ok())
-        {
+        if uuid::Uuid::parse_str(token).is_err() || !manifest::valid_id(destination) {
             continue;
         }
         let backup = entry.path();
@@ -66,14 +64,14 @@ pub(super) fn recover_updates(root: &Path) -> Result<bool, &'static str> {
             }
             if let Err(error) = std::fs::remove_dir_all(&backup) {
                 cleaned = false;
-                eprintln!("tether-desktop: plugin backup cleanup: {error}");
+                eprintln!("cordis-desktop: plugin backup cleanup: {error}");
             }
         } else {
             if std::fs::symlink_metadata(&dest).is_ok() {
                 return Err("update recovery required");
             }
             let old = validate(&backup).map_err(|_| "update recovery required")?;
-            if manifest::valid_id(destination) && old.id != destination {
+            if old.id != destination {
                 return Err("update recovery required");
             }
             std::fs::rename(&backup, dest).map_err(|_| "update recovery required")?;
@@ -118,7 +116,7 @@ pub fn install(source: &Path, plugins_root: &Path) -> Result<Arc<dyn Package>, &
 }
 
 /// Replaces only an existing installation of `id`. Preferences and grants live
-/// outside the package and are not changed. Legacy UUID directory names work too.
+/// outside the package and are not changed.
 pub fn update(
     id: &str,
     source: &Path,
@@ -155,7 +153,7 @@ fn replace_package(staged: &Path, dest: &Path) -> Result<(), &'static str> {
         };
     }
     if let Err(error) = std::fs::remove_dir_all(&backup) {
-        eprintln!("tether-desktop: plugin backup cleanup: {error}");
+        eprintln!("cordis-desktop: plugin backup cleanup: {error}");
     }
     Ok(())
 }
@@ -183,7 +181,7 @@ impl Drop for Staged {
         if let Err(error) = std::fs::remove_dir_all(&self.path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            eprintln!("tether-desktop: plugin staging cleanup: {error}");
+            eprintln!("cordis-desktop: plugin staging cleanup: {error}");
         }
     }
 }
@@ -342,24 +340,21 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_legacy_updates_are_recovered_before_discovery() {
+    fn interrupted_updates_are_recovered_before_discovery() {
         let root = scratch();
         let plugins = root.join("plugins");
-        let legacy = plugins.join("EC03423C-D8FD-44BB-A27C-88FF2860AC32");
         let id = "dev.example.jobs";
-        write_package(&legacy, &sample_manifest(""), "old");
+        let installed = plugins.join(id);
+        write_package(&installed, &sample_manifest(""), "old");
         let source = root.join("source");
         write_package(&source, &sample_manifest(""), "new");
         update(id, &source, &plugins).unwrap();
-        assert_eq!(std::fs::read_to_string(legacy.join("web/index.html")).unwrap(), "new");
-        let backup = plugins.join(format!(
-            "{BACKUP}EC03423C-D8FD-44BB-A27C-88FF2860AC32--{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::rename(&legacy, &backup).unwrap();
+        assert_eq!(std::fs::read_to_string(installed.join("web/index.html")).unwrap(), "new");
+        let backup = plugins.join(format!("{BACKUP}{id}--{}", uuid::Uuid::new_v4()));
+        std::fs::rename(&installed, &backup).unwrap();
         assert_eq!(load(&plugins).len(), 1);
         assert!(!backup.exists());
-        assert_eq!(std::fs::read_to_string(legacy.join("web/index.html")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(installed.join("web/index.html")).unwrap(), "new");
         std::fs::remove_dir_all(root).unwrap();
     }
 

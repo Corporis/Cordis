@@ -7,11 +7,11 @@
 //! into `window.json`, their one store. Every answer is checked, and a
 //! failure is a dialog naming what failed.
 
+use cordis_desktop_core::dialog::Dialog;
+use cordis_desktop_core::keys::binding_slots;
+use cordis_desktop_core::quick::Preferences;
 use gpui::Context;
 use serde_json::{Value, json};
-use tether_desktop_core::dialog::Dialog;
-use tether_desktop_core::keys::binding_slots;
-use tether_desktop_core::quick::Preferences;
 
 use crate::platform::{self, DeviceKeychain, secrets};
 use crate::workspace::Desktop;
@@ -92,7 +92,7 @@ impl Desktop {
     /// Keychain items a change could not let go of, said once.
     pub(crate) fn report_release(&mut self, cx: &mut Context<Self>) {
         if let Some(problem) = self.library.as_mut().and_then(|l| l.take_release_problem()) {
-            let detail = format!("{problem} Tether tries again with the next change.");
+            let detail = format!("{problem} Cordis tries again with the next change.");
             self.fail(NOT_RELEASED, &detail, cx);
         }
     }

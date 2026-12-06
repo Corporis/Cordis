@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use cordis_desktop_core::quick;
+use cordis_ui::Chrome;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
@@ -12,8 +14,6 @@ use objc2_app_kit::{
     NSWorkspace,
 };
 use objc2_foundation::{NSObjectProtocol, NSRect, NSString};
-use tether_desktop_core::quick;
-use tether_ui::Chrome;
 
 use super::geometry::{frame_of, level_of, minimum_size, mouse_screen, ns_rect, screens};
 use super::observers::{activate_previous, clear_revealing, clear_summoning};

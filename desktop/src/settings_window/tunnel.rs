@@ -10,16 +10,16 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cordis_core::{CancellationToken, Connection};
+use cordis_desktop_core::cloudflare::API_TOKEN_ITEM;
+use cordis_desktop_core::cloudflare::access::{self, DeviceToken};
+use cordis_desktop_core::cloudflare::api::{ApiError, Client, Curl, Health};
+use cordis_desktop_core::cloudflare::remote::{self, Paths, Progress};
+use cordis_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Role};
+use cordis_desktop_core::network::{Network, system_rules};
+use cordis_desktop_core::settings::Section;
 use gpui::Context;
 use serde_json::{Value, json};
-use tether_core::{CancellationToken, Connection};
-use tether_desktop_core::cloudflare::API_TOKEN_ITEM;
-use tether_desktop_core::cloudflare::access::{self, DeviceToken};
-use tether_desktop_core::cloudflare::api::{ApiError, Client, Curl, Health};
-use tether_desktop_core::cloudflare::remote::{self, Paths, Progress};
-use tether_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Role};
-use tether_desktop_core::network::{Network, system_rules};
-use tether_desktop_core::settings::Section;
 use tokio::sync::mpsc;
 
 use crate::platform::{self, DeviceKeychain, secrets};
@@ -121,7 +121,7 @@ impl Desktop {
     fn run_tunnel_setup(
         &mut self,
         host: String,
-        session: Arc<tether_core::TerminalSession>,
+        session: Arc<cordis_core::TerminalSession>,
         plan: Plan,
         cx: &mut Context<Self>,
     ) {
@@ -276,7 +276,7 @@ impl Desktop {
         &mut self,
         dialog: &Dialog,
         cx: &mut Context<Self>,
-    ) -> Option<tokio::sync::oneshot::Receiver<Option<tether_desktop_core::dialog::Reply>>> {
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<cordis_desktop_core::dialog::Reply>>> {
         let settings = self.settings.as_ref()?;
         settings.window.update(cx, |_, window, _| platform::ask(window, dialog)).ok()
     }
@@ -299,7 +299,7 @@ pub(super) fn valid_hostname(name: &str) -> bool {
 
 /// The proxy Settings ▸ Network gives `api.cloudflare.com`.
 pub(super) fn api_proxy() -> Option<String> {
-    let environment = tether_tunnel::ProxyRules::from_environment();
+    let environment = cordis_tunnel::ProxyRules::from_environment();
     Network::load()
         .proxy_for("api.cloudflare.com", &environment, &system_rules)
         .ok()
@@ -315,7 +315,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// This device's service token for `account` — the one kept, while
-/// Cloudflare still has it, else one made now — let in to every Tether
+/// Cloudflare still has it, else one made now — let in to every Cordis
 /// application there, and the application on `hostname` linked to it. The
 /// application's id, and the token when it is new and has to be kept.
 fn protect(
@@ -372,13 +372,13 @@ pub(super) fn store_devices(devices: &[DeviceToken]) -> Result<(), String> {
     secrets::write(
         secrets::CREDENTIALS,
         access::DEVICE_ITEM,
-        "Tether — Cloudflare Access service tokens",
+        "Cordis — Cloudflare Access service tokens",
         &access::devices_text(devices),
     )
 }
 
 async fn set_up(
-    session: &tether_core::TerminalSession,
+    session: &cordis_core::TerminalSession,
     plan: &Plan,
     steps: &mpsc::UnboundedSender<Step>,
 ) -> Result<Option<String>, String> {
@@ -474,7 +474,7 @@ async fn install(
         .ok_or_else(|| "Cloudflare gave a token that cannot be written safely.".to_owned())?;
     let home = run(connection, remote::PREPARE).await?;
     let paths = Paths::under(&home)
-        .ok_or_else(|| "The host's home directory is not one Tether can use.".to_owned())?;
+        .ok_or_else(|| "The host's home directory is not one Cordis can use.".to_owned())?;
     upload(connection, &[(remote::SCRIPT, &paths.script), (&token_file, &paths.token)]).await?;
     run(connection, &remote::start(&paths)).await?;
     let started = Instant::now();
@@ -531,7 +531,7 @@ async fn upload(connection: &Connection, files: &[(&str, &String)]) -> Result<()
 }
 
 fn staging_dir() -> Result<std::path::PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("tether-tunnel-{}", uuid::Uuid::new_v4().simple()));
+    let dir = std::env::temp_dir().join(format!("cordis-tunnel-{}", uuid::Uuid::new_v4().simple()));
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -556,7 +556,7 @@ fn write_private(path: &std::path::Path, text: &str) -> Result<(), String> {
 }
 
 async fn remove(
-    session: Option<Arc<tether_core::TerminalSession>>,
+    session: Option<Arc<cordis_core::TerminalSession>>,
     api_token: Option<String>,
     tunnel: Value,
 ) -> Result<(), String> {

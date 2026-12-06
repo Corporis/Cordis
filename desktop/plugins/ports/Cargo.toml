@@ -1,5 +1,5 @@
 [package]
-name = "tether-plugin-ports"
+name = "cordis-plugin-ports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 # The plugin contract and nothing else: no UI toolkit, no runtime, no SDK.
-tether-plugin = { path = "../../plugin-api" }
+cordis-plugin = { path = "../../plugin-api" }
 
 [dev-dependencies]
-tether-plugin = { path = "../../plugin-api", features = ["testing"] }
+cordis-plugin = { path = "../../plugin-api", features = ["testing"] }

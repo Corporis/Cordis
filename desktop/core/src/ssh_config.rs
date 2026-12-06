@@ -524,12 +524,12 @@ mod tests {
 
     #[test]
     fn files_are_read_from_beside_the_config_without_the_skipped() {
-        let dir = std::env::temp_dir().join(format!("tether-sshconfig-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordis-sshconfig-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("config.d")).unwrap();
         std::fs::write(dir.join("config.d/2-b"), "Host b\n  HostName b.example\n").unwrap();
         std::fs::write(dir.join("config.d/1-a"), "Host a\n  HostName a.example\n").unwrap();
-        let exported = dir.join("tether_config");
+        let exported = dir.join("cordis_config");
         std::fs::write(&exported, "Host managed\n  HostName m.example\n").unwrap();
         let path = dir.join("config");
         let text =
@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn an_include_does_not_stop_a_host_being_imported() {
         let config =
-            config("Include \"/Users/ada/.ssh/tether_config\"\n\nHost lab\n  HostName 10.0.0.4\n");
+            config("Include \"/Users/ada/.ssh/cordis_config\"\n\nHost lab\n  HostName 10.0.0.4\n");
         assert!(config.import_limitations("lab").is_empty());
     }
 

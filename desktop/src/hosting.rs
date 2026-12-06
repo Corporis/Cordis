@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
+use cordis_core::TerminalSession;
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::split::PaneId;
+use cordis_ui_gpui::{HostRow, Mark, Presence};
 use gpui::{Context, Window};
-use tether_core::TerminalSession;
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::split::PaneId;
-use tether_ui_gpui::{HostRow, Mark, Presence};
 use tokio::sync::mpsc;
 
 use crate::connect::{self, Asker, Question};
@@ -181,7 +181,7 @@ impl Desktop {
             }
             Some(Stage::Connected) => (None, Presence::Live),
             Some(Stage::Ended | Stage::Down(_))
-                if self.current != tether_desktop_core::hosts::LOCAL_ID =>
+                if self.current != cordis_desktop_core::hosts::LOCAL_ID =>
             {
                 (Some(Mark::Disconnected), Presence::Down)
             }
@@ -212,7 +212,7 @@ impl Desktop {
     pub(crate) fn login_for(
         &mut self,
         host: &Host,
-    ) -> Option<(tether_core::Connection, Option<String>)> {
+    ) -> Option<(cordis_core::Connection, Option<String>)> {
         let live = self.lease_for(host).and_then(|lease| {
             let route = self
                 .terminals
@@ -250,7 +250,8 @@ impl Desktop {
     }
 
     /// The picker's rows: the current host, other live hosts, then the idle
-    /// ones under a hairline; `⌘1`… by library order.
+    /// ones under a hairline; each with the chord that switches to it, by
+    /// library order.
     pub(crate) fn host_rows(&self) -> (Vec<HostRow>, Vec<String>) {
         let order: Vec<(usize, &Host)> = self.hosts.iter().enumerate().collect();
         let current = order.iter().filter(|(_, host)| host.id == self.current);
@@ -273,7 +274,10 @@ impl Desktop {
                     caption: if host.is_local() { "Local machine".into() } else { host.address() },
                     live: self.host_is_live(&host.id),
                     current: host.id == self.current,
-                    shortcut: (*index < 9).then(|| *index as u8 + 1),
+                    shortcut: self
+                        .bindings
+                        .menu_chord(crate::commands::Command::Host(*index), &[])
+                        .map(|chord| chord.symbols()),
                     divider_above: divider,
                 });
                 ids.push(host.id.clone());
@@ -310,13 +314,13 @@ impl Desktop {
         } else {
             (format!("Save the password for {name}?"), "Save")
         };
-        let dialog = tether_desktop_core::dialog::Dialog::new(
+        let dialog = cordis_desktop_core::dialog::Dialog::new(
             title,
             None,
             Vec::new(),
             vec![
-                tether_desktop_core::dialog::Action::cancel("Not Now"),
-                tether_desktop_core::dialog::Action::confirm(verb),
+                cordis_desktop_core::dialog::Action::cancel("Not Now"),
+                cordis_desktop_core::dialog::Action::confirm(verb),
             ],
         );
         let asker = self.asker(None);
@@ -335,7 +339,7 @@ impl Desktop {
 
     /// Something that has already happened, and OK (`Dialog.notice`).
     pub(crate) fn notice(&self, title: &str, message: &str, window: &mut Window) {
-        let dialog = tether_desktop_core::dialog::Dialog::notice(title, message);
+        let dialog = cordis_desktop_core::dialog::Dialog::notice(title, message);
         // Nothing waits on OK: the sheet stays until it is dismissed.
         drop(platform::ask(window, &dialog));
     }

@@ -12,11 +12,11 @@ another network — cellular, another Wi-Fi — hears the activity and
 cannot reach that name. Two ways past it are already in reach:
 
 - **A tunnel route.** Settings ▸ Network can put the Mac behind a
-  Cloudflare tunnel (`tether-tunnel`), and a phone dials a tunnel host
+  Cloudflare tunnel (`cordis-tunnel`), and a phone dials a tunnel host
   today. The Mac would publish 2223 through it.
 - **A tailnet name.** A Mac and a phone on the same Tailscale tailnet
   reach each other by MagicDNS name (`mac.tailnet.ts.net`) from anywhere.
-  Tether needs nothing from Tailscale but the name.
+  Cordis needs nothing from Tailscale but the name.
 
 They are not exclusive, and neither is right for everyone: a tunnel needs
 a Cloudflare account and a domain; a tailnet needs Tailscale on both.
@@ -45,7 +45,7 @@ unchanged: whichever way is reached, the server and its key are the same.
 - Without Tailscale or a tunnel, behaviour is 0033's.
 - Both routes were chosen (2026-12-04). The tunnel is a hostname in
   Settings ▸ General ▸ Other Devices that the person's own `cloudflared`
-  serves port 2223 at: `tether-tunnel` dials, it does not publish.
+  serves port 2223 at: `cordis-tunnel` dials, it does not publish.
 - The tunnel is the general fallback of a direct host that names one
   (`Host::tunnel_fallback`), dialled as that host, so the key pinned at its
   first address is the one checked.

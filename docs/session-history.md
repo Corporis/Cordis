@@ -7,7 +7,7 @@ Unicode cell widths and styles are retained. Settings apply to newly opened or
 restored sessions. Alternate-screen output is excluded; the primary screen is
 saved before switching to a full-screen application.
 
-The app owns `Application Support/Tether/SessionHistory`, an atomic `tabs.json`
+The app owns `Application Support/Cordis/SessionHistory`, an atomic `tabs.json`
 manifest and a UUID directory for each retained archive. Each archive contains
 `history.sqlite`. Open tabs keep their files; the latest 20 closed tabs keep
 theirs. Eviction and host/account invalidation remove unreferenced files. The
@@ -45,7 +45,7 @@ exit appear in the restore stack after relaunch; they do not auto-connect.
 SQLite provides transactions, crash recovery, indexed pagination, and page reuse
 without implementing a file database. `rusqlite` is the established Rust binding,
 maintained by the rusqlite organization with multiple contributors, actively
-released and widely used. It is infrastructure and does not dictate Tether's
+released and widely used. It is infrastructure and does not dictate Cordis's
 public API. rusqlite/libsqlite3-sys are MIT; bundled SQLite is public domain.
 The bundled feature gives every platform the same reproducible database engine.
 Versions are pinned by Cargo.lock. See https://github.com/rusqlite/rusqlite.

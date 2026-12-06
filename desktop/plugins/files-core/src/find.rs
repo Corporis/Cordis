@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use tether_plugin::Pointed;
+use cordis_plugin::Pointed;
 
 use crate::model::{Inner, lock};
 use crate::paths::Query;

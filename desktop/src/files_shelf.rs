@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tether_core::files::{Entry as RemoteEntry, Error as FileError, Kind as RemoteKind};
-use tether_core::{CancellationToken, RemoteFiles, TerminalSession};
-use tether_desktop_core::sync::lock;
-use tether_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Transfer, TransferError};
+use cordis_core::files::{Entry as RemoteEntry, Error as FileError, Kind as RemoteKind};
+use cordis_core::{CancellationToken, RemoteFiles, TerminalSession};
+use cordis_desktop_core::sync::lock;
+use cordis_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Transfer, TransferError};
 
 /// A preview asks for this many bytes at most. The plugin passes its own limit too.
 const READ_AHEAD: u64 = 256 * 1024;
@@ -268,7 +268,7 @@ impl FileShelf for SessionFiles {
         match written {
             Ok(copy) => Some(copy.display().to_string()),
             Err(error) => {
-                eprintln!("tether-desktop: files: a preview's stand-in: {error}");
+                eprintln!("cordis-desktop: files: a preview's stand-in: {error}");
                 None
             }
         }
@@ -373,9 +373,9 @@ fn entry_of(entry: RemoteEntry) -> FileEntry {
 }
 
 /// The last component of a server's path, kept as one file name on this
-/// machine (`tether_plugin::text::file_name`).
+/// machine (`cordis_plugin::text::file_name`).
 pub(crate) fn download_name(remote: &str) -> String {
-    tether_plugin::text::file_name(remote.rsplit(['/', '\\']).next().unwrap_or(remote))
+    cordis_plugin::text::file_name(remote.rsplit(['/', '\\']).next().unwrap_or(remote))
 }
 
 /// Takes `name` in `directory`, or the first of `name 2`, `name 3`… that is
@@ -435,7 +435,7 @@ mod tests {
     use super::*;
 
     fn scratch() -> PathBuf {
-        let path = std::env::temp_dir().join(format!("tether-shelf-test-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("cordis-shelf-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         path
     }
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(download_name("/srv/invoice\u{202E}fdp.exe"), "invoicefdp.exe");
         assert_eq!(download_name("a\u{2066}b\u{2069}\u{200E}.txt"), "ab.txt");
         assert_eq!(download_name("/srv/line\nbreak"), "line\u{FFFD}break");
-        assert_eq!(download_name("/srv/\u{202E}"), tether_plugin::text::FALLBACK_FILE_NAME);
+        assert_eq!(download_name("/srv/\u{202E}"), cordis_plugin::text::FALLBACK_FILE_NAME);
     }
 
     #[cfg(unix)]

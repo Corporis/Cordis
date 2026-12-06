@@ -1,4 +1,4 @@
-use tether_desktop_core::split::PaneId;
+use cordis_desktop_core::split::PaneId;
 
 use super::Terminals;
 use crate::hosting::Stage;

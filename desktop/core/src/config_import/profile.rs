@@ -101,7 +101,7 @@ impl Importer<'_> {
         }
     }
 
-    /// What of an entry's configuration Tether cannot follow.
+    /// What of an entry's configuration Cordis cannot follow.
     pub(super) fn unsupported(&self, entry: &Entry) -> Option<Vec<String>> {
         unsupported(self.config.import_limitations(&entry.alias), entry, &self.links())
     }
@@ -158,7 +158,7 @@ impl Importer<'_> {
             ..Host::local()
         }
         .address();
-        self.keychain.remember(&copy, &format!("Tether — {address}"), &password)?;
+        self.keychain.remember(&copy, &format!("Cordis — {address}"), &password)?;
         Ok(Some(copy))
     }
 }
@@ -197,7 +197,7 @@ pub(super) fn set_unsupported(profile: &mut Value, unsupported: &Option<Vec<Stri
 }
 
 /// This machine's key for a host, as its configuration names it — unless a
-/// key was chosen in Tether, which the configuration has no say over.
+/// key was chosen in Cordis, which the configuration has no say over.
 pub(super) fn bind_key(entry: &Entry, profile: &Value, state: &mut Value) {
     let Some(credential) = profile["authentication"]["primary"]["id"].as_str() else { return };
     if pair(state, "bindings", credential).is_some_and(|b| b["secretID"].is_string()) {

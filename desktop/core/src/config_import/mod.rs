@@ -3,7 +3,7 @@
 //! The library is the one source of truth; the configuration is where hosts
 //! come from. A quiet read (`reconcile`) adds a stanza the library has not
 //! seen and lets an edited stanza update its host, and a stanza nobody
-//! touched never undoes a change made in Tether. Opening asks before the
+//! touched never undoes a change made in Cordis. Opening asks before the
 //! other read (`import_all`), which copies the file over the hosts it names.
 //! Neither writes the file.
 
@@ -219,7 +219,7 @@ struct Applying {
     /// Each new stanza's profile, and the password copied for it.
     added: HashMap<String, (Value, Option<String>)>,
     modified: HashMap<String, f64>,
-    /// What of each stanza the file says Tether cannot follow, before its
+    /// What of each stanza the file says Cordis cannot follow, before its
     /// jump hosts are known.
     limitations: HashMap<String, Vec<String>>,
     default_user: String,
@@ -474,7 +474,7 @@ mod tests {
         importer_with(&mut library, &keychain, &dir, "Host lab\n  HostName 10.0.0.4\n")
             .reconcile()
             .unwrap();
-        // Changed in Tether since; the file is not edited, so a quiet read keeps Tether's.
+        // Changed in Cordis since; the file is not edited, so a quiet read keeps Cordis's.
         let id = name_based_uuid("host:lab");
         library
             .update(&keychain, false, |state| {

@@ -4,8 +4,8 @@
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use cordis_plugin::{BoxFuture, TerminalTarget};
 use serde_json::{Map, Value, json};
-use tether_plugin::{BoxFuture, TerminalTarget};
 
 use super::{MAX_BODY, MAX_KEY, MAX_TITLE};
 use crate::web_plugins::fits;

@@ -3,11 +3,11 @@
 //! for codes chosen, a conflict settled, and a key put on the server or
 //! taken off it.
 
+use cordis_desktop_core::library::Library;
+use cordis_desktop_core::library::authorization::{self, Authorization, INSTALLED_HERE, PREPARED};
+use cordis_desktop_core::settings::Page as Route_;
+use cordis_desktop_core::totp::Totp;
 use gpui::{ClipboardItem, Context};
-use tether_desktop_core::library::Library;
-use tether_desktop_core::library::authorization::{self, Authorization, INSTALLED_HERE, PREPARED};
-use tether_desktop_core::settings::Page as Route_;
-use tether_desktop_core::totp::Totp;
 
 use crate::platform::DeviceKeychain;
 use crate::workspace::Desktop;
@@ -270,7 +270,7 @@ impl Desktop {
     pub(super) fn connected(
         &self,
         host: &str,
-    ) -> Option<std::sync::Arc<tether_core::TerminalSession>> {
+    ) -> Option<std::sync::Arc<cordis_core::TerminalSession>> {
         let host = self.hosts.iter().find(|h| h.id == host)?;
         self.lease_for(host)
     }
@@ -279,7 +279,7 @@ impl Desktop {
     /// thread, and keeps what `finish` makes of the outcome.
     fn run_authorization(
         &mut self,
-        session: std::sync::Arc<tether_core::TerminalSession>,
+        session: std::sync::Arc<cordis_core::TerminalSession>,
         record: Authorization,
         remove: bool,
         cx: &mut Context<Self>,

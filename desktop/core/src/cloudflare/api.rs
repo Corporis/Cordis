@@ -7,9 +7,9 @@
 use serde_json::{Value, json};
 
 pub(super) const BASE: &str = "https://api.cloudflare.com/client/v4";
-/// The name every tunnel Tether makes starts with, so its own can be told
+/// The name every tunnel Cordis makes starts with, so its own can be told
 /// from a person's others.
-pub const TUNNEL_PREFIX: &str = "tether-";
+pub const TUNNEL_PREFIX: &str = "cordis-";
 /// Where a tunnel's hostname sends its traffic on the far machine.
 const SSH_SERVICE: &str = "ssh://localhost:22";
 
@@ -269,7 +269,7 @@ pub(super) fn health_of(tunnel: &Value) -> Health {
     }
 }
 
-/// `tether-<label>`, in what a tunnel name may hold, with a suffix so two
+/// `cordis-<label>`, in what a tunnel name may hold, with a suffix so two
 /// hosts with one label are two tunnels.
 pub fn tunnel_name(label: &str) -> String {
     let slug: String = label
@@ -357,7 +357,7 @@ mod tests {
         assert!(!format!("{created:?}").contains("run-token"));
         let body = table.body("POST", "/accounts/A/cfd_tunnel").unwrap();
         assert_eq!(body["config_src"], "cloudflare");
-        assert!(body["name"].as_str().unwrap().starts_with("tether-gpu-box-"));
+        assert!(body["name"].as_str().unwrap().starts_with("cordis-gpu-box-"));
 
         client.configure("A", "T", "box.example.org").unwrap();
         let ingress = &table.body("PUT", "/accounts/A/cfd_tunnel/T/configurations").unwrap()["config"]

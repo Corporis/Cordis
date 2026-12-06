@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
-use tether_plugin::Host;
+use cordis_plugin::Host;
 
 use crate::clients;
 use crate::sessions::Session;
@@ -170,8 +170,8 @@ impl Shared {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease};
-    use tether_plugin::{Lease, Plugin, Tab};
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease};
+    use cordis_plugin::{Lease, Plugin, Tab};
 
     use super::*;
     use crate::Tmux;

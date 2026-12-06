@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use tether_plugin::MenuItem;
+use cordis_plugin::MenuItem;
 
 use crate::commands;
 use crate::sessions;
@@ -141,8 +141,8 @@ impl Core {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
-    use tether_plugin::{Attachment, PanelEvent};
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
+    use cordis_plugin::{Attachment, PanelEvent};
 
     use super::*;
     use crate::fixtures::{info, opened};
@@ -195,7 +195,7 @@ mod tests {
                 tab.core.act(RowAction::RenameSession { id: "$1".into(), name: "dev".into() }),
             );
             assert!(tab.core.panel().rows.iter().flatten().any(|item|
-                matches!(item, tether_plugin::ui::Item::Edit { id, initial } if id == "session:$1" && initial == "dev")));
+                matches!(item, cordis_plugin::ui::Item::Edit { id, initial } if id == "session:$1" && initial == "dev")));
             tab.event(PanelEvent::Edited {
                 id: "session:$1".into(),
                 value: value.map(str::to_owned),

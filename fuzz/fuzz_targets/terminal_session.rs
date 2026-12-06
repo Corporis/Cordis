@@ -10,10 +10,10 @@
 #![no_main]
 
 use arbitrary::Arbitrary;
+use cordis_terminal::{Options, ScreenSize, Scroll, Terminal};
 use libfuzzer_sys::fuzz_target;
-use tether_terminal::{Options, ScreenSize, Scroll, Terminal};
 
-#[path = "../../crates/tether-terminal/tests/support/invariants.rs"]
+#[path = "../../crates/cordis-terminal/tests/support/invariants.rs"]
 #[allow(dead_code)]
 mod invariants;
 

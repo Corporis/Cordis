@@ -2,8 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
-use tether_plugin::testing::block_on;
-use tether_plugin::{FileKind, MenuItem};
+use cordis_plugin::testing::block_on;
+use cordis_plugin::{FileKind, MenuItem};
 
 use super::{entry, names, open_on, rows};
 use crate::actions::{RowAction, row_actions};
@@ -67,7 +67,7 @@ fn show_in_finder_hands_the_path_to_the_host_and_leaves_the_browser() {
     assert_eq!(*host.revealed.lock().unwrap(), ["/home/a/a.txt"]);
     tab.inner.row_menu("/home/a/a.txt".into());
     let menus = host.menus.lock().unwrap().clone();
-    assert!(titles(&menus[0]).contains(&tether_plugin::text::SHOW_IN_FILE_MANAGER.to_owned()));
+    assert!(titles(&menus[0]).contains(&cordis_plugin::text::SHOW_IN_FILE_MANAGER.to_owned()));
 }
 
 #[test]
@@ -193,25 +193,25 @@ fn rows_dropped_on_a_folder_move_into_it_and_replace_nothing() {
     let (tab, _, _, shelf) = open_on(&["a.txt", "b.txt", "c.txt"]);
     shelf.put("/home/a", entry("/home/a", "src", FileKind::Directory, 0));
     shelf.put("/home/a/src", entry("/home/a/src", "c.txt", FileKind::File, 3));
-    tether_plugin::testing::block_on(tab.inner.reload_now());
+    cordis_plugin::testing::block_on(tab.inner.reload_now());
     let moving = ["/home/a/a.txt", "/home/a/b.txt", "/home/a/src"].map(String::from).to_vec();
-    tether_plugin::testing::block_on(tab.inner.move_into_now(moving, "/home/a/src".into()));
+    cordis_plugin::testing::block_on(tab.inner.move_into_now(moving, "/home/a/src".into()));
     assert_eq!(names(&tab), ["src", "c.txt"]);
     assert!(shelf.calls().contains(&"rename /home/a/a.txt /home/a/src/a.txt".to_owned()));
     assert!(!shelf.calls().iter().any(|call| call.starts_with("rename /home/a/src ")));
     assert_eq!(tab.inner.face().problem, None);
 
     let taken = vec!["/home/a/c.txt".to_owned()];
-    tether_plugin::testing::block_on(tab.inner.move_into_now(taken, "/home/a/src".into()));
+    cordis_plugin::testing::block_on(tab.inner.move_into_now(taken, "/home/a/src".into()));
     assert_eq!(names(&tab), ["src", "c.txt"]);
     assert!(tab.inner.face().problem.is_some());
 
     // Up a level, as a crumb takes it; a folder is never moved into itself.
     let up = vec!["/home/a/src/a.txt".to_owned()];
-    tether_plugin::testing::block_on(tab.inner.list("/home/a/src".into()));
-    tether_plugin::testing::block_on(tab.inner.move_into_now(up, "/home/a".into()));
+    cordis_plugin::testing::block_on(tab.inner.list("/home/a/src".into()));
+    cordis_plugin::testing::block_on(tab.inner.move_into_now(up, "/home/a".into()));
     assert_eq!(names(&tab), ["b.txt", "c.txt"]);
     let into_itself = vec!["/home/a".to_owned()];
-    tether_plugin::testing::block_on(tab.inner.move_into_now(into_itself, "/home/a/src".into()));
+    cordis_plugin::testing::block_on(tab.inner.move_into_now(into_itself, "/home/a/src".into()));
     assert!(!shelf.calls().iter().any(|call| call.starts_with("rename /home/a /")));
 }

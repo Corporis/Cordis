@@ -13,12 +13,12 @@ import termios
 import tty
 
 CANDIDATES = [
-    "crates/tether-terminal/src/terminal.rs",
-    "crates/tether-terminal/src/screen.rs",
-    "crates/tether-ssh/src/session.rs",
-    "crates/tether-core/src/session.rs",
-    "crates/tether-ffi/src/lib.rs",
-    "app/Sources/TetherApp/SessionModel.swift",
+    "crates/cordis-terminal/src/terminal.rs",
+    "crates/cordis-terminal/src/screen.rs",
+    "crates/cordis-ssh/src/session.rs",
+    "crates/cordis-core/src/session.rs",
+    "crates/cordis-ffi/src/lib.rs",
+    "app/Sources/CordisApp/SessionModel.swift",
     "中文/ledger.rs",
 ]
 VISIBLE = 5

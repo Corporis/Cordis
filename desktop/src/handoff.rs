@@ -12,13 +12,13 @@
 
 use std::net::{Ipv6Addr, SocketAddr};
 
+use cordis_core::ssh::{Served, Server};
+use cordis_desktop_core::handoff::{self, LoginKey, Offer};
+use cordis_desktop_core::known_hosts;
+use cordis_desktop_core::quick::Preferences;
+use cordis_desktop_core::split::PaneId;
 use gpui::{Context, Window};
 use serde_json::{Value, json};
-use tether_core::ssh::{Served, Server};
-use tether_desktop_core::handoff::{self, LoginKey, Offer};
-use tether_desktop_core::known_hosts;
-use tether_desktop_core::quick::Preferences;
-use tether_desktop_core::split::PaneId;
 
 use crate::platform::{self, secrets};
 use crate::workspace::Desktop;
@@ -63,7 +63,7 @@ impl Desktop {
     }
 
     fn listen_for_devices(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = tether_desktop_core::storage::support_dir() else {
+        let Some(folder) = cordis_desktop_core::storage::support_dir() else {
             return self.fail(NOT_SHARED, "No app folder.", cx);
         };
         let identity = match handoff::host_identity(&folder) {
@@ -238,7 +238,7 @@ impl Desktop {
         }
         for host in gone {
             if let Err(error) = secrets::forget(secrets::CREDENTIALS, &host.id) {
-                eprintln!("tether-desktop: handoff: {error}");
+                eprintln!("cordis-desktop: handoff: {error}");
             }
         }
         self.hosts = self.listed();
@@ -250,13 +250,13 @@ impl Desktop {
 fn advertise(offer: Option<&Value>) {
     let request = json!({"action": "advertise", "type": handoff::ACTIVITY, "offer": offer});
     if let Some(Err(error)) = platform::apple_service(&request) {
-        eprintln!("tether-desktop: handoff: {error}");
+        eprintln!("cordis-desktop: handoff: {error}");
     }
 }
 
 /// The offer's login key, kept where the phone's host reads its key from.
 fn keep_login(offer: &Offer, account: &str) -> Result<(), String> {
-    let label = format!("Tether Handoff: {}", offer.name);
+    let label = format!("Cordis Handoff: {}", offer.name);
     secrets::write(secrets::CREDENTIALS, account, &label, &offer.key.openssh()?)
 }
 

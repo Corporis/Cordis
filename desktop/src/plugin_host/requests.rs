@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
+use cordis_core::terminal::Input;
+use cordis_desktop_core::split::PaneId;
+use cordis_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification};
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_core::terminal::Input;
-use tether_desktop_core::split::PaneId;
-use tether_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
@@ -307,7 +307,7 @@ fn menu(
     items: Vec<MenuItem>,
     reply: oneshot::Sender<Option<usize>>,
 ) -> bool {
-    use tether_desktop_core::tab_menu::Entry;
+    use cordis_desktop_core::tab_menu::Entry;
     let entries: Vec<Entry> = items
         .into_iter()
         .enumerate()
@@ -335,7 +335,7 @@ fn choose_folder(
     cx.spawn(async move |cx| {
         let Some(path) = platform::choose_directory(&start) else { return };
         let _ = this.update(cx, |this, cx| {
-            let kept = tether_desktop_core::sync::lock(&this.plugins.store).set(
+            let kept = cordis_desktop_core::sync::lock(&this.plugins.store).set(
                 &plugin,
                 &key,
                 &path.display().to_string(),
@@ -348,7 +348,7 @@ fn choose_folder(
                     cx,
                 ),
                 Err(error) => {
-                    eprintln!("tether-desktop: plugins: {plugin}: {error}");
+                    eprintln!("cordis-desktop: plugins: {plugin}: {error}");
                     this.settings_notice("Folder Not Kept", &error.to_string(), cx);
                 }
             }

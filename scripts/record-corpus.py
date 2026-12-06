@@ -3,7 +3,7 @@
 
 Compatibility is driven by testing against real workloads, not by chasing
 historical completeness (spec §12). So the corpus under
-`crates/tether-terminal/tests/corpus/` is not hand-written escape sequences:
+`crates/cordis-terminal/tests/corpus/` is not hand-written escape sequences:
 each `.vt` file is what a program actually wrote to a pty at 80x24.
 
 The recordings are committed, which is what makes the test deterministic —
@@ -40,12 +40,12 @@ import time
 from pathlib import Path
 
 COLUMNS, ROWS = 80, 24
-CORPUS = Path(__file__).resolve().parent.parent / "crates/tether-terminal/tests/corpus"
+CORPUS = Path(__file__).resolve().parent.parent / "crates/cordis-terminal/tests/corpus"
 
 USAGE = """Usage: ./scripts/record-corpus.py [name ...]
 
 Record real terminal workloads as raw byte streams into
-crates/tether-terminal/tests/corpus/ (spec §12). With no names, every
+crates/cordis-terminal/tests/corpus/ (spec §12). With no names, every
 workload is re-recorded; name some to re-record only those.
 
 Options:
@@ -142,9 +142,9 @@ def scrub(data: bytes, home: Path) -> bytes:
     for secret, placeholder in (
         (host, "recorder"),
         (host.split(".")[0], "recorder"),
-        (os.environ.get("USER", ""), "tether"),
-        (str(Path.home()), "/home/tether"),
-        (str(home), "/tmp/tether"),
+        (os.environ.get("USER", ""), "cordis"),
+        (str(Path.home()), "/home/cordis"),
+        (str(home), "/tmp/cordis"),
     ):
         data = redact(data, secret, placeholder)
     return data
@@ -157,7 +157,7 @@ def sandbox() -> Path:
     working directory, so a random suffix would land in a committed file and
     make every re-recording a diff.
     """
-    home = Path(tempfile.gettempdir()) / "tether-corpus"
+    home = Path(tempfile.gettempdir()) / "cordis-corpus"
     shutil.rmtree(home, ignore_errors=True)
     home.mkdir(parents=True)
 
@@ -168,7 +168,7 @@ def sandbox() -> Path:
     (home / ".tmux.conf").write_text(
         # The default status line carries a clock, which would put the hour of
         # the recording into a committed file.
-        "set -g status-right ''\nset -g status-left '[tether] '\n"
+        "set -g status-right ''\nset -g status-left '[cordis] '\n"
         "set -g default-terminal 'screen-256color'\nset -g history-limit 200\n"
     )
     (home / "sample.rs").write_text(
@@ -194,8 +194,8 @@ def environment(home: Path) -> dict[str, str]:
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
         "HOME": str(home),
-        "USER": "tether",
-        "LOGNAME": "tether",
+        "USER": "cordis",
+        "LOGNAME": "cordis",
         "SHELL": "/bin/sh",
         "PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/local/bin"),
         "PS1": "$ ",
@@ -216,9 +216,9 @@ def git_fixture(home: Path) -> Path:
     env = dict(os.environ)
     env.update(
         {
-            "GIT_AUTHOR_NAME": "Tether Fixture",
+            "GIT_AUTHOR_NAME": "Cordis Fixture",
             "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
-            "GIT_COMMITTER_NAME": "Tether Fixture",
+            "GIT_COMMITTER_NAME": "Cordis Fixture",
             "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
             "GIT_AUTHOR_DATE": "2024-01-01T00:00:00+00:00",
             "GIT_COMMITTER_DATE": "2024-01-01T00:00:00+00:00",
@@ -317,7 +317,7 @@ def workloads(home: Path, repo: Path) -> dict[str, tuple[list[str], list[tuple[f
         # tmux: a terminal inside a terminal. Its status line and its pane
         # borders are the part that breaks when damage is wrong.
         "tmux": (
-            ["tmux", "-L", "tether-corpus", "-f", str(home / ".tmux.conf"), "new-session", "-s", "corpus"],
+            ["tmux", "-L", "cordis-corpus", "-f", str(home / ".tmux.conf"), "new-session", "-s", "corpus"],
             [
                 (1.2, b"printf 'left pane\\n'\n"),
                 (1.8, b'\x02"'),  # C-b " — split horizontally
@@ -381,7 +381,7 @@ def main() -> int:
             (CORPUS / f"{name}.vt").write_bytes(data)
             print(f"{name:<10} {len(data):>7} bytes")
     finally:
-        subprocess.run(["tmux", "-L", "tether-corpus", "kill-server"], capture_output=True)
+        subprocess.run(["tmux", "-L", "cordis-corpus", "kill-server"], capture_output=True)
         shutil.rmtree(home, ignore_errors=True)
 
     for line in skipped:

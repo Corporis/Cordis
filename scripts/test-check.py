@@ -41,7 +41,7 @@ class GateTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_native_terminal_cannot_reintroduce_a_renderer(self):
-        source = self.root / "apple/Sources/TetherDesktopServices"
+        source = self.root / "apple/Sources/CordisDesktopServices"
         source.mkdir(parents=True)
         path = source / "TerminalView.swift"
         for text in ("import MetalKit", "let pipeline = MTLRenderPipelineDescriptor()"):
@@ -54,7 +54,7 @@ class GateTests(unittest.TestCase):
     def test_the_files_extension_exports_one_entry_point(self):
         library = self.root / "desktop/file-provider/src/lib.rs"
         library.parent.mkdir(parents=True)
-        entry = '#[unsafe(no_mangle)]\npub unsafe extern "C" fn tether_file_provider_v1() {}\n'
+        entry = '#[unsafe(no_mangle)]\npub unsafe extern "C" fn cordis_file_provider_v1() {}\n'
         library.write_text(entry, encoding="utf-8")
         gate.one_files_entry_point(self.root)
         library.write_text(entry + '#[unsafe(no_mangle)]\npub extern "C" fn another() {}\n',
@@ -84,7 +84,7 @@ class GateTests(unittest.TestCase):
         def command(*args, **kwargs):
             if crate is not None and crate in args:
                 return tree
-            if view is not None and "tether-view" in args:
+            if view is not None and "cordis-view" in args:
                 return view
             return painted if any(name in args for name in gate.GPUI_CRATES) else core
         return command
@@ -96,26 +96,26 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "does not reach"):
                 gate.dependency_boundaries()
         with patch.object(gate, "run", side_effect=self.trees("gpui v0.2.2\nwgpu v30")):
-            with self.assertRaisesRegex(RuntimeError, "tether-ui-gpui reaches wgpu"):
+            with self.assertRaisesRegex(RuntimeError, "cordis-ui-gpui reaches wgpu"):
                 gate.dependency_boundaries()
         with patch.object(gate, "run", side_effect=self.trees("gpui v0.2.2\ngpui_macos v0.1.0")):
             with self.assertRaisesRegex(RuntimeError, "reaches gpui_macos"):
                 gate.dependency_boundaries()
 
     def test_the_core_links_no_toolkit(self):
-        for crate in ("tether-ui", "tether-desktop-core", "tether-plugin-files-core"):
+        for crate in ("cordis-ui", "cordis-desktop-core", "cordis-plugin-files-core"):
             with patch.object(gate, "run", side_effect=self.trees(crate=crate, tree="gpui v0.2.2")):
                 with self.assertRaisesRegex(RuntimeError, f"{crate} reaches forbidden backend gpui"):
                     gate.dependency_boundaries()
 
     def test_the_embeddable_terminal_reaches_no_plugin_contract(self):
-        with patch.object(gate, "run", side_effect=self.trees(view="gpui v0.2.2\ntether-plugin v0.1.0")):
-            with self.assertRaisesRegex(RuntimeError, "tether-view reaches tether-plugin"):
+        with patch.object(gate, "run", side_effect=self.trees(view="gpui v0.2.2\ncordis-plugin v0.1.0")):
+            with self.assertRaisesRegex(RuntimeError, "cordis-view reaches cordis-plugin"):
                 gate.dependency_boundaries()
 
     def test_a_layer_reaching_a_forbidden_backend_blocks(self):
-        with patch.object(gate, "run", side_effect=self.trees(crate="tether-local", tree="russh v0.63")):
-            with self.assertRaisesRegex(RuntimeError, "tether-local reaches forbidden backend russh"):
+        with patch.object(gate, "run", side_effect=self.trees(crate="cordis-local", tree="russh v0.63")):
+            with self.assertRaisesRegex(RuntimeError, "cordis-local reaches forbidden backend russh"):
                 gate.dependency_boundaries()
 
     def test_gpui_moves_every_line_to_one_stable_tag(self):
@@ -177,7 +177,7 @@ class GateTests(unittest.TestCase):
     def test_missing_tool_blocks(self):
         with patch.object(gate, "ROOT", self.root):
             with self.assertRaises(OSError):
-                gate.run("tether-intentionally-missing-check-tool")
+                gate.run("cordis-intentionally-missing-check-tool")
 
     def test_invalid_workflow_blocks(self):
         workflows = self.root / ".github/workflows"
@@ -274,7 +274,7 @@ class GateTests(unittest.TestCase):
         subprocess.run([sys.executable, str(self.root / "scripts/install-hooks.py")],
                        cwd=self.root, check=True, capture_output=True, text=True)
         self.assertEqual(self.git("config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
-        self.assertEqual(self.git("config", "--get", "tether.python").stdout.strip(), sys.executable)
+        self.assertEqual(self.git("config", "--get", "cordis.python").stdout.strip(), sys.executable)
         self.git("add", ".")
         result = self.git("-c", "user.name=Gate Test", "-c", "user.email=gate@example.invalid",
                           "-c", "commit.gpgsign=false", "commit", "-m", "must be blocked", check=False)

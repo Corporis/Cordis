@@ -1,4 +1,4 @@
-//! Tether's cache, in the same place on every machine: `~/.cache/tether`,
+//! Cordis's cache, in the same place on every machine: `~/.cache/cordis`,
 //! with `previews` (copies fetched to be looked at, here) and `pasted`
 //! (files pasted into a terminal, on whichever machine its shell runs).
 //!
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone};
-use tether_core::files::{Error as FileError, Kind};
-use tether_core::{CancellationToken, RemoteFiles};
+use cordis_core::files::{Error as FileError, Kind};
+use cordis_core::{CancellationToken, RemoteFiles};
 
 pub(crate) const PREVIEWS: &str = "previews";
 pub(crate) const PASTED: &str = "pasted";
@@ -34,16 +34,16 @@ const STAMP_LENGTH: usize = "20261126-130509-123".len();
 
 /// `kind` in the cache under `home`, as a far side writes its paths.
 pub(crate) fn remote(home: &str, kind: &str) -> String {
-    format!("{}/.cache/tether/{kind}", home.trim_end_matches('/'))
+    format!("{}/.cache/cordis/{kind}", home.trim_end_matches('/'))
 }
 
 /// The cache here, made or not: what Settings ▸ Files shows.
 pub(crate) fn location() -> io::Result<PathBuf> {
     let home = dirs::home_dir().ok_or_else(|| io::Error::other("This account has no home."))?;
-    Ok(home.join(".cache").join("tether"))
+    Ok(home.join(".cache").join("cordis"))
 }
 
-/// `kind` here, made if missing; `tether` and what is in it closed to
+/// `kind` here, made if missing; `cordis` and what is in it closed to
 /// other accounts. `~/.cache` itself is left as it is.
 pub(crate) fn here(kind: &str) -> io::Result<PathBuf> {
     let root = location()?;
@@ -143,16 +143,16 @@ pub(crate) async fn send_pasted(
         Ok(()) | Err(FileError::Exists { .. }) => {}
         Err(error) => return Err(error),
     }
-    let tether = format!("{home}/.cache/tether");
+    let cordis = format!("{home}/.cache/cordis");
     let folder = format!("{}/{name}", remote(home, PASTED));
-    for directory in [tether.as_str(), &remote(home, PASTED), &folder] {
+    for directory in [cordis.as_str(), &remote(home, PASTED), &folder] {
         files.make_private_directory(directory).await?;
     }
     let mut arrived = Vec::new();
     for source in sources {
         let file = source.file_name().map_or_else(
-            || tether_plugin::text::FALLBACK_FILE_NAME.to_owned(),
-            |name| tether_plugin::text::file_name(&name.to_string_lossy()),
+            || cordis_plugin::text::FALLBACK_FILE_NAME.to_owned(),
+            |name| cordis_plugin::text::file_name(&name.to_string_lossy()),
         );
         let target = format!("{folder}/{file}");
         let source = source.display().to_string();
@@ -198,7 +198,7 @@ mod tests {
     use super::*;
 
     fn scratch() -> PathBuf {
-        let path = std::env::temp_dir().join(format!("tether-cache-test-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("cordis-cache-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         path
     }
@@ -209,9 +209,9 @@ mod tests {
 
     #[test]
     fn both_sides_keep_it_in_one_place() {
-        assert_eq!(remote("/home/a", PASTED), "/home/a/.cache/tether/pasted");
-        assert_eq!(remote("/home/a/", PREVIEWS), "/home/a/.cache/tether/previews");
-        assert!(location().unwrap().ends_with(".cache/tether"));
+        assert_eq!(remote("/home/a", PASTED), "/home/a/.cache/cordis/pasted");
+        assert_eq!(remote("/home/a/", PREVIEWS), "/home/a/.cache/cordis/previews");
+        assert!(location().unwrap().ends_with(".cache/cordis"));
     }
 
     #[test]
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn a_sweep_takes_only_what_expired_and_only_what_is_ours() {
         use std::os::unix::fs::PermissionsExt;
-        let root = scratch().join("tether");
+        let root = scratch().join("cordis");
         let old = private_directory(&root, &[PASTED, &name_for(at(1, 0), "old")]).unwrap();
         let new = private_directory(&root, &[PREVIEWS, &name_for(at(9, 0), "new")]).unwrap();
         let theirs = private_directory(&root, &[PASTED, "theirs"]).unwrap();
@@ -251,7 +251,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn clearing_takes_every_preview_and_paste_and_nothing_beside_or_behind_them() {
-        let (root, outside) = (scratch().join("tether"), scratch());
+        let (root, outside) = (scratch().join("cordis"), scratch());
         let preview = private_directory(&root, &[PREVIEWS, "any"]).unwrap();
         fs::write(preview.join("copy"), b"x").unwrap();
         let pasted = private_directory(&root, &[PASTED]).unwrap();

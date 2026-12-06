@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use cordis_desktop_core::history::{Archive, Layout, Store, Tab, Target, Terminal};
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::workspaces::{Workspace, WorkspaceId};
 use gpui::{Context, Window};
-use tether_desktop_core::history::{Archive, Layout, Store, Tab, Target, Terminal};
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::workspaces::{Workspace, WorkspaceId};
 
 use super::Desktop;
 use crate::connect::Launch;
@@ -27,7 +27,7 @@ pub(crate) struct HistoryRecord {
 
 impl History {
     pub(super) fn open(lines: Option<u64>) -> Self {
-        let opened = tether_desktop_core::storage::support_dir().map(|dir| {
+        let opened = cordis_desktop_core::storage::support_dir().map(|dir| {
             let root = dir.join("SessionHistory");
             let store = Store::open(&root).map_err(|error| error.to_string())?;
             crate::platform::exclude_from_backup(&root.join("GPUI"))?;
@@ -336,7 +336,7 @@ impl Desktop {
         record.told.history = true;
         self.history.report_problem(problem.clone());
         let host = self.host_name(id);
-        let dialog = tether_desktop_core::dialog::Dialog::notice(
+        let dialog = cordis_desktop_core::dialog::Dialog::notice(
             format!("History Stopped for {host}"),
             format!("This terminal's history is no longer being saved. {problem}"),
         );

@@ -8,8 +8,8 @@ mod tests;
 
 use std::collections::HashMap;
 
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::split::PaneId;
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::split::PaneId;
 
 pub(crate) use self::record::Terminal;
 use crate::hosting::Stage;

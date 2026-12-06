@@ -3,9 +3,9 @@
 //! a command's shortcuts are cleared or put back to its defaults; and the
 //! list is searched and grouped.
 
+use cordis_desktop_core::keys::KeyBinding;
+use cordis_ui::SettingsEvent;
 use gpui::{Context, Keystroke};
-use tether_desktop_core::keys::KeyBinding;
-use tether_ui::SettingsEvent;
 
 use super::pages::{KeyEntry, KeysForm, key_bindings_page, keys};
 use crate::commands::{Overrides, group_of, key_binding};
@@ -34,7 +34,7 @@ impl Desktop {
         builtin.chain(plugins).collect()
     }
 
-    pub(super) fn keys_page(&self) -> tether_ui::Page {
+    pub(super) fn keys_page(&self) -> cordis_ui::Page {
         let form = self.settings.as_ref().map(|settings| settings.keys.clone()).unwrap_or_default();
         key_bindings_page(&self.key_entries(), &form)
     }
@@ -69,8 +69,8 @@ impl Desktop {
 
     /// A key of the phone's bar a place earlier or later, kept and shown.
     fn move_bar_key(&mut self, name: &str, earlier: bool, cx: &mut Context<Self>) {
-        use tether_ui::phone::{bar_moved, bar_order};
-        let order = bar_order(&tether_desktop_core::quick::Preferences::load().key_bar);
+        use cordis_ui::phone::{bar_moved, bar_order};
+        let order = bar_order(&cordis_desktop_core::quick::Preferences::load().key_bar);
         let Some(key) = order.iter().copied().find(|key| key.name() == name) else { return };
         let moved = bar_moved(&order, key, earlier);
         let names: Vec<String> = moved.iter().map(|key| key.name().to_owned()).collect();

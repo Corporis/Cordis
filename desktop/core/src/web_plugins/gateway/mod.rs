@@ -16,13 +16,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cordis_plugin::Surface;
+use cordis_plugin::{Host, Status, Tab, TabIndicator, TerminalTarget};
+use cordis_ui::Tone;
+use cordis_ui::panel::{Item, Panel, TextStyle};
 use serde_json::Value;
 #[cfg(target_os = "macos")]
 use serde_json::json;
-use tether_plugin::Surface;
-use tether_plugin::{Host, Status, Tab, TabIndicator, TerminalTarget};
-use tether_ui::Tone;
-use tether_ui::panel::{Item, Panel, TextStyle};
 
 use self::validate::{err, ok};
 use super::manifest::Kind;

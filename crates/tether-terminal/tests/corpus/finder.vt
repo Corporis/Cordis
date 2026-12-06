@@ -1,28 +1,0 @@
-[38;5;39m>[0m [K
-[7m  crates/tether-terminal/src/terminal.rs[0m[K
-  crates/tether-terminal/src/screen.rs[0m[K
-  crates/tether-ssh/src/session.rs[0m[K
-  crates/tether-core/src/session.rs[0m[K
-  crates/tether-ffi/src/lib.rs[0m[K
-[38;5;245m  5/7[0m[K[6A[38;5;39m>[0m l[K
-[7m  crates/tether-terminal/src/terminal.rs[0m[K
-  crates/tether-terminal/src/screen.rs[0m[K
-  crates/tether-ffi/src/lib.rs[0m[K
-  app/Sources/TetherApp/SessionModel.swift[0m[K
-  中文/ledger.rs[0m[K
-[38;5;245m  5/7[0m[K[6A[38;5;39m>[0m le[K
-[7m  crates/tether-terminal/src/terminal.rs[0m[K
-  crates/tether-terminal/src/screen.rs[0m[K
-  中文/ledger.rs[0m[K
-[38;5;245m  3/7[0m[K[4A[38;5;39m>[0m led[K
-[7m  中文/ledger.rs[0m[K
-[38;5;245m  1/7[0m[K[2A[38;5;39m>[0m le[K
-[7m  crates/tether-terminal/src/terminal.rs[0m[K
-  crates/tether-terminal/src/screen.rs[0m[K
-  中文/ledger.rs[0m[K
-[38;5;245m  3/7[0m[K[4A[38;5;39m>[0m le[K
-  crates/tether-terminal/src/terminal.rs[0m[K
-[7m  crates/tether-terminal/src/screen.rs[0m[K
-  中文/ledger.rs[0m[K
-[38;5;245m  3/7[0m[K
-crates/tether-terminal/src/screen.rs

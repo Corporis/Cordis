@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tether_plugin::{BoxFuture, PanelEvent};
+use cordis_plugin::{BoxFuture, PanelEvent};
 
 use crate::commands;
 use crate::sessions::{self, Session};
@@ -265,8 +265,8 @@ impl Core {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use tether_plugin::Attachment;
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
+    use cordis_plugin::Attachment;
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
 
     use super::*;
     use crate::fixtures::opened;
@@ -280,7 +280,7 @@ mod tests {
         for value in [None, Some("   "), Some("work")] {
             tab.event(PanelEvent::Press("new".into()));
             assert!(tab.core.panel().rows.iter().flatten().any(|item|
-                matches!(item, tether_plugin::ui::Item::Edit { id, initial } if id == "new" && initial.is_empty())));
+                matches!(item, cordis_plugin::ui::Item::Edit { id, initial } if id == "new" && initial.is_empty())));
             assert_eq!(host.spawned.load(Ordering::SeqCst), spawned);
             tab.event(PanelEvent::Edited { id: "new".into(), value: value.map(str::to_owned) });
         }

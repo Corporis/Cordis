@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Coverage-guided fuzzing of everything that reads remote bytes (spec §19).
 #
-# One command, so that what CI runs and what a person runs are the same thing.
-# The default is a short budget — enough to catch a regression on every change;
-# finding something new takes hours, which is what the nightly schedule is for.
+# One command, run by hand. The default is a short budget — enough to catch a
+# regression on every change; finding something new takes hours.
 #
 #   ./scripts/fuzz-targets.sh                    # 60 seconds per target
 #   ./scripts/fuzz-targets.sh --seconds 3600     # an hour per target
@@ -57,7 +56,7 @@ cd "$(dirname "$0")/.."
 # real terminal output reaches the interesting states in minutes rather than
 # in days. (The directory's snapshots are read as seeds too. They are text,
 # they parse as a stream of printable characters, and they cost nothing.)
-CORPUS=crates/tether-terminal/tests/corpus
+CORPUS=crates/cordis-terminal/tests/corpus
 
 seeds_for() {
   case "$1" in

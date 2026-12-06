@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tether_plugin::{Host, Lease, Surface, Tab};
+use cordis_plugin::{Host, Lease, Surface, Tab};
 
 use crate::sessions::{self, Session};
 use crate::shared::Shared;
@@ -339,7 +339,7 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use tether_plugin::testing::{Blank, FakeHost};
+    use cordis_plugin::testing::{Blank, FakeHost};
 
     use super::*;
     use crate::Tmux;
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(names(&first.core.listed()), ["dev", "ops", "web", "new"]);
         assert_eq!(names(&second.core.listed()), ["dev", "ops", "web", "new"]);
         let offered = |tab: &crate::TmuxTab| {
-            tether_plugin::Attachment::commands(tab)
+            cordis_plugin::Attachment::commands(tab)
                 .into_iter()
                 .map(|offer| (offer.id, offer.title))
                 .collect::<Vec<_>>()

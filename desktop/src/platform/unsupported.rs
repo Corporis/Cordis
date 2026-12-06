@@ -1,5 +1,5 @@
 //! A platform this host has no services on yet. Its terminals' child
-//! surface is `tether_view::ChildSurface`: a child window on Windows.
+//! surface is `cordis_view::ChildSurface`: a child window on Windows.
 
 pub fn place_window(_title: &str) {}
 
@@ -33,15 +33,15 @@ pub fn dismiss(_window: &gpui::Window) {}
 #[cfg(not(target_os = "ios"))]
 pub fn ask(
     _window: &gpui::Window,
-    _dialog: &tether_desktop_core::dialog::Dialog,
-) -> tokio::sync::oneshot::Receiver<Option<tether_desktop_core::dialog::Reply>> {
+    _dialog: &cordis_desktop_core::dialog::Dialog,
+) -> tokio::sync::oneshot::Receiver<Option<cordis_desktop_core::dialog::Reply>> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let _ = sender.send(None);
     receiver
 }
 
 /// No native menu here yet; nothing is chosen.
-pub fn menu(_entries: &[tether_desktop_core::tab_menu::Entry]) -> Option<usize> {
+pub fn menu(_entries: &[cordis_desktop_core::tab_menu::Entry]) -> Option<usize> {
     None
 }
 
@@ -50,7 +50,7 @@ pub fn menu(_entries: &[tether_desktop_core::tab_menu::Entry]) -> Option<usize> 
 pub mod device_key {
     use std::sync::Arc;
 
-    use tether_core::ssh::DeviceKey;
+    use cordis_core::ssh::DeviceKey;
 
     pub fn existing() -> Option<Arc<dyn DeviceKey>> {
         None

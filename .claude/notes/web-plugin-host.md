@@ -6,7 +6,7 @@ executable, dynamic library, or language runtime.
 
 Built-in plugins (Rust crates under `desktop/plugins/`, registered in
 `desktop/src/builtins.rs`) are compiled in. Both kinds reach the host through
-the same contract, `tether-plugin` (`Decisions/0023`). This host does not name
+the same contract, `cordis-plugin` (`Decisions/0023`). This host does not name
 the built-in ones.
 
 The host is `desktop/core/src/web_plugins`. On a Mac the page is a `wry` web view
@@ -67,7 +67,7 @@ first. Uninstall also drops that plugin's stored keys and network grants.
 
 ## Capability API
 
-The page talks JSON through `tether.call`: `api`, `session`, `id`, `method`,
+The page talks JSON through `cordis.call`: `api`, `session`, `id`, `method`,
 `payload`. The web view is one transport. Its handler forwards bytes to the
 gateway (`desktop/core/src/web_plugins/gateway`) and calls nothing else.
 
@@ -102,21 +102,21 @@ revoked answers `consentDenied` (`Decisions/0030`).
 GET SSE subscription per activation after consent; `network.closeStream` closes
 it. HTTPS is allowed; HTTP only to literal loopback. Redirects, cookies, cached
 credentials and direct WebKit network requests are blocked. SSE events are
-bounded at 2 MiB and parsed off the UI thread. Events reach `tether.onEvent`;
+bounded at 2 MiB and parsed off the UI thread. Events reach `cordis.onEvent`;
 closing a session cancels its stream. `network.write` (which needs `network`)
 lets the page also POST and PUT a JSON object to those endpoints.
 
 `settingsURL` is an address with a custom scheme (`scheme://host…`), validated
 at install: no userinfo or whitespace, and none of the schemes the system,
-the network or Tether answer. Declared alone it is Open Settings. The
+the network or Cordis answer. Declared alone it is Open Settings. The
 `companion` permission (which needs it) lets the page start the service of
 the app that opens that address and read the settings it publishes; the app
-names the plugin's id in its `Info.plist` (`TetherCompanionPlugin`). The host
+names the plugin's id in its `Info.plist` (`CordisCompanionPlugin`). The host
 names no package's scheme; `check.py` is the test.
 
 Installing, updating or reloading a package allows what it declares — the
 exact endpoints and the companion's address; that is kept outside the plugin
-package, in Application Support `Tether/plugins.json`, keyed by plugin identity
+package, in Application Support `Cordis/plugins.json`, keyed by plugin identity
 and exact address. Background pages and panels share the grant across activation,
 disable/enable and app relaunch. Runtime requests never ask for consent. Uninstall
 removes the grant.
@@ -157,7 +157,7 @@ runtime behind this same API. v0.1 does not.
 
 ## Application integration
 
-The host copies validated packages into Application Support `Tether/Plugins`,
+The host copies validated packages into Application Support `Cordis/Plugins`,
 then registers each as a plugin in the same registry as the built-in ones,
 after them. It rediscovers manifests at launch; enabled state uses the
 registry's preferences. No native plugin dependency is added to the app.
@@ -171,14 +171,14 @@ archive, and runs the same validation as a local folder. A repository with
 no release is declined. The archive is not executed, and a redirect off
 GitHub is not followed.
 
-Native plugins and web pages call one contract. `Host` in `tether-plugin` is
-that contract for compiled plugins. The page reaches it through `tether.call`
-and the same names on `window.tether` (`notify`, `ask`, `storage`, `reconnect`).
-`tether.context` is the tab the page was opened against. The host posts
+Native plugins and web pages call one contract. `Host` in `cordis-plugin` is
+that contract for compiled plugins. The page reaches it through `cordis.call`
+and the same names on `window.cordis` (`notify`, `ask`, `storage`, `reconnect`).
+`cordis.context` is the tab the page was opened against. The host posts
 notifications and shows dialogs; a plugin does not. What only a page needs —
 `PageCall`, `WebPage`, a package's background, status and attachment pages,
 and what its manifest declares — is not in the contract but in the web host
-(`tether_desktop_core::web_plugins::Package`); the registry keeps each installed
+(`cordis_desktop_core::web_plugins::Package`); the registry keeps each installed
 package as one (`Decisions/0030`).
 
 Disable/uninstall cancels in-flight activation, unloads pages and their
@@ -191,10 +191,10 @@ manifest to prevent stale permissions being reused.
 A terminal's attachments answer in registration order — built-in plugins,
 then packages as installed — however often one was turned off and on.
 
-Nerve is an example of a package that declares these: its `surfaces/tether`
+Nervi is an example of a package that declares these: its `surfaces/cordis`
 asks for `network`, `network.write` and `companion` with `settingsURL`
-`nerve://settings`, for SSE-driven jobs, structured status, ribbon
-contributions and the Nerve app's hub service. The host does not name it.
+`nervi://settings`, for SSE-driven jobs, structured status, ribbon
+contributions and the Nervi app's hub service. The host does not name it.
 
 ## Tab indicator contribution (2026-10-19)
 
@@ -223,7 +223,7 @@ marks, tab symbols, row landing and tmux's pane claim all use it
 - A remote shell's machine is the `~/.ssh/config` Host it was opened with:
   the saved host's label, else its address (`Host::display_name`,
   `machine_name` in `routing.rs`). That file is the single source: the stanza decides where
-  `ssh` lands, and Nerve's hub reaches the same machine through the same stanza
+  `ssh` lands, and Nervi's hub reaches the same machine through the same stanza
   and names its jobs by it. The far side's own `hostname` is not used.
 - A local shell's machine is this Mac's Bonjour name, `<LocalHostName>.local`
   (`LocalMachine` in `apple/`). The kernel hostname is not used: a Mac takes it from

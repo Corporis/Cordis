@@ -3,17 +3,17 @@
 //! selected chip. The terminal's: a right click on it
 //! when no program has the mouse, or with Shift.
 
+use cordis_core::terminal::Link;
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::tab_menu::{self, Choice, Menu, Terminals};
+use cordis_view::links;
 use gpui::{ClipboardItem, Context, Window};
-use tether_core::terminal::Link;
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::tab_menu::{self, Choice, Menu, Terminals};
-use tether_view::links;
 
 use crate::platform;
 use crate::plugin_host::FileLink;
 use crate::workspace::Desktop;
-use tether_desktop_core::tab_menu::Entry;
-use tether_ui_gpui::{MenuItem, Pick};
+use cordis_desktop_core::tab_menu::Entry;
+use cordis_ui_gpui::{MenuItem, Pick};
 
 pub(crate) struct MenuLink {
     link: Link,
@@ -37,7 +37,7 @@ impl Terminals for Desktop {
     /// A split opens another terminal beside this one: on this machine
     /// always, on another only while this one is connected (`canPerform`).
     fn can_split(&self, id: PaneId) -> bool {
-        self.is_live(id) || self.terminals.host(id) == Some(tether_desktop_core::hosts::LOCAL_ID)
+        self.is_live(id) || self.terminals.host(id) == Some(cordis_desktop_core::hosts::LOCAL_ID)
     }
 
     fn can_rename(&self) -> bool {
@@ -140,7 +140,7 @@ impl Desktop {
     fn file_offers(
         &self,
         id: PaneId,
-        pointed: &tether_plugin::Pointed,
+        pointed: &cordis_plugin::Pointed,
     ) -> Vec<tab_menu::FileOffer> {
         self.plugins
             .link_actions(id, pointed)
@@ -299,9 +299,9 @@ mod phone_tests {
 
     #[test]
     fn a_phone_menu_has_no_splits_no_submenus_no_plugin_commands_and_one_new_terminal() {
-        let state = tether_desktop_core::workspaces::Workspaces::default()
+        let state = cordis_desktop_core::workspaces::Workspaces::default()
             .adopting(PaneId(1), None)
-            .splitting(PaneId(1), PaneId(2), tether_desktop_core::split::Direction::Right);
+            .splitting(PaneId(1), PaneId(2), cordis_desktop_core::split::Direction::Right);
         let refresh = tab_menu::CommandOffer {
             plugin: "files".into(),
             id: "refresh".into(),

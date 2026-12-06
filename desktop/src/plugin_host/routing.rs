@@ -1,10 +1,10 @@
 //! Finding the terminal a plugin means, and the keys, commands and links
 //! that reach a plugin from the window.
 
+use cordis_desktop_core::keys::KeyBinding;
+use cordis_desktop_core::split::PaneId;
+use cordis_plugin::{BoxFuture, FocusRequest, Focused, Plugin, TabIndicator, TerminalTarget};
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop_core::keys::KeyBinding;
-use tether_desktop_core::split::PaneId;
-use tether_plugin::{BoxFuture, FocusRequest, Focused, Plugin, TabIndicator, TerminalTarget};
 use tokio::sync::oneshot;
 
 use super::surface::{shell_directory, terminal_directory};
@@ -13,14 +13,14 @@ use crate::workspace::Desktop;
 
 /// An openable file link and the terminal context from the moment it was picked.
 pub(crate) struct FileLink {
-    pub(crate) pointed: tether_plugin::Pointed,
-    at: Option<tether_plugin::LinkLocation>,
+    pub(crate) pointed: cordis_plugin::Pointed,
+    at: Option<cordis_plugin::LinkLocation>,
 }
 
 /// Where the view found a link, as the plugin contract carries it.
-fn link_location(place: Option<tether_view::LinkPlace>) -> Option<tether_plugin::LinkLocation> {
+fn link_location(place: Option<cordis_view::LinkPlace>) -> Option<cordis_plugin::LinkLocation> {
     let place = place?;
-    Some(tether_plugin::LinkLocation {
+    Some(cordis_plugin::LinkLocation {
         row: place.row,
         column: place.column,
         fragment: place.fragment,
@@ -182,7 +182,7 @@ pub(super) fn answer_rename(
 /// is the ssh target it was opened with — the saved host's label, its
 /// `~/.ssh/config` Host alias, else its address. Never the far side's own
 /// `hostname`.
-fn machine_name(host: &tether_desktop_core::hosts::Host, local: Option<&str>) -> Option<String> {
+fn machine_name(host: &cordis_desktop_core::hosts::Host, local: Option<&str>) -> Option<String> {
     if host.is_local() { local.map(str::to_owned) } else { Some(host.display_name()) }
 }
 
@@ -264,7 +264,7 @@ impl Desktop {
             .lives()
             .filter(|(id, pane)| {
                 self.is_live(*id)
-                    && self.terminals.host(*id) == Some(tether_desktop_core::hosts::LOCAL_ID)
+                    && self.terminals.host(*id) == Some(cordis_desktop_core::hosts::LOCAL_ID)
                     && pane
                         .directory
                         .as_deref()
@@ -316,12 +316,12 @@ impl Desktop {
     pub(crate) fn command_offers(
         &self,
         pane: PaneId,
-    ) -> Vec<tether_desktop_core::tab_menu::CommandOffer> {
+    ) -> Vec<cordis_desktop_core::tab_menu::CommandOffer> {
         self.plugins
             .attachments
             .commands(pane)
             .into_iter()
-            .map(|(plugin, offer)| tether_desktop_core::tab_menu::CommandOffer {
+            .map(|(plugin, offer)| cordis_desktop_core::tab_menu::CommandOffer {
                 plugin,
                 id: offer.id,
                 title: offer.title,
@@ -332,17 +332,17 @@ impl Desktop {
     pub(crate) fn file_link(
         &self,
         pane: PaneId,
-        link: &tether_core::terminal::Link,
+        link: &cordis_core::terminal::Link,
         cx: &gpui::App,
     ) -> Option<FileLink> {
-        let path = tether_view::links::file_path(link)?;
+        let path = cordis_view::links::file_path(link)?;
         let pane = self.terminals.live(pane)?;
         let (directory, at) = if path.starts_with('/') || path == "~" || path.starts_with("~/") {
             (None, None)
         } else {
             (shell_directory(&pane.session), link_location(pane.view.read(cx).link_location(link)))
         };
-        Some(FileLink { pointed: tether_plugin::Pointed { path, directory }, at })
+        Some(FileLink { pointed: cordis_plugin::Pointed { path, directory }, at })
     }
 
     /// The path under the pointer, with the action chosen by the menu or ⌘-click.
@@ -371,7 +371,7 @@ impl Desktop {
     fn looked_up_directory(
         &mut self,
         pane: PaneId,
-        pointed: &tether_plugin::Pointed,
+        pointed: &cordis_plugin::Pointed,
     ) -> Option<BoxFuture<Option<String>>> {
         let path = &pointed.path;
         if pointed.directory.is_some() || path.starts_with('/') || path.starts_with('~') {
@@ -386,13 +386,13 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use tether_desktop_core::hosts::Host;
+    use cordis_desktop_core::hosts::Host;
 
     use super::{link_location, machine_name};
 
     #[test]
     fn a_link_is_located_for_the_plugins_as_the_view_found_it() {
-        let place = tether_view::LinkPlace {
+        let place = cordis_view::LinkPlace {
             row: 3,
             column: 9,
             fragment: "src/main.rs".into(),

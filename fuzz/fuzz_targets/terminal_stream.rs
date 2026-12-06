@@ -11,13 +11,13 @@
 
 #![no_main]
 
+use cordis_terminal::{Options, ScreenSize, Terminal};
 use libfuzzer_sys::fuzz_target;
-use tether_terminal::{Options, ScreenSize, Terminal};
 
 // The invariant checks are the ones the unit tests use. Shared by path rather
 // than copied: two drifting definitions of "the screen is valid" would be
 // worse than one.
-#[path = "../../crates/tether-terminal/tests/support/invariants.rs"]
+#[path = "../../crates/cordis-terminal/tests/support/invariants.rs"]
 #[allow(dead_code)]
 mod invariants;
 

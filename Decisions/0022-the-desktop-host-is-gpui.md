@@ -12,7 +12,7 @@ XAML, and about 38k lines of Swift. Most of it is the same workspace twice —
 tabs, splits, hosts, login questions, the palette, settings, plugins — and
 the two drift (`docs/windows-parity.md` exists to track the drift).
 
-`tether-ui` began as shared chrome painted with GPUI inside a window the
+`cordis-ui` began as shared chrome painted with GPUI inside a window the
 native host kept. GPUI cannot do that. It opens its own window
 and has no parent-view option; `Application::run_embedded` needs a platform
 whose run loop returns, and the macOS one blocks. Embedding would mean
@@ -25,10 +25,10 @@ once in Rust.** iOS stays SwiftUI.
 
 - `desktop/` is the host: a consumer, like `app/` and `app-win/`. It opens
   the window, owns the workspace model and composes the SDK.
-- `crates/tether-ui` is the shared chrome. It lays out and paints; it opens
+- `crates/cordis-ui` is the shared chrome. It lays out and paints; it opens
   no window and calls no platform API.
 - The terminal is a child surface over the terminal rect: a `CAMetalLayer`
-  subview on a Mac, a child HWND on Windows. `tether-render` keeps its own
+  subview on a Mac, a child HWND on Windows. `cordis-render` keeps its own
   wgpu device; GPUI keeps its own. Neither links the other.
 - What belongs to a platform — Keychain and Credential Manager, iCloud,
   Handoff, the credential extension, a global hotkey, the menu-bar or tray
@@ -46,7 +46,7 @@ once in Rust.** iOS stays SwiftUI.
   window they summon:
   - The window GPUI opened becomes a non-activating panel while summoned:
     floating, joining every Space and another app's full-screen one, key
-    without activating Tether. Only a panel can be that, and only the code
+    without activating Cordis. Only a panel can be that, and only the code
     that owns that `NSWindow` can switch its style and put it back.
   - The hotkey is registered with `RegisterEventHotKey` as exclusive. A
     chord another app holds is refused rather than shared, each refused
@@ -84,4 +84,4 @@ uses crates.io `async-task` where Zed patches its own.
 ## What this does not decide
 
 Linux packaging, the App Store shape of a Rust binary, or the plugin
-contract that replaces `TetherPluginKit` for GPUI views.
+contract that replaces `CordisPluginKit` for GPUI views.

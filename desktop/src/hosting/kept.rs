@@ -6,9 +6,9 @@
 
 use std::time::{Duration, Instant};
 
-use tether_core::Connection;
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::split::PaneId;
+use cordis_core::Connection;
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::split::PaneId;
 
 use crate::workspace::Desktop;
 

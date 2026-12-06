@@ -1,16 +1,16 @@
 //! Settings ▸ Network's Cloudflare Access (Decisions/0026): who may sign in
-//! through a browser, the machines Tether made in the account, and the
+//! through a browser, the machines Cordis made in the account, and the
 //! devices let in to them. Everything shown is read from the account; the
 //! remote is the truth.
 
+use cordis_desktop_core::cloudflare::API_TOKEN_ITEM;
+use cordis_desktop_core::cloudflare::admin::{Account, Machine, shown_name};
+use cordis_desktop_core::cloudflare::api::{Client, Curl};
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::library::HostEdit;
+use cordis_desktop_core::settings::{Page as Route_, Section};
 use gpui::Context;
 use serde_json::{Value, json};
-use tether_desktop_core::cloudflare::API_TOKEN_ITEM;
-use tether_desktop_core::cloudflare::admin::{Account, Machine, shown_name};
-use tether_desktop_core::cloudflare::api::{Client, Curl};
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::library::HostEdit;
-use tether_desktop_core::settings::{Page as Route_, Section};
 
 use super::Draft;
 use super::tunnel::{api_proxy, kept_devices, store_devices};
@@ -126,7 +126,7 @@ impl Desktop {
                     let hostname = machine.hostname.clone().unwrap_or_default();
                     if !hostname.is_empty()
                         && let Some(app) = client
-                            .tether_app_at(&machine.account, &hostname)
+                            .cordis_app_at(&machine.account, &hostname)
                             .map_err(|e| e.to_string())?
                     {
                         client.unprotect(&machine.account, &app).map_err(|e| e.to_string())?;
@@ -151,7 +151,7 @@ impl Desktop {
         let mut draft = Draft::blank();
         let label = shown_name(&machine.name);
         draft.edit = HostEdit {
-            method: Some(tether_desktop_core::hosts::ConnectionMethod::Tunnel),
+            method: Some(cordis_desktop_core::hosts::ConnectionMethod::Tunnel),
             label: label.to_owned(),
             tunnel: Some(hostname.clone()),
             ..draft.edit
@@ -179,7 +179,7 @@ impl Desktop {
         });
     }
 
-    /// A device's Revoke: its token out of every Tether application, and
+    /// A device's Revoke: its token out of every Cordis application, and
     /// gone. This device's own is forgotten here too.
     pub(super) fn revoke_device(&mut self, target: &str, cx: &mut Context<Self>) {
         let Some((account, id)) = target.split_once(':') else { return };

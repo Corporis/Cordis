@@ -1,11 +1,11 @@
 //! The two fields the browser opens: a row's new name, and find.
 
+use cordis_plugin::text;
+use cordis_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
 use gpui::{AppContext as _, Context, Window};
-use tether_plugin::text;
-use tether_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
 
 use super::{Editing, FilesView};
-use tether_plugin_files_core::model::{Face, lock};
+use cordis_plugin_files_core::model::{Face, lock};
 
 impl FilesView {
     /// Whether the fields on screen are not the ones the browser asks for.

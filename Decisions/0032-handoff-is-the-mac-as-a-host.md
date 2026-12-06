@@ -24,8 +24,8 @@ size the program draws for (tmux's `window-size latest`).
 
 The phone is the Mac's second window. The workspace lives on the Mac.
 
-- The Mac serves its open terminals over SSH (`tether_ssh::Server`; russh
-  stays in `tether-ssh`). Only keys log in. A shell is all a client gets: a
+- The Mac serves its open terminals over SSH (`cordis_ssh::Server`; russh
+  stays in `cordis-ssh`). Only keys log in. A shell is all a client gets: a
   command, a subsystem or a forwarded port is refused, for now.
 - The Mac is an ordinary host in the library — its network name
   (`<LocalHostName>.local`), port 2223, the Mac's user — with no kind field.

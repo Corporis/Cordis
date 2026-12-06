@@ -24,7 +24,7 @@ with a certificate, and `check_server_key` is handed a host certificate
   when its certificate expires. A login whose certificate has expired is
   refused here, before dialling, with a dialog naming the host and the
   date — the server would refuse it anyway, less clearly. Renewal is the
-  site's own tool; Tether does not run it.
+  site's own tool; Cordis does not run it.
 - **Host CAs are trusted as `known_hosts` says.** `@cert-authority` lines
   in `~/.ssh/known_hosts` are read (still never written), and a host whose
   certificate a listed CA signed for its name is trusted without the
@@ -33,10 +33,10 @@ with a certificate, and `check_server_key` is handed a host certificate
 
 ## As built
 
-- `tether-ssh` reads a certificate (`read_certificate`, `CertificateInfo`)
+- `cordis-ssh` reads a certificate (`read_certificate`, `CertificateInfo`)
   and attaches it to a key (`PrivateKey::with_certificate`, which refuses
   one for another key). A certified key logs in with
-  `authenticate_openssh_cert`. `tether-core`'s key credential carries the
+  `authenticate_openssh_cert`. `cordis-core`'s key credential carries the
   certificate's text, and a certificate that will not do is left out, so
   the key is offered bare.
 - `HostVerifier::authorities` names the CAs for an endpoint. When there
@@ -52,7 +52,7 @@ with a certificate, and `check_server_key` is handed a host certificate
   `@cert-authority` lines, leaving out revoked ones. A vouched host is
   trusted without the question, unless `known_hosts` revokes its key.
 - **Not yet:** the certificate is read from beside the key *file*. A key
-  kept in Tether's keychain carries none, so neither syncing a
+  kept in Cordis's keychain carries none, so neither syncing a
   certificate with a library key nor importing one alongside it exists.
   That needs a field on the record and in the Apple services' payload; it
   comes next.

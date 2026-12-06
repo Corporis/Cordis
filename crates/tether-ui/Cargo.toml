@@ -1,9 +1,0 @@
-[package]
-name = "tether-ui"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-description = "Shared window chrome for Windows and macOS, as data: layout, panels, forms and icons. No UI toolkit."
-
-[dependencies]

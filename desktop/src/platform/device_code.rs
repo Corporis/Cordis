@@ -83,7 +83,7 @@ mod mac {
     pub async fn device_code(host: &str, fingerprint: &str) -> Result<DeviceCode, CodeProblem> {
         let request = json!({"action":"otpRequest","host":host,"fingerprint":fingerprint});
         let reply = on_main(request).await.map_err(|error| {
-            eprintln!("tether-desktop: device code: {error}");
+            eprintln!("cordis-desktop: device code: {error}");
             CodeProblem::Unreachable
         })?;
         let id = match started(&reply)? {
@@ -95,7 +95,7 @@ mod mac {
         while Instant::now() < deadline {
             tokio::time::sleep(POLL).await;
             let reply = on_main(json!({"action":"otpResult","id":id})).await.map_err(|error| {
-                eprintln!("tether-desktop: device code: {error}");
+                eprintln!("cordis-desktop: device code: {error}");
                 CodeProblem::Failed
             })?;
             if let Some(answer) = collected(&reply) {

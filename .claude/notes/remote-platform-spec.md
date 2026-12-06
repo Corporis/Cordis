@@ -1,4 +1,4 @@
-# Tether — an embeddable SSH terminal platform
+# Cordis — an embeddable SSH terminal platform
 
 > The defining specification. It lives in this repository only.
 >
@@ -8,9 +8,9 @@
 
 ---
 
-# 1. What Tether is
+# 1. What Cordis is
 
-Tether is a set of components an application imports to embed a working SSH
+Cordis is a set of components an application imports to embed a working SSH
 terminal.
 
 The ecosystem already has excellent terminal *applications* (Ghostty, WezTerm,
@@ -19,7 +19,7 @@ Alacritty, Rio) and excellent terminal *engine crates* (`alacritty_terminal`,
 customisable SSH terminal with a stable API, that an app developer drops in and
 wires to their own UI.
 
-That layer is Tether. Its value is **composition, boundaries and API** — not
+That layer is Cordis. Its value is **composition, boundaries and API** — not
 engine internals.
 
 Two products live in this repository:
@@ -52,7 +52,7 @@ API that stays stable while the pieces underneath are replaced.
 The system is:
 
 ```text
-Tether components
+Cordis components
         │
         │ stable, embeddable API
         ▼
@@ -72,37 +72,37 @@ Application
 # 3. Components
 
 ```text
-tether-terminal    VT engine boundary: bytes → state → damage; input encoding
-tether-ssh         transport, authentication, host trust, channels, shell
-tether-local       a shell on this machine: the other producer
-tether-tunnel      byte streams that are not a plain socket (proxy, WebSocket)
-tether-files       files where a shell runs, over SFTP on any byte stream
-tether-core        session orchestration + the public API a consumer imports
-tether-render      terminal state → GPU draw
-tether-view        the view an application embeds; with `gpui`, a TerminalView
-tether-ui          the app's window chrome (GPUI behind a feature)
-desktop            the flagship application, on GPUI (macOS, Windows)
+cordis-terminal    VT engine boundary: bytes → state → damage; input encoding
+cordis-ssh         transport, authentication, host trust, channels, shell
+cordis-local       a shell on this machine: the other producer
+cordis-tunnel      byte streams that are not a plain socket (proxy, WebSocket)
+cordis-files       files where a shell runs, over SFTP on any byte stream
+cordis-core        session orchestration + the public API a consumer imports
+cordis-render      terminal state → GPU draw
+cordis-view        the view an application embeds: a TerminalView for any GPUI app
+cordis-ui          the app's window chrome as data; links no UI toolkit
+cordis-ui-gpui     that chrome, painted with GPUI
+desktop            the flagship application, on GPUI (macOS, Windows, iPhone)
 ```
 
 Dependency direction is one-way and enforced by the build graph:
 
 ```text
-tether-core   → { tether-terminal, tether-ssh, tether-local, tether-tunnel, tether-files }
-tether-render → its own frame types        (never tether-ssh, never GPUI)
-tether-view   → { tether-render, tether-core }   (GPUI only behind `gpui`)
-desktop       → { tether-view, tether-ui }
+cordis-core   → { cordis-terminal, cordis-ssh, cordis-local, cordis-tunnel, cordis-files }
+cordis-render → its own frame types        (never cordis-ssh, never GPUI)
+cordis-view   → { cordis-render, cordis-core }
+desktop       → { cordis-view, cordis-ui, cordis-ui-gpui }
 ```
 
-`tether-terminal` must never link an SSH symbol. That is not a convention — it
+`cordis-terminal` must never link an SSH symbol. That is not a convention — it
 is how §8's byte-stream boundary is proved by the compiler rather than asserted
 in a document. A consumer who wants to render a local terminal, a recording or
-a serial port must be able to take `tether-terminal` and `tether-render`
+a serial port must be able to take `cordis-terminal` and `cordis-render`
 without SSH coming along.
 
-A consuming application imports **`tether-core`** and **`tether-view`**.
+A consuming application imports **`cordis-core`** and **`cordis-view`**.
 Everything else is an implementation detail it may ignore. A headless consumer
-takes `tether-core` alone; a GPUI application turns on `tether-view`'s `gpui`
-feature and drops a `TerminalView` into its own element tree.
+takes `cordis-core` alone; a GPUI application takes `cordis-view` and drops a `TerminalView` into its own element tree.
 
 ---
 
@@ -192,9 +192,9 @@ complexity without payment, and §22 forbids it.
 
 ```text
 A  runtime                the Tokio runtime, owned explicitly by the consumer
-B  protocol components    tether-terminal, tether-ssh, tether-local, tether-tunnel, tether-files
-C  session                tether-core — orchestration and the public API
-D  presentation           tether-render, tether-view
+B  protocol components    cordis-terminal, cordis-ssh, cordis-local, cordis-tunnel, cordis-files
+C  session                cordis-core — orchestration and the public API
+D  presentation           cordis-render, cordis-view
 ```
 
 Layer A deals in implementation detail. Layer B speaks domain concepts, never
@@ -223,8 +223,8 @@ Terminal dimensions do **not** belong on the stream — they belong to the
 interactive shell (§11), which keeps the stream usable by non-PTY producers.
 
 **Backend confinement.** `russh` handles, error codes and connection semantics
-stop inside `tether-ssh`. `libghostty-vt` types stop inside
-`tether-terminal`. Replacing either must not reach past its component.
+stop inside `cordis-ssh`. `libghostty-vt` types stop inside
+`cordis-terminal`. Replacing either must not reach past its component.
 
 **Host-trust storage.** The core owns the trust model and the decision rules;
 persistence is a replaceable boundary the consumer supplies. The core ships an
@@ -290,7 +290,7 @@ Channel setup and PTY negotiation stay internal.
 
 # 12. Terminal
 
-`tether-terminal` wraps `libghostty-vt` behind our own contract:
+`cordis-terminal` wraps `libghostty-vt` behind our own contract:
 
 ```text
 byte stream → engine → screen state + incremental damage
@@ -318,8 +318,8 @@ agent interfaces — not by chasing historical completeness.
 
 # 13. Embedding and concurrency
 
-The seam an application meets is Rust, in two crates: `tether-core`'s async
-API, and `tether-view`'s view.
+The seam an application meets is Rust, in two crates: `cordis-core`'s async
+API, and `cordis-view`'s view.
 
 Requirements on the core's API:
 
@@ -357,10 +357,10 @@ CMake in a consumer's path, was a Phase 0 gate and stays one.
 Rendering is **not** in the core. The boundary is:
 
 ```text
-tether-terminal → state + damage → tether-core → tether-view (tether-render) → application
+cordis-terminal → state + damage → cordis-core → cordis-view (cordis-render) → application
 ```
 
-`tether-render` is a component we publish, not an abstract contract with no
+`cordis-render` is a component we publish, not an abstract contract with no
 implementation — a consumer must not have to write a terminal renderer. But it
 sits beside the core, never inside it, so that the same core serves a GPUI
 view, a web view, a headless test and a renderer that does not exist yet.
@@ -403,10 +403,10 @@ aspiration.
 
 # 16. Session system
 
-`tether-core` orchestrates. It binds a remote byte stream to a terminal engine
+`cordis-core` orchestrates. It binds a remote byte stream to a terminal engine
 and owns their shared lifecycle. It is also where reconnect, connection sharing,
 suspend/resume, persistence, telemetry and recording belong later — never pushed
-down into `tether-ssh` or `tether-terminal`.
+down into `cordis-ssh` or `cordis-terminal`.
 
 The low-level SSH layer supports multiple channels over one authenticated
 connection. Higher-level reuse — one authenticated connection, several logical
@@ -459,7 +459,7 @@ touch the local environment. Remote terminal data is untrusted input.
 |---|---|
 | SSH integration | controlled OpenSSH, including a Linux container for the full authentication matrix |
 | Terminal | recorded byte streams → asserted state; snapshot regressions |
-| Boundaries | `tether-terminal` links no SSH symbol; the contract compiles with no UI framework |
+| Boundaries | `cordis-terminal` links no SSH symbol; the contract compiles with no UI framework |
 | Embedding | an example GPUI application builds against the public API alone; the view's logic is tested without a window; cancellation is exercised through the core's token |
 | Parsers | `cargo-fuzz` + `arbitrary` on everything that reads remote bytes |
 | End-to-end | connect → shell → terminal → input → SSH, headless |
@@ -485,8 +485,8 @@ structures without a measurement that demands it.
 
 # 21. Build and distribution
 
-Cargo is the source of truth. A consumer depends on `tether-core` and
-`tether-view` as crates, pinned like any other; the compilers are pinned in
+Cargo is the source of truth. A consumer depends on `cordis-core` and
+`cordis-view` as crates, pinned like any other; the compilers are pinned in
 this repository (`rust-toolchain.toml`) and CI builds from pinned sources. A
 consumer needs no CMake and no generated code to build their application.
 
@@ -517,15 +517,15 @@ authentication families, PTY, interactive shell, read/write, resize, disconnect.
 *Done when* a headless test logs into a server that **requires interactive
 authentication**, holds a shell, resizes it and disconnects cleanly.
 
-**Phase 2 — terminal.** `tether-terminal` over `libghostty-vt`: the damage
+**Phase 2 — terminal.** `cordis-terminal` over `libghostty-vt`: the damage
 contract, input encoding, and the compatibility corpus. *Done when* recorded
 streams from §12's workloads produce asserted state and the fuzzers run clean.
 
-**Phase 3 — composition.** `tether-core` binds shell and terminal behind the
+**Phase 3 — composition.** `cordis-core` binds shell and terminal behind the
 public API. *Done when* the whole session works headlessly through that API. The core is
 then ready for frontend work.
 
-**Phase 4 — rendering and view.** `tether-render` and `tether-view`. The GPU
+**Phase 4 — rendering and view.** `cordis-render` and `cordis-view`. The GPU
 text stack is chosen here, by measurement.
 
 **Phase 5 — the app.** `desktop`, on GPUI.
@@ -577,8 +577,8 @@ primitives.
 
 # 27. Completion criterion
 
-Tether succeeds when an unrelated application imports two components —
-`tether-core`, and `tether-view` with its GPUI view — and obtains a working,
+Cordis succeeds when an unrelated application imports two components —
+`cordis-core`, and `cordis-view` with its GPUI view — and obtains a working,
 styleable SSH terminal, headless without any UI framework at all, and without
 needing to understand:
 

@@ -3,8 +3,8 @@
 //! stops. The system draws it; this is only what it is told — the plugin's
 //! name, its own words and its colour (`PluginLive` in the Apple services).
 
+use cordis_plugin::Status;
 use serde::Serialize;
-use tether_plugin::Status;
 
 /// What a plugin's name and words are cut to.
 const NAME: usize = 40;
@@ -40,7 +40,7 @@ pub fn living(id: &str, name: &str, status: &Status, accent: u32) -> Option<Live
 }
 
 /// What a terminal's activity is known by. No plugin's id has a `:`, so
-/// a tap on one (`tether://plugin/<id>`) is told apart.
+/// a tap on one (`cordis://plugin/<id>`) is told apart.
 const TERMINAL: &str = "terminal:";
 
 /// A terminal whose program says how its work is going (OSC 9;4): its
@@ -68,7 +68,7 @@ mod tests {
         let live = terminal(12, "make — lumi", Some(40), 0x0A84FF);
         assert_eq!((live.detail.as_str(), terminal_key(&live.id)), ("40%", Some(12)));
         assert_eq!(terminal(3, "x", None, 0).detail, "");
-        assert_eq!(terminal_key("nerve.jobs"), None);
+        assert_eq!(terminal_key("nervi.jobs"), None);
         assert_eq!(terminal_key("terminal:x"), None);
     }
 

@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tether_core::ssh::{Endpoint, HostKey, HostVerifier};
-use tether_desktop_core::dialog::Dialog;
-use tether_desktop_core::known_hosts::{self, Verdict};
-use tether_desktop_core::login;
+use cordis_core::ssh::{Endpoint, HostKey, HostVerifier};
+use cordis_desktop_core::dialog::Dialog;
+use cordis_desktop_core::known_hosts::{self, Verdict};
+use cordis_desktop_core::login;
 
 use super::Asker;
 
@@ -30,11 +30,11 @@ pub(super) struct Trust {
 
 #[async_trait::async_trait]
 impl HostVerifier for Trust {
-    async fn verify(&self, host: &Endpoint, key: &HostKey) -> tether_core::ssh::Verdict {
+    async fn verify(&self, host: &Endpoint, key: &HostKey) -> cordis_core::ssh::Verdict {
         if self.trusts(host, key).await {
-            tether_core::ssh::Verdict::Trusted
+            cordis_core::ssh::Verdict::Trusted
         } else {
-            tether_core::ssh::Verdict::Rejected
+            cordis_core::ssh::Verdict::Rejected
         }
     }
 
@@ -199,7 +199,7 @@ impl Trust {
             format!("Authenticate to {name}?"),
             Some(format!("{address}\n{fingerprint}")),
             "Authenticate",
-            tether_desktop_core::dialog::Role::Confirm,
+            cordis_desktop_core::dialog::Role::Confirm,
             Vec::new(),
         );
         if self.asker.ask(question).await.is_none() {

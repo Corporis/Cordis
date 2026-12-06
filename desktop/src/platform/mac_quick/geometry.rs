@@ -1,11 +1,11 @@
 //! Frames and screens: AppKit's rectangles and the plain ones `quick` reasons about.
 
+use cordis_desktop_core::quick::{self, Frame};
+use cordis_ui::Chrome;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSFloatingWindowLevel, NSNormalWindowLevel, NSScreen, NSWindowLevel};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use tether_desktop_core::quick::{self, Frame};
-use tether_ui::Chrome;
 
 pub(super) fn mouse_screen(marker: MainThreadMarker) -> Option<Retained<NSScreen>> {
     let point = NSEvent::mouseLocation();

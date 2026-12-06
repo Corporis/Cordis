@@ -17,8 +17,8 @@ embed_app_intents() {
     iphonesimulator) target=arm64-apple-ios26.0-simulator ;;
     *) echo "unknown sdk: $sdk" >&2; return 2 ;;
   esac
-  appex="$app/Extensions/TetherIntents.appex"
-  binary="$appex/TetherIntents"
+  appex="$app/Extensions/CordisIntents.appex"
+  binary="$appex/CordisIntents"
   work=$(mktemp -d)
   rm -rf "$appex"
   mkdir -p "$appex" || return 1
@@ -27,19 +27,19 @@ embed_app_intents() {
   printf '%s' '["AppIntent","AppEntity","AppEnum","AppIntentsExtension","AppIntentsPackage","AppShortcutsProvider","DynamicOptionsProvider","EntityQuery","TransientEntity"]' \
     > "$work/protocols.json"
   xcrun --sdk "$sdk" swiftc -parse-as-library -application-extension -O -wmo \
-    -module-name TetherIntents -target "$target" \
-    -emit-const-values-path "$work/TetherIntents.swiftconstvalues" \
+    -module-name CordisIntents -target "$target" \
+    -emit-const-values-path "$work/CordisIntents.swiftconstvalues" \
     -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" \
     apple/Extensions/Intents/*.swift \
     -o "$binary" >&2 || { rm -rf "$appex" "$work"; return 1; }
 
   ls "$PWD"/apple/Extensions/Intents/*.swift > "$work/sources.txt"
-  echo "$work/TetherIntents.swiftconstvalues" > "$work/constants.txt"
+  echo "$work/CordisIntents.swiftconstvalues" > "$work/constants.txt"
   sdk_root=$(xcrun --sdk "$sdk" --show-sdk-path)
   toolchain=$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")
   xcode=$(xcodebuild -version | awk '/Build version/ { print $3 }')
   xcrun appintentsmetadataprocessor --force --no-app-shortcuts-localization \
-    --output "$appex" --toolchain-dir "$toolchain" --module-name TetherIntents \
+    --output "$appex" --toolchain-dir "$toolchain" --module-name CordisIntents \
     --sdk-root "$sdk_root" --xcode-version "$xcode" --platform-family iOS \
     --deployment-target 26.0 --target-triple "$target" \
     --source-file-list "$work/sources.txt" --swift-const-vals-list "$work/constants.txt" \
@@ -53,10 +53,10 @@ embed_app_intents() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>TetherIntents</string>
-    <key>CFBundleDisplayName</key><string>Tether</string>
-    <key>CFBundleIdentifier</key><string>$TETHER_INTENTS_ID</string>
-    <key>CFBundleExecutable</key><string>TetherIntents</string>
+    <key>CFBundleName</key><string>CordisIntents</string>
+    <key>CFBundleDisplayName</key><string>Cordis</string>
+    <key>CFBundleIdentifier</key><string>$CORDIS_INTENTS_ID</string>
+    <key>CFBundleExecutable</key><string>CordisIntents</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -72,7 +72,7 @@ PLIST
 
   if [[ "$sdk" == iphoneos ]]; then
     local profile identity entitlements
-    profile=$(signing_profile ios "$team" "$TETHER_INTENTS_ID" none 2>/dev/null) || {
+    profile=$(signing_profile ios "$team" "$CORDIS_INTENTS_ID" none 2>/dev/null) || {
       echo "No App Intents profile for $team; Shortcuts opens hosts by URL." >&2
       rm -rf "$appex"
       return 0
@@ -84,7 +84,7 @@ PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>application-identifier</key><string>$team.$TETHER_INTENTS_ID</string>
+    <key>application-identifier</key><string>$team.$CORDIS_INTENTS_ID</string>
     <key>com.apple.developer.team-identifier</key><string>$team</string>
     <key>get-task-allow</key><true/>
 </dict>

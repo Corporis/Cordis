@@ -1,4 +1,4 @@
-# Tether
+# Cordis
 
 Components an application imports to embed a working SSH terminal.
 
@@ -7,39 +7,38 @@ The ecosystem has excellent terminal *applications* and excellent terminal
 embeddable, customisable SSH terminal with a stable API that an app developer
 drops in and wires to their own UI.
 
-That layer is Tether. Its value is composition, boundaries and API — not engine
+That layer is Cordis. Its value is composition, boundaries and API — not engine
 internals. SSH comes from `russh`, terminal emulation from `libghostty-vt`,
-and cryptography from `aws-lc-rs`. Tether owns the lifecycle that binds
+and cryptography from `aws-lc-rs`. Cordis owns the lifecycle that binds
 them, the errors a consumer sees, and the stable SDK API.
 
 Two products live here: **the SDK**, which is the primary product, and **the
 app**, a standalone terminal client and the first consumer of that SDK. The
-app is the GPUI desktop. It ships on macOS; on Windows its chrome runs and
-its terminal surface is still to come.
+app is the GPUI desktop: the Mac, Windows and the iPhone.
 
 ## Components
 
 ```text
-crates/tether-terminal  bytes → screen state + damage; input encoding
-crates/tether-ssh       transport, authentication, host trust, channels, shell
-crates/tether-local     a shell on this machine, the other producer
-crates/tether-core      session orchestration + the public API a consumer imports
-crates/tether-files     SFTP over any byte stream
-crates/tether-render    terminal state → GPU draw
-crates/tether-tunnel    byte streams that are not a plain socket: proxy CONNECT, WebSocket
-crates/tether-view      the view an application embeds; with `gpui`, a TerminalView for any GPUI app
-crates/tether-ui        shared window chrome as data; the terminal and platform services stay out
-crates/tether-ui-gpui   that chrome, painted with GPUI
+crates/cordis-terminal  bytes → screen state + damage; input encoding
+crates/cordis-ssh       transport, authentication, host trust, channels, shell
+crates/cordis-local     a shell on this machine, the other producer
+crates/cordis-core      session orchestration + the public API a consumer imports
+crates/cordis-files     SFTP over any byte stream
+crates/cordis-render    terminal state → GPU draw
+crates/cordis-tunnel    byte streams that are not a plain socket: proxy CONNECT, WebSocket
+crates/cordis-view      the view an application embeds: a TerminalView for any GPUI app
+crates/cordis-ui        shared window chrome as data; the terminal and platform services stay out
+crates/cordis-ui-gpui   that chrome, painted with GPUI
 desktop/                the app: the Windows and Mac host in GPUI (Decisions/0022)
 apple/                  the Apple services the desktop embeds on a Mac
 ```
 
-A Rust application imports `tether-core` — sessions, their leases and
-files, the error model and the frontend contract — and `tether-view` to
+A Rust application imports `cordis-core` — sessions, their leases and
+files, the error model and the frontend contract — and `cordis-view` to
 draw them: a GPUI application places a `TerminalView` in its own layout
 (Decisions/0031).
 
-`tether-terminal` links no SSH symbol. That is not a convention — it is how the
+`cordis-terminal` links no SSH symbol. That is not a convention — it is how the
 byte-stream boundary is proved by the build graph rather than asserted in a
 document.
 
@@ -59,21 +58,23 @@ build fetches and verifies the pinned Ghostty release files.
 ```bash
 cargo build
 cargo test
-cargo tree -p tether-terminal   # must show no russh
-cargo run -p tether-desktop                  # the GPUI app
-./scripts/tether.sh --install   # install and open /Applications/Tether.app
+cargo tree -p cordis-terminal   # must show no russh
+cargo run -p cordis-desktop                  # the GPUI app
+./scripts/cordis.sh --install   # install and open /Applications/Cordis.app
 swift test --package-path apple # the Apple services
 ```
 
 On macOS, `--install` builds and verifies the app, closes running copies, then
-replaces and opens `/Applications/Tether.app`. Upgrades reuse its signing team.
-For a first team-signed installation, pass `--team <TEAMID>`.
+replaces and opens `/Applications/Cordis.app`. Upgrades reuse its signing team.
+For a first team-signed installation, provision the Cordis bundle IDs and iCloud
+container with `./scripts/cordis.sh --provision --team <TEAMID>`, then pass
+`--team <TEAMID>` to the installer.
 
 ## Where to start
 
 `.claude/notes/remote-platform-spec.md` is the defining specification.
-`crates/tether-view/examples/embed.rs` is the smallest GPUI program that
-embeds a terminal: `cargo run -p tether-view --example embed`.
+`crates/cordis-view/examples/embed.rs` is the smallest GPUI program that
+embeds a terminal: `cargo run -p cordis-view --example embed`.
 
 The workspace uses GPUI with built-in Files, Ports and tmux plugins and
 installable web extensions. See [frontend extensions and tmux](docs/plugins.md).
@@ -95,14 +96,14 @@ the menu-bar icon open the window there; only the shortcut summons it onto the
 pointer's display. Hiding keeps terminals and splits running. The shortcut
 works while another app is active and can be changed under **Settings → Key
 Bindings → Toggle Quick Terminal** (two bindings are supported). Right-click
-the menu-bar icon for Show Main Window and Quit Tether. **Settings → General
+the menu-bar icon for Show Main Window and Quit Cordis. **Settings → General
 → When the Window Closes** chooses what the close button does. Quit ends
-Tether, and still asks when a terminal is live. Hide keeps the sessions,
+Cordis, and still asks when a terminal is live. Hide keeps the sessions,
 removes the Dock icon, and leaves the menu-bar icon.
 
 **Settings → General → Quick Terminal** controls the menu-bar button and global
 hotkey, plus automatic hiding when switching apps. Turn off **Hide When
-Switching Apps** to keep the summoned window up until the shortcut closes it.
+Another App Is Active** to keep the summoned window up until the shortcut closes it.
 **Keep Window on Top** applies while the window is in its ordinary place.
 Shortcut registration conflicts appear in General settings; choose another
 combination there rather than changing another app.

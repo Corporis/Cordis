@@ -31,7 +31,7 @@ pub fn synced_key_id(host: &str) -> String {
 
 /// The keychain label of a key or seed (`DeviceCredentialStore.write`).
 pub fn credential_label(name: &str) -> String {
-    format!("Tether — credential@{name}")
+    format!("Cordis — credential@{name}")
 }
 
 /// The record `host` is, ready to change: there, and not deleted.

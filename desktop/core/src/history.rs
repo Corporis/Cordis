@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_index_is_one_process_s_and_reads_back_as_it_was_saved() {
-        let root = std::env::temp_dir().join(format!("tether-history-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("cordis-history-{}", Uuid::new_v4()));
         let archive = Archive::new();
         let tab = Tab {
             target: Target::local(),
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn the_tabs_left_open_are_taken_apart_from_the_ones_closed() {
-        let root = std::env::temp_dir().join(format!("tether-history-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("cordis-history-{}", Uuid::new_v4()));
         let tab = |name: &str| Tab {
             target: Target::local(),
             name: name.into(),
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn an_index_that_cannot_be_read_is_set_aside_and_history_starts_empty() {
         for unreadable in ["{ not json", r#"{"version":99,"closed":[],"open":[]}"#] {
-            let root = std::env::temp_dir().join(format!("tether-history-{}", Uuid::new_v4()));
+            let root = std::env::temp_dir().join(format!("cordis-history-{}", Uuid::new_v4()));
             let dir = root.join("GPUI");
             let archive = dir.join(Uuid::new_v4().to_string());
             fs::create_dir_all(&archive).unwrap();

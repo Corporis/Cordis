@@ -6,10 +6,9 @@
 
 adaptive
 
-One app, the GPUI desktop, on macOS and Windows. Windows is not usable yet:
-the chrome runs, and the terminal surface is still to come. The workspace is
-written once in Rust; what belongs to a platform (the menu bar, the keychain, iCloud,
-dialogs) is that platform's own. It is not a web wrapper. Linux, phones and
+One app, written once in Rust with GPUI: the Mac, Windows and the iPhone
+(`Decisions/0032`). What belongs to a platform (the menu bar, the keychain,
+iCloud, dialogs) is that platform's own. It is not a web wrapper. Linux and
 tablets are not decided, and the design must leave room for them.
 
 ## Users
@@ -26,7 +25,7 @@ Both groups open the app on a Mac or a Windows PC at a desk. On every
 machine the job is the same: reach a host, get a shell or tmux session back,
 and carry on.
 
-The SDK has a second audience: **application developers** who import Tether to
+The SDK has a second audience: **application developers** who import Cordis to
 embed a working SSH terminal in their own app, without having to learn SSH,
 PTYs, VT parsing, GPU rendering or tmux.
 
@@ -47,9 +46,9 @@ components and gets a working SSH terminal without a UI framework coming along
 
 Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
 
-- **tmux as native UI.** Tether is a tmux control-mode client. Sessions,
-  windows and panes show up as native pickers, tabs and panes, and each
-  pane's scrollback is kept and scrolled locally.
+- **tmux, one click away.** The inspector lists a host's tmux sessions and
+  windows; picking one attaches the tab's own shell to it, and a dropped
+  connection comes back to the same session.
 - **One lease carries everything.** A session leases its connection, and
   files (SFTP), port forwards and extra tmux commands all ride on that lease.
   They work the same way on `localhost`.
@@ -75,7 +74,7 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
   command menu (⌘⇧O) and quick switch (⌘P). The inspector opens on
   demand. Zen mode hides all chrome.
 - **Plugins.** Built-in tab plugins (tmux, Files, Ports) reach the app only
-  through `tether-plugin`. Plugins installed later are web plugins (a
+  through `cordis-plugin`. Plugins installed later are web plugins (a
   manifest plus HTML, CSS and JS) that reach the host only through the
   capability API.
 - **Connection lifecycle states:** Connecting, Needs authentication,
@@ -85,16 +84,16 @@ Claims a neighbouring product (Termius, Blink, Prompt) cannot honestly copy:
 ## Capabilities and Constraints
 
 - SSH comes from `russh`, terminal emulation from `libghostty-vt`, and
-  crypto from `aws-lc-rs`. Tether owns the composition and does not rewrite
+  crypto from `aws-lc-rs`. Cordis owns the composition and does not rewrite
   these engines (spec §2, §5).
 - The SDK never knows its consumers. No consumer's name, wording or storage
   path appears in the components, and the frontend contract carries no UI
   toolkit types (spec §14).
 - Authentication: keys, passwords and generic keyboard-interactive (never
-  assumed to mean OTP). Host verification is strict. Passwords stay on the
-  device that saved them. Private keys sync with the host library.
+  assumed to mean OTP). Host verification is strict. Passwords and private keys
+  sync with the host library, encrypted, and are never logged.
 - Every alert, confirmation and question goes through one path: a
-  `tether_desktop_core::dialog::Dialog` shown through `platform::ask`.
+  `cordis_desktop_core::dialog::Dialog` shown through `platform::ask`.
 - The terminal answers colour queries from the consumer's palette. Cells still
   report colour names.
 - Terminal font size is independent of the chrome and is never shrunk to make
@@ -107,7 +106,7 @@ accessory, inspector, lease, Zen.
 
 ## Brand Commitments
 
-- **Name:** Tether. App ID `Roy-Kid.Tether`.
+- **Name:** Cordis. App ID `Roy-Kid.Cordis`.
 - **The window is silent chrome** (`.claude/notes/law.md`, app-ui-chrome). In
   the window: icon-only controls with the name in a hover tooltip, no
   sentences, compact rather than decorated, and no decorated empty states.
@@ -123,14 +122,12 @@ accessory, inspector, lease, Zen.
 
 ## Evidence on Hand
 
-- Logo: `assets/logo.png`. App icon: `apple/Assets.xcassets/AppIcon.appiconset/`.
-- Final Mac workspace design: `design/compact-zen/final/` (`SPEC.md` plus 16
-  state SVGs) and the Figma file "Tether Compact-Zen", Page 6. The SVGs use
-  Inter and JetBrains Mono only as rendering stand-ins; they are not the app's
-  fonts. The hosts and output shown in them are illustrative.
+- Logo: `apple/Assets.xcassets/Logo.imageset/`. App icon: `apple/AppIcon.icon/` (Icon Composer: the system draws its light, dark and tinted looks; actool also writes the `.icns` for older macOS).
+- The app as the code draws it: `./scripts/cordis.sh --snapshot <dir>` (PNGs
+  and `tokens.json`). A design file copies those values.
 - Real terminal output recorded from real programs:
-  `crates/tether-terminal/tests/corpus/`.
-- Frame-cost measurement: `cargo run --release -p tether-view --bin frame-cost`.
+  `crates/cordis-terminal/tests/corpus/`.
+- Frame-cost measurement: `cargo run --release -p cordis-view --bin frame-cost`.
 - Developer docs: `docs/plugins.md`, `.claude/notes/remote-platform-spec.md`,
   `.claude/notes/web-plugin-host.md`.
 - **Absent, so never fabricate:** testimonials, user counts, App Store
@@ -148,7 +145,7 @@ accessory, inspector, lease, Zen.
    Never fake a window, a session or a "Connected" status, and never quietly
    create something in place of what disappeared.
 4. **Compose, don't reinvent.** Build on mature engines and native platform
-   components. What Tether owns is the seams and the experience.
+   components. What Cordis owns is the seams and the experience.
 5. **Secure by default, quietly.** Strict trust and no secret logging, with no
    lectures about either.
 

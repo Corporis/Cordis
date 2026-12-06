@@ -13,7 +13,7 @@ keep an outbound tunnel open to Cloudflare. The bastion may then go down
 while the tunnel stays up.
 
 A person should not have to install and configure that tunnel by hand on
-every machine. They are already logged in to the machine from Tether; that
+every machine. They are already logged in to the machine from Cordis; that
 login can do it.
 
 ## Decision
@@ -33,7 +33,7 @@ connector on the machine through the terminal already logged in to it.**
   - A record already at that hostname is taken over only when it is
     another tunnel's. A record of any other kind is someone else's, and
     the setup stops.
-  - Tunnels are named `tether-<label>-<suffix>`.
+  - Tunnels are named `cordis-<label>-<suffix>`.
 - **The tunnel is kept on the host record as soon as Cloudflare has made
   it** (`tunnel: {hostname, tunnelID, accountID}`; 0024). A setup cut short
   is finished by running it again: the second run asks Cloudflare for the
@@ -48,8 +48,8 @@ connector on the machine through the terminal already logged in to it.**
     the system allows it. When lingering is refused, the person is told
     the tunnel stops with the last login. With no systemd, a `@reboot`
     crontab line and a supervised loop keep it running.
-  - Everything goes under `~/.local/share/tether`, `~/.config/tether` and
-    `~/.local/state/tether`. `uninstall` takes it all away again.
+  - Everything goes under `~/.local/share/cordis`, `~/.config/cordis` and
+    `~/.local/state/cordis`. `uninstall` takes it all away again.
 - **The connector token is never an argument.**
   - The script and `tunnel.env` (`TUNNEL_TOKEN=…`) are copied over SFTP
     into a folder only that account can enter, then made mode 0600.
@@ -58,7 +58,7 @@ connector on the machine through the terminal already logged in to it.**
   - systemd and the loop read the file themselves.
   - An argument would be in every other account's `ps`.
 - **Remote output is data.**
-  - The script reports progress as a word in a status file, and Tether
+  - The script reports progress as a word in a status file, and Cordis
     shows its own sentence for that word, never text the machine wrote.
   - The home directory that comes back is checked before any path is
     built from it.

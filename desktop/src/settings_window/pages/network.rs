@@ -1,13 +1,13 @@
 //! Settings ▸ Network: how a tunnel finds its proxy, and the one it would
 //! use now.
 
-use tether_desktop_core::cloudflare::admin::{Account, Device, Machine, shown_name};
-use tether_desktop_core::cloudflare::api::Health;
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::network::{Network, Proxy, Source};
-use tether_desktop_core::settings::Section;
-use tether_tunnel::{ProxyRules, ProxyServer};
-use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
+use cordis_desktop_core::cloudflare::admin::{Account, Device, Machine, shown_name};
+use cordis_desktop_core::cloudflare::api::Health;
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::network::{Network, Proxy, Source};
+use cordis_desktop_core::settings::Section;
+use cordis_tunnel::{ProxyRules, ProxyServer};
+use cordis_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
 /// A machine found in the account, taken into the library.
 pub(in crate::settings_window) const ADOPT: &str = "cf-adopt:";
@@ -61,7 +61,7 @@ pub(in crate::settings_window) struct Known<'a> {
 /// Which SSH client logs in. `openssh` is the system's `ssh` when this
 /// machine has one that can share a connection.
 pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&str>) -> Group {
-    use tether_desktop_core::openssh::Engine;
+    use cordis_desktop_core::openssh::Engine;
     let engine = Engine::chosen(network.ssh, openssh.is_some());
     let mut rows = vec![Row::Picker {
         id: "ssh-client".into(),
@@ -145,7 +145,7 @@ pub(in crate::settings_window) fn network_page(
     }
 }
 
-/// Settings ▸ Network ▸ Cloudflare: who may sign in, the machines Tether
+/// Settings ▸ Network ▸ Cloudflare: who may sign in, the machines Cordis
 /// made, and the devices let in to them — read from the account, so it is
 /// what Cloudflare holds.
 pub(in crate::settings_window) fn cloudflare_page(
@@ -166,7 +166,7 @@ pub(in crate::settings_window) fn cloudflare_page(
     }
 }
 
-/// Who may sign in, the machines Tether made, and the devices let in to
+/// Who may sign in, the machines Cordis made, and the devices let in to
 /// them.
 fn access_groups(cloudflare: &Cloudflare, known: &Known<'_>) -> Vec<Group> {
     let accounts = match &cloudflare.inventory {
@@ -365,7 +365,7 @@ pub(in crate::settings_window) fn in_use(network: &Network) -> InUse {
     network.proxy_for(
         "tunnel.invalid",
         &ProxyRules::from_environment(),
-        &tether_desktop_core::network::system_rules,
+        &cordis_desktop_core::network::system_rules,
     )
 }
 
@@ -375,14 +375,14 @@ pub(in crate::settings_window) fn network_sample() -> Page {
     let machine = |id: &str, hostname: &str, health| Machine {
         account: "A".into(),
         id: id.into(),
-        name: format!("tether-{id}-1a2b3c"),
+        name: format!("cordis-{id}-1a2b3c"),
         health,
         hostname: Some(hostname.into()),
     };
     let device = |id: &str, name: &str| Device {
         account: "A".into(),
         id: id.into(),
-        name: format!("tether-{name}-1a2b3c"),
+        name: format!("cordis-{name}-1a2b3c"),
         expires: Some("2027-11-13T09:00:00Z".into()),
     };
     let cloudflare = Cloudflare {
@@ -432,7 +432,7 @@ mod tests {
         let fresh = Network::default();
         assert_eq!(value(&ssh_group(&fresh, Some("/usr/bin/ssh"))), "OpenSSH");
         assert_eq!(value(&ssh_group(&fresh, None)), "Built-in");
-        let chosen = Network { ssh: Some(tether_desktop_core::openssh::Engine::BuiltIn), ..fresh };
+        let chosen = Network { ssh: Some(cordis_desktop_core::openssh::Engine::BuiltIn), ..fresh };
         assert_eq!(value(&ssh_group(&chosen, Some("/usr/bin/ssh"))), "Built-in");
     }
 
@@ -480,14 +480,14 @@ mod tests {
         let machine = |id: &str, hostname: &str| Machine {
             account: "A".into(),
             id: id.into(),
-            name: format!("tether-{id}-abc123"),
+            name: format!("cordis-{id}-abc123"),
             health: Health::Healthy,
             hostname: Some(hostname.into()),
         };
         let device = Device {
             account: "A".into(),
             id: "S".into(),
-            name: "tether-studio-abc123".into(),
+            name: "cordis-studio-abc123".into(),
             expires: Some("2027-11-13T00:00:00Z".into()),
         };
         let cloudflare = Cloudflare {

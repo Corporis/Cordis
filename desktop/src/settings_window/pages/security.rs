@@ -2,10 +2,10 @@
 //! trust and what it was told to keep — saved host keys, and the passwords
 //! in this device's keychain — each visible, and each undone here.
 
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::known_hosts;
-use tether_desktop_core::settings::Section;
-use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::known_hosts;
+use cordis_desktop_core::settings::Section;
+use cordis_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
 /// A Delete action's id: which keychain item.
 pub(in crate::settings_window) const DELETE_PASSWORD: &str = "delete-password:";
@@ -118,7 +118,7 @@ mod tests {
             ..Host::local()
         };
         let saved =
-            Ok(vec![("P1".into(), "Tether — old".into()), ("P2".into(), "Tether — gone".into())]);
+            Ok(vec![("P1".into(), "Cordis — old".into()), ("P2".into(), "Cordis — gone".into())]);
         let rows = password_rows(&saved, &[host]);
         let shown: Vec<_> = rows
             .iter()
@@ -131,7 +131,7 @@ mod tests {
             shown,
             [
                 ("ada@w.example".to_owned(), "delete-password:P1".to_owned()),
-                ("Tether — gone".to_owned(), "delete-password:P2".to_owned()),
+                ("Cordis — gone".to_owned(), "delete-password:P2".to_owned()),
             ]
         );
         assert!(

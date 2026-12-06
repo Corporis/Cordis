@@ -8,7 +8,7 @@
 //! Its directory is `/proc/<pid>/cwd` on Linux and `lsof`'s `cwd` elsewhere.
 
 /// The line the answer is on, which a banner cannot forge into a path.
-const MARK: &str = "TETHER-CWD ";
+const MARK: &str = "CORDIS-CWD ";
 
 /// The command that prints `tty`'s foreground directory; `None` for a name
 /// that is not a terminal's (`pts/3`, `ttys001`, with or without `/dev/`).
@@ -56,11 +56,11 @@ mod tests {
     #[test]
     fn the_answer_is_the_marked_absolute_path_and_nothing_else() {
         assert_eq!(
-            parse("Welcome to the cluster\nTETHER-CWD /cfs/home/a/project\n"),
+            parse("Welcome to the cluster\nCORDIS-CWD /cfs/home/a/project\n"),
             Some("/cfs/home/a/project".into())
         );
-        assert_eq!(parse("TETHER-CWD \n"), None);
-        assert_eq!(parse("TETHER-CWD relative\n"), None);
+        assert_eq!(parse("CORDIS-CWD \n"), None);
+        assert_eq!(parse("CORDIS-CWD relative\n"), None);
         assert_eq!(parse("/etc\n"), None);
     }
 

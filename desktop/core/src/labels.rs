@@ -151,7 +151,7 @@ mod tests {
         let terminal = Label {
             session: Some("dev".into()),
             command: Some("ssh".into()),
-            directory: directory_name(Some("/Users/ada/work/Nerve"), None),
+            directory: directory_name(Some("/Users/ada/work/Nervi"), None),
             ..row(1, "Terminal 1")
         };
         assert_eq!(titles(&[terminal])[&PaneId(1)], "dev");

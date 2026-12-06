@@ -1,7 +1,7 @@
 //! The window's own key bindings, stored apart from GPUI's key map. What a
-//! key sends to the terminal is `tether_view::keys`.
+//! key sends to the terminal is `cordis_view::keys`.
 
-use tether_plugin::Chord;
+use cordis_plugin::Chord;
 
 pub type KeyBindings = std::collections::BTreeMap<String, [Option<KeyBinding>; 2]>;
 

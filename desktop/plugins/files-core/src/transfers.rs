@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tether_plugin::{BoxFuture, FileEntry, FileKind, Transfer, TransferError, text};
+use cordis_plugin::{BoxFuture, FileEntry, FileKind, Transfer, TransferError, text};
 
 use crate::model::{Ask, Inner, lock};
 

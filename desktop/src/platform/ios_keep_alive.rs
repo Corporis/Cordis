@@ -171,7 +171,7 @@ impl KeepAlive {
                 KEEP_ALIVE.with_borrow_mut(|keep| keep.end_task(main));
             }
         });
-        let name = objc2_foundation::NSString::from_str("tether.session");
+        let name = objc2_foundation::NSString::from_str("cordis.session");
         let task = UIApplication::sharedApplication(main)
             .beginBackgroundTaskWithName_expirationHandler(Some(&name), Some(&expired));
         // SAFETY: reading the system's constant.

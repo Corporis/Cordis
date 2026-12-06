@@ -2,11 +2,11 @@
 //! in — one choice (`Palette.chosen`), handed to every terminal view as its
 //! style — and the window around it: light or dark, and Frosted Glass.
 
+use cordis_core::terminal::Rgb;
+use cordis_desktop_core::appearance::{self, Colors, Scheme};
+use cordis_desktop_core::quick::TerminalAppearance;
+use cordis_view::{Fonts, TerminalStyle};
 use gpui::{App, WindowAppearance, WindowBackgroundAppearance};
-use tether_core::terminal::Rgb;
-use tether_desktop_core::appearance::{self, Colors, Scheme};
-use tether_desktop_core::quick::TerminalAppearance;
-use tether_view::TerminalStyle;
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -20,11 +20,22 @@ fn colors(terminal: TerminalAppearance, window_dark: bool) -> &'static Colors {
 /// How every terminal is drawn: Settings ▸ Appearance, the faces Settings
 /// chose, and the chrome's accent for the selection and a hovered link.
 pub(crate) fn style(terminal: TerminalAppearance, window_dark: bool, accent: u32) -> TerminalStyle {
+    style_in(terminal, window_dark, accent, super::fonts::chosen())
+}
+
+/// The same, in `fonts` rather than the faces Settings chose: the
+/// snapshots draw in the renderer's own and read no settings.
+pub(crate) fn style_in(
+    terminal: TerminalAppearance,
+    window_dark: bool,
+    accent: u32,
+    fonts: Fonts,
+) -> TerminalStyle {
     TerminalStyle {
         colors: colors(terminal, window_dark).remote(),
         accent: rgb(accent),
         font_points: f32::from(terminal.font_points),
-        fonts: super::fonts::chosen(),
+        fonts,
         padding: f32::from(terminal.padding),
         glass: glass(terminal),
     }
@@ -73,14 +84,14 @@ pub(crate) fn apply_window_look(terminal: TerminalAppearance, cx: &mut App) {
         let applied =
             window.update(cx, |_, window, _| window.set_background_appearance(background));
         if let Err(error) = applied {
-            eprintln!("tether-desktop: window background: {error}");
+            eprintln!("cordis-desktop: window background: {error}");
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use tether_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Theme};
+    use cordis_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Theme};
 
     use super::*;
 

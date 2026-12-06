@@ -3,10 +3,10 @@ import Foundation
 import Security
 
 /// The Rust side (`desktop/file-provider`): one request in, one reply out.
-@_silgen_name("tether_file_provider_v1")
-private func tether_file_provider_v1(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
-@_silgen_name("tether_file_provider_free")
-private func tether_file_provider_free(_ reply: UnsafeMutablePointer<CChar>?)
+@_silgen_name("cordis_file_provider_v1")
+private func cordis_file_provider_v1(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+@_silgen_name("cordis_file_provider_free")
+private func cordis_file_provider_free(_ reply: UnsafeMutablePointer<CChar>?)
 
 /// One host's files, reached as the desktop's snapshot says: its address,
 /// the host keys this device trusts, and the keychain items it logs in
@@ -14,8 +14,8 @@ private func tether_file_provider_free(_ reply: UnsafeMutablePointer<CChar>?)
 struct Host: Sendable {
   let id: String
 
-  /// The snapshot's keychain item (`tether_desktop_core::shared_hosts`).
-  private static let service = "Roy-Kid.Tether.shared-hosts"
+  /// The snapshot's keychain item (`cordis_desktop_core::shared_hosts`).
+  private static let service = "Roy-Kid.Cordis.shared-hosts"
   private static let account = "hosts"
 
   /// `operation` done on the host, blocking: the reply's value, or the
@@ -23,17 +23,17 @@ struct Host: Sendable {
   func perform(_ operation: [String: Any]) throws -> Any {
     guard let text = Self.read(service: Self.service, account: Self.account),
       let snapshot = try? JSONSerialization.jsonObject(with: Data(text.utf8))
-    else { throw Self.failure("app", "Open Tether to see these files.") }
+    else { throw Self.failure("app", "Open Cordis to see these files.") }
     var request = operation
     request["snapshot"] = snapshot
     request["host"] = id
     request["secrets"] = Self.secrets(for: id, in: snapshot)
     let body = try JSONSerialization.data(withJSONObject: request)
-    let raw = String(decoding: body, as: UTF8.self).withCString { tether_file_provider_v1($0) }
-    defer { tether_file_provider_free(raw) }
+    let raw = String(decoding: body, as: UTF8.self).withCString { cordis_file_provider_v1($0) }
+    defer { cordis_file_provider_free(raw) }
     guard let raw,
       let reply = try? JSONSerialization.jsonObject(with: Data(String(cString: raw).utf8)) as? [String: Any]
-    else { throw Self.failure("other", "Tether gave no answer.") }
+    else { throw Self.failure("other", "Cordis gave no answer.") }
     if let error = reply["error"] as? String {
       throw Self.failure(reply["kind"] as? String ?? "other", error)
     }
@@ -42,7 +42,7 @@ struct Host: Sendable {
 
   func item(_ operation: [String: Any]) throws -> Item {
     guard let value = try perform(operation) as? [String: Any], let item = Item(value)
-    else { throw Self.failure("other", "Tether gave no answer.") }
+    else { throw Self.failure("other", "Cordis gave no answer.") }
     return item
   }
 

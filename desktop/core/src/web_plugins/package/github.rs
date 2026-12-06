@@ -104,7 +104,7 @@ fn get(
             "--header",
             "X-GitHub-Api-Version: 2022-11-28",
         ])
-        .args(["--user-agent", "Tether", "--write-out", "%{http_code} %{redirect_url}"])
+        .args(["--user-agent", "Cordis", "--write-out", "%{http_code} %{redirect_url}"])
         .arg("--output")
         .arg(into)
         .arg("--url")
@@ -192,7 +192,7 @@ struct Staging(PathBuf);
 
 impl Staging {
     fn new() -> Result<Self, &'static str> {
-        let path = std::env::temp_dir().join(format!("TetherPlugin-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("CordisPlugin-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path).map_err(|_| "unreadable")?;
         #[cfg(unix)]
         {

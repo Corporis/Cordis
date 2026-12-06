@@ -195,7 +195,7 @@ impl Host {
     /// host's sessions. A one-time code does not stand in the way: the
     /// master already answered it, and the server asks nothing more of a
     /// session multiplexed on it. A confirmation, or an approval from
-    /// another device, is a gate the person set on Tether's own logins and
+    /// another device, is a gate the person set on Cordis's own logins and
     /// stays one.
     pub fn allows_master(&self) -> bool {
         self.confirmation == Confirmation::Automatic
@@ -276,7 +276,7 @@ impl Host {
     }
 }
 
-/// Where the Mac app keeps its library on this machine.
+/// Where the app keeps its library on this machine.
 pub fn library_path() -> Option<PathBuf> {
     crate::storage::support_dir().map(|dir| dir.join("identity.sqlite"))
 }
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn the_library_file_is_read_through_its_active_scope() {
-        let dir = std::env::temp_dir().join(format!("tether-library-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordis-library-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("identity.sqlite");
         let _ = std::fs::remove_file(&path);

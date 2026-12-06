@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tether_plugin::text;
-use tether_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Host, Pointed, Surface};
+use cordis_plugin::text;
+use cordis_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Host, Pointed, Surface};
 
 use crate::paths::Query;
 use crate::paths::{candidates, free_name, join, parent};
@@ -697,7 +697,7 @@ fn preview_text(bytes: &[u8]) -> String {
     // nothing in them can reorder or control what is drawn.
     text.chars()
         .take(SHOWN)
-        .filter(|character| !tether_plugin::text::is_direction_control(*character))
+        .filter(|character| !cordis_plugin::text::is_direction_control(*character))
         .map(|character| match character {
             '\n' | '\t' => character,
             _ if character.is_control() => '\u{FFFD}',

@@ -57,7 +57,7 @@ impl Desktop {
             .lives()
             .filter_map(|(id, _)| {
                 let host = self.terminals.host(id)?;
-                (host != tether_desktop_core::hosts::LOCAL_ID && seen.insert(host.to_owned()))
+                (host != cordis_desktop_core::hosts::LOCAL_ID && seen.insert(host.to_owned()))
                     .then(|| self.plugins.file_connection(id))
                     .flatten()
                     .filter(FileConnection::connected)

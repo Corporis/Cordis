@@ -1,0 +1,115 @@
+[package]
+name = "cordis-view"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The terminal any GPUI program embeds: a session's screen drawn by cordis-render, shown and driven as a GPUI view."
+
+[features]
+default = []
+# Per-frame timings from the renderer, for evaluation builds only.
+diagnostics = ["cordis-render/diagnostics"]
+
+# cordis-view → { cordis-render, cordis-core } (spec §3). The surface takes a
+# native layer or window handle, never a toolkit type (spec §14); the GPUI
+# view is a layer on top of it.
+[dependencies]
+cordis-core = { path = "../cordis-core" }
+cordis-render = { path = "../cordis-render" }
+# Which printed addresses open as web pages (`links`).
+url = "2"
+gpui = { workspace = true }
+# `font-kit` is the Mac text system. Without it GPUI installs one that draws
+# no glyphs. GPUI's platform crate: the example opens its own window with
+# it, and any GPUI program already links it.
+gpui_platform = { workspace = true, features = ["font-kit"] }
+raw-window-handle = "0.6"
+# The view's redraw loop waits for a frame or a clock; no runtime is used.
+tokio = { workspace = true }
+
+# The child surface on a Mac and an iPhone: a `CAMetalLayer` under GPUI's
+# view. On a Mac, the input method's composing text over it too. The
+# versions the desktop builds.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "NSAttributedString",
+    "NSColor",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSResponder",
+    "NSStringDrawing",
+    "NSView",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-quartz-core",
+] }
+# On an iPhone, UIKit's font, colours and measuring for the composing text.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "NSAttributedString",
+    "NSStringDrawing",
+    "UIColor",
+    "UIFont",
+    "UIFontDescriptor",
+    "UIInterface",
+    "UITextInput",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+objc2 = { version = "0.6" }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+    "NSAttributedString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNull",
+    "NSString",
+    "NSValue",
+    "objc2-core-foundation",
+] }
+objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "CALayer",
+    "CAMetalLayer",
+    "CAShapeLayer",
+    "CATextLayer",
+    "CATransaction",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = [
+    "CGColor",
+    "CGPath",
+    "objc2",
+] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
+    "CFCGTypes",
+] }
+
+# The child surface on Windows: a child window of GPUI's that takes no
+# input, presented through DirectComposition.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# What a frame costs on this side of the renderer. Phase 4 chose a GPU stack
+# by measurement (spec §23), so the measurement is a command, not a memory.
+[[bin]]
+name = "frame-cost"
+path = "src/bin/frame-cost.rs"
+
+# An unrelated GPUI program showing a shell on this machine: the proof the
+# terminal embeds (spec §27).
+[[example]]
+name = "embed"
+
+# The same view on an iPhone, over a shell in the process that echoes what
+# is typed. Builds on a Mac too.
+[[example]]
+name = "phone"

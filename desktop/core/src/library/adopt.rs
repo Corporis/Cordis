@@ -14,7 +14,7 @@ use crate::totp::Totp;
 const ALREADY_IDENTIFIED: &str = "This device already has an identity.";
 const NOT_A_KEY: &str = "This is not a private key.";
 const NOT_A_SEED: &str = "This is not a one-time-code seed.";
-const TOO_LONG: &str = "This password is longer than Tether keeps.";
+const TOO_LONG: &str = "This password is longer than Cordis keeps.";
 
 impl Library {
     /// Device trust, written whole as Swift shaped it. A new identity
@@ -115,7 +115,7 @@ impl Library {
         let bound = pair(&self.snapshot, "passwordBindings", host).and_then(Value::as_str);
         let (item, new) = (bound.map_or_else(new_id, str::to_owned), bound.is_none());
         let address = address_of(&live(&self.snapshot, host)?["profile"]);
-        keychain.remember(&item, &format!("Tether — {address}"), password)?;
+        keychain.remember(&item, &format!("Cordis — {address}"), password)?;
         let kept = self.update(keychain, false, |state| {
             let mut record = live(state, host)?;
             remove(&mut record, "forgetSharedPassword");

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tether_plugin::Lease;
+use cordis_plugin::Lease;
 
 use crate::client::client_of;
 use crate::sessions::{self, Session};
@@ -422,8 +422,8 @@ impl Core {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease};
-    use tether_plugin::{Attachment, Tab};
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease};
+    use cordis_plugin::{Attachment, Tab};
 
     use super::*;
     use crate::fixtures::{info, opened};
@@ -524,7 +524,7 @@ mod tests {
         let surface = Blank::shared();
         let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
         let result =
-            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
+            cordis_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
         assert_eq!(result, Err(NO_NAME.into()));
         assert!(surface.lines.lock().unwrap().is_empty());
     }
@@ -539,7 +539,7 @@ mod tests {
         let surface = Blank::shared();
         let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
         let result =
-            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+            cordis_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
         assert_eq!(result, Err(NO_NAME.into()));
         assert!(surface.lines.lock().unwrap().is_empty());
     }
@@ -563,7 +563,7 @@ mod tests {
             *surface.tty.lock().unwrap() = Some("/dev/pts/5".into());
             let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
             let result =
-                tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+                cordis_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
             assert_eq!(result, expected, "{listing:?}");
             assert_eq!(surface.lines.lock().unwrap().len(), usize::from(expected.is_ok()));
         }
@@ -580,7 +580,7 @@ mod tests {
             let surface = Blank::at_prompt();
             let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
             let result =
-                tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
+                cordis_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), Some(3)));
             assert_eq!(result, Ok(()), "{listing:?}");
             assert_eq!(
                 *surface.lines.lock().unwrap(),
@@ -601,7 +601,7 @@ mod tests {
         *surface.waits.lock().unwrap() = Some(false);
         let (_, tab) = opened("lab", &host, Some(lease), surface.clone());
         let result =
-            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+            cordis_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
         assert_eq!(result, Err(PROGRAM_IN_FRONT.into()));
         assert!(surface.lines.lock().unwrap().is_empty());
     }
@@ -618,7 +618,7 @@ mod tests {
         *surface.waits.lock().unwrap() = Some(false);
         let (_, tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
         let result =
-            tether_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
+            cordis_plugin::testing::block_on(tab.core.open_session(info("$1", "dev"), None));
         assert_eq!(result, Ok(()));
         assert!(surface.lines.lock().unwrap().is_empty());
         assert!(lease.commands().iter().any(|command| command.contains("switch-client")));
@@ -656,11 +656,11 @@ mod tests {
         let mut tab = dropped_from_dev(&Tmux::default(), &host, surface.clone());
         let lease = redialled();
         tab.connection_changed(Some(lease.clone()));
-        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease.clone())), Ok(()));
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease.clone())), Ok(()));
         assert_eq!(*surface.lines.lock().unwrap(), ["tmux attach-session -t 'dev'"]);
         // Once: the next read leaves the shell alone.
         tab.core.forget_shell();
-        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert_eq!(surface.lines.lock().unwrap().len(), 1);
     }
 
@@ -673,7 +673,7 @@ mod tests {
         let lease = redialled();
         lease.respond(sessions::LIST_SESSIONS, "$1|0|renamed\n");
         tab.connection_changed(Some(lease.clone()));
-        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert!(surface.lines.lock().unwrap().is_empty());
 
         let surface = Blank::at_prompt();
@@ -689,7 +689,7 @@ mod tests {
         other.core.set_shell("$1");
         let lease = redialled();
         tab.connection_changed(Some(lease.clone()));
-        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert!(surface.lines.lock().unwrap().is_empty());
     }
 
@@ -702,7 +702,7 @@ mod tests {
         tab.connection_changed(None);
         let lease = redialled();
         tab.connection_changed(Some(lease.clone()));
-        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert!(surface.lines.lock().unwrap().is_empty());
     }
 
@@ -714,7 +714,7 @@ mod tests {
         let (_, mut tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
         tab.restore_state(br#"{"sessionID":"$2","sessionName":"ops"}"#);
         tab.core.finish(Ok(()));
-        assert_eq!(tether_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert_eq!(*surface.lines.lock().unwrap(), ["tmux attach-session -t 'ops'"]);
     }
 

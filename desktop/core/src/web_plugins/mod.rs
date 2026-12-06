@@ -4,7 +4,7 @@
 //! it under application support, registers it after the built-in plugins,
 //! and opens panel pages when shown. Status contributions also keep a hidden
 //! page alive while enabled, independently of terminal tabs. The page calls
-//! `tether.call`. It does not load native code. The script runner is the
+//! `cordis.call`. It does not load native code. The script runner is the
 //! `web` feature; without it a package still installs and its page stays
 //! idle. On a Mac the app shows the page in the inspector. The files that
 //! page may read are decided here, before any web view is opened.
@@ -50,7 +50,7 @@ pub fn register_installed(registry: &mut Registry) {
     let Some(dir) = directory() else { return };
     for package in load(&dir) {
         if let Err(error) = registry.register_package(package) {
-            eprintln!("tether-desktop: plugins: {error}");
+            eprintln!("cordis-desktop: plugins: {error}");
         }
     }
 }

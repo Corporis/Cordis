@@ -1,6 +1,6 @@
 # shell — a shell — colour, a wide character, and a prompt redrawn
 #
-# 524 bytes at 80x24. Regenerate with TETHER_BLESS=1.
+# 524 bytes at 80x24. Regenerate with CORDIS_BLESS=1.
 
 ── after 262 of 524 bytes ──
 80x24 · cursor (4,32) Block · alt off · appkeys off · bracketed off · mouse off · wrap on

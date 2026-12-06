@@ -1,0 +1,16 @@
+[package]
+name = "cordis-terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Terminal engine boundary: bytes in, screen state and damage out."
+
+# NOTE: this crate must never depend on cordis-ssh, russh, or anything that
+# reaches a network. The byte-stream boundary (spec §8) is proved here, by the
+# dependency graph, not by good intentions. `cargo tree` is the test.
+[dependencies]
+ghostty-vt = "=0.9.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tracing = { workspace = true }
+serde = { version = "1", features = ["derive"] }

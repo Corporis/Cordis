@@ -3,7 +3,7 @@
 //! asking. Kept in the plugin's own storage; shown under its switch in
 //! Settings ▸ Extensions.
 
-use tether_plugin::{Host, Notice, Row, SettingsEvent};
+use cordis_plugin::{Host, Notice, Row, SettingsEvent};
 
 /// Decimal megabytes, the same counting the size in the question uses.
 const ASK_ABOVE: &str = "askAboveMegabytes";
@@ -87,7 +87,7 @@ pub fn setting(host: &dyn Host, event: &SettingsEvent) {
 
 #[cfg(test)]
 mod tests {
-    use tether_plugin::testing::FakeHost;
+    use cordis_plugin::testing::FakeHost;
 
     use super::*;
 

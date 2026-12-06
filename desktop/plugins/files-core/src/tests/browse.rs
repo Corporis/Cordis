@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
 
-use tether_plugin::testing::{FakeShelf, block_on};
-use tether_plugin::{Attachment, FileKind, Plugin, Pointed};
+use cordis_plugin::testing::{FakeShelf, block_on};
+use cordis_plugin::{Attachment, FileKind, Plugin, Pointed};
 
 use super::{browser, entry, names, open_on, rows};
 use crate::model::PREVIEW_LIMIT;
@@ -217,7 +217,7 @@ fn a_printed_path_on_this_machine_shows_in_the_file_manager() {
     let pointed = Pointed { path: "plot.png".into(), directory: Some("/home/a".into()) };
     let titles: Vec<_> =
         tab.link_actions(&pointed).into_iter().map(|action| action.title).collect();
-    let show = tether_plugin::text::SHOW_IN_FILE_MANAGER;
+    let show = cordis_plugin::text::SHOW_IN_FILE_MANAGER;
     assert_eq!(titles, ["Quick Look", "Show in Files", show, "Download"]);
     block_on(tab.inner.perform_now(crate::SHOW_LOCALLY, &pointed));
     assert_eq!(*host.revealed.lock().unwrap(), ["/home/a/plot.png"]);
@@ -233,7 +233,7 @@ fn opening_in_the_editor_says_when_to_ask_before_downloading() {
     let files = super::plugin();
     files.setting(
         &*host,
-        &tether_plugin::SettingsEvent::Changed("askAboveMegabytes".into(), "200".into()),
+        &cordis_plugin::SettingsEvent::Changed("askAboveMegabytes".into(), "200".into()),
     );
     block_on(tab.inner.perform_now("edit", &pointed));
     assert!(shelf.calls().contains(&"edit /home/a/plot.png 200000000".to_owned()));

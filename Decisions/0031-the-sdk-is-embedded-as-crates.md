@@ -2,17 +2,17 @@
 
 Status: accepted
 Date: 2026-11-23
-Amends: 0027 (`tether-ffi`, the Swift facade, the spec's mirror)
+Amends: 0027 (`cordis-ffi`, the Swift facade, the spec's mirror)
 
 ## Context
 
-0027 left two things waiting on an outside consumer. `tether-ffi` stayed as
+0027 left two things waiting on an outside consumer. `cordis-ffi` stayed as
 a plain Rust facade for the types the desktop used, and the Swift facade was
 to be designed again with `molab-apple`, the consumer that mirrored the spec
 byte-for-byte. `molab-apple` is gone.
 
-Without a binding, `tether-ffi` was a second public API laid over
-`tether-core`. It had its own `Session` wrapping the core's
+Without a binding, `cordis-ffi` was a second public API laid over
+`cordis-core`. It had its own `Session` wrapping the core's
 `TerminalSession`, its own errors, frames, input, links, routes and
 transfers, and the core's own versions of most of them beside it. A
 consumer had two ways to hold one session, and a change had two places to go.
@@ -20,20 +20,20 @@ consumer had two ways to hold one session, and a change had two places to go.
 The terminal view could not be embedded. `desktop/src/canvas.rs` was
 `impl Render for Desktop`. One terminal's child surface, grid, input, IME,
 pointer, selection, links and wheel were the desktop's own code, keyed by its
-pane ids. Another GPUI program could not show a Tether terminal without
+pane ids. Another GPUI program could not show a Cordis terminal without
 copying it.
 
 ## Decision
 
-**An application embeds Tether as two crates.**
+**An application embeds Cordis as two crates.**
 
-- **`tether-core` is the one public API.** It has one `TerminalSession`,
+- **`cordis-core` is the one public API.** It has one `TerminalSession`,
   with its leases (`Connection`, `Forwards`), its files (`RemoteFiles`), its
-  history archive, `TetherError` and the frontend contract (`ScreenFrame`,
+  history archive, `CordisError` and the frontend contract (`ScreenFrame`,
   `FrameUpdate`, `Input`, `Link`). Each of these is one type, not a facade
-  over another. `tether-ffi` is deleted.
-- **`tether-view` is the view.** Without features it draws a session's frames
-  with `tether-render` (`RenderSurface`, `frame_of`) and links no toolkit.
+  over another. `cordis-ffi` is deleted.
+- **`cordis-view` is the view.** Without features it draws a session's frames
+  with `cordis-render` (`RenderSurface`, `frame_of`) and links no toolkit.
   With `gpui`, `TerminalView` is one terminal that a GPUI program places in its
   own layout:
   - The view owns its child surface, grid, input, IME, selection, scrolling
@@ -53,14 +53,14 @@ copying it.
 
 ## Consequences
 
-- `crates/tether-view/examples/embed.rs` is a whole GPUI program with a local
+- `crates/cordis-view/examples/embed.rs` is a whole GPUI program with a local
   shell in one `TerminalView`, built by the gate. It is the spec's §27
   criterion as code.
 - `check.py` keeps the edges:
-  - `tether-core` and `tether-render` link no GPUI.
-  - `tether-view` links GPUI only with `gpui`.
-  - `tether-view` reaches no `tether-ui`, `tether-plugin` or
-    `tether-desktop`.
+  - `cordis-core` and `cordis-render` link no GPUI.
+  - `cordis-view` links GPUI only with `gpui`.
+  - `cordis-view` reaches no `cordis-ui`, `cordis-plugin` or
+    `cordis-desktop`.
 - A small helper that finds GPUI's AppKit content view exists in both the
   view's and the desktop's platform modules. Sharing it would make one depend
   on the other in the wrong direction.
@@ -71,4 +71,4 @@ copying it.
 - The Windows child surface (0022): `ChildSurface` on Windows is still the
   stand-in, so the view draws nothing there.
 - A Swift or other non-Rust consumer. One would choose its own binding over
-  `tether-core`; nothing here waits for it.
+  `cordis-core`; nothing here waits for it.

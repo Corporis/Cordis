@@ -3,28 +3,28 @@
 //! account-wide policies every such application links to, and a service
 //! token per device.
 //!
-//! - **Tether devices** (`non_identity`): the service tokens of the devices
+//! - **Cordis devices** (`non_identity`): the service tokens of the devices
 //!   that hold an API token. Admitting a device adds its token; revoking
 //!   one deletes the token, and with it every way that device had in.
-//! - **Tether people** (`allow`): the emails that may sign in through a
+//! - **Cordis people** (`allow`): the emails that may sign in through a
 //!   browser — what a device without a service token does.
 //!
-//! The machines (tunnels) and devices (service tokens) Tether made are told
-//! from a person's others by their `tether-` names.
+//! The machines (tunnels) and devices (service tokens) Cordis made are told
+//! from a person's others by their `cordis-` names.
 
 use serde_json::{Value, json};
 
 use super::access::DeviceToken;
 use super::api::{ApiError, Client, Health, TUNNEL_PREFIX};
 
-pub const DEVICES_POLICY: &str = "Tether devices";
-pub const PEOPLE_POLICY: &str = "Tether people";
+pub const DEVICES_POLICY: &str = "Cordis devices";
+pub const PEOPLE_POLICY: &str = "Cordis people";
 /// How long a device's service token lasts before it is made again.
 const TOKEN_DURATION: &str = "8760h";
 /// How long a browser sign-in lasts.
 const SESSION: &str = "24h";
 
-/// A tunnel Tether made, as Cloudflare lists it.
+/// A tunnel Cordis made, as Cloudflare lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     pub account: String,
@@ -45,7 +45,7 @@ pub struct Device {
     pub expires: Option<String>,
 }
 
-/// One account, as Settings ▸ Network shows it: the machines Tether made
+/// One account, as Settings ▸ Network shows it: the machines Cordis made
 /// there, and — when the token may see Access — the devices let in and the
 /// emails that may sign in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +67,7 @@ fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_owned()
 }
 
-/// A name Tether gave, as a person reads it: `tether-gpu-box-1a2b3c` is
+/// A name Cordis gave, as a person reads it: `cordis-gpu-box-1a2b3c` is
 /// `gpu-box`. A name of another shape is shown as it is.
 pub fn shown_name(name: &str) -> &str {
     let Some(rest) = name.strip_prefix(TUNNEL_PREFIX) else { return name };
@@ -83,7 +83,7 @@ pub fn shown_name(name: &str) -> &str {
     }
 }
 
-/// `tether-<device>-<suffix>`, in what a name may hold.
+/// `cordis-<device>-<suffix>`, in what a name may hold.
 pub fn device_token_name(device: &str) -> String {
     super::api::tunnel_name(device)
 }
@@ -136,7 +136,7 @@ impl Client<'_> {
         }
     }
 
-    /// Lets `token` in to every Tether application in `account`: the
+    /// Lets `token` in to every Cordis application in `account`: the
     /// devices policy, made when there is none, with the token among its
     /// rules. Rules for tokens that are gone are dropped. The policy's id.
     pub fn admit(&self, account: &str, token: &str) -> Result<String, ApiError> {
@@ -181,7 +181,7 @@ impl Client<'_> {
     }
 
     /// Who may sign in through a browser: the people policy, made when
-    /// there is none and linked to every Tether application. At least one
+    /// there is none and linked to every Cordis application. At least one
     /// email — a policy that lets nobody in is no policy.
     pub fn set_people(&self, account: &str, emails: &[String]) -> Result<(), ApiError> {
         if emails.is_empty() {
@@ -198,7 +198,7 @@ impl Client<'_> {
             None => {
                 self.call("POST", &format!("/accounts/{account}/access/policies"), Some(body))?;
                 // Applications made before it was are linked to it now.
-                for app in self.tether_apps(account)? {
+                for app in self.cordis_apps(account)? {
                     let domain = text(&app, "domain");
                     let name = text(&app, "name");
                     self.save_app(account, Some(&text(&app, "id")), &domain, &name)?;
@@ -208,7 +208,7 @@ impl Client<'_> {
         Ok(())
     }
 
-    fn tether_apps(&self, account: &str) -> Result<Vec<Value>, ApiError> {
+    fn cordis_apps(&self, account: &str) -> Result<Vec<Value>, ApiError> {
         let found = self.call("GET", &format!("/accounts/{account}/access/apps"), None)?;
         Ok(found
             .as_array()
@@ -219,7 +219,7 @@ impl Client<'_> {
             .collect())
     }
 
-    /// The application at `hostname` — Tether's when it is named so.
+    /// The application at `hostname` — Cordis's when it is named so.
     fn app_at(&self, account: &str, hostname: &str) -> Result<Option<Value>, ApiError> {
         let found = self.call(
             "GET",
@@ -248,7 +248,7 @@ impl Client<'_> {
                 return Err(ApiError::Refused {
                     status: 409,
                     message: format!(
-                        "{hostname} is already behind an Access application that is not Tether's"
+                        "{hostname} is already behind an Access application that is not Cordis's"
                     ),
                 });
             }
@@ -310,9 +310,9 @@ impl Client<'_> {
         }
     }
 
-    /// The application Tether put on `hostname`, if any — for a machine
+    /// The application Cordis put on `hostname`, if any — for a machine
     /// found in the account rather than in the library.
-    pub fn tether_app_at(&self, account: &str, hostname: &str) -> Result<Option<String>, ApiError> {
+    pub fn cordis_app_at(&self, account: &str, hostname: &str) -> Result<Option<String>, ApiError> {
         Ok(self
             .app_at(account, hostname)?
             .filter(|app| text(app, "name").starts_with(APP_PREFIX))
@@ -320,7 +320,7 @@ impl Client<'_> {
     }
 
     /// Every account the token sees — or, when it may not list them, those
-    /// `known` from the library — with what Tether has in each.
+    /// `known` from the library — with what Cordis has in each.
     pub fn inventory(&self, known: &[String]) -> Result<Vec<Account>, ApiError> {
         let mut accounts = self.accounts().unwrap_or_default();
         for id in known {
@@ -341,7 +341,7 @@ impl Client<'_> {
             .collect()
     }
 
-    /// The tunnels Tether made in `account`, with what each reaches.
+    /// The tunnels Cordis made in `account`, with what each reaches.
     pub fn machines(&self, account: &str) -> Result<Vec<Machine>, ApiError> {
         let found = self.call(
             "GET",
@@ -374,7 +374,7 @@ impl Client<'_> {
         Ok(machines)
     }
 
-    /// The service tokens Tether made in `account`.
+    /// The service tokens Cordis made in `account`.
     pub fn devices(&self, account: &str) -> Result<Vec<Device>, ApiError> {
         let found =
             self.call("GET", &format!("/accounts/{account}/access/service_tokens"), None)?;
@@ -422,8 +422,8 @@ impl Client<'_> {
     }
 }
 
-/// What every Access application Tether makes is called by.
-const APP_PREFIX: &str = "Tether — ";
+/// What every Access application Cordis makes is called by.
+const APP_PREFIX: &str = "Cordis — ";
 
 fn app_name(label: &str) -> String {
     format!("{APP_PREFIX}{label}")
@@ -444,12 +444,12 @@ mod tests {
             .answer(
                 "GET",
                 "/accounts/A/access/service_tokens",
-                json!([{"id": "OLD", "name": "tether-mac-1"}, {"id": "NEW", "name": "tether-mac-2"}, {"id": "X", "name": "ci"}]),
+                json!([{"id": "OLD", "name": "cordis-mac-1"}, {"id": "NEW", "name": "cordis-mac-2"}, {"id": "X", "name": "ci"}]),
             )
             .answer(
                 "GET",
                 "/accounts/A/access/policies",
-                json!([{"id": "P", "name": "Tether devices", "include": [
+                json!([{"id": "P", "name": "Cordis devices", "include": [
                     {"service_token": {"token_id": "OLD"}},
                     {"service_token": {"token_id": "GONE"}},
                 ]}]),
@@ -480,12 +480,12 @@ mod tests {
     }
 
     #[test]
-    fn an_application_links_both_policies_and_is_tethers_alone() {
+    fn an_application_links_both_policies_and_is_cordiss_alone() {
         let table = Table::default()
             .answer(
                 "GET",
                 "/accounts/A/access/policies",
-                json!([{"id": "D", "name": "Tether devices"}, {"id": "P", "name": "Tether people"}]),
+                json!([{"id": "D", "name": "Cordis devices"}, {"id": "P", "name": "Cordis people"}]),
             )
             .answer("POST", "/accounts/A/access/apps", json!({"id": "APP", "aud": "AUD"}));
         let app = client(&table).protect("A", "box.example.org", "GPU Box", None).unwrap();
@@ -493,7 +493,7 @@ mod tests {
         let body = table.body("POST", "/accounts/A/access/apps").unwrap();
         assert_eq!(body["type"], "self_hosted");
         assert_eq!(body["domain"], "box.example.org");
-        assert_eq!(body["name"], "Tether — GPU Box");
+        assert_eq!(body["name"], "Cordis — GPU Box");
         assert_eq!(
             body["policies"],
             json!([{"id": "D", "precedence": 1}, {"id": "P", "precedence": 2}])
@@ -519,7 +519,7 @@ mod tests {
         let token = client(&table).create_device_token("A", "Roy's Mac").unwrap();
         assert_eq!((token.id.as_str(), token.client_secret.as_str()), ("T", "csecret"));
         let body = table.body("POST", "/accounts/A/access/service_tokens").unwrap();
-        assert!(body["name"].as_str().unwrap().starts_with("tether-roy-s-mac-"));
+        assert!(body["name"].as_str().unwrap().starts_with("cordis-roy-s-mac-"));
         let empty = Table::default().answer(
             "POST",
             "/accounts/A/access/service_tokens",
@@ -533,7 +533,7 @@ mod tests {
         let only = Table::default().answer(
             "GET",
             "/accounts/A/access/policies",
-            json!([{"id": "P", "name": "Tether devices", "include": [{"service_token": {"token_id": "T"}}]}]),
+            json!([{"id": "P", "name": "Cordis devices", "include": [{"service_token": {"token_id": "T"}}]}]),
         );
         client(&only).revoke("A", "T").unwrap();
         let writes: Vec<(String, String)> =
@@ -546,7 +546,7 @@ mod tests {
         let two = Table::default().answer(
             "GET",
             "/accounts/A/access/policies",
-            json!([{"id": "P", "name": "Tether devices", "include": [
+            json!([{"id": "P", "name": "Cordis devices", "include": [
                 {"service_token": {"token_id": "T"}}, {"service_token": {"token_id": "U"}}]}]),
         );
         client(&two).revoke("A", "T").unwrap();
@@ -557,12 +557,12 @@ mod tests {
     }
 
     #[test]
-    fn only_tethers_own_machines_and_devices_are_listed() {
+    fn only_cordiss_own_machines_and_devices_are_listed() {
         let table = Table::default()
             .answer(
                 "GET",
-                "/accounts/A/cfd_tunnel?is_deleted=false&include_prefix=tether-",
-                json!([{"id": "T", "name": "tether-gpu-1", "status": "healthy"}, {"id": "O", "name": "office", "status": "down"}]),
+                "/accounts/A/cfd_tunnel?is_deleted=false&include_prefix=cordis-",
+                json!([{"id": "T", "name": "cordis-gpu-1", "status": "healthy"}, {"id": "O", "name": "office", "status": "down"}]),
             )
             .answer(
                 "GET",
@@ -572,7 +572,7 @@ mod tests {
             .answer(
                 "GET",
                 "/accounts/A/access/service_tokens",
-                json!([{"id": "S", "name": "tether-mac-1", "expires_at": "2027-01-01T00:00:00Z"}, {"id": "C", "name": "ci"}]),
+                json!([{"id": "S", "name": "cordis-mac-1", "expires_at": "2027-01-01T00:00:00Z"}, {"id": "C", "name": "ci"}]),
             );
         let machines = client(&table).machines("A").unwrap();
         assert_eq!(machines.len(), 1);
@@ -584,10 +584,10 @@ mod tests {
     }
 
     #[test]
-    fn a_name_tether_gave_reads_as_what_it_was_given_for() {
-        assert_eq!(shown_name("tether-gpu-box-1a2b3c"), "gpu-box");
-        assert_eq!(shown_name("tether-gpu-box"), "gpu-box");
-        assert_eq!(shown_name("tether-1a2b3c"), "1a2b3c");
+    fn a_name_cordis_gave_reads_as_what_it_was_given_for() {
+        assert_eq!(shown_name("cordis-gpu-box-1a2b3c"), "gpu-box");
+        assert_eq!(shown_name("cordis-gpu-box"), "gpu-box");
+        assert_eq!(shown_name("cordis-1a2b3c"), "1a2b3c");
         assert_eq!(shown_name("office"), "office");
     }
 

@@ -21,6 +21,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::time::Instant;
 
+use cordis_desktop_core::quick::{self, Preferences};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
@@ -29,7 +30,6 @@ use objc2_app_kit::{
     NSWindowTabbingMode,
 };
 use objc2_foundation::{NSRect, NSSize};
-use tether_desktop_core::quick::{self, Preferences};
 
 use super::CloseDecision;
 use super::mac::later;
@@ -79,7 +79,7 @@ struct Quick {
     hotkeys: Vec<NonNull<c_void>>,
     /// The shortcut slots Carbon would not register.
     refused: [bool; 2],
-    bindings: [Option<tether_desktop_core::keys::KeyBinding>; 2],
+    bindings: [Option<cordis_desktop_core::keys::KeyBinding>; 2],
     handler: Option<NonNull<c_void>>,
     holds_menu_bar: bool,
     summoning: bool,
@@ -161,7 +161,7 @@ pub fn attach(title: &str) {
     swizzle_panel();
     swizzle_failed_exit();
     let Some(window) = find_window(title, marker) else {
-        eprintln!("tether-desktop: quick terminal: window missing");
+        eprintln!("cordis-desktop: quick terminal: window missing");
         return;
     };
     prepare(&window);
@@ -244,7 +244,7 @@ pub fn toggle() {
 
 /// Registers the shortcut's chords. `true` for a slot that is set and could
 /// not be registered: another app owns it, or the key has no code here.
-pub fn shortcuts(bindings: [Option<tether_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
+pub fn shortcuts(bindings: [Option<cordis_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
     let mut refused = [false, false];
     with_mut(|quick| {
         if quick.bindings != bindings {
@@ -342,6 +342,6 @@ fn save_frames(quick: &Preferences) {
     // Best effort: a frame not remembered only means the window comes back
     // at its last saved place. Nothing a person could do about it is lost.
     if let Err(error) = prefs.try_save() {
-        eprintln!("tether-desktop: the window frame was not remembered: {error}");
+        eprintln!("cordis-desktop: the window frame was not remembered: {error}");
     }
 }

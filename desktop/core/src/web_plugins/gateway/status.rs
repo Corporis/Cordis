@@ -5,8 +5,8 @@ use std::ops::RangeInclusive;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
+use cordis_plugin::{Status, TabIndicator};
 use serde_json::{Map, Value, json};
-use tether_plugin::{Status, TabIndicator};
 
 use super::validate::{err, json_value, object, ok, terminal_target};
 use super::{Bridge, MAX_TITLE, Marks};

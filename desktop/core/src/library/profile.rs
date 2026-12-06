@@ -1,5 +1,5 @@
-//! A host's profile as the Mac app shapes it: a new one, its validation and
-//! digest, and the identifiers and dates written as Swift writes them.
+//! A host's profile: a new one, its validation and digest, and the identifiers
+//! and dates in the library's record format.
 
 use std::collections::BTreeSet;
 

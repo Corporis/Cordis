@@ -14,19 +14,19 @@ embed_services_intents() {
   printf '%s' '["AppIntent","AppEntity","AppEnum","AppIntentsPackage","AppShortcutsProvider","DynamicOptionsProvider","EntityQuery","TransientEntity"]' \
     > "$work/protocols.json"
   # Compiled for its constants alone; the library itself is SwiftPM's.
-  xcrun --sdk "$sdk" swiftc -parse-as-library -wmo -module-name TetherDesktopServices \
+  xcrun --sdk "$sdk" swiftc -parse-as-library -wmo -module-name CordisDesktopServices \
     -target "$target" -emit-const-values-path "$work/services.swiftconstvalues" \
     -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" \
-    -c apple/Sources/TetherDesktopServices/*.swift -o "$work/services.o" >&2 \
+    -c apple/Sources/CordisDesktopServices/*.swift -o "$work/services.o" >&2 \
     || { rm -rf "$work"; return 1; }
-  ls "$PWD"/apple/Sources/TetherDesktopServices/*.swift > "$work/sources.txt"
+  ls "$PWD"/apple/Sources/CordisDesktopServices/*.swift > "$work/sources.txt"
   echo "$work/services.swiftconstvalues" > "$work/constants.txt"
   sdk_root=$(xcrun --sdk "$sdk" --show-sdk-path)
   toolchain=$(dirname "$(dirname "$(dirname "$(xcrun --find swiftc)")")")
   xcode=$(xcodebuild -version | awk '/Build version/ { print $3 }')
   rm -rf "$output/Metadata.appintents"
   xcrun appintentsmetadataprocessor --force --no-app-shortcuts-localization \
-    --output "$output" --toolchain-dir "$toolchain" --module-name TetherDesktopServices \
+    --output "$output" --toolchain-dir "$toolchain" --module-name CordisDesktopServices \
     --sdk-root "$sdk_root" --xcode-version "$xcode" --platform-family "$family" \
     --deployment-target 26.0 --target-triple "$target" \
     --source-file-list "$work/sources.txt" --swift-const-vals-list "$work/constants.txt" \

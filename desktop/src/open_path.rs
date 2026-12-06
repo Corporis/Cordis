@@ -4,8 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use cordis_desktop_core::dialog::{Action, Dialog, Field, FieldKind};
 use gpui::{Context, Window};
-use tether_desktop_core::dialog::{Action, Dialog, Field, FieldKind};
 
 use crate::platform;
 use crate::workspace::Desktop;

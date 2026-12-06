@@ -1,9 +1,9 @@
 //! The pages that show this app's own settings: General, Appearance and
 //! History.
 
-use tether_desktop_core::quick::{CloseWindow, Preferences};
-use tether_desktop_core::settings::Section;
-use tether_ui::{Group, Page, Row, Tone};
+use cordis_desktop_core::quick::{CloseWindow, Preferences};
+use cordis_desktop_core::settings::Section;
+use cordis_ui::{Group, Page, Row, Tone};
 
 /// `10,000 lines`, or Unlimited.
 pub(in crate::settings_window) fn history_limit_label(lines: Option<u64>) -> String {
@@ -76,8 +76,8 @@ fn appearance_picker(id: &str, label: &str, value: String) -> Row {
 /// Appearance, Theme, the glass's opacity while it is Frosted Glass, and
 /// the tab layout.
 fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
-    use tether_desktop_core::appearance::Theme;
-    use tether_desktop_core::appearance_menu::{OPACITY, SCHEME, TAB_LAYOUT, THEME, percent_label};
+    use cordis_desktop_core::appearance::Theme;
+    use cordis_desktop_core::appearance_menu::{OPACITY, SCHEME, TAB_LAYOUT, THEME, percent_label};
     let terminal = prefs.terminal;
     let mut rows = vec![
         appearance_picker(SCHEME, "Appearance", terminal.scheme.label().into()),
@@ -109,7 +109,7 @@ fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
 
 /// Size, padding, and the faces the grid is drawn in.
 fn appearance_terminal_rows(prefs: &Preferences) -> Vec<Row> {
-    use tether_desktop_core::appearance_menu::{
+    use cordis_desktop_core::appearance_menu::{
         FACE, FONT_SIZE, IMPORT_FONT, PADDING, WIDE_FACE, face_label, points,
     };
     let faces = crate::pane::font_faces();
@@ -133,7 +133,7 @@ fn appearance_terminal_rows(prefs: &Preferences) -> Vec<Row> {
 /// `unregistered` names the quick terminal's chords the system refused —
 /// ones another app owns — and is empty when there are none.
 pub(in crate::settings_window) fn general_page(shortcut: &str, unregistered: &str) -> Page {
-    let prefs = tether_desktop_core::quick::Preferences::load();
+    let prefs = cordis_desktop_core::quick::Preferences::load();
     general_rows(shortcut, unregistered, &prefs)
 }
 
@@ -257,14 +257,14 @@ fn quick_group(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Group
 /// What the Close button does, as the picker names it.
 pub(in crate::settings_window) fn close_label(close: CloseWindow) -> &'static str {
     match close {
-        CloseWindow::Hide => "Hide Tether",
-        CloseWindow::Quit => "Quit Tether",
+        CloseWindow::Hide => "Hide Cordis",
+        CloseWindow::Quit => "Quit Cordis",
     }
 }
 
 /// `LastTabPreference`, as the picker names each.
 pub(in crate::settings_window) fn last_tab_label(quit: bool) -> &'static str {
-    if quit { "Quit Tether" } else { "Keep Window Open" }
+    if quit { "Quit Cordis" } else { "Keep Window Open" }
 }
 
 #[cfg(test)]
@@ -320,7 +320,7 @@ mod tests {
         assert!(Preferences::parse(&quit.to_json()).quit_after_last_tab);
         assert!(!Preferences::parse(&Preferences::default().to_json()).quit_after_last_tab);
         assert!(!Preferences::parse("{}").quit_after_last_tab);
-        assert_eq!(last_tab_label(true), "Quit Tether");
+        assert_eq!(last_tab_label(true), "Quit Cordis");
     }
 
     #[test]

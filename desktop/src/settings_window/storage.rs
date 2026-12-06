@@ -1,10 +1,10 @@
 //! Settings ▸ Files: what the copies of remote files take, where they are,
 //! and clearing the cache (`crate::cache`).
 
+use cordis_desktop_core::settings::Section;
+use cordis_desktop_core::ssh_config::abbreviate;
+use cordis_ui::{Group, Icon, Page, Row, RowAction, Tone};
 use gpui::Context;
-use tether_desktop_core::settings::Section;
-use tether_desktop_core::ssh_config::abbreviate;
-use tether_ui::{Group, Icon, Page, Row, RowAction, Tone};
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -31,7 +31,7 @@ impl Storage {
     /// Walks both directories, after letting go of the stranded edit copies
     /// with nothing unsent: not for the window's thread. `targets` are the
     /// hosts' profiles as they are now.
-    fn measure(targets: &[tether_desktop_core::history::Target]) -> Self {
+    fn measure(targets: &[cordis_desktop_core::history::Target]) -> Self {
         let stranded = stranded_edits(targets);
         Self { cache: crate::cache::bytes(), editing: editing_bytes(), stranded }
     }
@@ -49,14 +49,14 @@ fn editing_bytes() -> Option<u64> {
 
 #[cfg(target_os = "macos")]
 fn stranded_edits(
-    targets: &[tether_desktop_core::history::Target],
+    targets: &[cordis_desktop_core::history::Target],
 ) -> Option<(usize, std::path::PathBuf)> {
     crate::file_edit::stranded_edits(targets)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn stranded_edits(
-    _targets: &[tether_desktop_core::history::Target],
+    _targets: &[cordis_desktop_core::history::Target],
 ) -> Option<(usize, std::path::PathBuf)> {
     None
 }
@@ -87,7 +87,7 @@ impl Desktop {
         let targets: Vec<_> = self
             .hosts
             .iter()
-            .filter_map(|host| tether_desktop_core::history::Target::of(host, library))
+            .filter_map(|host| cordis_desktop_core::history::Target::of(host, library))
             .collect();
         cx.spawn(async move |this, cx| {
             let storage = cx
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(unmeasured.title, "Files");
         assert_eq!(unmeasured.groups[0].header.as_deref(), Some("Cache"));
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[0] else { panic!("location") };
-        assert!(value.ends_with(".cache/tether"), "{value}");
+        assert!(value.ends_with(".cache/cordis"), "{value}");
         assert!(value.chars().count() <= PATH_SHOWN, "{value}");
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[1] else { panic!("size") };
         assert_eq!(value, "Measuring…");

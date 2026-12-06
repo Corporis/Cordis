@@ -3,7 +3,7 @@
 //! called, how it reached its host, its history, and what was said about
 //! it once. Made and dropped only by [`super::Terminals`].
 
-use tether_desktop_core::hosts::Host;
+use cordis_desktop_core::hosts::Host;
 
 use crate::hosting::Stage;
 use crate::pane::Pane;
@@ -45,7 +45,7 @@ pub(crate) struct Attention {
     /// It asked while nobody watched, and has not been seen since: its
     /// chip says so, and further bells are not notified again.
     pub(crate) waiting: bool,
-    pub(crate) progress: Option<tether_core::terminal::Progress>,
+    pub(crate) progress: Option<cordis_core::terminal::Progress>,
 }
 
 impl Terminal {

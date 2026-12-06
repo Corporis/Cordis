@@ -5,6 +5,9 @@ use std::ptr::NonNull;
 use std::sync::Mutex;
 
 use block2::{DynBlock, RcBlock};
+use cordis_desktop_core::sync::lock;
+#[cfg(target_os = "macos")]
+use cordis_plugin::Notification;
 use objc2::{AnyThread, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
 use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
 #[cfg(target_os = "macos")]
@@ -15,9 +18,6 @@ use objc2_user_notifications::{
     UNNotificationRequest, UNNotificationResponse, UNNotificationSettings,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use tether_desktop_core::sync::lock;
-#[cfg(target_os = "macos")]
-use tether_plugin::Notification;
 use tokio::sync::oneshot;
 
 thread_local! {
@@ -26,7 +26,7 @@ thread_local! {
 
 define_class!(
     #[unsafe(super(NSObject))]
-    #[name = "TetherDesktopNotificationDelegate"]
+    #[name = "CordisDesktopNotificationDelegate"]
     struct Delegate;
 
     unsafe impl NSObjectProtocol for Delegate {}

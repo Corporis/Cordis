@@ -532,6 +532,139 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordis-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "cordis-files",
+ "cordis-local",
+ "cordis-ssh",
+ "cordis-terminal",
+ "cordis-tunnel",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "cordis-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "boa_engine",
+ "chrono",
+ "cordis-core",
+ "cordis-plugin",
+ "cordis-tunnel",
+ "cordis-ui",
+ "curve25519-dalek",
+ "dirs",
+ "flate2",
+ "getrandom 0.4.3",
+ "glob",
+ "hmac 0.12.1",
+ "p256",
+ "percent-encoding",
+ "poly1305",
+ "rusqlite",
+ "salsa20",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tokio",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "cordis-files"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "russh-sftp",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "cordis-fuzz"
+version = "0.0.0"
+dependencies = [
+ "arbitrary",
+ "cordis-desktop-core",
+ "cordis-terminal",
+ "libfuzzer-sys",
+]
+
+[[package]]
+name = "cordis-local"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "portable-pty",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "cordis-plugin"
+version = "0.1.0"
+dependencies = [
+ "cordis-ui",
+]
+
+[[package]]
+name = "cordis-ssh"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "p256",
+ "rand 0.10.2",
+ "russh",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "cordis-terminal"
+version = "0.1.0"
+dependencies = [
+ "ghostty-vt",
+ "image",
+ "serde",
+ "tracing",
+]
+
+[[package]]
+name = "cordis-tunnel"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "httparse",
+ "rustls",
+ "rustls-platform-verifier",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "url",
+]
+
+[[package]]
+name = "cordis-ui"
+version = "0.1.0"
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3361,138 +3494,6 @@ dependencies = [
  "rustix",
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "tether-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "rusqlite",
- "serde",
- "serde_json",
- "tether-files",
- "tether-local",
- "tether-ssh",
- "tether-terminal",
- "tether-tunnel",
- "thiserror 2.0.20",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tether-desktop-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "boa_engine",
- "chrono",
- "curve25519-dalek",
- "dirs",
- "flate2",
- "getrandom 0.4.3",
- "glob",
- "hmac 0.12.1",
- "p256",
- "poly1305",
- "rusqlite",
- "salsa20",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "tether-core",
- "tether-plugin",
- "tether-tunnel",
- "tether-ui",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "tether-files"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "russh-sftp",
- "thiserror 2.0.20",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "tether-fuzz"
-version = "0.0.0"
-dependencies = [
- "arbitrary",
- "libfuzzer-sys",
- "tether-desktop-core",
- "tether-terminal",
-]
-
-[[package]]
-name = "tether-local"
-version = "0.1.0"
-dependencies = [
- "libc",
- "portable-pty",
- "thiserror 2.0.20",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "tether-plugin"
-version = "0.1.0"
-dependencies = [
- "tether-ui",
-]
-
-[[package]]
-name = "tether-ssh"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "bytes",
- "russh",
- "thiserror 2.0.20",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "tether-terminal"
-version = "0.1.0"
-dependencies = [
- "ghostty-vt",
- "image",
- "serde",
- "thiserror 2.0.20",
- "tracing",
-]
-
-[[package]]
-name = "tether-tunnel"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "futures-util",
- "httparse",
- "rustls",
- "rustls-platform-verifier",
- "thiserror 2.0.20",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "tether-ui"
-version = "0.1.0"
 
 [[package]]
 name = "thin-vec"

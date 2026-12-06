@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn confirming_a_stale_key_cannot_replace_a_newer_pin() {
-        let dir = std::env::temp_dir().join(format!("tether-pins-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("cordis-pins-{}", uuid::Uuid::new_v4()));
         let path = dir.join("known_hosts.json");
         remember(&path, "server", 22, "ssh-ed25519", "SHA256:first").unwrap();
         let old = pins(&load_pins(&path).unwrap()).pop().unwrap();
@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn a_changed_key_replaces_the_pin_only_when_chosen() {
-        let dir = std::env::temp_dir().join(format!("tether-pins-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("cordis-pins-{}", uuid::Uuid::new_v4()));
         let path = dir.join("known_hosts.json");
         remember(&path, "server", 22, "ssh-ed25519", "SHA256:first").unwrap();
         replace(&path, "server", 22, "ssh-ed25519", "SHA256:second").unwrap();

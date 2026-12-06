@@ -120,7 +120,7 @@ fn keep(activity: Retained<AnyObject>) {
     let kind = kind.to_string();
     if kind == EXCHANGE {
         CAUGHT.with_borrow_mut(|caught| caught.push(activity));
-    } else if kind == tether_desktop_core::handoff::ACTIVITY {
+    } else if kind == cordis_desktop_core::handoff::ACTIVITY {
         let seen = OFFERED.with_borrow(|offered| {
             offered
                 .iter()

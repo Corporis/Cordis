@@ -2,9 +2,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cordis_plugin::testing::{Blank, FakeHost};
+use cordis_plugin::{BoxFuture, Host, Status, Tab, TerminalTarget};
 use serde_json::{Value, json};
-use tether_plugin::testing::{Blank, FakeHost};
-use tether_plugin::{BoxFuture, Host, Status, Tab, TerminalTarget};
 
 use super::{Bridge, INTERACTION_WINDOW, Indicators};
 use crate::web_plugins::manifest::{Contribution, Kind, Manifest};
@@ -413,7 +413,7 @@ fn storage_notify_ask_and_context_stay_inside_the_grant() {
     assert_eq!(value_of(&bridge.call("host.notice", note)), Value::Null);
     assert_eq!(
         host.notices.lock().unwrap()[0],
-        tether_plugin::Notice {
+        cordis_plugin::Notice {
             title: "Done".into(),
             body: "Built".into(),
             activation: Some("job-1".into())

@@ -11,7 +11,7 @@
 pub const SCRIPT: &str = include_str!("install-tunnel.sh");
 
 /// Makes the folders, closed to other accounts, and prints `$HOME`.
-pub const PREPARE: &str = "umask 077 && mkdir -p \"$HOME/.config/tether\" \"$HOME/.local/share/tether\" \"$HOME/.local/state/tether\" && chmod 700 \"$HOME/.config/tether\" && printf '%s' \"$HOME\"";
+pub const PREPARE: &str = "umask 077 && mkdir -p \"$HOME/.config/cordis\" \"$HOME/.local/share/cordis\" \"$HOME/.local/state/cordis\" && chmod 700 \"$HOME/.config/cordis\" && printf '%s' \"$HOME\"";
 
 /// Where things go under a home directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,9 +29,9 @@ impl Paths {
         let safe =
             home.starts_with('/') && !home.contains(['\'', '\n', '\r', '\0']) && home.len() < 1024;
         safe.then(|| Self {
-            script: format!("{home}/.local/share/tether/install-tunnel.sh"),
-            token: format!("{home}/.config/tether/tunnel.env"),
-            status: format!("{home}/.local/state/tether/install.status"),
+            script: format!("{home}/.local/share/cordis/install-tunnel.sh"),
+            token: format!("{home}/.config/cordis/tunnel.env"),
+            status: format!("{home}/.local/state/cordis/install.status"),
         })
     }
 }
@@ -153,16 +153,16 @@ mod tests {
     #[test]
     fn the_script_is_posix_sh_that_reads_its_token_from_the_file() {
         assert!(SCRIPT.starts_with("#!/bin/sh\n"));
-        assert!(SCRIPT.contains("EnvironmentFile=%h/.config/tether/tunnel.env"));
+        assert!(SCRIPT.contains("EnvironmentFile=%h/.config/cordis/tunnel.env"));
         assert!(!SCRIPT.contains("--token "), "the token is never an argument");
     }
 
     #[test]
     fn paths_are_built_only_from_a_home_a_shell_can_be_given() {
         let paths = Paths::under("/home/ada/").unwrap();
-        assert_eq!(paths.token, "/home/ada/.config/tether/tunnel.env");
+        assert_eq!(paths.token, "/home/ada/.config/cordis/tunnel.env");
         assert!(
-            start(&paths).contains("nohup sh '/home/ada/.local/share/tether/install-tunnel.sh'")
+            start(&paths).contains("nohup sh '/home/ada/.local/share/cordis/install-tunnel.sh'")
         );
         for bad in ["relative/home", "/home/o'brien", "/home/a\nb", ""] {
             assert!(Paths::under(bad).is_none(), "{bad:?}");

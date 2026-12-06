@@ -1,22 +1,22 @@
 //! The ways to a host: its address, its jump hosts, its tunnel.
 
-use tether_core::tunnel::{ProxyServer, Transport};
-use tether_core::{Jump, Route, TetherError};
-use tether_desktop_core::hosts::{ConnectionMethod, Host};
+use cordis_core::tunnel::{ProxyServer, Transport};
+use cordis_core::{CordisError, Jump, Route};
+use cordis_desktop_core::hosts::{ConnectionMethod, Host};
 
 use crate::platform::secrets;
 
 /// Build only the selected route. SSH routes never consult tunnel credentials or proxy settings.
-pub(super) fn route(host: &Host, through: Vec<Jump>) -> Result<Route, TetherError> {
+pub(super) fn route(host: &Host, through: Vec<Jump>) -> Result<Route, CordisError> {
     if let Some(cause) = host.route_problem() {
-        return Err(TetherError::RouteUnusable { cause });
+        return Err(CordisError::RouteUnusable { cause });
     }
     match host.method {
         Some(ConnectionMethod::Direct) => Ok(Route::direct()),
         Some(ConnectionMethod::JumpHosts) if through.len() == host.jumps.len() => {
             Ok(Route::through(through))
         }
-        Some(ConnectionMethod::JumpHosts) => Err(TetherError::RouteUnusable {
+        Some(ConnectionMethod::JumpHosts) => Err(CordisError::RouteUnusable {
             cause: "The configured jump chain is incomplete.".into(),
         }),
         Some(ConnectionMethod::Tunnel) => {
@@ -33,7 +33,7 @@ fn websocket(
     hostname: &str,
     proxy: Option<String>,
     headers: Vec<(String, String)>,
-) -> Result<Route, TetherError> {
+) -> Result<Route, CordisError> {
     let mut transport = Transport::websocket(&format!("https://{hostname}"))?;
     for (name, value) in headers {
         transport = transport.header(name, value)?;
@@ -50,7 +50,7 @@ fn websocket(
 /// browser sign-in left for that hostname (Decisions/0026). Nothing kept
 /// is nothing sent, and Access asks for a sign-in.
 fn access_headers(host: &Host) -> Vec<(String, String)> {
-    use tether_desktop_core::cloudflare::access;
+    use cordis_desktop_core::cloudflare::access;
     let Some(hostname) = host.tunnel.as_deref() else { return Vec::new() };
     let read = |item: &str| secrets::read(secrets::CREDENTIALS, item).ok().flatten();
     let devices = read(access::DEVICE_ITEM).map(|text| access::parse_devices(&text));
@@ -67,9 +67,9 @@ fn access_headers(host: &Host) -> Vec<(String, String)> {
 /// the SDK reads. A manual address that is not one is handed on as typed,
 /// for the SDK to refuse by name — never quietly taken for direct.
 pub(crate) fn tunnel_proxy(hostname: &str) -> Option<String> {
-    use tether_desktop_core::network::{Network, Proxy, system_rules};
+    use cordis_desktop_core::network::{Network, Proxy, system_rules};
     let network = Network::load();
-    let environment = tether_tunnel::ProxyRules::from_environment();
+    let environment = cordis_tunnel::ProxyRules::from_environment();
     match network.proxy_for(hostname, &environment, &system_rules) {
         Ok(proxy) => proxy.map(|(server, _)| server.url()),
         Err(_) => match network.proxy {
@@ -117,7 +117,7 @@ mod route_tests {
         assert_eq!(route_label(&host, &[]), None);
         host.method = Some(ConnectionMethod::JumpHosts);
         let hop = Jump {
-            endpoint: tether_core::ssh::Endpoint::new("bastion", 22),
+            endpoint: cordis_core::ssh::Endpoint::new("bastion", 22),
             user: "ada".into(),
             credentials: vec![],
         };

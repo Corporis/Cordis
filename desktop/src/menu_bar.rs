@@ -11,16 +11,16 @@
 
 use std::rc::Rc;
 
+use cordis_desktop_core::keys::KeyBinding;
+use cordis_desktop_core::split::Direction;
+use cordis_ui_gpui::edit;
 use gpui::{Action, App, KeyBindingContextPredicate, Menu, MenuItem, OsAction};
-use tether_desktop_core::keys::KeyBinding;
-use tether_desktop_core::split::Direction;
-use tether_ui_gpui::edit;
 
 use crate::commands::{self, Command, HideApp, HideOthers, KeyboardShortcuts, PluginItem, ShowAll};
 use crate::workspace::Desktop;
 
 /// The key context the menu's chords are filed under. No view declares it.
-const MENU_ONLY: &str = "TetherMenuBar";
+const MENU_ONLY: &str = "CordisMenuBar";
 
 /// What the menus' titles and items depend on.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -109,7 +109,7 @@ pub(crate) fn build(state: &State, chord: &dyn Fn(Command) -> Option<KeyBinding>
     let items = |commands: &[Command]| commands.iter().map(|command| item(*command)).collect();
     use Command::*;
     let mut menus = vec![
-        ("Tether", app_menu(&item)),
+        ("Cordis", app_menu(&item)),
         ("File", items(&[OpenPath, NewTab, RenameTab])).then_extend(
             Spec::Separator,
             items(&[CloseTerminal, CloseTab, CloseWindow, ReopenTab]),
@@ -159,12 +159,12 @@ fn verb(title: &str, verb: AppVerb, chord: Option<&str>) -> Spec {
 /// About and hiding are a Mac's.
 fn app_menu(item: &dyn Fn(Command) -> Spec) -> Vec<Spec> {
     let mac = cfg!(target_os = "macos");
-    let about = [verb("About Tether", AppVerb::About, None), Spec::Separator];
+    let about = [verb("About Cordis", AppVerb::About, None), Spec::Separator];
     let mut menu: Vec<Spec> = about.into_iter().filter(|_| mac).collect();
     menu.extend([item(Command::Settings), Spec::Separator, Spec::Services, Spec::Separator]);
     if mac {
         menu.extend([
-            verb("Hide Tether", AppVerb::Hide, Some("Cmd+h")),
+            verb("Hide Cordis", AppVerb::Hide, Some("Cmd+h")),
             verb("Hide Others", AppVerb::HideOthers, Some("Cmd+Alt+h")),
             verb("Show All", AppVerb::ShowAll, None),
             Spec::Separator,
@@ -368,13 +368,13 @@ impl Desktop {
     pub(crate) fn menu_state(&self, cx: &App) -> State {
         let workspace = &self.chrome.read(cx).workspace;
         let local = self.shown().and_then(|id| self.terminals.host(id))
-            == Some(tether_desktop_core::hosts::LOCAL_ID);
+            == Some(cordis_desktop_core::hosts::LOCAL_ID);
         State {
             zen: workspace.zen,
             tab_bar: workspace.tab_bar && !workspace.zen,
-            on_top: tether_desktop_core::quick::Preferences::load().always_on_top,
+            on_top: cordis_desktop_core::quick::Preferences::load().always_on_top,
             local,
-            hosts: self.hosts.iter().map(tether_desktop_core::hosts::Host::display_name).collect(),
+            hosts: self.hosts.iter().map(cordis_desktop_core::hosts::Host::display_name).collect(),
             plugins: self.plugin_menus(),
         }
     }
@@ -438,7 +438,7 @@ impl Desktop {
                 crate::platform::add_character_palette();
                 self.menu_bar = Some(bar);
             }
-            Err(error) => eprintln!("tether-desktop: menu bar: {error}"),
+            Err(error) => eprintln!("cordis-desktop: menu bar: {error}"),
         }
     }
 }
@@ -529,8 +529,8 @@ mod tests {
         assert!(titles(&bar, "Window").contains(&"Keep Window on Top".to_owned()));
         assert!(!bar.0.iter().any(|(name, _)| *name == "Plugins"));
         if cfg!(target_os = "macos") {
-            let app = titles(&bar, "Tether");
-            assert!(app.contains(&"Hide Tether Cmd+h".to_owned()));
+            let app = titles(&bar, "Cordis");
+            assert!(app.contains(&"Hide Cordis Cmd+h".to_owned()));
             assert!(app.contains(&"Hide Others Alt+Cmd+h".to_owned()));
             assert!(app.contains(&"Show All".to_owned()));
         }

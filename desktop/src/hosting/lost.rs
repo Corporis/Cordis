@@ -9,11 +9,11 @@
 
 use std::sync::Arc;
 
+use cordis_core::{Ending, TerminalSession};
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::login;
+use cordis_desktop_core::split::PaneId;
 use gpui::{Context, Window};
-use tether_core::{Ending, TerminalSession};
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::login;
-use tether_desktop_core::split::PaneId;
 
 use super::Stage;
 use crate::workspace::{Desktop, Terminals};

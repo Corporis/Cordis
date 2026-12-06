@@ -19,10 +19,10 @@ use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use cordis_core::Share;
+use cordis_core::ssh::{FromClient, HostIdentity, Served, WindowSize};
+use cordis_core::terminal::ScreenSize;
 use serde_json::{Value, json};
-use tether_core::Share;
-use tether_core::ssh::{FromClient, HostIdentity, Served, WindowSize};
-use tether_core::terminal::ScreenSize;
 
 use crate::hosts::{Confirmation, ConnectionMethod, Host};
 
@@ -34,7 +34,7 @@ const HOST_KEY: &str = "handoff_host_ed25519";
 
 /// The user activity a terminal is advertised as. Declared in both apps'
 /// `NSUserActivityTypes`; Handoff matches it within the signing team.
-pub const ACTIVITY: &str = "Roy-Kid.Tether.terminal";
+pub const ACTIVITY: &str = "Roy-Kid.Cordis.terminal";
 
 /// What a phone's host for a continued Mac is called: never a library id.
 const HOST_PREFIX: &str = "handoff-";
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn the_host_key_is_made_once_and_kept_private() {
-        let folder = std::env::temp_dir().join(format!("tether-handoff-{}", uuid::Uuid::new_v4()));
+        let folder = std::env::temp_dir().join(format!("cordis-handoff-{}", uuid::Uuid::new_v4()));
         let first = host_identity(&folder).unwrap();
         let again = host_identity(&folder).unwrap();
         assert_eq!(first.fingerprint(), again.fingerprint());

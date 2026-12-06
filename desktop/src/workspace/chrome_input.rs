@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::workspaces::drop_side;
+use cordis_ui::{Kind, Side};
+use cordis_ui_gpui::{ChromeEvent, Note};
 use gpui::{Context, Window};
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::workspaces::drop_side;
-use tether_ui::{Kind, Side};
-use tether_ui_gpui::{ChromeEvent, Note};
 
 use super::Desktop;
 use crate::platform;
@@ -59,7 +59,7 @@ impl Desktop {
     /// side of it the drop was on.
     fn drop_on_canvas(&mut self, from: usize, x: f32, y: f32, cx: &mut Context<Self>) {
         let chrome = self.chrome.read(cx);
-        let frame = tether_ui::layout(&chrome.workspace, &chrome.tabs);
+        let frame = cordis_ui::layout(&chrome.workspace, &chrome.tabs);
         let Some(hole) = frame.region(Kind::Terminal) else { return };
         let Some(page) = self.shown().and_then(|id| self.workspaces.containing(id)) else { return };
         let panes = page.visible().layout(hole).panes;
@@ -103,7 +103,7 @@ impl Desktop {
     pub(crate) fn post_note(
         &mut self,
         plugin: &str,
-        notice: tether_plugin::Notice,
+        notice: cordis_plugin::Notice,
         cx: &mut Context<Self>,
     ) {
         let cut = |text: &str, most: usize| text.chars().take(most).collect::<String>();
@@ -148,7 +148,7 @@ impl Desktop {
             return;
         }
         self.open_at_launch = None;
-        let open_local = tether_desktop_core::quick::Preferences::load().open_local;
+        let open_local = cordis_desktop_core::quick::Preferences::load().open_local;
         if open_local && self.workspaces.pages().is_empty() {
             self.open(None, window, cx);
         }

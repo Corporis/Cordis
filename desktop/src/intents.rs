@@ -2,15 +2,15 @@
 //! sent, a file fetched, on a host the library names. It rides a terminal's
 //! login or one kept since the last terminal closed, and logs in as a
 //! terminal would when there is neither — asking nothing while the window
-//! is not in front, so a login with a question says to open Tether.
+//! is not in front, so a login with a question says to open Cordis.
 
 use std::time::Duration;
 
+use cordis_core::{CancellationToken, Connection};
+use cordis_desktop_core::hosts::{ConnectionMethod, Host};
+use cordis_desktop_core::intents::{self, Answer, Job, Request};
 use gpui::Context;
 use serde_json::json;
-use tether_core::{CancellationToken, Connection};
-use tether_desktop_core::hosts::{ConnectionMethod, Host};
-use tether_desktop_core::intents::{self, Answer, Job, Request};
 use tokio::sync::mpsc;
 
 use crate::connect::{self, Asker, Failure, Login};
@@ -116,7 +116,7 @@ fn silent(runtime: &tokio::runtime::Runtime) -> Asker {
 /// Why a login failed, for the Shortcut: one that would have asked while
 /// nobody was looking is a reason to open the app.
 fn why(failure: &Failure, place: &str, asked: bool) -> String {
-    if failure.declined && !asked { intents::open_tether(place) } else { failure.reason.clone() }
+    if failure.declined && !asked { intents::open_cordis(place) } else { failure.reason.clone() }
 }
 
 async fn perform(connection: &Connection, job: Job) -> Result<Answer, String> {
@@ -158,7 +158,7 @@ async fn perform(connection: &Connection, job: Job) -> Result<Answer, String> {
 /// The answer to `id`, handed to the services for its Shortcut.
 fn send(id: &str, outcome: Result<Answer, String>) {
     if let Some(Err(error)) = platform::apple_service(&intents::answer(id, outcome)) {
-        eprintln!("tether-desktop: a Shortcut's answer was not taken: {error}");
+        eprintln!("cordis-desktop: a Shortcut's answer was not taken: {error}");
     }
 }
 
@@ -168,7 +168,7 @@ mod tests {
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("tether-intents-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("cordis-intents-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

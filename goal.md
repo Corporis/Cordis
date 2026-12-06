@@ -1,4 +1,4 @@
-# Tether 打磨目标
+# Cordis 打磨目标
 
 2026-12-04 调研。对照对象：iPhone 上的 Termius、Blink、Prompt 3、Secure ShellFish、
 La Terminal、WebSSH、Moshi、Echo、Pocketty；桌面上的 Ghostty、iTerm2、Warp、WezTerm、
@@ -19,7 +19,7 @@ LUMI / CSC / NAISS / PDC / NSC 等 HPC 中心的登录要求。每一项都对�
 
 ## 已有的、别人没有的
 
-这些不用再做。描述 Tether 的时候，就是这几点：
+这些不用再做。描述 Cordis 的时候，就是这几点：
 
 - 主机库走 iCloud 同步，不需要账号；密钥、密码、OTP 种子留在各设备的钥匙串里，记录随库同步。
   市面上 Termius 要账号和订阅，Panic Sync 常被抱怨同步失败。
@@ -44,7 +44,7 @@ LUMI / CSC / NAISS / PDC / NSC 等 HPC 中心的登录要求。每一项都对�
 ### 1. 连接失败时说清原因，带上服务器的原话
 
 - **现状**：LUMI 关站维护时，服务器先发了 "Access to the system has been closed for security
-  reasons…"，另一台节点回了 "Exceeded MaxStartups"。Tether 把这些都丢了，只显示
+  reasons…"，另一台节点回了 "Exceeded MaxStartups"。Cordis 把这些都丢了，只显示
   "Channel send error"（`5838fc4` 已改成"连接已断开"），用户只能一直点重试。
 - **市面**：Termius 7.3.5 起会显示登录时的 banner；ShellFish 的 mosh 报错写明原因和修法。
   调研中没有哪个客户端把失败原因分类清楚，这是空白。
@@ -53,7 +53,7 @@ LUMI / CSC / NAISS / PDC / NSC 等 HPC 中心的登录要求。每一项都对�
   - 认证被拒时列出服务器仍接受的方式。
   - 握手前被关闭（MaxStartups 或 OpenSSH 9.8 的 PerSourcePenalties）时，提示是等待而不是重试。
   - 服务器的 banner 和断开原因是"数据，不是文案"，作为对话框的那一行附加说明显示。
-- **涉及**：`crates/tether-ssh`（russh `Handler::auth_banner` 和断开原因）、`SshError`、
+- **涉及**：`crates/cordis-ssh`（russh `Handler::auth_banner` 和断开原因）、`SshError`、
   桌面端的登录对话框。
 
 ### 2. 手机输入框复制要两次长按
@@ -63,7 +63,7 @@ LUMI / CSC / NAISS / PDC / NSC 等 HPC 中心的登录要求。每一项都对�
 - **目标**：
   - 长按选中手指下的词，菜单同时给出 Cut / Copy / Paste。
   - Select All 之后菜单留着，换成 Cut / Copy。
-- **涉及**：`crates/tether-ui-gpui/src/field.rs`。
+- **涉及**：`crates/cordis-ui-gpui/src/field.rs`。
 
 ### 3. 主机密钥变化后可以当场决定
 
@@ -83,11 +83,11 @@ LUMI / CSC / NAISS / PDC / NSC 等 HPC 中心的登录要求。每一项都对�
 
 ---
 
-## P1 终端基础功能（各家默认都有，Tether 缺）
+## P1 终端基础功能（各家默认都有，Cordis 缺）
 
 ### 5. 回滚区搜索（⌘F）
 
-- **现状**：命令表里没有 Find。
+- **现状**：已做，见"进度"。
 - **市面**：Ghostty 晚到 1.3 才加上，曾被大量吐槽；1.4 加了循环查找和记住上次查询。
 - **目标**：
   - 高亮所有匹配，可以上一个 / 下一个，查到头会回绕，记住上次查询。
@@ -96,20 +96,20 @@ LUMI / CSC / NAISS / PDC / NSC 等 HPC 中心的登录要求。每一项都对�
 
 ### 6. 提示符标记（OSC 133）
 
-- **现状**：`tether-terminal` 只读 OSC 7 和 1337 CurrentDir。
+- **现状**：已做，见"进度"（`crates/cordis-terminal/src/notice.rs`）。
 - **市面**：
   - iTerm2：跳到上一个 / 下一个提示符，选中整段输出，失败的命令标红并能看到退出码。
   - Windows Terminal：标记显示在滚动条上。
   - Ghostty 1.3：在提示符里点击可以移动光标。
 - **目标**：
-  - 从 libghostty-vt 拿到语义提示区，经 `tether-terminal` 公开出来（不泄露它的类型）。
+  - 从 libghostty-vt 拿到语义提示区，经 `cordis-terminal` 公开出来（不泄露它的类型）。
   - 桌面端：⌘↑ / ⌘↓ 在提示符间跳转，"选中上一条输出"。
   - 远端没有 shell 集成时，什么也不做。
 - 第 7、8 项依赖这一项。
 
 ### 7. 命令完成或程序需要关注时通知
 
-- **现状**：Mac 的通知只对插件开放（`platform/mac_notifications.rs`）。
+- **现状**：Mac 的通知只对插件开放（`platform/notifications.rs`）。
 - **市面**：
   - Blink 把 BEL、OSC 9、OSC 777 转成系统通知。
   - ShellFish 和 Termius 支持 OSC 7501 的成功 / 失败状态。
@@ -127,7 +127,7 @@ Ghostty 1.2 和 iTerm2 3.6.7 都已支持：在标签页和 Dock 图标上显示
 
 ### 9. 手机终端的触控
 
-- **现状**：终端长按会弹出宿主的菜单（`tether-view/src/view/pointer.rs`）；没有双指缩放。
+- **现状**：终端长按会弹出宿主的菜单（`cordis-view/src/view/pointer.rs`）；没有双指缩放。
 - **市面**：
   - 双指缩放字号：Termius、Blink、Echo。
   - 按住空格键拖动来发方向键，有三档速度：Termius、ShellFish。
@@ -141,7 +141,7 @@ Ghostty 1.2 和 iTerm2 3.6.7 都已支持：在标签页和 Dock 图标上显示
 
 ### 10. 键盘上方的按键栏
 
-- **现状**：按键是固定的：Esc、Ctrl、Option、Tab、四个方向键、键盘开关（`tether-ui/src/phone.rs` 的 `BarKey`）。
+- **现状**：按键是固定的：Esc、Ctrl、Option、Tab、四个方向键、键盘开关（`cordis-ui/src/phone.rs` 的 `BarKey`）。
 - **市面**：
   - Shift+Tab 是 Claude Code 等工具必需的键，Termius 专门为它加了映射。
   - 常用符号 `| ~ / -`，Echo 和 ShellFish 都有。
@@ -211,7 +211,7 @@ Ghostty 1.2 和 iTerm2 3.6.7 都已支持：在标签页和 Dock 图标上显示
   - Termius 的 SSH ID（2026 年 5 月）：密钥不可导出，只同步公钥，支持 YubiKey。
   - Blink：Secure Enclave，以及经 NFC 用 YubiKey。
   - Prompt 3、La Terminal、Pocketty 也有。
-- **冲突**：Tether 现在的模型是"密钥随库同步，各设备平等"。设备绑定的密钥只能作为另一种选择，
+- **冲突**：Cordis 现在的模型是"密钥随库同步，各设备平等"。设备绑定的密钥只能作为另一种选择，
   而且要写 ADR，说明它和"放手一处就是放手所有设备"怎么共存。
 
 ### 17. SSH 证书
@@ -232,7 +232,7 @@ Ghostty 1.2 和 iTerm2 3.6.7 都已支持：在标签页和 Dock 图标上显示
 ### 19. 输入密码时启用安全键盘输入
 
 Ghostty 的 `macos-auto-secure-input` 在本地看到密码提示时自动开启，但在 SSH 里不起作用；
-Tether 能识别登录提示，正好补上这一块。开启期间显示一个图标。
+Cordis 能识别登录提示，正好补上这一块。开启期间显示一个图标。
 
 ### 20. 被拒时显示本机公网 IP
 
@@ -246,7 +246,7 @@ PDC 的密钥限定来源 IP，NSC 也一样，PerSourcePenalties 按来源 IP �
 ### 21. 更容易地添加主机
 
 - 地址栏能识别直接粘贴进来的 `ssh user@host -p 2222` 和 `user@host:port`，自动拆到各个字段。Echo 和 ShellFish 都这么做。
-- 支持 `ssh://` 链接：现在只注册了 `tether://`。
+- 支持 `ssh://` 链接：现在只注册了 `cordis://`。
 
 ### 22. 快捷指令（App Intents）
 
@@ -256,12 +256,12 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 
 - ShellFish 的 `widget` 命令，连 cron 都能调用。
 - Termius 用 Live Activity 显示当前的连接和端口转发。
-- Tether 已经有插件的 Live Activity 通道，扩展到"会话状态"和"长任务完成"即可。
+- Cordis 已经有插件的 Live Activity 通道，扩展到"会话状态"和"长任务完成"即可。
 
 ### 24. 在"文件"App 里出现（File Provider）
 
 - Blink 和 ShellFish 都有，带离线缓存和原子上传。
-- 工作量大，排在最后；而且 `tether-files` 已经保证传输要么完整落地、要么没有。
+- 工作量大，排在最后；而且 `cordis-files` 已经保证传输要么完整落地、要么没有。
 
 ---
 
@@ -271,7 +271,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 26. **键盘选取**：给屏幕上的链接、路径、哈希、IP 标上字母，按字母复制或打开（WezTerm Quick Select、Kitty hints）。
     打开 `file:42` 时跳到那一行。
 27. **端口自动发现**：端口插件已经在扫描；新出现监听端口时，在插件图标上加角标，点开可以用浏览器打开。
-    VS Code 是弹窗提示，Tether 只能用角标，不能弹出文字。
+    VS Code 是弹窗提示，Cordis 只能用角标，不能弹出文字。
 28. **广播输入**：把一个窗格的输入同时发给选中的多个窗格。Windows Terminal 和 Termius 都有。优先级低。
 29. **会话恢复**：重新启动后恢复布局、每个标签页的主机，并自动重连（iTerm2、Wave）。
     `session_history` 已经有一部分，核对还缺什么。
@@ -302,7 +302,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
   - iPhone 上双指捏合调字号：在 GPUI 的视图上挂了 UIKit 的 `UIPinchGestureRecognizer`（`platform/ios_pinch.rs`），只在终端页生效，和 ⌘= / ⌘- 走同一个命令。
   - 按键栏的方向键可以按住拖动：每拖 14 pt 发一次方向键；没拖动就是普通的一下。
   - 程序接管鼠标时，长按仍然弹出菜单，可以从菜单里「选择文字」。
-  - 选择手柄：手机上有选区时，渲染器在选区两端画出竖条和圆点（上端在第一格上方，下端在最后一格下方）。手指从圆点开始拖动，就移动那一端，另一端不动；从别处拖动仍是滚动。手柄画在终端自己的渲染层里，所以不受子渲染面遮挡。渲染位置和命中判断用的是同一个函数（`tether_render::handle_knobs`）。有单元测试，模拟器里没有用手指实际拖过。
+  - 选择手柄：手机上有选区时，渲染器在选区两端画出竖条和圆点（上端在第一格上方，下端在最后一格下方）。手指从圆点开始拖动，就移动那一端，另一端不动；从别处拖动仍是滚动。手柄画在终端自己的渲染层里，所以不受子渲染面遮挡。渲染位置和命中判断用的是同一个函数（`cordis_render::handle_knobs`）。有单元测试，模拟器里没有用手指实际拖过。
 - **10** 按键栏：
   - 加了 ⇧Tab 和 `| ~ / -`。放不下时这一排横向滚动，键盘键固定在最右边。
   - 接了外接键盘、又没弹出软键盘时，按键栏收起来，终端一直铺到底部。
@@ -325,16 +325,16 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 - **21** 地址栏能拆开粘贴进来的 `ssh -p 2222 ada@host`、`ada@host:2222`、`ssh://…`；同时注册了 `ssh://` 链接：库里已有这台主机就直接打开，没有就打开填好的「新建主机」。
 - **22** 快捷指令：新增 App Intents 扩展（`apple/Extensions/Intents`，`scripts/app-intents.sh`），不经过 Xcode，自己跑 `appintentsmetadataprocessor`。
   - 提供「Connect to Host」：输入主机名，打开 `ssh://<名字>`；App 按主机名或任一地址找到这台主机。
-  - 模拟器的快捷指令 App 里已经能看到 Tether ▸ Connect to Host。
+  - 模拟器的快捷指令 App 里已经能看到 Cordis ▸ Connect to Host。
   - 真机要给 `<bundle>.Intents` 配描述文件，没有就不打包这个扩展。
-  - 「Run Command」：给主机和命令，打开 `tether://run?host=…&command=…`。App 先问「Run on <主机>?」并显示整条命令，按 Run 才在新终端里运行，像 `ssh -t host 命令` 那样替代 shell，命令结束终端也结束；重连回来的是普通 shell。SDK 的 `Dial::command`、`Connection::shell_recorded`、`SshClient::connect_recorded` 和 `Session::shell` 都能接一条命令。Mac 也注册了 `tether://`。
-  - 模拟器里打开这种链接会先出现系统的「Open in "Tether"?」；之后的点按没有驱动（需要 XCUITest），由单元测试覆盖。
+  - 「Run Command」：给主机和命令，打开 `cordis://run?host=…&command=…`。App 先问「Run on <主机>?」并显示整条命令，按 Run 才在新终端里运行，像 `ssh -t host 命令` 那样替代 shell，命令结束终端也结束；重连回来的是普通 shell。SDK 的 `Dial::command`、`Connection::shell_recorded`、`SshClient::connect_recorded` 和 `Session::shell` 都能接一条命令。Mac 也注册了 `cordis://`。
+  - 模拟器里打开这种链接会先出现系统的「Open in "Cordis"?」；之后的点按没有驱动（需要 XCUITest），由单元测试覆盖。
   - 原来开终端的那个动作改名为「Run in Terminal」。
   - 新增在 App 进程里运行的三个动作（`Decisions/0037` 第 1 部分）：
     - 「Run Command」：不开终端跑一次命令，把输出交回快捷指令；退出码不为 0 时动作失败，并带上 stderr。
     - 「Upload File」：把文件传到主机上的某个目录，同名文件不覆盖。
     - 「Download File」：从主机取回一个文件。
-  - 这三个动作优先用已有的终端登录或保留的登录；都没有时自己登录，用完后保留 10 分钟。窗口不在前台时不弹任何问题，需要提问的登录会提示「Open Tether to log in to …」。iPhone 上运行时把 App 调到前台。
+  - 这三个动作优先用已有的终端登录或保留的登录；都没有时自己登录，用完后保留 10 分钟。窗口不在前台时不弹任何问题，需要提问的登录会提示「Open Cordis to log in to …」。iPhone 上运行时把 App 调到前台。
   - 已验证：元数据写进了 Mac 和 iPhone 的包里；加载服务库后（包括 release 剥离后），系统能按名字找到这三个类型；本机连接上的运行、上传和下载都有测试。还没有在快捷指令 App 里实际点过。
 - **23** 终端里有 OSC 9;4 进度时，在 iPhone 上显示为 Live Activity；点它就回到那个终端。
 - **25** 原本就有：自动隐藏、菜单栏图标、记住大小；「钉住」就是把自动隐藏关掉。
@@ -356,7 +356,7 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 - **24** File Provider（`Decisions/0037` 第 2 部分）：Mac 和 iPhone 共用一个扩展。
   - 桌面端把可以直连的主机写成一份快照，存进 App 自己的钥匙串组。快照里有地址、密钥文件、已信任的主机密钥，以及密码和验证码种子所在的钥匙串条目。
   - 扩展 `apple/Extensions/FileProvider` 签进同一个钥匙串组。它对主机做的所有事都在 Rust 静态库 `desktop/file-provider` 里，经一个 C 入口调用。
-  - 遇到需要提问的情况（新的主机密钥、存下来的答案答不了的问题、登录被拒）就提示「Open Tether to log in to …」。
+  - 遇到需要提问的情况（新的主机密钥、存下来的答案答不了的问题、登录被拒）就提示「Open Cordis to log in to …」。
   - iPhone 模拟器上端到端跑过：在本机回环上起了一个真的 `sshd`，用密钥文件登录、主机密钥事先信任过。「文件」App 列出了主目录和里面的文件夹，也能打开里面的文件。第一次打开某台主机的位置时，系统会问一次「Turn On」。
   - iPhone 真机用团队的通配签名文件签扩展。
   - Mac：签名文件已生成，装进 /Applications 之后，你在 Finder 侧栏「位置」里打开主机，能看到它的文件。

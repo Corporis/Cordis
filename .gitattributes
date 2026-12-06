@@ -19,8 +19,9 @@
 *.wgsl text eol=lf
 
 # Terminal recordings and their asserted screens are binary as far as
-# line-ending conversion is concerned (spec §12: bytes in, state out).
-*.vt   -text
+# line-ending conversion and whitespace checks are concerned (spec §12:
+# bytes in, state out).
+*.vt   -text -whitespace
 *.snap text eol=lf
 
 # Native artifacts are build outputs, never committed.

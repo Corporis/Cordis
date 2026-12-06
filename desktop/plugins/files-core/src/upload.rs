@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use tether_plugin::{TransferError, text};
+use cordis_plugin::{TransferError, text};
 
 use crate::model::Ask;
 use crate::model::{Inner, lock};
@@ -58,7 +58,7 @@ impl Inner {
 
     /// The add button's menu (`MacHeader`): New Folder, Upload….
     pub fn add_menu(self: &Arc<Self>) {
-        use tether_plugin::MenuItem;
+        use cordis_plugin::MenuItem;
         let chosen = self.host.menu(vec![MenuItem::item("New Folder"), MenuItem::item("Upload…")]);
         self.spawn(|this| {
             Box::pin(async move {

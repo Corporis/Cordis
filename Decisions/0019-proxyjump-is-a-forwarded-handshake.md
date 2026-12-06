@@ -21,11 +21,11 @@ its own credentials.
 
 **Each hop is its own login, then a `direct-tcpip` channel to the next.**
 
-- `tether-ssh` opens the channel on an authenticated session and runs the
+- `cordis-ssh` opens the channel on an authenticated session and runs the
   next handshake on it (`Connection::connect_through`). The hop session is
   stored on the connection it produced. Dropping the destination drops the
   hops, which is what closes the forwards.
-- `tether-core::Dial::through` walks the chain. A hop's credentials are not
+- `cordis-core::Dial::through` walks the chain. A hop's credentials are not
   the destination's: a password typed for the far machine is not offered to
   a bastion. A hop's failure names the hop.
 - The host key of every hop is verified before that hop is given a

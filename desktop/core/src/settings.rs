@@ -87,7 +87,7 @@ pub enum Page {
     NewHost,
     NewTunnelHost,
     /// Settings ▸ Network's Cloudflare account: who may sign in, the
-    /// machines Tether made, and the devices let in.
+    /// machines Cordis made, and the devices let in.
     Cloudflare,
 }
 

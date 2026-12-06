@@ -3,10 +3,10 @@
 
 use std::sync::atomic::Ordering;
 
-use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
-use tether_plugin::BoxFuture;
-use tether_plugin::{FocusRequest, Focused, Notice, Notification};
+use cordis_plugin::BoxFuture;
+use cordis_plugin::{FocusRequest, Focused, Notice, Notification};
+use serde_json::{Value, json};
 
 #[cfg(target_os = "macos")]
 use super::queue_event;
@@ -153,7 +153,7 @@ impl Bridge {
         let answer = self.host.ensure_companion(url);
         self.host.spawn(Box::pin(async move {
             if !answer.await {
-                eprintln!("tether-desktop: plugins: the companion service did not start");
+                eprintln!("cordis-desktop: plugins: the companion service did not start");
             }
         }));
         ok(Value::Null)

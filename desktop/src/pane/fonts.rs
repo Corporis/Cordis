@@ -5,11 +5,11 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use tether_desktop_core::appearance;
-use tether_desktop_core::appearance_menu::Face;
-use tether_desktop_core::quick::Preferences;
-use tether_view::Fonts;
-use tether_view::render;
+use cordis_desktop_core::appearance;
+use cordis_desktop_core::appearance_menu::Face;
+use cordis_desktop_core::quick::Preferences;
+use cordis_view::Fonts;
+use cordis_view::render;
 
 /// The faces Settings chose, as the renderer names them. The faces
 /// imported on an earlier launch are in its catalogue first.
@@ -29,7 +29,7 @@ fn prepare() {
         let files = match appearance::stored_fonts(&dir) {
             Ok(files) => files,
             Err(error) => {
-                eprintln!("tether-desktop: imported fonts: {error}");
+                eprintln!("cordis-desktop: imported fonts: {error}");
                 return;
             }
         };
@@ -38,7 +38,7 @@ fn prepare() {
                 .map_err(|error| error.to_string())
                 .and_then(|data| render::register_font(data).map_err(|e| e.to_string()));
             if let Err(error) = registered {
-                eprintln!("tether-desktop: imported font {}: {error}", file.display());
+                eprintln!("cordis-desktop: imported font {}: {error}", file.display());
             }
         }
     });
@@ -63,7 +63,7 @@ pub(crate) fn import(path: &Path) -> Result<Face, String> {
     let name = appearance::stored_font_name(&data);
     let faces = render::register_font(data.clone()).map_err(|e| e.to_string())?;
     let first = faces.into_iter().next().ok_or("The file has no font faces.")?;
-    tether_desktop_core::storage::write_atomically(&dir.join(name), &data)
+    cordis_desktop_core::storage::write_atomically(&dir.join(name), &data)
         .map_err(|error| error.to_string())?;
     Ok(Face { id: first.id, name: first.name })
 }

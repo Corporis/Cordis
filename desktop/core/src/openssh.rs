@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 /// old name, every `ssh` after looks for the new one, misses, and logs in
 /// afresh — which `BatchMode` refuses (keyboard-interactive, a key with a
 /// passphrase), so tmux, files and ports fail while the shell still works.
-pub const OWN_SOCKET_PREFIX: &str = "~/.ssh/tether-direct-";
+pub const OWN_SOCKET_PREFIX: &str = "~/.ssh/cordis-direct-";
 
 /// How long a master this app started, under a configuration that keeps
 /// none, stays after its last session.
@@ -64,7 +64,7 @@ impl Engine {
 /// when nothing is chosen and this machine has it.
 pub fn current() -> Engine {
     let saved = crate::network::Network::load().ssh;
-    Engine::chosen(saved, available(&tether_core::SshClient::system_program()))
+    Engine::chosen(saved, available(&cordis_core::SshClient::system_program()))
 }
 
 /// Whether this machine has an OpenSSH that can share a connection.
@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(shared.args[..plan.args.len()], plan.args[..]);
         assert_eq!(shared.args[shared.args.len() - 2], "-o");
         let socket = &shared.args[shared.args.len() - 1];
-        let name = socket.strip_prefix("ControlPath=~/.ssh/tether-direct-").unwrap();
+        let name = socket.strip_prefix("ControlPath=~/.ssh/cordis-direct-").unwrap();
         assert_eq!(name.len(), 40);
         assert!(name.bytes().all(|byte| byte.is_ascii_hexdigit()));
     }

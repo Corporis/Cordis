@@ -7,8 +7,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use cordis_desktop_core::hosts::Host;
 use sha2::{Digest, Sha256};
-use tether_desktop_core::hosts::Host;
 
 #[derive(Clone, Default)]
 pub(crate) struct Refused(Arc<Mutex<HashMap<String, [u8; 32]>>>);

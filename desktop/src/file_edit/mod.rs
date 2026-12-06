@@ -16,14 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+use cordis_core::RemoteFiles;
+use cordis_core::files::{Entry as FileEntry, Kind as FileKind};
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::history::Target;
+use cordis_desktop_core::hosts::LOCAL_ID;
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::sync::lock;
 use serde_json::json;
-use tether_core::RemoteFiles;
-use tether_core::files::{Entry as FileEntry, Kind as FileKind};
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::history::Target;
-use tether_desktop_core::hosts::LOCAL_ID;
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::sync::lock;
 use tokio::runtime::Handle;
 use uuid::Uuid;
 
@@ -37,9 +37,9 @@ pub(crate) use self::roots::{editing_bytes, editing_location, stranded_edits};
 use crate::files_shelf::{FileConnection, download_name};
 use crate::plugin_host::{EditAction, EditUi};
 
-const RECORD: &str = ".tether-edit.json";
+const RECORD: &str = ".cordis-edit.json";
 /// What the copy held when a pull last wrote into it, in the copy's folder.
-const SET_ASIDE: &str = ".tether-set-aside";
+const SET_ASIDE: &str = ".cordis-set-aside";
 /// How much of a copy is read, then written over, at a time.
 const CHUNK: usize = 1 << 20;
 const POLL: Duration = Duration::from_secs(2);
@@ -146,7 +146,7 @@ impl Editor {
         ui: EditUi,
         runtime: Handle,
     ) -> Option<Arc<Self>> {
-        let support = tether_desktop_core::storage::support_dir()?;
+        let support = cordis_desktop_core::storage::support_dir()?;
         let (root, older) = roots(&support, target)?;
         let mut editors = lock(&EDITORS);
         editors.retain(|_, editor| editor.strong_count() > 0);
@@ -314,7 +314,7 @@ impl Editor {
 
     /// `Download 52 MB?`: a title and a verb.
     async fn allows_download(&self, size: u64) -> bool {
-        let title = format!("Download {}?", tether_plugin::text::byte_count(size));
+        let title = format!("Download {}?", cordis_plugin::text::byte_count(size));
         let dialog = Dialog::confirm(title, None, "Download", Role::Confirm, Vec::new());
         self.ui.request(EditAction::Ask(dialog)).await.and_then(|value| value.as_u64()) == Some(1)
     }
@@ -489,7 +489,7 @@ impl Editor {
                 && !holds_unsent(&directory, &record)
                 && let Err(error) = remove_copy(&directory, &record)
             {
-                eprintln!("tether-desktop: edit copies: {error}");
+                eprintln!("cordis-desktop: edit copies: {error}");
             }
         }
     }

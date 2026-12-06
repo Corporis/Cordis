@@ -7,7 +7,7 @@ Phase: 4 (Windows)
 
 ## Context
 
-Decisions/0004 fixed the Apple shape: a prebuilt `TetherFFI` XCFramework, UniFFI's
+Decisions/0004 fixed the Apple shape: a prebuilt `CordisFFI` XCFramework, UniFFI's
 generated Swift checked in, and a Swift façade as the only published product —
 so a consumer builds with Xcode alone, no Rust, no CMake, no network (spec §21).
 
@@ -21,11 +21,11 @@ with the platform's own artifact names:
 
 | Target | Shape | Rule |
 |---|---|---|
-| `tether_ffi` | `tether_ffi.dll` + `tether_ffi.dll.lib` (import) + `tether_ffi.pdb` | CI-built from pinned sources. Release asset, never a committed binary. |
-| `tether_ffi.cs` | `uniffi-bindgen-cs` output, **checked in** under `dotnet/Tether/Generated/` | Rewritten by `scripts/build-windows.ps1`; CI fails on a diff. Never hand-edited. |
-| `Tether` | C# class library (`dotnet/Tether`), the façade | The only target in `products`. Generated symbols stay `internal`. |
+| `cordis_ffi` | `cordis_ffi.dll` + `cordis_ffi.dll.lib` (import) + `cordis_ffi.pdb` | CI-built from pinned sources. Release asset, never a committed binary. |
+| `cordis_ffi.cs` | `uniffi-bindgen-cs` output, **checked in** under `dotnet/Cordis/Generated/` | Rewritten by `scripts/build-windows.ps1`; CI fails on a diff. Never hand-edited. |
+| `Cordis` | C# class library (`dotnet/Cordis`), the façade | The only target in `products`. Generated symbols stay `internal`. |
 
-A `render` feature on `tether-ffi` pulls `tether-render` (wgpu + glyphon) into
+A `render` feature on `cordis-ffi` pulls `cordis-render` (wgpu + glyphon) into
 the same DLL, so a consumer links one binary for session *and* draw. Apple
 builds leave the feature off and keep the XCFramework free of a GPU stack
 until 0006's triggers fire.
@@ -38,12 +38,12 @@ until 0006's triggers fire.
 > the Swift consumer check (`verify-consumer-build.sh`) remains.
 
 - `scripts/build-windows.ps1` is the source of truth: `cargo build --release
-  -p tether-ffi --features render --target x86_64-pc-windows-msvc`, then
-  `uniffi-bindgen-cs --library …` into `dotnet/Tether/Generated/`.
+  -p cordis-ffi --features render --target x86_64-pc-windows-msvc`, then
+  `uniffi-bindgen-cs --library …` into `dotnet/Cordis/Generated/`.
 - `scripts/verify-consumer-build.ps1` mirrors 0004's enforcement: strip
   `cargo`/`rustc`/`cmake` from PATH, build a sample consumer against the
   prebuilt `.lib`/`.dll`, and type-check a file that must **fail** (generated
-  symbols unreachable through `Tether`) with a positive control that must
+  symbols unreachable through `Cordis`) with a positive control that must
   succeed. `-parse` accepting anything syntactically valid is why the control
   exists (0004 learned this).
 - The first tagged release moves the DLL from a `path:` to a `url:` + hash.

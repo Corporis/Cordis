@@ -1,8 +1,8 @@
-//! `tether-desktop`: the Windows and Mac host (Decisions/0022).
+//! `cordis-desktop`: the Windows and Mac host (Decisions/0022).
 //!
-//! GPUI owns the window. `tether-ui` paints the chrome; each terminal is a
-//! `tether_view::TerminalView`, which draws into a child surface of its own
-//! where the workspace lays it out. Sessions run on a tokio runtime and are `tether-core`'s, so input
+//! GPUI owns the window. `cordis-ui` paints the chrome; each terminal is a
+//! `cordis_view::TerminalView`, which draws into a child surface of its own
+//! where the workspace lays it out. Sessions run on a tokio runtime and are `cordis-core`'s, so input
 //! encoding and frame deltas are the SDK's. What only a platform has
 //! is `platform/`; the Apple services are `apple/`, reached from there.
 
@@ -39,19 +39,19 @@ mod workspace;
 fn main() {
     // First, before anything is opened: `ssh` asking a question through
     // this executable is a relay, not the app (`askpass`).
-    if let Some(status) = tether_desktop_core::askpass::from_environment() {
+    if let Some(status) = cordis_desktop_core::askpass::from_environment() {
         std::process::exit(status);
     }
-    match tether_desktop_core::web_plugins::from_command_line() {
+    match cordis_desktop_core::web_plugins::from_command_line() {
         Ok(true) => return,
         Ok(false) => {}
         Err(error) => {
-            eprintln!("tether-desktop: {error}");
+            eprintln!("cordis-desktop: {error}");
             std::process::exit(1);
         }
     }
     #[cfg(feature = "snapshot")]
-    if let Some(out) = std::env::var_os("TETHER_SNAPSHOT_DIR") {
+    if let Some(out) = std::env::var_os("CORDIS_SNAPSHOT_DIR") {
         return snapshot::pages(out.into());
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -62,12 +62,12 @@ fn main() {
     platform::catch_activities();
     let open = open_argument(std::env::args().skip(1));
     if let Err(error) = workspace::run(open) {
-        eprintln!("tether-desktop: {error}");
+        eprintln!("cordis-desktop: {error}");
         std::process::exit(1);
     }
 }
 
-/// `Tether.app --open lab`: the saved host to connect to at launch, by its
+/// `Cordis.app --open lab`: the saved host to connect to at launch, by its
 /// name or address. The command line wins over opening this machine.
 fn open_argument(mut args: impl Iterator<Item = String>) -> Option<String> {
     args.by_ref().find(|arg| arg == "--open")?;

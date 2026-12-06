@@ -5,13 +5,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tether_core::Local;
-use tether_core::local_shell::Command;
-use tether_core::ssh::{
+use cordis_core::Local;
+use cordis_core::local_shell::Command;
+use cordis_core::ssh::{
     Connection, Endpoint, HostIdentity, HostKey, HostVerifier, Output, PrivateKey, Server, Step,
     Verdict, WindowSize,
 };
-use tether_desktop_core::handoff;
+use cordis_desktop_core::handoff;
 
 struct Trusting;
 
@@ -47,7 +47,7 @@ async fn another_device_types_into_the_shell_open_here() {
     });
 
     let endpoint = Endpoint::new("127.0.0.1", server.address().port());
-    let config = Arc::new(tether_core::ssh::Config::default());
+    let config = Arc::new(cordis_core::ssh::Config::default());
     let connection = Connection::connect(endpoint, Arc::new(Trusting), config).await.unwrap();
     let Step::Authenticated(remote) =
         connection.private_key("me", &device_key, None).await.unwrap()

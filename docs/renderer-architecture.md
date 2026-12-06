@@ -1,6 +1,6 @@
 # One renderer, one host
 
-The GPUI desktop draws every terminal with `tether-render`: wgpu + cosmic-text
+The GPUI desktop draws every terminal with `cordis-render`: wgpu + cosmic-text
 + glyphon. On a Mac it presents through wgpu's Metal backend. On Windows it
 presents through DX12 and DirectComposition into a child HWND that takes no
 input (`RenderSurface::from_hwnd`), so keys and the pointer still reach GPUI,
@@ -10,12 +10,12 @@ API.
 
 ```text
 terminal state → ScreenFrame + palette + damage + pointer overlay
-                          ↓ tether-view RenderSurface
-                   tether-render::draw_update
+                          ↓ cordis-view RenderSurface
+                   cordis-render::draw_update
            cached row layout → shaping → atlas → GPU pass
                           ↓ child surface the host keeps
                   HWND                  CAMetalLayer
-           Windows (not yet)                macOS
+               Windows                    macOS
 ```
 
 ## Ownership and interfaces
@@ -25,7 +25,7 @@ terminal state → ScreenFrame + palette + damage + pointer overlay
   glyph caches, colours, selection, links, decorations and cursor pixels.
 - The GPUI host owns the window, input/IME, clipboard, accessibility, layout,
   scheduling, visibility and DPI. It keeps the terminal as a child surface over
-  the terminal rect (`Decisions/0022`). `tether-render` keeps its own wgpu
+  the terminal rect (`Decisions/0022`). `cordis-render` keeps its own wgpu
   device and does not link GPUI. The host implements no terminal shader, glyph
   atlas or second grid painter.
 - Existing `draw`/`draw_frame` APIs delegate to full updates. `draw_update`
@@ -37,7 +37,7 @@ terminal state → ScreenFrame + palette + damage + pointer overlay
   Hit testing, terminal resize and IME use those metrics.
 - One Ghostty VT render state supplies visible text, cursor and Kitty
   placements. Clean rows keep their shared storage across frames. Frames
-  pass image pixels to `tether-render`, which clips them to the grid and
+  pass image pixels to `cordis-render`, which clips them to the grid and
   draws them in their requested layer. Archives, link detection and
   terminal replies also use that Ghostty terminal.
 
@@ -76,8 +76,8 @@ normalized before cosmic-text's monospace fallback scaling.
 The app stores imported copies under its own application-support directory and
 reloads them on launch. Selection and import are in Settings; the files are not
 installed into the OS or synchronized. Font changes update measurements and all
-open terminal surfaces. Headless Rust consumers may leave the `render` feature
-disabled.
+open terminal surfaces. A headless Rust consumer takes `cordis-core` alone and
+never links the renderer.
 
 ## Validation
 

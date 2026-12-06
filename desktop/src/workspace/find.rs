@@ -1,10 +1,10 @@
 //! Find in the terminal in front: the host bar asks, its terminal looks.
 
+use cordis_core::terminal::Found;
 use gpui::{Context, Window};
-use tether_core::terminal::Found;
 
 use super::Desktop;
-use tether_desktop_core::split::PaneId;
+use cordis_desktop_core::split::PaneId;
 
 impl Desktop {
     /// The host bar becomes a find field for the terminal in front, or

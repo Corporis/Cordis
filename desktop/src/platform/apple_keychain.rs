@@ -14,11 +14,11 @@ use security_framework::passwords::{
 /// Saved passwords, one item per host. Only the desktop reads or writes
 /// them (Decisions/0029), so this is their one name: fixed rather than
 /// derived from the bundle identifier, so a build signed under another
-/// (`TETHER_BUNDLE_ID`) still finds the passwords already saved.
-pub const PASSWORDS: &str = "Roy-Kid.Tether.host-password";
+/// (`CORDIS_BUNDLE_ID`) still finds the passwords already saved.
+pub const PASSWORDS: &str = "Roy-Kid.Cordis.host-password";
 /// Keys, one-time-code seeds and this device's identity. The Apple services
 /// read device credentials under the name the desktop hands them.
-pub const CREDENTIALS: &str = "dev.tether.device-credentials";
+pub const CREDENTIALS: &str = "dev.cordis.device-credentials";
 
 /// `errSecItemNotFound`.
 const NOT_FOUND: i32 = -25300;
@@ -34,7 +34,7 @@ pub fn read(service: &str, account: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Creates or replaces the item, labelled as the Mac app labels it.
+/// Creates or replaces the item under `label`.
 pub fn write(service: &str, account: &str, label: &str, value: &str) -> Result<(), String> {
     let mut options = PasswordOptions::new_generic_password(service, account);
     options.use_protected_keychain();

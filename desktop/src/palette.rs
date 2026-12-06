@@ -1,12 +1,12 @@
 //! Searchable workspace commands and terminals, presented above the canvas.
 
+use cordis_desktop_core::split::PaneId;
+use cordis_ui::{Chrome, Rect};
+use cordis_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, KeyDownEvent, Render, Role, ScrollHandle, Window,
     div, prelude::*, px, rgb,
 };
-use tether_desktop_core::split::PaneId;
-use tether_ui::{Chrome, Rect};
-use tether_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
 
 use crate::commands::Command;
 
@@ -16,7 +16,7 @@ pub(crate) enum Pick {
     Terminal(PaneId),
     Host(String),
     AddTunnel,
-    Connect(String, tether_desktop_core::hosts::ConnectionMethod),
+    Connect(String, cordis_desktop_core::hosts::ConnectionMethod),
     Plugin { pane: PaneId, plugin: String, command: String },
 }
 

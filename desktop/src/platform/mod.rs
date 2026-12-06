@@ -1,6 +1,6 @@
 //! What only a platform can do. The workspace calls these and names no OS.
 
-use tether_desktop_core::sync::lock;
+use cordis_desktop_core::sync::lock;
 
 // A phone has no Apple services to ask a paired device through: only the
 // stand-in that says so is reached there.
@@ -146,12 +146,12 @@ pub(crate) use mac_menu::{about, add_character_palette, hide_app};
 pub use mac_titlebar::titlebar_double_click;
 
 #[cfg(not(target_os = "macos"))]
-pub fn column_width(_side: tether_ui::Side) -> Option<f32> {
+pub fn column_width(_side: cordis_ui::Side) -> Option<f32> {
     None
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn keep_column_width(_side: tether_ui::Side, _width: f32) {}
+pub fn keep_column_width(_side: cordis_ui::Side, _width: f32) {}
 
 /// The caption is the system's elsewhere; a double click on the strip zooms.
 #[cfg(not(target_os = "macos"))]
@@ -167,7 +167,7 @@ pub(crate) use mac_page::PageView;
 
 /// The chrome's marks as this platform draws them, or `None` for the bundled ones.
 #[cfg(target_os = "macos")]
-pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
+pub fn symbols() -> Option<std::sync::Arc<dyn cordis_ui_gpui::Symbols>> {
     Some(std::sync::Arc::new(mac_symbols::SfSymbols::default()))
 }
 
@@ -207,7 +207,7 @@ mod ios_symbols;
 pub fn phone_ink(
     dark: bool,
     elevated: bool,
-) -> Option<(tether_ui_gpui::Ink, tether_ui_gpui::PhoneColors)> {
+) -> Option<(cordis_ui_gpui::Ink, cordis_ui_gpui::PhoneColors)> {
     Some(ios_palette::phone_ink(dark, elevated))
 }
 
@@ -215,7 +215,7 @@ pub fn phone_ink(
 pub fn phone_ink(
     _dark: bool,
     _elevated: bool,
-) -> Option<(tether_ui_gpui::Ink, tether_ui_gpui::PhoneColors)> {
+) -> Option<(cordis_ui_gpui::Ink, cordis_ui_gpui::PhoneColors)> {
     None
 }
 
@@ -235,12 +235,12 @@ pub fn status_bar(dark: bool) {
 pub fn status_bar(_dark: bool) {}
 
 #[cfg(target_os = "ios")]
-pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
+pub fn symbols() -> Option<std::sync::Arc<dyn cordis_ui_gpui::Symbols>> {
     Some(std::sync::Arc::new(ios_symbols::SfSymbols::default()))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-pub fn symbols() -> Option<std::sync::Arc<dyn tether_ui_gpui::Symbols>> {
+pub fn symbols() -> Option<std::sync::Arc<dyn cordis_ui_gpui::Symbols>> {
     None
 }
 
@@ -306,18 +306,18 @@ pub const LOCAL_SHELL: bool = !cfg!(target_os = "ios");
 
 /// Whether Settings lists `section` here. A phone has no shell of its own,
 /// so nothing General decides, and no keyboard to bind.
-pub fn shows_section(section: tether_desktop_core::settings::Section) -> bool {
-    use tether_desktop_core::settings::Section;
-    !matches!(form(), tether_ui::Form::Phone(_))
+pub fn shows_section(section: cordis_desktop_core::settings::Section) -> bool {
+    use cordis_desktop_core::settings::Section;
+    !matches!(form(), cordis_ui::Form::Phone(_))
         || !matches!(section, Section::General | Section::KeyBindings)
 }
 
 /// How the workspace is laid out here: a window, or a phone's one screen.
-pub fn form() -> tether_ui::Form {
+pub fn form() -> cordis_ui::Form {
     if cfg!(target_os = "ios") {
-        tether_ui::Form::Phone(tether_ui::phone::Phone::default())
+        cordis_ui::Form::Phone(cordis_ui::phone::Phone::default())
     } else {
-        tether_ui::Form::Desk
+        cordis_ui::Form::Desk
     }
 }
 
@@ -345,7 +345,7 @@ pub enum Command {
     /// A terminal's notification, clicked: that terminal, by its pane key.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     TerminalNotification(u64),
-    /// `tether://plugin/<id>`: a plugin's Live Activity or notification,
+    /// `cordis://plugin/<id>`: a plugin's Live Activity or notification,
     /// tapped. Its page opens.
     OpenPlugin(String),
     /// A page to open in the browser, asked for off the window's thread.
@@ -354,10 +354,10 @@ pub enum Command {
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     TextStep(i8),
     /// An `ssh://` link opened: the host it names, or a new one filled in.
-    OpenDestination(tether_desktop_core::destination::Destination),
-    /// `tether://run?…`, a Shortcut's Run Command: the host it names and
+    OpenDestination(cordis_desktop_core::destination::Destination),
+    /// `cordis://run?…`, a Shortcut's Run Command: the host it names and
     /// the command, asked about before it runs.
-    RunOnHost(tether_desktop_core::destination::Destination, String),
+    RunOnHost(cordis_desktop_core::destination::Destination, String),
     /// A Mac's terminal, offered through Handoff and tapped: its activity's
     /// `userInfo`, asked about before anything connects. An iPhone's.
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -461,7 +461,7 @@ pub fn apply_preferences() {}
 
 /// Registers the quick terminal's chords. `true` for a slot that is set
 /// and could not be registered, so whoever set it can say so.
-pub fn quick_shortcuts(bindings: [Option<tether_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
+pub fn quick_shortcuts(bindings: [Option<cordis_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
     #[cfg(target_os = "macos")]
     return mac_quick::shortcuts(bindings);
     #[cfg(not(target_os = "macos"))]
@@ -476,7 +476,7 @@ pub fn toggle_quick_terminal() {
     mac_quick::toggle();
 }
 
-pub fn quick_key_supported(binding: &tether_desktop_core::keys::KeyBinding) -> bool {
+pub fn quick_key_supported(binding: &cordis_desktop_core::keys::KeyBinding) -> bool {
     #[cfg(target_os = "macos")]
     return mac_quick::key_code(binding).is_some();
     #[cfg(not(target_os = "macos"))]
@@ -519,7 +519,7 @@ pub fn hide_for_close() {}
 /// The library's view of this device's secret store.
 pub struct DeviceKeychain;
 
-impl tether_desktop_core::library::Keychain for DeviceKeychain {
+impl cordis_desktop_core::library::Keychain for DeviceKeychain {
     fn password(&self, id: &str) -> Result<Option<String>, String> {
         secrets::read(secrets::PASSWORDS, id)
     }

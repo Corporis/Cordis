@@ -25,8 +25,8 @@ push, run the Mac jobs on the same machine:
 `python scripts/check.py --job apple --job desktop --job gpui-release`.
 `apple` checks the pinned Xcode and runs `swift test --package-path apple`,
 the Apple services the desktop embeds; `desktop` builds and tests the
-crates that paint with GPUI — the app, `tether-ui-gpui` with its click
-tests, `tether-plugin-draw`, `tether-plugin-files` — and the embeddable
+crates that paint with GPUI — the app, `cordis-ui-gpui` with its click
+tests, `cordis-plugin-draw`, `cordis-plugin-files` — and the embeddable
 view, which `linux` leaves out so it compiles no toolkit; `gpui-release` fails
 once Zed ships a stable release GPUI is not at, and `scripts/bump-gpui.py`
 moves the tag. A Windows machine runs `linux` and `desktop`, the workspace
@@ -58,13 +58,13 @@ checker prevents an actual commit.
 
 Hook files alone do not enable a hook. Verify installation with
 `git config --show-origin --get core.hooksPath` (expected `.githooks`) and
-`git config --get tether.python` (expected the installed Python interpreter).
+`git config --get cordis.python` (expected the installed Python interpreter).
 Rerun the installer if either setting is absent; Git does not transfer local
 hook configuration when cloning a repository.
 
 A Linux commit runs the same `linux` job, which needs CJK fonts for the
 shaping tests. The fuzz job replays stored regressions, then runs every
-target for `TETHER_FUZZ_SECONDS`. It needs nightly Rust and cargo-fuzz.
+target for `CORDIS_FUZZ_SECONDS`. It needs nightly Rust and cargo-fuzz.
 
 A local pass counts only on the pinned compilers. Both are pinned in the
 repository: `rust-toolchain.toml` (cargo obeys it here and on CI) and

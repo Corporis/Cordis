@@ -1,5 +1,5 @@
 [package]
-name = "tether-plugin"
+name = "cordis-plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,4 +13,4 @@ testing = []
 
 [dependencies]
 # The panel and form vocabulary, as data: the contract links no UI toolkit.
-tether-ui = { path = "../../crates/tether-ui" }
+cordis-ui = { path = "../../crates/cordis-ui" }

@@ -1,7 +1,7 @@
 # The fuzzers. Its own workspace on purpose: `libfuzzer-sys` needs nightly and
 # a sanitizer, and the main workspace must keep building on stable.
 [package]
-name = "tether-fuzz"
+name = "cordis-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -14,9 +14,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
-tether-terminal = { path = "../crates/tether-terminal" }
-# The release readers, from the core: no UI toolkit (`cargo tree -p tether-desktop-core`).
-tether-desktop-core = { path = "../desktop/core" }
+cordis-terminal = { path = "../crates/cordis-terminal" }
+# The release readers, from the core: no UI toolkit (`cargo tree -p cordis-desktop-core`).
+cordis-desktop-core = { path = "../desktop/core" }
 
 # Fuzzing an unoptimised parser measures the debug build. These are cargo-fuzz's
 # own recommendations, stated here so a run is reproducible.

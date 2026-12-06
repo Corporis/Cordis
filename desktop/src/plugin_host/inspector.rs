@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
+use cordis_desktop_core::split::PaneId;
+use cordis_ui::panel::PanelEvent;
+use cordis_ui_gpui::AccessoryButton;
 use gpui::{AsyncWindowContext, Context, WeakEntity};
-use tether_desktop_core::split::PaneId;
-use tether_ui::panel::PanelEvent;
-use tether_ui_gpui::AccessoryButton;
 
 use crate::workspace::Desktop;
 
@@ -71,14 +71,14 @@ impl Desktop {
     pub(crate) fn toggle_inspector(
         &mut self,
         index: usize,
-        anchor: Option<tether_ui::Rect>,
+        anchor: Option<cordis_ui::Rect>,
         cx: &mut Context<Self>,
     ) {
         let Some((id, _)) = self.plugins.accessories().into_iter().nth(index) else { return };
         #[cfg(target_os = "macos")]
         let anchor = anchor.or_else(|| {
             (self.status_page(&id).is_some() || self.status_panel(&id).is_some()).then(|| {
-                self.chrome.read(cx).status_anchor(index).unwrap_or(tether_ui::Rect {
+                self.chrome.read(cx).status_anchor(index).unwrap_or(cordis_ui::Rect {
                     x: 75.0,
                     y: 0.0,
                     width: 40.0,
@@ -206,11 +206,11 @@ impl Desktop {
         let before = (self.plugins.drawn.is_some(), self.plugins.drawn_for.clone());
         match wanted {
             Some((pane, plugin)) => match self.plugins.attachments.column(*pane, plugin) {
-                tether_desktop_core::plugins::Column::Panel(panel) => {
+                cordis_desktop_core::plugins::Column::Panel(panel) => {
                     self.plugins.clear_drawn();
                     self.plugins.panel.update(cx, |view, cx| view.show(panel, cx));
                 }
-                tether_desktop_core::plugins::Column::Drawn(any) => {
+                cordis_desktop_core::plugins::Column::Drawn(any) => {
                     self.mount_or_redraw(*pane, plugin, any, cx);
                 }
             },
@@ -232,7 +232,7 @@ impl Desktop {
         any: Arc<dyn std::any::Any + Send + Sync>,
         cx: &mut Context<Self>,
     ) {
-        let Ok(canvas) = any.downcast::<tether_plugin_draw::Canvas>() else {
+        let Ok(canvas) = any.downcast::<cordis_plugin_draw::Canvas>() else {
             self.plugins.clear_drawn();
             let panel = self
                 .plugins
@@ -272,7 +272,7 @@ impl Desktop {
         self.sync_plugins(cx);
     }
 
-    pub(super) fn enabled(&self, id: &str) -> Option<Arc<dyn tether_plugin::Plugin>> {
+    pub(super) fn enabled(&self, id: &str) -> Option<Arc<dyn cordis_plugin::Plugin>> {
         self.plugins.enabled().into_iter().find(|plugin| plugin.metadata().id == id)
     }
 
@@ -299,7 +299,7 @@ impl Desktop {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(key) = tether_desktop_core::live::terminal_key(id) {
+        if let Some(key) = cordis_desktop_core::live::terminal_key(id) {
             return self.open_terminal_activity(key, window, cx);
         }
         if self.enabled(id).is_none() {

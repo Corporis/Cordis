@@ -10,12 +10,12 @@
 
 #![no_main]
 
+use cordis_terminal::{Options, ScreenSize, Terminal};
 use libfuzzer_sys::fuzz_target;
-use tether_terminal::{Options, ScreenSize, Terminal};
 
 // Shared with the unit tests by path rather than copied: two drifting
 // definitions of "the damage was enough" would be worse than one.
-#[path = "../../crates/tether-terminal/tests/support/mirror.rs"]
+#[path = "../../crates/cordis-terminal/tests/support/mirror.rs"]
 #[allow(dead_code)]
 mod mirror;
 

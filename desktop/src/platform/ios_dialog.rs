@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
+use cordis_desktop_core::dialog::{Dialog, FieldKind, Reply, Role};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
@@ -20,7 +21,6 @@ use objc2_ui_kit::{
     UITextContentTypePassword, UITextField, UIView, UIViewController,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use tether_desktop_core::dialog::{Dialog, FieldKind, Reply, Role};
 
 use tokio::sync::oneshot;
 
@@ -121,7 +121,7 @@ fn message(dialog: &Dialog) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
-fn configure_field(text: &UITextField, field: &tether_desktop_core::dialog::Field) {
+fn configure_field(text: &UITextField, field: &cordis_desktop_core::dialog::Field) {
     text.setPlaceholder(Some(&NSString::from_str(&field.placeholder)));
     if !field.initial.is_empty() {
         text.setText(Some(&NSString::from_str(&field.initial)));

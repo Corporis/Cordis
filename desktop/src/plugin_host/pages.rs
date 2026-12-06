@@ -5,11 +5,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use cordis_desktop_core::plugins::POPUP_SIZE_KEY;
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::sync::lock;
+use cordis_desktop_core::web_plugins::{PageCall, WebPage};
 use gpui::{Context, Window};
-use tether_desktop_core::plugins::POPUP_SIZE_KEY;
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::sync::lock;
-use tether_desktop_core::web_plugins::{PageCall, WebPage};
 
 use super::Plugins;
 use super::popup::{POPUP_HEIGHTS, POPUP_WIDTHS, popup_height};
@@ -23,22 +23,22 @@ const POPUP_CONTENT_HEIGHT: f32 = 96.0;
 /// A plugin's list over its meter, drawn as a menu: this wide, and its rows
 /// shown up to this tall before they scroll.
 const MENU_WIDTH: f32 = 380.0;
-const MENU_LIST: f32 = 16.0 * tether_ui_gpui::menu::MENU_ROW;
+const MENU_LIST: f32 = 16.0 * cordis_ui_gpui::menu::MENU_ROW;
 
 /// Where a plugin's menu opens: from the meter, as a menu opens from its
 /// title, its bottom as far above the status bar as the host picker's.
 fn menu_rect(
-    anchor: tether_ui::Rect,
-    status: tether_ui::Rect,
+    anchor: cordis_ui::Rect,
+    status: cordis_ui::Rect,
     window_width: f32,
     height: f32,
-) -> tether_ui::Rect {
-    use tether_ui::Chrome;
-    use tether_ui_gpui::menu::MENU_GAP;
+) -> cordis_ui::Rect {
+    use cordis_ui::Chrome;
+    use cordis_ui_gpui::menu::MENU_GAP;
     let inset = Chrome::SPACE_INSET;
     let width = MENU_WIDTH.min((window_width - inset * 2.0).max(0.0));
     let height = height.min((status.y - MENU_GAP - Chrome::TITLEBAR).max(0.0));
-    tether_ui::Rect {
+    cordis_ui::Rect {
         x: anchor.x.clamp(inset, (window_width - width - inset).max(inset)),
         y: status.y - MENU_GAP - height,
         width,
@@ -115,7 +115,7 @@ impl PageState {
     }
 
     /// Opens `page` over `rect`; one that will not open is not tried again.
-    fn open(&mut self, window: &Window, page: WebPage, rect: tether_ui::Rect, popup: bool) {
+    fn open(&mut self, window: &Window, page: WebPage, rect: cordis_ui::Rect, popup: bool) {
         self.hide();
         match PageView::open(window, &page, rect, false, popup) {
             Ok(view) => {
@@ -123,7 +123,7 @@ impl PageState {
                 self.web_view = Some(view);
             }
             Err(error) => {
-                eprintln!("tether-desktop: plugin page: {error}");
+                eprintln!("cordis-desktop: plugin page: {error}");
                 self.web_failed = Some((page.root, page.entry, Self::call_key(&page.call)));
                 self.hide();
             }
@@ -131,13 +131,13 @@ impl PageState {
     }
 
     /// Moves the open view to `rect`.
-    fn place(&mut self, rect: tether_ui::Rect) {
+    fn place(&mut self, rect: cordis_ui::Rect) {
         let Some(view) = self.web_view.as_mut() else { return };
         view.place(rect);
         // It waited for the network rules and they never came: it is a
         // page that failed to open, like any other.
         if view.refused() {
-            eprintln!("tether-desktop: plugin page: content rule list did not compile");
+            eprintln!("cordis-desktop: plugin page: content rule list did not compile");
             if let Some(page) = self.web_page.clone() {
                 self.web_failed = Some((page.root, page.entry, Self::call_key(&page.call)));
             }
@@ -162,7 +162,7 @@ impl Desktop {
     }
 
     /// The list the plugin's status contribution hands the host to draw.
-    pub(super) fn status_panel(&self, id: &str) -> Option<tether_plugin::Panel> {
+    pub(super) fn status_panel(&self, id: &str) -> Option<cordis_plugin::Panel> {
         self.enabled(id)?.status_panel()
     }
 
@@ -173,7 +173,7 @@ impl Desktop {
             .then(|| self.plugins.inspector.as_deref().and_then(|id| self.status_panel(id)))
             .flatten();
         self.plugins.status_panel =
-            panel.as_ref().map(|panel| tether_ui_gpui::menu_view_height(panel, MENU_LIST));
+            panel.as_ref().map(|panel| cordis_ui_gpui::menu_view_height(panel, MENU_LIST));
         let Some(panel) = panel else { return false };
         self.plugins.clear_drawn();
         self.plugins.pages.web_page = None;
@@ -240,9 +240,9 @@ impl Desktop {
 
     pub(crate) fn plugin_popup(
         &self,
-        status: tether_ui::Rect,
+        status: cordis_ui::Rect,
         width: f32,
-    ) -> Option<(tether_ui::Rect, tether_ui::Rect)> {
+    ) -> Option<(cordis_ui::Rect, cordis_ui::Rect)> {
         let mut anchor = self.plugins.popup_anchor?;
         anchor.y = status.y;
         let Some(page) = self.plugins.pages.web_page.as_ref() else {
@@ -272,7 +272,7 @@ impl Desktop {
         let panel_height = preferred_height.min((status.y - 12.0).max(0.0));
         let x = (anchor.x + anchor.width * 0.5 - panel_width * 0.5)
             .clamp(8.0, (width - panel_width - 8.0).max(8.0));
-        let rect = tether_ui::Rect {
+        let rect = cordis_ui::Rect {
             x,
             y: status.y - panel_height - 4.0,
             width: panel_width,
@@ -284,7 +284,7 @@ impl Desktop {
     /// Lays the open page over `rect`. No rect, or no page, removes the view.
     pub(crate) fn place_plugin_page(
         &mut self,
-        rect: Option<tether_ui::Rect>,
+        rect: Option<cordis_ui::Rect>,
         obscured: bool,
         window: &Window,
     ) {
@@ -302,7 +302,7 @@ impl Desktop {
         let same = pages.showing(page, popup);
         if obscured {
             if same && let Some(view) = pages.web_view.as_mut() {
-                view.place(tether_ui::Rect { width: 0.0, ..rect });
+                view.place(cordis_ui::Rect { width: 0.0, ..rect });
             } else {
                 pages.hide();
             }
@@ -317,7 +317,7 @@ impl Desktop {
     }
 
     fn place_background_pages(&mut self, window: &Window) {
-        let rect = tether_ui::Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+        let rect = cordis_ui::Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
         if std::mem::take(&mut self.plugins.pages.background_dirty) {
             let enabled = self.plugins.enabled();
             self.plugins
@@ -335,7 +335,7 @@ impl Desktop {
                 let view = page.and_then(|page| {
                     PageView::open(window, &page, rect, true, false)
                         .map_err(|error| {
-                            eprintln!("tether-desktop: plugin background page: {error}")
+                            eprintln!("cordis-desktop: plugin background page: {error}")
                         })
                         .ok()
                 });

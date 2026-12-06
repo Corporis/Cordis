@@ -4,9 +4,9 @@
 //! and `spacer`. Unknown keys and unknown item types reject the whole panel.
 //! The chrome still draws it; this only converts.
 
+use cordis_ui::Tone;
+use cordis_ui::panel::{Empty, Item, Panel, TextStyle};
 use serde_json::{Map, Value};
-use tether_ui::Tone;
-use tether_ui::panel::{Empty, Item, Panel, TextStyle};
 
 const MAX_TOOLBAR: usize = 12;
 const MAX_ROWS: usize = 256;

@@ -11,13 +11,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tether_core::ssh::{Endpoint, KeyUnlocker};
-use tether_core::terminal::{Options, ScreenSize};
-use tether_core::tunnel::Transport;
-use tether_core::{Credential, Dial, Jump, Local, Route, TerminalSession, TetherError};
-use tether_desktop_core::hosts::{self, Confirmation, ConnectionMethod, Host};
-use tether_desktop_core::library::authorization;
-use tether_desktop_core::login;
+use cordis_core::ssh::{Endpoint, KeyUnlocker};
+use cordis_core::terminal::{Options, ScreenSize};
+use cordis_core::tunnel::Transport;
+use cordis_core::{CordisError, Credential, Dial, Jump, Local, Route, TerminalSession};
+use cordis_desktop_core::hosts::{self, Confirmation, ConnectionMethod, Host};
+use cordis_desktop_core::library::authorization;
+use cordis_desktop_core::login;
 
 use self::prompter::{Prompter, Rounds, Unlocker, code_source};
 use self::route::route;
@@ -44,7 +44,7 @@ pub const TERM: &str = "xterm-256color";
 /// graphics backend, so that clients such as Codex enable Kitty graphics.
 /// `TERM` still describes the text capabilities.
 pub(crate) fn environment() -> Vec<(String, String)> {
-    vec![("TERM_PROGRAM".into(), "tether-ghostty".into())]
+    vec![("TERM_PROGRAM".into(), "cordis-ghostty".into())]
 }
 pub const SCROLLBACK: usize = 10_000;
 
@@ -105,7 +105,7 @@ impl Failure {
 
 /// This device's Secure Enclave key, when `host` lets it in: one of its
 /// authorizations is for this key (Decisions/0035).
-pub(crate) fn device_key(host: &Host) -> Option<Arc<dyn tether_core::ssh::DeviceKey>> {
+pub(crate) fn device_key(host: &Host) -> Option<Arc<dyn cordis_core::ssh::DeviceKey>> {
     let key = crate::platform::device_key::existing()?;
     let material = authorization::key_material(&key.public_key()).ok()?;
     host.device_keys.contains(&material).then_some(key)
@@ -123,7 +123,7 @@ pub fn certificate_path(key: &std::path::Path) -> PathBuf {
 /// one is not offered, and the key goes bare.
 pub(crate) fn current_certificate(key: &std::path::Path) -> Option<String> {
     let text = std::fs::read_to_string(certificate_path(key)).ok()?;
-    let expired = tether_core::ssh::read_certificate(&text)
+    let expired = cordis_core::ssh::read_certificate(&text)
         .is_ok_and(|info| info.expired_at(std::time::SystemTime::now()));
     (!expired).then_some(text)
 }
@@ -137,9 +137,9 @@ pub fn expired_certificate(host: &Host) -> Option<String> {
     let now = std::time::SystemTime::now();
     key_files(host).into_iter().find_map(|(name, path)| {
         let text = std::fs::read_to_string(certificate_path(&path)).ok()?;
-        let info = tether_core::ssh::read_certificate(&text).ok()?;
+        let info = cordis_core::ssh::read_certificate(&text).ok()?;
         let until = info.valid_before.filter(|_| info.expired_at(now))?;
-        let when = tether_desktop_core::config_import::when(until);
+        let when = cordis_desktop_core::config_import::when(until);
         Some(format!("The certificate for {name} expired on {when}."))
     })
 }
@@ -198,8 +198,8 @@ pub(crate) fn shell(launch: Option<Launch>) -> Local {
     let directory =
         directory.or_else(|| std::env::var("HOME").ok().filter(|path| path.starts_with('/')));
     let shell = match launch.as_ref().and_then(|launch| launch.command.as_deref()) {
-        Some(command) => tether_core::local_shell::Command::through_shell(command),
-        None => tether_core::local_shell::Command::login_shell(),
+        Some(command) => cordis_core::local_shell::Command::through_shell(command),
+        None => cordis_core::local_shell::Command::login_shell(),
     };
     let command =
         environment().into_iter().fold(shell, |shell, (key, value)| shell.env(key, value));
@@ -217,7 +217,7 @@ pub(crate) fn shell(launch: Option<Launch>) -> Local {
 /// Opens [`shell`]: the session, or what the system said.
 pub(crate) async fn open_shell(
     launch: Option<Launch>,
-) -> Result<Arc<TerminalSession>, TetherError> {
+) -> Result<Arc<TerminalSession>, CordisError> {
     Ok(Arc::new(shell(launch).open().await?))
 }
 
@@ -358,7 +358,7 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
                 .command(command)
                 .connect(secrets)
                 .await
-                .map_err(TetherError::from)
+                .map_err(CordisError::from)
         }
         Err(error) => Err(error),
     };
@@ -418,7 +418,7 @@ fn offer(login: &Login) -> Offer {
 }
 
 /// Why `host`'s login failed, in the words a person is shown.
-fn failure(host: &Host, error: TetherError, offer: &Offer) -> Failure {
+fn failure(host: &Host, error: CordisError, offer: &Offer) -> Failure {
     let refusal = offer.trust.refusal.lock().ok().and_then(|reason| reason.clone());
     let reason = refusal.unwrap_or_else(|| login::describe(&error, &offer.keys));
     let reason = match &offer.unread {
@@ -428,7 +428,7 @@ fn failure(host: &Host, error: TetherError, offer: &Offer) -> Failure {
     Failure {
         refused: login::refused(&error),
         by_source: login::by_source(&error),
-        sign_in: matches!(error, TetherError::SignInRequired { .. })
+        sign_in: matches!(error, CordisError::SignInRequired { .. })
             .then(|| host.tunnel.clone())
             .flatten(),
         reason,
@@ -484,7 +484,7 @@ fn keys(host: &Host, asker: &Asker) -> Keys {
             }
             Err(error) => {
                 // The keychain's reason names the item, never what it holds.
-                eprintln!("tether-desktop: keychain: {error}");
+                eprintln!("cordis-desktop: keychain: {error}");
                 let label = &host.label;
                 unread =
                     Some(format!("The {label} key could not be read from the keychain: {error}"));
@@ -527,7 +527,7 @@ fn keys(host: &Host, asker: &Asker) -> Keys {
 /// Another terminal on a host already logged in to: a second channel on its
 /// lease (`TabSet.open(host, on:)`).
 pub(crate) async fn on_lease(
-    connection: tether_core::Connection,
+    connection: cordis_core::Connection,
     launch: Option<Launch>,
 ) -> Result<Arc<TerminalSession>, String> {
     let command = launch.as_ref().and_then(|launch| launch.command.clone());

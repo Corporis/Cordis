@@ -1,4 +1,4 @@
-//! What the host asks of an installed package beyond `tether-plugin`.
+//! What the host asks of an installed package beyond `cordis-plugin`.
 //!
 //! A package is a [`Plugin`] like any other. Its pages, the calls they
 //! make, and what its manifest declares for a person to allow are the web
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tether_plugin::{Attachment, Host, Plugin, Tab};
+use cordis_plugin::{Attachment, Host, Plugin, Tab};
 
 /// A call from a page into the host. `payload` and the returned text are JSON.
 /// The host runs [`PageCall::call`] off the thread that draws the window:

@@ -1,35 +1,35 @@
 # git — a git interface — generated colour and a graph in box characters
 #
-# 1155 bytes at 80x24. Regenerate with TETHER_BLESS=1.
+# 1155 bytes at 80x24. Regenerate with CORDIS_BLESS=1.
 
 ── after 577 of 1155 bytes ──
 80x24 · cursor (11,25) Block · alt off · appkeys off · bracketed of# git — a git interface — gneerated colour and a graph in box characters
 #
-# 1155 bytes at 80x24. Regenerate with TETHER_BLESS=1.
+# 1155 bytes at 80x24. Regenerate with CORDIS_BLESS=1.
 
 ── after �77 of 1155 bytes ──8
 0x24 · cursor (1f · mouse off · wrap on
 collections[m[38;5;224m::[mBTreeMap;[2;36H[K[3;1H[93m  3 [m[3;5H[K[4;1H[93m  4 [m[38;5;224m/// 一个宽 fuzzy finder — a list redrawn under the prompt, no alt screen
 #
-# 1171 bytes at 80x24. Regenerate with TETHER_BLESS=1.
+# 1171 bytes at 80x24. Regenerate with CORDIS_BLESS=1.
 
 ── after 585 of 1171 bytes ──
 80x24 · cursor (5,32) Block · alt off · appkeys off · bracketed off · mouse off · wrap on
 viewport offset 0 of 0 history · title ""
  0 │>
    │a
- 1 │    crates/tether-terminal/src/terminal.rs
+ 1 │    crates/cordis-terminal/src/terminal.rs
    │··bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  2 │> l
    │a
- 3 │     crates/tether-terminal/src/terminal.rs
+ 3 │     crates/cordis-terminal/src/terminal.rs
    │···bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  4 │> le
   │a
- 5 │s     crates/tether-terminal/src
+ 5 │s     crates/cordis-terminal/src
    │····bbbbbbbbbbbbbbbbbbbbbbbbbbbb
- 6 │   crates/tether-ffi/src/lib.rs
- 7 │ther-ffi/src/lib.rs              app/Sources/TetherApp/SessionModel.swift
+ 6 │   crates/cordis-ffi/src/lib.rs
+ 7 │ther-ffi/src/lib.rs              app/Sources/CordisApp/SessionModel.swift
  8 │                     5/7                                                   中文/
    │···················ccccc
  9 │ledger.rs
@@ -57,11 +57,11 @@ viewport offset 0 of 0 history · title ""
 viewpoffot rset 0 of 0 history · title ""
  0 │>
    │a
- 1 │    crates/tether-terminal/src/terminal.rs
+ 1 │    crates/cordis-terminal/src/terminal.rs
    │··bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  2 │> l
    │a
- 3 │     crates/tether-terminal/src/terminal.rs
+ 3 │     crates/cordis-terminal/src/terminal.rs
    │···bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  4 *��> le
    │a
@@ -69,15 +69,15 @@ viewpoffot rset 0 of 0 history · title ""
    │a
  6 │> le
    │a
- 7 │rs    crates/tether-terminal/src/terminal.rs
- 8 │rs                                            crates/tether-terminal/src/screen.
+ 7 │rs    crates/cordis-terminal/src/terminal.rs
+ 8 │rs                                            crates/cordis-terminal/src/screen.
    │································�············bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  9 │rs
    │bb
 10 │    中文/ledger.rs
 11 │                    3/7
    │··················ccccc
-12 │crates/tether-terminal/src/screen.rs
+12 │crates/cordis-terminal/src/screen.rs
 13 │
 14 │
 15 │
@@ -99,31 +99,31 @@ viewpoffot rset 0 of 0 history · title ""
 [93m 10 [m    [93mpub[m [93mfn[m [1m[96mcredit[m([38;5;121m&mut[m [95mself[m, who: [38;5;121m&str[m, amount: [38;5;121mi64[m) {
 [93m 11 [m[8C[38;5 and a graph in box characters
 #
-# 1155 bytes at 80x24. Regenerate with TETHER_BLESS=1.
+# 1155 bytes at 80x24. Regenerate with CORDIS_BLESS=1.
 
 ── after �77 of 1155 bytes ──8
 0x24 · cursor (1f · mouse off · wrap on
 collections[m[38;5;224m::[mBTreeMap;[2;36H[K[3;1H[93m  3 [m[3;5H[K[4;1H[93m  4 [m[38;5;224m/// 一个宽 fuzzy finder — a list redrawn under the prompt, no alt screen
 #
-# 1171 bytes at 80x24. Regenerate with TETHER_BLESS=1.
+# 1171 bytes at 80x24. Regenerate with CORDIS_BLESS=1.
 
 ── after 585 of 1171 bytes ──
 80x24 · cursor (5,32) Block · alt off · appkeys off · bracketed off����������������� · mouse off · wrap on
 viewport offset 0 of 0 history · title ""
  0 │>
    │a
- 1 │    crates/tether-terminal/src/terminal.rs
+ 1 │    crates/cordis-terminal/src/terminal.rs
    │··bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  2 │> l
    │a
- 3 │     crates/tether-terminal/src/terminal.rs
+ 3 │     crates/cordis-terminal/src/terminal.rs
    │···bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  4 │> le
   │a
- 5 │s     crates/tether-terminal/src
+ 5 │s     crates/cordis-terminal/src
    │····bbbbbbbbbbbbbbbbbbbbbbbbbbbb
- 6 │   crates/tether-ffi/src/lib.rs
- 7 │ther-ffi/src/lib.rs              app/Sources/TetherApp/SessionModel.swift
+ 6 │   crates/cordis-ffi/src/lib.rs
+ 7 │ther-ffi/src/lib.rs              app/Sources/CordisApp/SessionModel.swift
  8 │                     5/7                                                   中文/
    │···················ccccc
  9 │ledger.rs
@@ -151,11 +151,11 @@ viewport offset 0 of 0 history · title ""
 viewpoffot rset 0 of 0 history · title ""
  0 │>
    │a
- 1 │    crates/tether-terminal/src/terminal.rs
+ 1 │    crates/cordis-terminal/src/terminal.rs
    │··bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  2 │> l
    │a
- 3 │     crates/tether-terminal/src/terminal.rs
+ 3 │     crates/cordis-terminal/src/terminal.rs
    │···bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  4 *��> le
    │a
@@ -163,15 +163,15 @@ viewpoffot rset 0 of 0 history · title ""
    │a
  6 │> le
    │a
- 7 │rs    crates/tether-terminal/src/terminal.rs
- 8 │rs                                            crates/tether-terminal/src/screen.
+ 7 │rs    crates/cordis-terminal/src/terminal.rs
+ 8 │rs                                            crates/cordis-terminal/src/screen.
    │············································bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
  9 │rs
    │bb
 10 │    中文/ledger.rs
 11 │                    3/7
    │··················ccccc
-12 │crates/tether-terminal/src/screen.rs
+12 │crates/cordis-terminal/src/screen.rs
 13 │
 14 │
 15 │

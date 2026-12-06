@@ -9,12 +9,12 @@
 
 use std::sync::Arc;
 
+use cordis_core::TerminalSession;
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::login;
+use cordis_desktop_core::split::PaneId;
+use cordis_view::ChildSurface;
 use gpui::{AsyncWindowContext, Context, WeakEntity, Window};
-use tether_core::TerminalSession;
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::login;
-use tether_desktop_core::split::PaneId;
-use tether_view::ChildSurface;
 
 use super::Stage;
 use crate::access_sign_in::SignedIn;
@@ -133,7 +133,7 @@ impl Desktop {
         &mut self,
         id: PaneId,
         host: Host,
-        login: tether_core::Connection,
+        login: cordis_core::Connection,
         route: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -193,7 +193,7 @@ impl Desktop {
             return;
         }
         let jumps = self.reachable(&dial.host).and_then(|()| {
-            if dial.host.method == Some(tether_desktop_core::hosts::ConnectionMethod::JumpHosts) {
+            if dial.host.method == Some(cordis_desktop_core::hosts::ConnectionMethod::JumpHosts) {
                 dial.host.chain(&self.hosts)
             } else {
                 Ok(Vec::new())
@@ -365,7 +365,7 @@ async fn settle(failure: &Failure, dial: &Dial, asker: &Asker, keeps_screen: boo
             break;
         }
         // Asked for: the address the server saw, then the same question.
-        let found = asker.runtime.spawn(tether_desktop_core::public_address::look_up()).await;
+        let found = asker.runtime.spawn(cordis_desktop_core::public_address::look_up()).await;
         reason = login::with_address(&reason, found.ok().flatten());
         offers_address = false;
     }

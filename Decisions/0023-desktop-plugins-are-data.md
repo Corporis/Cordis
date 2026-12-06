@@ -4,14 +4,14 @@ Status: accepted
 Date: 2026-11-09
 Settles: the plugin contract 0022 left open
 Amended 2026-11-29: there are no toolkit features. The contract
-(`tether-plugin`) is data and links no toolkit; what was its `draw` feature
-is `tether-plugin-draw`, which a painting plugin and the host use.
+(`cordis-plugin`) is data and links no toolkit; what was its `draw` feature
+is `cordis-plugin-draw`, which a painting plugin and the host use.
 
 ## Context
 
 The Mac app has three plugin interfaces, and they have drifted apart:
 
-- `TetherPluginKit`, which Tmux, Files and Ports use. Its panels,
+- `CordisPluginKit`, which Tmux, Files and Ports use. Its panels,
   settings and link previews are SwiftUI `AnyView`s, and every call into
   the host is a Swift closure. None of it can move to a Rust host.
 - A web plugin host on the Mac, and another on Windows. Each has methods
@@ -23,7 +23,7 @@ built-in ones included.
 
 ## Decision
 
-- **One contract: `desktop/plugin-api` (`tether-plugin`).** A plugin
+- **One contract: `desktop/plugin-api` (`cordis-plugin`).** A plugin
   contributes only through extension points the contract names, and calls
   the host only through `Host`, and through what each terminal it is
   attached to hands it (`Tab`): a `Lease`, a `Surface` and a `FileShelf`.
@@ -45,11 +45,11 @@ built-in ones included.
   - The contract links no UI toolkit, no async runtime and not the SDK.
     `cargo tree` is the test.
 - **Two inspector paths, side by side.** The data path is unchanged: a
-  plugin returns a `Panel` (`tether_ui::panel`) or Settings `Row`s, and the
+  plugin returns a `Panel` (`cordis_ui::panel`) or Settings `Row`s, and the
   host draws them with the chrome's own components. What was clicked comes
   back as an event carrying the id the plugin gave. A plugin may instead
   paint its own inspector. That path is `Attachment::canvas`, behind the
-  `draw` feature of `tether-plugin`, so the default contract still links no
+  `draw` feature of `cordis-plugin`, so the default contract still links no
   UI toolkit. The host mounts one path in the inspector column. Ports and
   Tmux stay on the data path. Files paints its own.
 - **Built-in plugins are plugins.**
@@ -62,7 +62,7 @@ built-in ones included.
 - **Downloaded plugins stay web software** (law: web-plugin-host). A
   package installed after shipment is a manifest plus HTML, CSS and
   JavaScript. The desktop host copies it into Application Support
-  `Tether/Plugins`, discovers it at launch and registers it through this
+  `Cordis/Plugins`, discovers it at launch and registers it through this
   same contract. The desktop app shows that page in a web view, composed
   from `wry`, in the inspector column. The page calls the host only through
   the capability API. It loads no native code and has no network of its own.
@@ -84,11 +84,11 @@ built-in ones included.
 ## Consequences
 
 - On the data path, a plugin cannot draw anything the chrome lacks. A new
-  kind of control is added to `tether-ui` once, for every data plugin.
+  kind of control is added to `cordis-ui` once, for every data plugin.
   A plugin that paints uses the `draw` feature and draws in the inspector
   column itself. The host mounts that canvas; it does not downcast to the
   plugin's own view.
-- Plugins' storage is kept, per plugin, in `Application Support/Tether/plugins.json`,
+- Plugins' storage is kept, per plugin, in `Application Support/Cordis/plugins.json`,
   together with which plugins are off. On its first launch, the desktop
   host inherits the SwiftUI host's plugin switches, storage and applicable
   network grants; an existing desktop profile takes precedence.

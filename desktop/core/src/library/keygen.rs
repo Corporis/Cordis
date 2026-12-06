@@ -17,7 +17,7 @@ const CURVE: &str = "nistp256";
 /// never printed: `Debug` names only the public half.
 pub struct GeneratedKey {
     pub private_pem: p256::elliptic_curve::zeroize::Zeroizing<String>,
-    /// `ecdsa-sha2-nistp256 <blob> tether-<secret>`.
+    /// `ecdsa-sha2-nistp256 <blob> cordis-<secret>`.
     pub public: String,
 }
 
@@ -47,7 +47,7 @@ fn public_line(point: &[u8], secret: &str) -> String {
         blob.extend_from_slice(&length.to_be_bytes());
         blob.extend_from_slice(field);
     }
-    format!("{ALGORITHM} {} tether-{secret}", STANDARD.encode(blob))
+    format!("{ALGORITHM} {} cordis-{secret}", STANDARD.encode(blob))
 }
 
 #[cfg(test)]
@@ -76,7 +76,7 @@ mod tests {
         assert!(key.private_pem.trim_end().ends_with("-----END PRIVATE KEY-----"));
         let parts: Vec<&str> = key.public.split(' ').collect();
         assert_eq!(parts.len(), 3);
-        assert_eq!((parts[0], parts[2]), (ALGORITHM, "tether-S1"));
+        assert_eq!((parts[0], parts[2]), (ALGORITHM, "cordis-S1"));
         let blob = fields(&STANDARD.decode(parts[1]).unwrap());
         assert_eq!(blob[0], ALGORITHM.as_bytes());
         assert_eq!(blob[1], CURVE.as_bytes());

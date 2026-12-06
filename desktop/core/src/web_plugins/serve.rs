@@ -20,7 +20,7 @@ pub const PAGE_SHOWN: &str = "@host.shown";
 /// the thread that opens the view asks it.
 pub const PAGE_CONTEXT: &str = "@host.context";
 
-/// The page's half of the bridge. `tether.call` returns a promise; the host
+/// The page's half of the bridge. `cordis.call` returns a promise; the host
 /// resolves it with [`dispatch`]. [`bridge_script`] completes it.
 const BRIDGE_SCRIPT: &str = r#"
 (function () {
@@ -29,7 +29,7 @@ const BRIDGE_SCRIPT: &str = r#"
   var inFlight = 0;
   var eventHandler = null;
   var earlyEvents = [];
-  window.tether = {
+  window.cordis = {
     background: false,
     context: null,
     get onEvent() { return eventHandler; },
@@ -76,49 +76,49 @@ const BRIDGE_SCRIPT: &str = r#"
       });
     },
     notify: function (title, body) {
-      return window.tether.call("host.notify", { title: title, body: body || "" });
+      return window.cordis.call("host.notify", { title: title, body: body || "" });
     },
-    ask: function (prompt) { return window.tether.call("host.ask", prompt); },
+    ask: function (prompt) { return window.cordis.call("host.ask", prompt); },
     storage: {
       get: function (key) {
-        return window.tether.call("storage.plugin.get", { key: key }).then(function (payload) {
+        return window.cordis.call("storage.plugin.get", { key: key }).then(function (payload) {
           return payload.value;
         });
       },
       set: function (key, value) {
-        return window.tether.call("storage.plugin.set", { key: key, value: value });
+        return window.cordis.call("storage.plugin.set", { key: key, value: value });
       }
     },
-    stream: function (url) { return window.tether.call("network.stream", { url: url }); },
+    stream: function (url) { return window.cordis.call("network.stream", { url: url }); },
     closeStream: function (stream) {
-      return window.tether.call("network.closeStream", { stream: stream });
+      return window.cordis.call("network.closeStream", { stream: stream });
     },
-    status: function (item) { return window.tether.call("host.status", item); },
+    status: function (item) { return window.cordis.call("host.status", item); },
     reconnect: function () {
-      return window.tether.call("host.reconnect", {}).then(function (payload) {
-        window.tether.context = payload;
+      return window.cordis.call("host.reconnect", {}).then(function (payload) {
+        window.cordis.context = payload;
         return payload;
       });
     }
   };
-  window.ipc.postMessage("tether.ready");
+  window.ipc.postMessage("cordis.ready");
 })();
 "#;
 
 /// Installed in the page before its own scripts: the bridge, whether the page
-/// is a background one or a popup, and `tether.context` — the tab it is opened
+/// is a background one or a popup, and `cordis.context` — the tab it is opened
 /// against, or `null` when `call` does not say.
 pub fn bridge_script(call: &dyn PageCall, background: bool, popup: bool) -> String {
     let context = settled(&call.call(PAGE_CONTEXT, "null")).unwrap_or(Value::Null);
     let mut script = String::from(BRIDGE_SCRIPT);
     if background {
-        script.push_str("window.tether.background = true;\n");
+        script.push_str("window.cordis.background = true;\n");
     }
     if popup {
-        script.push_str("window.tether.panelPopup = true;\n");
+        script.push_str("window.cordis.panelPopup = true;\n");
     }
     script.push_str(&format!(
-        "window.tether.context = {};\n",
+        "window.cordis.context = {};\n",
         super::script_safe(&context.to_string())
     ));
     script
@@ -229,9 +229,9 @@ pub fn unavailable(body: &str) -> Option<String> {
     Some(reply(id, r#"{"ok":false,"error":"unavailable"}"#))
 }
 
-/// `tether._event` for one JSON value the host already serialised.
+/// `cordis._event` for one JSON value the host already serialised.
 pub fn event_script(message: &str) -> String {
-    format!("window.tether&&window.tether._event({})", super::script_safe(message))
+    format!("window.cordis&&window.cordis._event({})", super::script_safe(message))
 }
 
 fn reply(id: &str, gateway: &str) -> String {
@@ -239,7 +239,7 @@ fn reply(id: &str, gateway: &str) -> String {
         Ok(payload) => json!({"id": id, "ok": true, "payload": payload}),
         Err(error) => json!({"id": id, "ok": false, "error": error}),
     };
-    format!("window.tether&&window.tether._reply({})", super::script_safe(&message.to_string()))
+    format!("window.cordis&&window.cordis._reply({})", super::script_safe(&message.to_string()))
 }
 
 /// What a gateway answer (`{ok, value|error}`) settles to.
@@ -354,7 +354,7 @@ mod tests {
     fn scratch() -> PathBuf {
         static N: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "tether-serve-{}-{}",
+            "cordis-serve-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
@@ -367,7 +367,7 @@ mod tests {
     fn the_page_url_is_the_only_navigation_and_it_reads_the_file() {
         let root = scratch();
         std::fs::create_dir(root.join("web")).unwrap();
-        std::fs::write(root.join("web/app.js"), "tether.call('host.context')").unwrap();
+        std::fs::write(root.join("web/app.js"), "cordis.call('host.context')").unwrap();
         let entry = root.join("web/app.js");
         let url = page_url(&root, &entry).unwrap();
         assert_eq!(url, "plugin://localhost/web/app.js");
@@ -378,7 +378,7 @@ mod tests {
         assert!(!navigation_allowed("file:///etc/passwd"));
         let (kind, bytes) = read_asset(&root, &url).unwrap();
         assert_eq!(kind, "text/javascript; charset=utf-8");
-        assert_eq!(bytes, b"tether.call('host.context')");
+        assert_eq!(bytes, b"cordis.call('host.context')");
         assert!(read_asset(&root, "plugin://localhost/missing.js").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -404,7 +404,7 @@ mod tests {
         let script =
             dispatch(r#"{"id":"1","method":"host.context","payload":{"name":"<b>"}}"#, &Echo)
                 .unwrap();
-        assert!(script.starts_with("window.tether&&window.tether._reply("));
+        assert!(script.starts_with("window.cordis&&window.cordis._reply("));
         assert!(script.contains(r#"\u003cb>"#));
         assert!(!script.contains("<b>"));
         assert!(script.contains("host.context"));
@@ -441,12 +441,12 @@ mod tests {
         let script = bridge_script(&tab, false, false);
         assert!(script.contains(r#""hostLabel":"\u003cb>lab\u003c/b>""#), "{script}");
         assert!(!script.contains("<b>"));
-        assert!(!script.contains("window.tether.background = true"));
+        assert!(!script.contains("window.cordis.background = true"));
         assert!(!script.contains("panelPopup"));
-        assert!(bridge_script(&tab, true, false).contains("window.tether.background = true;"));
-        assert!(bridge_script(&tab, false, true).contains("window.tether.panelPopup = true;"));
+        assert!(bridge_script(&tab, true, false).contains("window.cordis.background = true;"));
+        assert!(bridge_script(&tab, false, true).contains("window.cordis.panelPopup = true;"));
         assert!(
-            bridge_script(&Opened(None), false, false).contains("window.tether.context = null;")
+            bridge_script(&Opened(None), false, false).contains("window.cordis.context = null;")
         );
     }
 
@@ -473,15 +473,15 @@ mod tests {
         let tab = Opened(Some(json!({"hostLabel": "lab", "connected": false})));
         run(&bridge_script(&tab, false, false));
         assert_eq!(
-            run("window.tether.context.hostLabel + window.tether.context.connected"),
+            run("window.cordis.context.hostLabel + window.cordis.context.connected"),
             "labfalse"
         );
-        run("window.tether.reconnect();
-             window.tether._reply({id: '1', ok: true, payload: {hostLabel: 'lab', connected: true}})");
-        assert_eq!(run("String(window.tether.context.connected)"), "true");
-        run("window.tether.reconnect().catch(function () {});
-             window.tether._reply({id: '2', ok: false, error: 'unavailable'})");
-        assert_eq!(run("String(window.tether.context.connected)"), "true");
+        run("window.cordis.reconnect();
+             window.cordis._reply({id: '1', ok: true, payload: {hostLabel: 'lab', connected: true}})");
+        assert_eq!(run("String(window.cordis.context.connected)"), "true");
+        run("window.cordis.reconnect().catch(function () {});
+             window.cordis._reply({id: '2', ok: false, error: 'unavailable'})");
+        assert_eq!(run("String(window.cordis.context.connected)"), "true");
         assert_eq!(run("JSON.parse(posted[1]).method"), "host.reconnect");
     }
 }

@@ -2,11 +2,11 @@
 //! terminal's appearance, history, and key bindings; and the notices and
 //! questions Settings shows on its own window.
 
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::quick::Preferences;
+use cordis_desktop_core::settings::Section;
+use cordis_desktop_core::tab_menu::Entry;
 use gpui::Context;
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::quick::Preferences;
-use tether_desktop_core::settings::Section;
-use tether_desktop_core::tab_menu::Entry;
 
 use super::pages::{close_label, history_limit_label, last_tab_label};
 use crate::platform;
@@ -15,10 +15,10 @@ use crate::workspace::Desktop;
 impl Desktop {
     pub(super) fn update_window_prefs(
         &mut self,
-        change: impl FnOnce(&mut tether_desktop_core::quick::Preferences),
+        change: impl FnOnce(&mut cordis_desktop_core::quick::Preferences),
         cx: &mut Context<Self>,
     ) {
-        let mut prefs = tether_desktop_core::quick::Preferences::load();
+        let mut prefs = cordis_desktop_core::quick::Preferences::load();
         change(&mut prefs);
         if let Err(error) = prefs.try_save() {
             self.settings_notice("Could Not Save Settings", &error.to_string(), cx);
@@ -47,7 +47,7 @@ impl Desktop {
     }
 
     pub(super) fn pick_terminal_appearance(&mut self, id: &str, cx: &mut Context<Self>) {
-        use tether_desktop_core::appearance_menu::{self, FACE, WIDE_FACE};
+        use cordis_desktop_core::appearance_menu::{self, FACE, WIDE_FACE};
         let faces =
             if [FACE, WIDE_FACE].contains(&id) { crate::pane::font_faces() } else { Vec::new() };
         let Some(mut choices) = appearance_menu::entries(id, &Preferences::load(), &faces) else {
@@ -55,7 +55,7 @@ impl Desktop {
         };
         // No glass here: Frosted Glass is not a theme to choose.
         if !crate::platform::GLASS {
-            use tether_desktop_core::appearance::Theme;
+            use cordis_desktop_core::appearance::Theme;
             choices
                 .retain(|(_, choice, _)| *choice != appearance_menu::Choice::Theme(Theme::Frosted));
         }
@@ -69,7 +69,7 @@ impl Desktop {
     /// A stepper on Appearance: the next of its menu's choices toward `up`
     /// from the value set — the nearest, when that value is between two.
     pub(super) fn step_terminal_appearance(&mut self, id: &str, up: bool, cx: &mut Context<Self>) {
-        use tether_desktop_core::appearance_menu;
+        use cordis_desktop_core::appearance_menu;
         let prefs = Preferences::load();
         let Some(choices) = appearance_menu::entries(id, &prefs, &[]) else { return };
         let numbers: Vec<Option<u32>> =
@@ -95,7 +95,7 @@ impl Desktop {
     /// A trackpad's pinch comes here too.
     pub(crate) fn step_text_size(&mut self, step: Option<i8>, cx: &mut Context<Self>) {
         let current = Preferences::load().terminal.font_points;
-        let next = tether_desktop_core::appearance_menu::stepped_font_points(current, step);
+        let next = cordis_desktop_core::appearance_menu::stepped_font_points(current, step);
         if next != current {
             self.change_appearance(|prefs| prefs.terminal.font_points = next, cx);
         }
@@ -158,8 +158,8 @@ impl Desktop {
     }
 
     pub(super) fn pick_close_window(&mut self, cx: &mut Context<Self>) {
-        use tether_desktop_core::quick::CloseWindow;
-        let current = tether_desktop_core::quick::Preferences::load().close;
+        use cordis_desktop_core::quick::CloseWindow;
+        let current = cordis_desktop_core::quick::Preferences::load().close;
         let choices = [CloseWindow::Hide, CloseWindow::Quit];
         let entries =
             choices.iter().map(|close| (close_label(*close).into(), *close == current)).collect();
@@ -283,7 +283,7 @@ impl Desktop {
         &self,
         dialog: &Dialog,
         cx: &mut Context<Self>,
-    ) -> Option<tokio::sync::oneshot::Receiver<Option<tether_desktop_core::dialog::Reply>>> {
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<cordis_desktop_core::dialog::Reply>>> {
         self.settings.as_ref()?.window.update(cx, |_, window, _| platform::ask(window, dialog)).ok()
     }
 

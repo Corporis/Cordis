@@ -8,8 +8,8 @@
 
 #![no_main]
 
+use cordis_desktop_core::web_plugins::fuzzing;
 use libfuzzer_sys::fuzz_target;
-use tether_desktop_core::web_plugins::fuzzing;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(tag) = fuzzing::release_tag(data) {

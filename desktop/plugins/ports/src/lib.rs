@@ -1,7 +1,7 @@
 //! Ports: every terminal carries the loopback listeners of the machine its
 //! shell runs on, in the inspector, and forwards them to this device.
 //!
-//! A plugin like any other: it knows the host only through `tether-plugin`.
+//! A plugin like any other: it knows the host only through `cordis-plugin`.
 
 mod scan;
 mod table;
@@ -9,15 +9,15 @@ mod table;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use tether_plugin::ui::{Empty, Item, TextStyle, Tone};
-use tether_plugin::{
+use cordis_plugin::ui::{Empty, Item, TextStyle, Tone};
+use cordis_plugin::{
     Accessory, Attachment, Host, Lease, Metadata, Notice, Panel, PanelEvent, Placement, Plugin,
     Row, SettingsEvent, Tab,
 };
 
 pub use table::{AUTOMATIC, Cadence, IGNORE, PortRow, Table};
 
-pub const ID: &str = "dev.tether.ports";
+pub const ID: &str = "dev.cordis.ports";
 const SYMBOL: &str = "network";
 
 /// Terminals on one host share a table, so two of them do not bind one port.
@@ -129,7 +129,7 @@ struct PortsTab {
 }
 
 impl PortsTab {
-    fn run(&self, work: impl FnOnce(Arc<Table>) -> tether_plugin::BoxFuture<()>) {
+    fn run(&self, work: impl FnOnce(Arc<Table>) -> cordis_plugin::BoxFuture<()>) {
         self.host.spawn(work(Arc::clone(&self.table)));
     }
 
@@ -262,7 +262,7 @@ fn row(row: &PortRow) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
 
     use super::*;
 

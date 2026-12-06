@@ -17,9 +17,9 @@
 use serde::{Deserialize, Serialize};
 
 /// The socket the running app listens on.
-pub const SOCKET: &str = "TETHER_ASKPASS_SOCKET";
+pub const SOCKET: &str = "CORDIS_ASKPASS_SOCKET";
 /// The login a question belongs to.
-pub const TOKEN: &str = "TETHER_ASKPASS_TOKEN";
+pub const TOKEN: &str = "CORDIS_ASKPASS_TOKEN";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -98,7 +98,7 @@ pub fn from_environment() -> Option<i32> {
         }
         Ok(Response { answer: None }) => 1,
         Err(error) => {
-            eprintln!("tether askpass: {error}");
+            eprintln!("cordis askpass: {error}");
             1
         }
     })
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn the_relay_hands_the_question_over_and_prints_the_answer() {
         use std::io::{BufRead, BufReader, Write};
-        let dir = std::env::temp_dir().join(format!("tether-askpass-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordis-askpass-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s");
         let _ = std::fs::remove_file(&path);

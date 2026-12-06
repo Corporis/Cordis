@@ -105,11 +105,11 @@ fn quoted(text: &str) -> String {
 }
 
 /// `AuthorizedKeysProvider.script`: adds or removes exactly this record's
-/// line. A lock directory serialises Tether's own writers; a temporary
+/// line. A lock directory serialises Cordis's own writers; a temporary
 /// file renamed into place, after checking nobody else changed the file
 /// meanwhile, means no reader sees half a file.
 pub fn script(authorization: &Authorization, remove: bool) -> Result<String, String> {
-    let line = format!("{} tether:{}", key_material(&authorization.public_key)?, authorization.id);
+    let line = format!("{} cordis:{}", key_material(&authorization.public_key)?, authorization.id);
     let append = if remove { ":" } else { "printf '%s\\n' \"$line\" >> \"$tmp\"" };
     Ok(format!(
         r#"set -eu
@@ -118,15 +118,15 @@ d="$HOME/.ssh"
 test ! -L "$d" || exit 70
 mkdir -p "$d"
 test -d "$d" || exit 70
-mkdir "$d/.tether-authorized-keys-lock" || exit 71
+mkdir "$d/.cordis-authorized-keys-lock" || exit 71
 tmp=''
 original=''
-trap 'test -z "$tmp" || rm -f "$tmp"; test -z "$original" || rm -f "$original"; rmdir "$d/.tether-authorized-keys-lock"' EXIT HUP INT TERM
+trap 'test -z "$tmp" || rm -f "$tmp"; test -z "$original" || rm -f "$original"; rmdir "$d/.cordis-authorized-keys-lock"' EXIT HUP INT TERM
 f="$d/authorized_keys"
 test ! -L "$f" || exit 70
 test ! -e "$f" || test -f "$f" || exit 70
-tmp=$(mktemp "$d/.tether-keys.XXXXXXXX")
-original=$(mktemp "$d/.tether-original.XXXXXXXX")
+tmp=$(mktemp "$d/.cordis-keys.XXXXXXXX")
+original=$(mktemp "$d/.cordis-original.XXXXXXXX")
 existed=0
 if test -f "$f"; then cat "$f" > "$original"; existed=1; fi
 line={}
@@ -220,7 +220,7 @@ mod tests {
         let mut authorization = Authorization::new("H", KEY, "Laptop", INSTALLED_HERE, "failed");
         authorization.id = "A1".into();
         let add = script(&authorization, false).unwrap();
-        assert!(add.contains(&format!("line='{KEY} tether:A1'")));
+        assert!(add.contains(&format!("line='{KEY} cordis:A1'")));
         assert!(add.contains(r#"printf '%s\n' "$line" >> "$tmp""#));
         let remove = script(&authorization, true).unwrap();
         assert!(!remove.contains("printf"));

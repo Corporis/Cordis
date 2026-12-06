@@ -4,15 +4,15 @@ import PackageDescription
 // The Apple services the GPUI desktop embeds on a Mac: the host library and
 // its iCloud sync, the keychain, Credential Exchange, Handoff and trusted
 // devices. Rust calls them through one JSON entry point
-// (`tether_desktop_services_v1`); nothing here draws a window.
+// (`cordis_desktop_services_v1`); nothing here draws a window.
 let package = Package(
-    name: "TetherDesktopServices",
+    name: "CordisDesktopServices",
     platforms: [.macOS(.v26), .iOS(.v26)],
     products: [
-        .library(name: "TetherDesktopServices", type: .dynamic, targets: ["TetherDesktopServices"]),
+        .library(name: "CordisDesktopServices", type: .dynamic, targets: ["CordisDesktopServices"]),
     ],
     targets: [
-        .target(name: "TetherDesktopServices"),
-        .testTarget(name: "TetherDesktopServicesTests", dependencies: ["TetherDesktopServices"]),
+        .target(name: "CordisDesktopServices"),
+        .testTarget(name: "CordisDesktopServicesTests", dependencies: ["CordisDesktopServices"]),
     ]
 )

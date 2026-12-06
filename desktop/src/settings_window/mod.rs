@@ -3,7 +3,7 @@
 //! One window, opened once. Settings ▸ Identities is where hosts are
 //! managed: the host list, a host's page, and its editor are pages pushed
 //! over the list (`SettingsRoute`). This builds each page from the library
-//! and answers what the page reports; `tether-ui` draws it.
+//! and answers what the page reports; `cordis-ui` draws it.
 
 mod access;
 mod draft;
@@ -16,14 +16,14 @@ mod shortcuts;
 mod storage;
 mod tunnel;
 
+use cordis_desktop_core::library::KeyChoice;
+use cordis_desktop_core::settings::{Page as Route_, Route, Section};
+use cordis_ui::{Icon, Page, SectionRow, SettingsEvent};
+use cordis_ui_gpui::{Ink, SettingsInk, SettingsView, settings_metrics};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Subscription, TitlebarOptions, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
-use tether_desktop_core::library::KeyChoice;
-use tether_desktop_core::settings::{Page as Route_, Route, Section};
-use tether_ui::{Icon, Page, SectionRow, SettingsEvent};
-use tether_ui_gpui::{Ink, SettingsInk, SettingsView, settings_metrics};
 
 pub(crate) use self::draft::Draft;
 use self::identity::HostForm;
@@ -220,14 +220,14 @@ impl Desktop {
             return;
         }
         // A phone opens Settings on its list, or pushed to the page asked for.
-        let phone = matches!(crate::platform::form(), tether_ui::Form::Phone(_)).then(|| {
+        let phone = matches!(crate::platform::form(), cordis_ui::Form::Phone(_)).then(|| {
             let motion = !crate::platform::reduce_motion();
             let opened = if route.is_some() {
-                tether_ui_gpui::PhoneSettings::at_page(motion)
+                cordis_ui_gpui::PhoneSettings::at_page(motion)
             } else {
-                tether_ui_gpui::PhoneSettings { motion, ..Default::default() }
+                cordis_ui_gpui::PhoneSettings { motion, ..Default::default() }
             };
-            tether_ui_gpui::PhoneSettings { sheet: crate::platform::SETTINGS_SHEET, ..opened }
+            cordis_ui_gpui::PhoneSettings { sheet: crate::platform::SETTINGS_SHEET, ..opened }
         });
         // Closed, it opens next time on the list, not the page left open.
         let route = route
@@ -247,7 +247,7 @@ impl Desktop {
         let window = match opened {
             Ok(window) => window,
             Err(error) => {
-                eprintln!("tether-desktop: settings: {error}");
+                eprintln!("cordis-desktop: settings: {error}");
                 return;
             }
         };
@@ -347,7 +347,7 @@ impl Desktop {
             return authorize_page(self.library.as_ref(), id, &settings.host_form);
         }
         if let (Section::Network, Some(settings)) = (route.section, &self.settings) {
-            let network = tether_desktop_core::network::Network::load();
+            let network = cordis_desktop_core::network::Network::load();
             let cloudflare =
                 pages::Cloudflare { saved: self.cloudflare_saved(), ..settings.cloudflare.clone() };
             let here = self.devices_here();
@@ -357,9 +357,9 @@ impl Desktop {
             }
             let mut page =
                 pages::network_page(&network, &pages::in_use(&network), &cloudflare, &known);
-            let program = tether_core::SshClient::system_program();
+            let program = cordis_core::SshClient::system_program();
             let openssh =
-                tether_desktop_core::openssh::available(&program).then_some(program.as_str());
+                cordis_desktop_core::openssh::available(&program).then_some(program.as_str());
             page.groups.insert(0, pages::ssh_group(&network, openssh));
             return page;
         }
@@ -404,7 +404,7 @@ impl Desktop {
             SettingsEvent::Action(id) => self.settings_action(&id, cx),
             SettingsEvent::Changed(field, text) => self.settings_changed(&field, text, cx),
             SettingsEvent::Chose(id, index) => {
-                use tether_desktop_core::hosts::ConnectionMethod;
+                use cordis_desktop_core::hosts::ConnectionMethod;
                 if let Some(draft) = self.draft_mut() {
                     match id.as_str() {
                         "connection-method" => {
@@ -462,7 +462,7 @@ impl Desktop {
         }
         if field == "proxy-address" {
             self.save_network(|network| {
-                network.proxy = tether_desktop_core::network::Proxy::Manual(text)
+                network.proxy = cordis_desktop_core::network::Proxy::Manual(text)
             });
             return true;
         }
@@ -470,7 +470,7 @@ impl Desktop {
         let before = self.draft_mut().map_or(0, |draft| draft.edit.hostname.chars().count());
         if field == "address"
             && text.chars().count() > before + 1
-            && let Some(destination) = tether_desktop_core::destination::split(&text)
+            && let Some(destination) = cordis_desktop_core::destination::split(&text)
         {
             self.paste_destination(destination, cx);
             self.draft_changed(cx);
@@ -487,7 +487,7 @@ impl Desktop {
     /// user and port when it gives them — or New Host with those filled in.
     pub(crate) fn open_destination(
         &mut self,
-        destination: tether_desktop_core::destination::Destination,
+        destination: cordis_desktop_core::destination::Destination,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
@@ -498,7 +498,7 @@ impl Desktop {
             self.choose_host(&id, window, cx);
             return;
         }
-        let new_host = tether_desktop_core::settings::Page::NewHost;
+        let new_host = cordis_desktop_core::settings::Page::NewHost;
         self.open_settings(Some(Route::showing(Some(new_host))), cx);
         self.paste_destination(destination, cx);
         self.show_settings(cx);
@@ -509,7 +509,7 @@ impl Desktop {
     /// Run. A host the library does not have is said so.
     pub(crate) fn run_on_host(
         &mut self,
-        destination: tether_desktop_core::destination::Destination,
+        destination: cordis_desktop_core::destination::Destination,
         command: String,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
@@ -521,7 +521,7 @@ impl Desktop {
             return;
         };
         let question =
-            tether_desktop_core::destination::run_question(&host.display_name(), &command);
+            cordis_desktop_core::destination::run_question(&host.display_name(), &command);
         let asker = self.asker(None);
         cx.spawn_in(window, async move |this, cx| {
             if asker.ask(question).await.is_none() {
@@ -539,7 +539,7 @@ impl Desktop {
     /// `ssh ada@host -p 2222` pasted as an address: each part to its field.
     fn paste_destination(
         &mut self,
-        destination: tether_desktop_core::destination::Destination,
+        destination: cordis_desktop_core::destination::Destination,
         cx: &mut Context<Self>,
     ) {
         let parts = [
@@ -680,7 +680,7 @@ impl Desktop {
                 let index = Section::ALL.iter().position(|s| *s == Section::KeyBindings);
                 self.choose_section(route, index.unwrap_or(0), cx);
             }
-            tether_desktop_core::appearance_menu::IMPORT_FONT => {
+            cordis_desktop_core::appearance_menu::IMPORT_FONT => {
                 self.import_terminal_font(cx);
                 return false;
             }

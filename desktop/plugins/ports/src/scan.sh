@@ -1,9 +1,9 @@
-root=${TETHER_PROC_ROOT:-}
+root=${CORDIS_PROC_ROOT:-}
 # ss reads the listen table directly. Walking /proc/net/tcp on a shared
 # login node does not finish before the command is given up, and the
 # list stays empty. A fixture never takes this path.
 if [ -z "$root" ]; then
-  user=${TETHER_PROC_UID:-}
+  user=${CORDIS_PROC_UID:-}
   if [ -z "$user" ]; then user=$(id -u 2>/dev/null || true); fi
   ssbin=
   if [ -x /usr/sbin/ss ]; then ssbin=/usr/sbin/ss
@@ -72,7 +72,7 @@ if [ -z "$root" ]; then
 fi
 if [ -n "$root" ] || [ -r /proc/net/tcp ] || [ -r /proc/net/tcp6 ]; then
   if [ -z "$root" ]; then root=/proc; fi
-  inodes=$(mktemp "${TMPDIR:-/tmp}/tether-ports.XXXXXX")
+  inodes=$(mktemp "${TMPDIR:-/tmp}/cordis-ports.XXXXXX")
   trap 'rm -f "$inodes"' EXIT
   : > "$inodes"
   note_pid() {
@@ -96,7 +96,7 @@ if [ -n "$root" ] || [ -r /proc/net/tcp ] || [ -r /proc/net/tcp6 ]; then
       esac
     done
   }
-  if [ -n "${TETHER_PROC_ROOT:-}" ]; then
+  if [ -n "${CORDIS_PROC_ROOT:-}" ]; then
     for dir in "$root"/[0-9]*; do
       [ -d "$dir" ] || continue
       note_pid "${dir##*/}"
@@ -109,8 +109,8 @@ if [ -n "$root" ] || [ -r /proc/net/tcp ] || [ -r /proc/net/tcp6 ]; then
   # A fixture names the uid it planted. A live host uses this user's.
   # An empty inode list must not be read as the tcp table: awk's
   # NR == FNR stays true for the next file when the first has no lines.
-  user=${TETHER_PROC_UID:-}
-  if [ -z "$user" ] && [ -z "${TETHER_PROC_ROOT:-}" ]; then
+  user=${CORDIS_PROC_UID:-}
+  if [ -z "$user" ] && [ -z "${CORDIS_PROC_ROOT:-}" ]; then
     user=$(id -u 2>/dev/null || true)
   fi
   set --

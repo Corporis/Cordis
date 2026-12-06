@@ -2,7 +2,7 @@
 #
 # A plugin's living status is drawn by the system, from this extension
 # (apple/Extensions/LiveActivity). The app decides which plugins are at work
-# (`tether_desktop_core::live`) and the Apple services publish them. A
+# (`cordis_desktop_core::live`) and the Apple services publish them. A
 # simulator signs it ad hoc. A device needs a development profile for the
 # extension's bundle id, its own or the team's wildcard; without one the app
 # still installs and the lamp stays in the window.
@@ -15,13 +15,13 @@ embed_live_activity() {
     iphonesimulator) target=arm64-apple-ios26.0-simulator ;;
     *) echo "unknown sdk: $sdk" >&2; return 2 ;;
   esac
-  appex="$app/PlugIns/TetherLiveActivity.appex"
-  binary="$appex/TetherLiveActivity"
+  appex="$app/PlugIns/CordisLiveActivity.appex"
+  binary="$appex/CordisLiveActivity"
   rm -rf "$appex"
   mkdir -p "$appex" || return 1
   xcrun --sdk "$sdk" swiftc -parse-as-library -application-extension -O \
-    -module-name TetherLiveActivity -target "$target" \
-    apple/Sources/TetherDesktopServices/PluginLiveAttributes.swift \
+    -module-name CordisLiveActivity -target "$target" \
+    apple/Sources/CordisDesktopServices/PluginLiveAttributes.swift \
     apple/Extensions/LiveActivity/*.swift \
     -o "$binary" >&2 || { rm -rf "$appex"; return 1; }
 
@@ -30,10 +30,10 @@ embed_live_activity() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>TetherLiveActivity</string>
-    <key>CFBundleDisplayName</key><string>Tether</string>
-    <key>CFBundleIdentifier</key><string>$TETHER_LIVE_ID</string>
-    <key>CFBundleExecutable</key><string>TetherLiveActivity</string>
+    <key>CFBundleName</key><string>CordisLiveActivity</string>
+    <key>CFBundleDisplayName</key><string>Cordis</string>
+    <key>CFBundleIdentifier</key><string>$CORDIS_LIVE_ID</string>
+    <key>CFBundleExecutable</key><string>CordisLiveActivity</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -49,7 +49,7 @@ PLIST
 
   if [[ "$sdk" == iphoneos ]]; then
     local profile identity entitlements
-    profile=$(signing_profile ios "$team" "$TETHER_LIVE_ID" none 2>/dev/null) || {
+    profile=$(signing_profile ios "$team" "$CORDIS_LIVE_ID" none 2>/dev/null) || {
       echo "No Live Activity profile for $team; the lamp stays in the app." >&2
       rm -rf "$appex"
       return 0
@@ -61,7 +61,7 @@ PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>application-identifier</key><string>$team.$TETHER_LIVE_ID</string>
+    <key>application-identifier</key><string>$team.$CORDIS_LIVE_ID</string>
     <key>com.apple.developer.team-identifier</key><string>$team</string>
     <key>get-task-allow</key><true/>
 </dict>

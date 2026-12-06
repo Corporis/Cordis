@@ -13,8 +13,8 @@ use crate::destination::{self, Destination};
 
 /// What a person is told when a login would have to ask them something
 /// and nobody is looking: the app has to be opened for it.
-pub fn open_tether(place: &str) -> String {
-    format!("Open Tether to log in to {place}.")
+pub fn open_cordis(place: &str) -> String {
+    format!("Open Cordis to log in to {place}.")
 }
 
 /// One request, as the services hand it over.
@@ -70,7 +70,7 @@ fn request(value: &Value) -> Result<Request, (String, String)> {
             path: text("path").ok_or_else(|| refuse("No path."))?.to_owned(),
             into: text("into").map(PathBuf::from).ok_or_else(|| refuse("No folder."))?,
         },
-        _ => return Err(refuse("Not something Tether does.")),
+        _ => return Err(refuse("Not something Cordis does.")),
     };
     Ok(Request { id, host, job })
 }
@@ -133,7 +133,7 @@ mod tests {
         let Ok(third) = &read[2] else { panic!() };
         assert_eq!(third.host.port, Some(2222));
         assert_eq!(read[3], Err(("4".into(), "No command.".into())));
-        assert_eq!(read[4], Err(("5".into(), "Not something Tether does.".into())));
+        assert_eq!(read[4], Err(("5".into(), "Not something Cordis does.".into())));
         assert_eq!(read[5], Err((String::new(), "No request id.".into())));
     }
 

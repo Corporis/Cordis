@@ -1,7 +1,7 @@
 //! The plugins this host runs, and what it keeps for them.
 //!
 //! Every plugin is registered here, the built-in ones included, and every
-//! one reaches the window through `tether-plugin` alone. This module knows
+//! one reaches the window through `cordis-plugin` alone. This module knows
 //! no plugin by name. It keeps the registry, which ones are turned off and
 //! the strings each one kept (`plugins.json`, [`Store`]), and which terminal
 //! carries which plugin's attachment.
@@ -10,7 +10,7 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use tether_plugin::{
+use cordis_plugin::{
     Attachment, BoxFuture, Lease, LinkAction, Mark, Offer, Panel, Plugin, Pointed, Wheel,
     WheelClaim,
 };
@@ -197,7 +197,7 @@ impl Attachments {
         plugin: &str,
         id: &str,
         pointed: Pointed,
-        at: Option<&tether_plugin::LinkLocation>,
+        at: Option<&cordis_plugin::LinkLocation>,
         otherwise: Option<BoxFuture<Option<String>>>,
     ) {
         let attached =
@@ -303,7 +303,7 @@ impl Attachments {
 mod tests {
     use std::sync::Mutex;
 
-    use tether_plugin::{Mark, Metadata, Tab};
+    use cordis_plugin::{Mark, Metadata, Tab};
 
     use super::*;
 
@@ -472,14 +472,14 @@ mod tests {
     struct Data;
 
     impl Attachment for Data {
-        fn inspector(&self) -> tether_plugin::Panel {
-            tether_plugin::Panel {
-                toolbar: vec![tether_ui::panel::Item::button(
+        fn inspector(&self) -> cordis_plugin::Panel {
+            cordis_plugin::Panel {
+                toolbar: vec![cordis_ui::panel::Item::button(
                     "refresh",
                     "arrow.clockwise",
                     "Refresh",
                 )],
-                ..tether_plugin::Panel::default()
+                ..cordis_plugin::Panel::default()
             }
         }
     }
@@ -515,8 +515,8 @@ mod tests {
     }
 
     impl Attachment for Links {
-        fn link_actions(&self, pointed: &tether_plugin::Pointed) -> Vec<tether_plugin::LinkAction> {
-            vec![tether_plugin::LinkAction {
+        fn link_actions(&self, pointed: &cordis_plugin::Pointed) -> Vec<cordis_plugin::LinkAction> {
+            vec![cordis_plugin::LinkAction {
                 id: format!("{}-{}", self.id, pointed.path),
                 title: self.id.into(),
             }]
@@ -529,7 +529,7 @@ mod tests {
         let pane = PaneId(1);
         insert(&mut attachments, pane, "b", Box::new(Links { id: "b" }));
         insert(&mut attachments, pane, "a", Box::new(Links { id: "a" }));
-        let pointed = tether_plugin::Pointed { path: "src".into(), directory: None };
+        let pointed = cordis_plugin::Pointed { path: "src".into(), directory: None };
         let actions = attachments.link_actions(pane, &pointed);
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[0].0, "a");

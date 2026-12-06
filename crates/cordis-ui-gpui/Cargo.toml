@@ -1,0 +1,19 @@
+[package]
+name = "cordis-ui-gpui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The shared chrome painted with GPUI. Opens no window and draws no terminal."
+
+[features]
+# GPUI's headless test platform, for the click tests. No window backend.
+test-support = ["gpui/test-support"]
+
+[dependencies]
+cordis-ui = { path = "../cordis-ui" }
+# No platform crate: that one opens the native window, and the window
+# belongs to the host.
+gpui = { workspace = true }
+# A shape the painter cannot tessellate is said, not dropped in silence.
+tracing = { workspace = true }

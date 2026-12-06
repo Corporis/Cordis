@@ -1,5 +1,5 @@
 [package]
-name = "tether-plugin-files"
+name = "cordis-plugin-files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,13 +7,10 @@ license.workspace = true
 description = "Files: browse, preview and move files where the shell is, painted with GPUI."
 publish = false
 
-[features]
-test-support = ["gpui/test-support"]
-
 [dependencies]
-tether-plugin = { path = "../../plugin-api" }
-tether-plugin-draw = { path = "../../plugin-draw" }
-tether-plugin-files-core = { path = "../files-core" }
+cordis-plugin = { path = "../../plugin-api" }
+cordis-plugin-draw = { path = "../../plugin-draw" }
+cordis-plugin-files-core = { path = "../files-core" }
 gpui = { workspace = true }
-tether-ui = { path = "../../../crates/tether-ui" }
-tether-ui-gpui = { path = "../../../crates/tether-ui-gpui" }
+cordis-ui = { path = "../../../crates/cordis-ui" }
+cordis-ui-gpui = { path = "../../../crates/cordis-ui-gpui" }

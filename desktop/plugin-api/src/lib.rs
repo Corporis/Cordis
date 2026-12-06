@@ -18,7 +18,7 @@
 //!
 //! Two inspector paths run together. The data path returns a [`Panel`] or
 //! [`Row`]s and the host draws them; what was clicked comes back as an event.
-//! The drawn path ([`Attachment::canvas`], a `tether_plugin_draw::Canvas`) hands the host
+//! The drawn path ([`Attachment::canvas`], a `cordis_plugin_draw::Canvas`) hands the host
 //! a view the plugin painted, and the host mounts it. A web package's page
 //! is the web host's own business (`desktop/core/src/web_plugins`), not this
 //! contract's. The default build of this crate still links no UI toolkit,
@@ -41,8 +41,8 @@ pub use transfer::{Transfer, TransferError};
 
 /// What a panel and a settings row are made of.
 pub mod ui {
-    pub use tether_ui::panel::{Empty, Item, Panel, PanelEvent, TextStyle};
-    pub use tether_ui::{Row, SettingsEvent, Tone};
+    pub use cordis_ui::panel::{Empty, Item, Panel, PanelEvent, TextStyle};
+    pub use cordis_ui::{Row, SettingsEvent, Tone};
 }
 
 pub use ui::{Panel, PanelEvent, Row, SettingsEvent};
@@ -282,7 +282,7 @@ pub trait Attachment: Send {
     }
 
     /// The inspector this attachment paints, when it paints one.
-    /// The host downcasts it to `tether_plugin_draw::Canvas`.
+    /// The host downcasts it to `cordis_plugin_draw::Canvas`.
     /// Empty means the data path: the host draws [`Self::inspector`].
     fn canvas(&self) -> Option<Arc<dyn Any + Send + Sync>> {
         None
@@ -548,7 +548,7 @@ pub trait Host: Send + Sync {
     fn notice(&self, _notice: Notice) {}
 
     /// A system notification: the platform's own (Notification Center on a
-    /// Mac), shown while Tether is in the background too, and only there —
+    /// Mac), shown while Cordis is in the background too, and only there —
     /// not also as a note. `true` when the system took it.
     fn deliver_notification(&self, _notice: Notification) -> BoxFuture<bool> {
         Box::pin(async { false })

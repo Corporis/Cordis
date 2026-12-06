@@ -6,9 +6,9 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use cordis_core::files::Entry as FileEntry;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tether_core::files::Entry as FileEntry;
 use uuid::Uuid;
 
 use super::{RECORD, SET_ASIDE};
@@ -217,7 +217,7 @@ impl Record {
 
     pub(super) fn save(&self, directory: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec(self)?;
-        tether_desktop_core::storage::write_atomically(&directory.join(RECORD), &bytes)
+        cordis_desktop_core::storage::write_atomically(&directory.join(RECORD), &bytes)
     }
 }
 

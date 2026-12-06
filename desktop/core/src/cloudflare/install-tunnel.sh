@@ -1,37 +1,37 @@
 #!/bin/sh
-# Tether: keep a Cloudflare Tunnel connector running for this account, with
-# no root (Decisions/0025). Run detached by Tether over SSH; re-running it is
+# Cordis: keep a Cloudflare Tunnel connector running for this account, with
+# no root (Decisions/0025). Run detached by Cordis over SSH; re-running it is
 # safe. `uninstall` as the first argument takes everything away again.
 #
 # What it touches, and nothing else:
-#   ~/.local/share/tether/cloudflared       the connector, from GitHub
-#   ~/.local/share/tether/run-tunnel.sh     the loop cron starts at boot
-#   ~/.config/tether/tunnel.env             TUNNEL_TOKEN=…, mode 0600
-#   ~/.config/systemd/user/tether-tunnel.service
-#   ~/.local/state/tether/install.status    progress, one line, for Tether
-#   ~/.local/state/tether/tunnel.log        the connector's own output
-#   a `# tether-tunnel` line in the crontab, when there is no systemd
+#   ~/.local/share/cordis/cloudflared       the connector, from GitHub
+#   ~/.local/share/cordis/run-tunnel.sh     the loop cron starts at boot
+#   ~/.config/cordis/tunnel.env             TUNNEL_TOKEN=…, mode 0600
+#   ~/.config/systemd/user/cordis-tunnel.service
+#   ~/.local/state/cordis/install.status    progress, one line, for Cordis
+#   ~/.local/state/cordis/tunnel.log        the connector's own output
+#   a `# cordis-tunnel` line in the crontab, when there is no systemd
 #
 # The token is read from tunnel.env, never from an argument: an argument is
 # in every other account's `ps`.
 set -u
 umask 077
 
-SHARE="$HOME/.local/share/tether"
-CONF="$HOME/.config/tether"
-STATE="$HOME/.local/state/tether"
+SHARE="$HOME/.local/share/cordis"
+CONF="$HOME/.config/cordis"
+STATE="$HOME/.local/state/cordis"
 BIN="$SHARE/cloudflared"
 RUN="$SHARE/run-tunnel.sh"
 ENVF="$CONF/tunnel.env"
 UNIT_DIR="$HOME/.config/systemd/user"
-UNIT="$UNIT_DIR/tether-tunnel.service"
+UNIT="$UNIT_DIR/cordis-tunnel.service"
 STATUS="$STATE/install.status"
 LOG="$STATE/tunnel.log"
 REPO="cloudflare/cloudflared"
 
 mkdir -p "$SHARE" "$CONF" "$STATE"
 
-# One line Tether reads: `<step> <detail>`. The last one wins.
+# One line Cordis reads: `<step> <detail>`. The last one wins.
 status() { printf '%s\n' "$*" >"$STATUS.part" && mv -f "$STATUS.part" "$STATUS"; }
 fail() { status "failed $*"; exit 1; }
 
@@ -68,13 +68,13 @@ stop_loop() {
 }
 
 without_cron_line() {
-    crontab -l 2>/dev/null | grep -v '# tether-tunnel$'
+    crontab -l 2>/dev/null | grep -v '# cordis-tunnel$'
 }
 
 if [ "${1:-}" = "uninstall" ]; then
     status "removing"
     if has_systemd; then
-        systemctl --user disable --now tether-tunnel.service >/dev/null 2>&1
+        systemctl --user disable --now cordis-tunnel.service >/dev/null 2>&1
         rm -f "$UNIT"
         systemctl --user daemon-reload >/dev/null 2>&1
     fi
@@ -128,7 +128,7 @@ rm -f "$RELEASE"
 
 cat >"$RUN" <<EOF
 #!/bin/sh
-# Started by cron at boot when this account has no systemd (Tether).
+# Started by cron at boot when this account has no systemd (Cordis).
 umask 077
 echo \$\$ >"$STATE/run-tunnel.pid"
 while :; do
@@ -144,12 +144,12 @@ if has_systemd; then
     mkdir -p "$UNIT_DIR"
     cat >"$UNIT" <<EOF
 [Unit]
-Description=Tether tunnel (cloudflared)
+Description=Cordis tunnel (cloudflared)
 After=network-online.target
 
 [Service]
-EnvironmentFile=%h/.config/tether/tunnel.env
-ExecStart=%h/.local/share/tether/cloudflared tunnel --no-autoupdate run
+EnvironmentFile=%h/.config/cordis/tunnel.env
+ExecStart=%h/.local/share/cordis/cloudflared tunnel --no-autoupdate run
 Restart=always
 RestartSec=5
 
@@ -157,8 +157,8 @@ RestartSec=5
 WantedBy=default.target
 EOF
     systemctl --user daemon-reload || fail "systemd"
-    systemctl --user enable tether-tunnel.service >/dev/null 2>&1 || fail "systemd"
-    systemctl --user restart tether-tunnel.service || fail "systemd"
+    systemctl --user enable cordis-tunnel.service >/dev/null 2>&1 || fail "systemd"
+    systemctl --user restart cordis-tunnel.service || fail "systemd"
     # Without lingering the service stops when the last login ends. Allowed
     # for oneself on most systems; refused on some, and then said.
     if loginctl enable-linger "$(id -un)" >/dev/null 2>&1; then
@@ -169,7 +169,7 @@ EOF
 else
     command -v crontab >/dev/null 2>&1 || fail "no-supervisor"
     stop_loop
-    { without_cron_line; echo "@reboot sh $RUN # tether-tunnel"; } | crontab - || fail "cron"
+    { without_cron_line; echo "@reboot sh $RUN # cordis-tunnel"; } | crontab - || fail "cron"
     nohup sh "$RUN" >/dev/null 2>&1 </dev/null &
     status "running cron"
 fi

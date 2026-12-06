@@ -24,8 +24,8 @@ embed_file_provider() {
       # Rust calls this Mac's arm64 aarch64.
       rust="$(uname -m | sed 's/^arm64$/aarch64/')-apple-darwin"
       target="$(uname -m)-apple-macos26.0"; sdk=macosx
-      appex="$app/Contents/PlugIns/TetherFiles.appex"; contents="$appex/Contents"
-      binary="$contents/MacOS/TetherFiles"; prefix="$team"
+      appex="$app/Contents/PlugIns/CordisFiles.appex"; contents="$appex/Contents"
+      binary="$contents/MacOS/CordisFiles"; prefix="$team"
       application=com.apple.application-identifier; debug=com.apple.security.get-task-allow
       sandbox="<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.network.client</key><true/>"
       minimum="<key>LSMinimumSystemVersion</key><string>26.0</string>"
@@ -35,7 +35,7 @@ embed_file_provider() {
       if [[ "$sdk" == iphonesimulator ]]; then
         rust=aarch64-apple-ios-sim; target=arm64-apple-ios26.0-simulator; prefix=SIMULATOR
       fi
-      appex="$app/PlugIns/TetherFiles.appex"; contents="$appex"; binary="$contents/TetherFiles"
+      appex="$app/PlugIns/CordisFiles.appex"; contents="$appex"; binary="$contents/CordisFiles"
       minimum="<key>MinimumOSVersion</key><string>26.0</string>"
       ;;
     *) echo "unknown sdk: $sdk" >&2; return 2 ;;
@@ -44,7 +44,7 @@ embed_file_provider() {
     [[ -n "$team" ]] || return 1
     local platform=ios
     [[ "$sdk" == macosx ]] && platform=macos
-    profile=$(signing_profile "$platform" "$team" "$TETHER_FILES_ID" none 2>/dev/null) || return 1
+    profile=$(signing_profile "$platform" "$team" "$CORDIS_FILES_ID" none 2>/dev/null) || return 1
   fi
 
   local entitlements
@@ -54,8 +54,8 @@ embed_file_provider() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>$application</key><string>$prefix.$TETHER_FILES_ID</string>
-    <key>keychain-access-groups</key><array><string>$prefix.$TETHER_BUNDLE_ID</string></array>
+    <key>$application</key><string>$prefix.$CORDIS_FILES_ID</string>
+    <key>keychain-access-groups</key><array><string>$prefix.$CORDIS_BUNDLE_ID</string></array>
     $sandbox
     <key>$debug</key><true/>
 </dict>
@@ -69,13 +69,13 @@ PLIST
   # Always optimised: the library is the whole SSH stack, and an unoptimised
   # one is several times the size an extension should be.
   MACOSX_DEPLOYMENT_TARGET=26.0 IPHONEOS_DEPLOYMENT_TARGET=26.0 \
-    cargo build --locked --release -p tether-file-provider --target "$rust" >&2 \
+    cargo build --locked --release -p cordis-file-provider --target "$rust" >&2 \
     || { rm -f "$entitlements"; return 1; }
   rm -rf "$appex"
   mkdir -p "$(dirname "$binary")" || return 1
   xcrun --sdk "$sdk" swiftc -parse-as-library -application-extension -O \
-    -module-name TetherFiles -target "$target" apple/Extensions/FileProvider/*.swift \
-    -L "${CARGO_TARGET_DIR:-target}/$rust/release" -ltether_file_provider \
+    -module-name CordisFiles -target "$target" apple/Extensions/FileProvider/*.swift \
+    -L "${CARGO_TARGET_DIR:-target}/$rust/release" -lcordis_file_provider \
     -framework Security -framework SystemConfiguration ${section[@]+"${section[@]}"} \
     -Xlinker -e -Xlinker _NSExtensionMain -o "$binary" >&2 \
     || { rm -rf "$appex" "$entitlements"; return 1; }
@@ -86,10 +86,10 @@ PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>TetherFiles</string>
-    <key>CFBundleDisplayName</key><string>Tether</string>
-    <key>CFBundleIdentifier</key><string>$TETHER_FILES_ID</string>
-    <key>CFBundleExecutable</key><string>TetherFiles</string>
+    <key>CFBundleName</key><string>CordisFiles</string>
+    <key>CFBundleDisplayName</key><string>Cordis</string>
+    <key>CFBundleIdentifier</key><string>$CORDIS_FILES_ID</string>
+    <key>CFBundleExecutable</key><string>CordisFiles</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -98,7 +98,7 @@ PLIST
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key><string>com.apple.fileprovider-nonui</string>
-        <key>NSExtensionPrincipalClass</key><string>TetherFiles.FileProviderExtension</string>
+        <key>NSExtensionPrincipalClass</key><string>CordisFiles.FileProviderExtension</string>
         <key>NSExtensionFileProviderSupportsEnumeration</key><true/>
     </dict>
 </dict>

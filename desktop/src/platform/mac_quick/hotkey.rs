@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use tether_desktop_core::quick;
+use cordis_desktop_core::quick;
 
 use super::Quick;
 use super::observers::on_main_toggle;
@@ -135,12 +135,12 @@ impl Quick {
             return;
         }
         self.warned = true;
-        eprintln!("tether-desktop: quick terminal shortcut unavailable ({status})");
+        eprintln!("cordis-desktop: quick terminal shortcut unavailable ({status})");
     }
 }
 
 pub(in crate::platform) fn key_code(
-    binding: &tether_desktop_core::keys::KeyBinding,
+    binding: &cordis_desktop_core::keys::KeyBinding,
 ) -> Option<u32> {
     let key = match binding.key.as_str() {
         "enter" => "return",

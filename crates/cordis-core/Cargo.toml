@@ -1,0 +1,36 @@
+[package]
+name = "cordis-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Session orchestration and the public API a consumer imports."
+
+[dependencies]
+cordis-terminal = { path = "../cordis-terminal" }
+cordis-ssh = { path = "../cordis-ssh" }
+cordis-local = { path = "../cordis-local" }
+cordis-tunnel = { path = "../cordis-tunnel" }
+# Files where a shell is running: SFTP over a lease's channel. russh-sftp
+# types stop inside cordis-files (spec §8).
+cordis-files = { path = "../cordis-files" }
+tokio = { workspace = true, features = ["io-util"] }
+# The cancellation a long call takes — the type cordis-files' transfers check.
+tokio-util = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.40.1", features = ["bundled"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "net", "io-util"] }
+# The in-process fake host in cordis-ssh's test support is a russh server.
+# Tests only: russh types still stop at cordis-ssh's public surface (§8).
+russh = { workspace = true }
+bytes = "1"
+# A fake WebSocket edge in front of the fake host (tests/routes.rs).
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

@@ -2,10 +2,10 @@
 //! handed over whenever they change: a snapshot in the app's keychain
 //! group, beside the secrets it names, and the hosts the Files app lists.
 
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::known_hosts;
+use cordis_desktop_core::shared_hosts::{ACCOUNT, KeyFile, SERVICE, Snapshot};
 use serde_json::json;
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::known_hosts;
-use tether_desktop_core::shared_hosts::{ACCOUNT, KeyFile, SERVICE, Snapshot};
 
 use crate::platform::{self, secrets};
 use crate::workspace::Desktop;
@@ -35,8 +35,8 @@ impl Desktop {
         let Ok(text) = serde_json::to_string(&snapshot) else { return };
         if self.apple.shared.as_deref() != Some(text.as_str()) {
             // Said once a change: the next poll does not write it again.
-            if let Err(error) = secrets::write(SERVICE, ACCOUNT, "Tether Hosts", &text) {
-                eprintln!("tether-desktop: hosts for Files: {error}");
+            if let Err(error) = secrets::write(SERVICE, ACCOUNT, "Cordis Hosts", &text) {
+                eprintln!("cordis-desktop: hosts for Files: {error}");
             }
             self.apple.shared = Some(text);
         }
@@ -49,7 +49,7 @@ impl Desktop {
             domains.iter().map(|(id, name)| json!({"id": id, "name": name})).collect();
         let request = json!({"action": "fileProviderDomains", "domains": listed});
         if let Some(Err(error)) = platform::apple_service(&request) {
-            eprintln!("tether-desktop: Files: {error}");
+            eprintln!("cordis-desktop: Files: {error}");
         }
         self.apple.domains = Some(domains);
     }

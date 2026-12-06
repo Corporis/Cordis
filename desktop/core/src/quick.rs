@@ -228,7 +228,7 @@ pub struct Preferences {
     /// tabs on a host with one-time codes would ask a dozen times.
     pub reopen_tabs: bool,
     /// The phone's key bar, in the order a person put it, by key name
-    /// (`tether_ui::phone::bar_order`); empty is the bar as it comes.
+    /// (`cordis_ui::phone::bar_order`); empty is the bar as it comes.
     pub key_bar: Vec<String>,
     pub key_bindings: Option<KeyBindings>,
     /// Settings ▸ General ▸ When the Last Tab Closes: Quit, rather than
@@ -337,7 +337,7 @@ impl Preferences {
                     std::sync::atomic::AtomicBool::new(false);
                 if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
                     eprintln!(
-                        "tether-desktop: {} is not usable ({reason}); using defaults",
+                        "cordis-desktop: {} is not usable ({reason}); using defaults",
                         path.display()
                     );
                 }
@@ -362,7 +362,7 @@ impl Preferences {
         if let Stored::Unusable(reason) = read(path) {
             let aside = crate::storage::set_aside(path)?;
             eprintln!(
-                "tether-desktop: {} was not usable ({reason}); kept as {}",
+                "cordis-desktop: {} was not usable ({reason}); kept as {}",
                 path.display(),
                 aside.display()
             );
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_preferences_is_kept_aside_before_a_save_replaces_it() {
-        let dir = std::env::temp_dir().join(format!("tether-prefs-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("cordis-prefs-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("window.json");
         let bak = dir.join("window.json.bak");

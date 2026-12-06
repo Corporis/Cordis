@@ -1,5 +1,5 @@
 [package]
-name = "tether-plugin-files-core"
+name = "cordis-plugin-files-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ description = "Files: the browser of the machine a shell is on, painted by nothi
 publish = false
 
 [dependencies]
-tether-plugin = { path = "../../plugin-api" }
-tether-ui = { path = "../../../crates/tether-ui" }
+cordis-plugin = { path = "../../plugin-api" }
+cordis-ui = { path = "../../../crates/cordis-ui" }
 
 [dev-dependencies]
-tether-plugin = { path = "../../plugin-api", features = ["testing"] }
+cordis-plugin = { path = "../../plugin-api", features = ["testing"] }

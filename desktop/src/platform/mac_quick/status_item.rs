@@ -1,5 +1,6 @@
 //! The menu-bar icon: its button, its right-click menu and their target.
 
+use cordis_desktop_core::quick;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -8,7 +9,6 @@ use objc2_app_kit::{
     NSSquareStatusItemLength, NSStatusBar,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use tether_desktop_core::quick;
 
 use super::{ArmedMenu, Quick, reveal, try_with_mut, with_mut};
 use crate::platform::mac::later;
@@ -18,7 +18,7 @@ define_class!(
     // SAFETY: same as `Notes`. The status item's target does not retain it.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "TetherStatusTarget"]
+    #[name = "CordisStatusTarget"]
     pub(super) struct StatusTarget;
 
     unsafe impl NSObjectProtocol for StatusTarget {}
@@ -70,7 +70,7 @@ impl Quick {
                 let image = crate::platform::mac_services::menu_bar_icon(marker).or_else(|| {
                     NSImage::imageWithSystemSymbolName_accessibilityDescription(
                         &NSString::from_str("terminal"),
-                        Some(&NSString::from_str("Tether")),
+                        Some(&NSString::from_str("Cordis")),
                     )
                 });
                 if let Some(image) = image {
@@ -119,7 +119,7 @@ impl Quick {
         menu.setAutoenablesItems(false);
         let title = if self.shown() { "Return to Main Window" } else { "Show Main Window" };
         let show = menu_item(title, sel!(menuShow:), marker);
-        let quit = menu_item("Quit Tether", sel!(menuQuit:), marker);
+        let quit = menu_item("Quit Cordis", sel!(menuQuit:), marker);
         let target: &AnyObject = &self.status_target;
         // SAFETY: the target outlives the menu, which closes before this returns to the run loop's caller.
         unsafe {

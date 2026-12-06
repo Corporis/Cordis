@@ -90,7 +90,7 @@ names `identity.sqlite`, or adds, updates or deletes a keychain item.
 - A fetched change the desktop cannot apply is said, and is not fetched again
   until the sync button reads the whole library — as before, now said.
 - The records' format in iCloud is unchanged; another device running an
-  older Tether reads what this one sends.
+  older Cordis reads what this one sends.
 - `identity.sqlite` keeps every field it was given; the `IdentitySnapshot`
   Swift type, `HostStore`, `ConfigAlign`, `SSHConfig`, `SystemKnownHosts`
   and their tests are deleted.

@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 
 @main
-struct TetherLiveBundle: WidgetBundle {
+struct CordisLiveBundle: WidgetBundle {
   var body: some Widget {
     PluginLiveWidget()
   }
@@ -59,7 +59,7 @@ struct PluginLiveWidget: Widget {
   }
 }
 
-/// `tether://plugin/<id>`, which the app reads (`plugin_return.rs`).
+/// `cordis://plugin/<id>`, which the app reads (`plugin_return.rs`).
 enum PluginReturn {
   static func url(pluginID: String) -> URL? {
     guard !pluginID.isEmpty else { return nil }
@@ -68,7 +68,7 @@ enum PluginReturn {
     guard let encoded = pluginID.addingPercentEncoding(withAllowedCharacters: allowed) else {
       return nil
     }
-    return URL(string: "tether://plugin/\(encoded)")
+    return URL(string: "cordis://plugin/\(encoded)")
   }
 }
 

@@ -65,7 +65,7 @@ def frame(tick: int) -> None:
 
 def main() -> int:
     write("\033[?1049h\033[?25l\033[2J")
-    write(at(1, 1) + "\033[1;38;5;255m  tether dashboard \033[0;38;5;245m— a recorded workload\033[0m")
+    write(at(1, 1) + "\033[1;38;5;255m  cordis dashboard \033[0;38;5;245m— a recorded workload\033[0m")
     box(3, 2, COLUMNS - 3, 18, "gauges")
 
     for tick in range(FRAMES):

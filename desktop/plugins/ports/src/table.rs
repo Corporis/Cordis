@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tether_plugin::{Host, Lease};
+use cordis_plugin::{Host, Lease};
 
 use crate::scan;
 

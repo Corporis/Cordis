@@ -4,8 +4,8 @@
 use std::fs::DirBuilder;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
+use cordis_core::{Local, TerminalSession};
 use sha2::{Digest, Sha256};
-use tether_core::{Local, TerminalSession};
 
 use super::*;
 use crate::file_edit::remote::save_copy;
@@ -14,7 +14,7 @@ pub(super) struct TestDirectory(pub(super) PathBuf);
 
 impl TestDirectory {
     pub(super) fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("tether-edit-test-{}", Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("cordis-edit-test-{}", Uuid::new_v4()));
         DirBuilder::new().mode(0o700).create(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }
@@ -47,7 +47,7 @@ async fn local_files() -> Option<(Arc<TerminalSession>, Arc<RemoteFiles>)> {
     match session.connection().unwrap().files().await {
         Ok(files) => Some((session, Arc::new(files))),
         Err(error) => {
-            assert!(std::env::var_os("TETHER_REQUIRE_SFTP").is_none(), "{error}");
+            assert!(std::env::var_os("CORDIS_REQUIRE_SFTP").is_none(), "{error}");
             eprintln!("skipping: {error}");
             None
         }

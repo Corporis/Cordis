@@ -5,11 +5,11 @@
 
 use std::ptr::NonNull;
 
+use cordis_ui_gpui::{Ink, PhoneColors};
 use objc2::runtime::ProtocolObject;
 use objc2_ui_kit::{
     UIColor, UIMutableTraits, UITraitCollection, UIUserInterfaceLevel, UIUserInterfaceStyle,
 };
-use tether_ui_gpui::{Ink, PhoneColors};
 
 /// The chrome's ink and a phone's surfaces, light or dark. `elevated` is a
 /// presented sheet's: dark, its backgrounds are the lighter ones UIKit

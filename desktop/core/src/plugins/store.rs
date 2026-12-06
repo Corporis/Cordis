@@ -117,7 +117,7 @@ impl Store {
             OnDisk::Read(kept) => kept,
             OnDisk::Unusable(kept, why) => {
                 eprintln!(
-                    "tether-desktop: plugins: {} is not usable ({why}); it is kept aside at the next change",
+                    "cordis-desktop: plugins: {} is not usable ({why}); it is kept aside at the next change",
                     path.display()
                 );
                 kept
@@ -147,7 +147,7 @@ impl Store {
             if let Some(why) = unusable {
                 let aside = crate::storage::set_aside(&path)?;
                 eprintln!(
-                    "tether-desktop: plugins: {} was not usable ({why}); kept as {}",
+                    "cordis-desktop: plugins: {} was not usable ({why}); kept as {}",
                     path.display(),
                     aside.display()
                 );
@@ -265,7 +265,7 @@ mod tests {
     /// A folder of its own for one test's `plugins.json`.
     fn scratch(name: &str) -> (PathBuf, PathBuf) {
         let dir =
-            std::env::temp_dir().join(format!("tether-plugins-{name}-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("cordis-plugins-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("plugins.json");
         (dir, path)

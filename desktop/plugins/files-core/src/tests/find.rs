@@ -2,8 +2,8 @@
 
 use std::sync::atomic::Ordering;
 
-use tether_plugin::FileKind;
-use tether_plugin::testing::block_on;
+use cordis_plugin::FileKind;
+use cordis_plugin::testing::block_on;
 
 use super::{entry, names, open_on, rows};
 

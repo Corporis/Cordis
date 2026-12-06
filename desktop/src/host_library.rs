@@ -4,11 +4,11 @@
 //! This host is the library's one writer (Decisions/0029): it holds the
 //! snapshot and writes it whole; the Apple services only hand it changes.
 
+use cordis_desktop_core::config_import::{self, Importer};
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::hosts::{self, Host};
+use cordis_desktop_core::library::Library;
 use gpui::Context;
-use tether_desktop_core::config_import::{self, Importer};
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::hosts::{self, Host};
-use tether_desktop_core::library::Library;
 
 use crate::platform::DeviceKeychain;
 use crate::workspace::Desktop;
@@ -24,7 +24,7 @@ const IMPORT_FAILED: &str = "Could Not Import SSH Configuration";
 pub(crate) fn open() -> Result<Library, String> {
     let path = hosts::library_path()
         .ok_or_else(|| "This account has no Application Support folder.".to_owned())?;
-    Library::open(&path).inspect_err(|error| eprintln!("tether-desktop: library: {error}"))
+    Library::open(&path).inspect_err(|error| eprintln!("cordis-desktop: library: {error}"))
 }
 
 /// "Delete <name>?": the one question deleting a host asks, wherever it
@@ -104,7 +104,7 @@ impl Desktop {
         };
         let Some(mut importer) = Importer::new(library, &DeviceKeychain, &location) else { return };
         if let Err(error) = importer.reconcile() {
-            eprintln!("tether-desktop: ssh config: {error}");
+            eprintln!("cordis-desktop: ssh config: {error}");
         }
     }
 

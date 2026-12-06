@@ -1,7 +1,7 @@
 # Frontend extensions
 
 Built-in extensions are compiled into the app. A plugin is a Rust crate under
-`desktop/plugins/` that depends on `tether-plugin` (`desktop/plugin-api`) and
+`desktop/plugins/` that depends on `cordis-plugin` (`desktop/plugin-api`) and
 nothing else of the host's (`Decisions/0023`). `desktop/plugins/tmux` is the
 working example. `desktop/src/builtins.rs` registers the built-in ones and is
 the one file that names them; `check.py` fails on any other.
@@ -14,7 +14,7 @@ contract names:
 1. An `Accessory`: a symbol, and the name its tooltip and menu item use.
 2. `attach(tab)`, called for a terminal tab, which returns an `Attachment`.
    The attachment supplies the inspector — a `Panel` the host draws, or,
-   a canvas the plugin paints with GPUI (`tether_plugin_draw::Canvas`) — its commands, a
+   a canvas the plugin paints with GPUI (`cordis_plugin_draw::Canvas`) — its commands, a
    mark on the tab, and what it does with the wheel, links and dropped files.
    It releases everything in `close()`.
 3. Rows in Settings ▸ Extensions (`settings`), and `commands` that appear in
@@ -38,8 +38,8 @@ without a server.
 
 Settings → Appearance → Tab Layout switches between the horizontal titlebar
 and a vertical tab list on the left. The layout is saved across launches.
-Cmd+S shows or hides the entire tab bar in either layout, without closing any
-sessions. View → Show/Hide Tab Bar does the same thing.
+View → Toggle Tab Bar shows or hides the entire tab bar in either layout,
+without closing any sessions. It has no default shortcut; Settings can give it one.
 Visibility is saved locally and restored on the next launch in either layout.
 Zen temporarily hides the bar without changing this preference.
 Customize the shortcut under **Toggle Tab Bar** in Settings → Key Bindings.
@@ -77,8 +77,8 @@ The close-tab confirmation accepts Enter (including keypad Enter) or Cmd+W to
 close the tab. Escape cancels. Holding a confirmation key does not count as a
 second press; these shortcuts apply only while that confirmation is visible.
 
-Sync stores one record per command in the private `TetherKeyBindings` zone
-(`TetherKeyBinding`, with a `value` Bytes field). Both alternatives travel together.
+Sync stores one record per command in the private `CordisKeyBindings` zone
+(`CordisKeyBinding`, with a `value` Bytes field). Both alternatives travel together.
 Different commands merge independently; concurrent edits to the same command use
 the later recorded modification time, with a stable revision identifier breaking ties.
 Clearing a slot and restoring defaults are distinct: resets remain as records so an
@@ -98,8 +98,8 @@ to resolve the conflict. Assignments for unavailable plugins are retained as wel
 
 Ad-hoc builds remain local and show the existing iCloud-unavailable status. Real
 sync needs the same developer team, container entitlement and provisioning setup
-as host sync (`./scripts/tether.sh --provision --team <TEAMID>`, then
-`./scripts/tether.sh --build-app --team <TEAMID>`). Development builds can create
+as host sync (`./scripts/cordis.sh --provision --team <TEAMID>`, then
+`./scripts/cordis.sh --build-app --team <TEAMID>`). Development builds can create
 the record type in the development database; deploy the new record type and its
 field to the container's production schema before shipping an App Store build.
 Validate on two devices signed into the same Apple account: edit different
@@ -150,7 +150,7 @@ child. Except for a popup's numbered shortcuts, custom workspace bindings still
 take priority when explicitly assigned.
 
 Common operations follow the focused control. Native text fields in the workspace,
-Settings, sheets and popovers use AppKit editing, with these additional Unix-style
+Settings, sheets and popovers use GPUI text editing, with these additional Unix-style
 aliases; no system-wide key binding preferences are changed:
 
 | Operation | Keys |
@@ -195,15 +195,15 @@ the table in `.claude/notes/web-plugin-host.md`). A compiled
 plugin calls the same host through `Host`. The host shows the notice, posts
 the notification and shows the dialog.
 
-Tether has two ways to tell the person something, and a plugin picks one:
+Cordis has two ways to tell the person something, and a plugin picks one:
 
 - **In the app** — `host.notice {title, body?, activation?}` (`Host::notice`).
   A note at the top right of the window, drawn as the host's menus are and in
   the window's theme; it goes after six seconds or when dismissed. It needs
-  no permission and is seen only while Tether is on screen.
+  no permission and is seen only while Cordis is on screen.
 - **In the system** — `host.notify {id, title, body?, sound?, activation?}`
   (`Host::deliver_notification`). The platform's notification (Notification
-  Center on a Mac), seen while Tether is in the background too. It is for a
+  Center on a Mac), seen while Cordis is in the background too. It is for a
   `statusBar` plugin, needs the person's notification permission
   (`host.requestNotifications`), and answers with a
   `{type: "notificationResult", id, delivered}` event. Where there is no
@@ -217,14 +217,14 @@ canonical note is `.claude/notes/web-plugin-host.md`.
 
 Built-in plugins do not go through this host, and this host does not name
 them. Settings → Extensions → Install accepts a package directory and copies it
-into the app's Application Support at `Tether/Plugins`.
+into the app's Application Support at `Cordis/Plugins`.
 The same section accepts a GitHub repository address and installs that
 repository's latest release after the archive passes the same validation.
 Installed manifests are discovered at launch. Their panels use the existing
 workspace and command palette; enable/disable uses the same toggle as built-in
 extensions. Uninstall closes every page and stream before removing the package.
 A terminal connection is not required.
-`tether-desktop --install-plugin /absolute/package/directory` is the same
+`cordis-desktop --install-plugin /absolute/package/directory` is the same
 installation path for development.
 
 The host also provides **Update…** on an installed extension,
@@ -239,7 +239,7 @@ For development, the executable exposes the same package updater without
 opening a window:
 
 ```bash
-build/Tether.app/Contents/MacOS/tether-desktop --update-plugin publisher.plugin /absolute/package/directory
+build/Cordis.app/Contents/MacOS/cordis-desktop --update-plugin publisher.plugin /absolute/package/directory
 ```
 
 The command requires an existing installation. After a command-line update,
@@ -295,11 +295,11 @@ whether or not a file is there.
 `host.ask` shows the plugin's name under the title. A plugin has one question
 up at a time; another asked meanwhile is answered as Cancel.
 
-`tether.context` is set before the page's own scripts run:
+`cordis.context` is set before the page's own scripts run:
 `{hostID, hostLabel, shellLabel, connected}` for the tab the page was opened
 against, the same value `host.context` answers. A page opened against no tab,
-such as a background page, has no `hostID`. When `tether.reconnect()` resolves,
-`tether.context` becomes the context it resolved with; a refused reconnect
+such as a background page, has no `hostID`. When `cordis.reconnect()` resolves,
+`cordis.context` becomes the context it resolved with; a refused reconnect
 leaves it as it was.
 
 A page hands the host a panel to draw with `panel.set`
@@ -318,21 +318,21 @@ Anything else refuses the whole panel as `malformed`. A press arrives as
 `{type: "panel", id}`.
 
 This is how a plugin should show a list: the host draws it as it draws its
-own panels, so it looks like the rest of Tether and follows it when that
+own panels, so it looks like the rest of Cordis and follows it when that
 changes. A page that draws its own view is for what the list cannot say.
 
 A `statusBar` contribution starts one background page while the plugin is enabled.
 That page can call `host.status` with `{label, segments: [{color, weight}]}`.
-Colours are `0xRRGGBB` integers; weights are finite nonnegative numbers. Tether
+Colours are `0xRRGGBB` integers; weights are finite nonnegative numbers. Cordis
 paints the ribbon and opens the plugin panel when it is clicked. A saturated
 colour breathes, and the tab mark of that same colour breathes on the same
-clock. Gray stays still. Background pages have `tether.background === true`;
+clock. Gray stays still. Background pages have `cordis.background === true`;
 visible panels have it false.
 
 When the background page has sent `panel.set` and the manifest has no
 `standaloneStatusPanel`, clicking the ribbon opens that panel as a menu above
 the status bar, its left edge on the ribbon. It is the host picker's menu
-(`tether_ui_gpui::menu`, drawn by `MenuView`): the same frame, rows, dots, labels,
+(`cordis_ui_gpui::menu`, drawn by `MenuView`): the same frame, rows, dots, labels,
 hairlines and footer, with the panel's rows as the menu's rows and its toolbar
 as the footer of icon buttons. It is as tall as its rows, up to sixteen, and
 then scrolls. Its presses go to the background page and count as the person at the pointer for
@@ -343,15 +343,15 @@ clicked opens the popup and reaches the background page as
 
 A panel can call `host.focus` with
 `{target?: {host, terminal}, directory?: string, url?: string}`. When `target`
-names a tty, the host selects that Tether tab, or the Terminal.app tab on this
+names a tty, the host selects that Cordis tab, or the Terminal.app tab on this
 machine with the same tty. A directory is used only when no tty was named, and
-only to select a Tether tab already in that directory. `url` opens an editor
+only to select a Cordis tab already in that directory. `url` opens an editor
 scheme (`vscode`, `vscode-insiders`, `cursor`, `windsurf`, `zed`, `jetbrains`). A `file` URL is
 not opened. The result is `{focused: "tab" | "url" | "none"}`.
 
 A plugin declaring `network` can also declare `networkURLs`: an exact list of
 endpoints it reads. `network.stream` takes `{url}` and returns `{stream}` after consent.
-`tether.onEvent` receives `{stream, type: "data", payload: {event, data}}`, or
+`cordis.onEvent` receives `{stream, type: "data", payload: {event, data}}`, or
 `type: "end" | "error"`. `network.closeStream` takes `{stream}`. There is one
 stream per activation, bounded to 2 MiB per event; HTTP redirects, cookies,
 credentials and direct page network traffic are blocked. HTTPS is supported;
@@ -366,7 +366,7 @@ Two more permissions widen what a page may do, and are declared the same way:
 - `companion` (with `settingsURL`): `host.ensureCompanion` starts the service
   of the app that opens `settingsURL`, and `host.settingsSnapshot` reads the
   settings that app publishes. The app names the plugin's id in its
-  `Info.plist` (`TetherCompanionPlugin`).
+  `Info.plist` (`CordisCompanionPlugin`).
 
 `settingsURL` is an address with the package's own scheme
 (`example-app://settings`); `http`, `file` and other system schemes are
@@ -388,11 +388,11 @@ allowed addresses is rejected without opening a dialog. Uninstall removes them.
 A window already open keeps its own copy of what is allowed, so after a
 command-line install or update, Reload the extension there.
 
-Nerve is a complete example in its repository at `surfaces/tether`: a ribbon,
-tab marks and a list over the ribbon, all drawn by Tether from a background
+Nervi is a complete example in its repository at `surfaces/cordis`: a ribbon,
+tab marks and a list over the ribbon, all drawn by Cordis from a background
 page. Its manifest declares `network` and `network.write` for
-`http://127.0.0.1:17890/v1/stream?surface=tether`, and `companion` with
-`settingsURL` `nerve://settings`, so it can start the Nerve app's hub and read
+`http://127.0.0.1:17890/v1/stream?surface=cordis`, and `companion` with
+`settingsURL` `nervi://settings`, so it can start the Nervi app's hub and read
 the settings that app publishes. Installing that directory allows all of it.
 The web host names no package; it installs no executable, and starts a
 companion's only for a package that declared it.
@@ -420,14 +420,15 @@ Ordinary SSH remains available when tmux is disabled. Default remote socket only
 The commands, and the compilers they are pinned to, are in [CLAUDE.md](../CLAUDE.md#working-here);
 `python scripts/check.py` runs every check this host can.
 
-Debug builds support `TETHER_HOSTS_FILE=/absolute/path/hosts.json` for isolated UI
-fixtures. This does not change the normal host store and is absent from release builds.
+To see the chrome without a window or this Mac's hosts, use
+`./scripts/cordis.sh --snapshot <dir>` (sample hosts; `CORDIS_SNAPSHOT_LIBRARY`
+points it at a copy of a library instead).
 
 ## Tab indicators
 
 A built-in plugin answers `tab_indicator(target)` for each terminal target. An
 installed web plugin declares a `tabIndicator` contribution, which gives it a
-background page while enabled, and calls `tether.call('host.tabIndicators', items)`
+background page while enabled, and calls `cordis.call('host.tabIndicators', items)`
 with a complete replacement array:
 
 ```js
@@ -435,7 +436,7 @@ with a complete replacement array:
   color: 0x0A84FF, label: 'Building'}]
 ```
 
-`host` is the machine as Tether names it, lowercased: this Mac's
+`host` is the machine as Cordis names it, lowercased: this Mac's
 `<LocalHostName>.local` for a local shell, and for a remote one the
 `~/.ssh/config` Host it was opened with — the saved host's label, else its
 address — never the far side's own `hostname`. `terminal` is the shell's

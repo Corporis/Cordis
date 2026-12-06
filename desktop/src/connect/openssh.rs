@@ -1,20 +1,20 @@
-//! Logging in with the system's OpenSSH (`tether_desktop_core::openssh`).
+//! Logging in with the system's OpenSSH (`cordis_desktop_core::openssh`).
 //!
 //! The login is `ssh`'s: it reads `~/.ssh/config`, offers the keys and the
 //! agent `ssh` would, checks `~/.ssh/known_hosts`, and leaves a ControlMaster
-//! behind it for Tether sessions on the same direct route. Login questions
+//! behind it for Cordis sessions on the same direct route. Login questions
 //! are delivered to the desktop through askpass.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tether_core::ssh::{Challenge, Prompt, Prompter as _};
-use tether_core::{SshClient, TetherError};
-use tether_desktop_core::askpass::Question;
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::login;
-use tether_desktop_core::openssh::{self as plan, Engine, Plan, Resolved};
+use cordis_core::ssh::{Challenge, Prompt, Prompter as _};
+use cordis_core::{CordisError, SshClient};
+use cordis_desktop_core::askpass::Question;
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::login;
+use cordis_desktop_core::openssh::{self as plan, Engine, Plan, Resolved};
 
 use super::prompter::{Prompter, Rounds, code_source};
 use super::{Asker, Dialled, Failure, Launch, Login, TERM, environment, first_size, options};
@@ -96,7 +96,7 @@ async fn attach(
         .await
         .map(|session| Dialled { session: Arc::new(session), typed, node: None, pin: None })
         .map_err(|error| {
-            let error = TetherError::ShellRefused { cause: error.cause };
+            let error = CordisError::ShellRefused { cause: error.cause };
             Failure::connection(login::describe(&error, &[]))
         })
 }
@@ -142,7 +142,7 @@ async fn start_master(
     host: &Host,
     ssh: &SshClient,
     questions: Arc<Questions>,
-) -> Option<Result<(), TetherError>> {
+) -> Option<Result<(), CordisError>> {
     let registration = askpass(host, askpass_server::register(questions))?;
     let environment = askpass(host, registration.environment())?;
     ensure_ssh_folder();
@@ -150,7 +150,7 @@ async fn start_master(
     let started = ssh
         .ensure_master(&environment, idle)
         .await
-        .map_err(|error| TetherError::OpenSshLogin { cause: error.cause });
+        .map_err(|error| CordisError::OpenSshLogin { cause: error.cause });
     // Askpass answers until the master is up, and no longer.
     drop(registration);
     Some(started)
@@ -160,7 +160,7 @@ async fn start_master(
 fn askpass<T>(host: &Host, result: Result<T, String>) -> Option<T> {
     result
         .map_err(|error| {
-            eprintln!("tether-desktop: {} OpenSSH askpass failed: {error}", host.label)
+            eprintln!("cordis-desktop: {} OpenSSH askpass failed: {error}", host.label)
         })
         .ok()
 }
@@ -173,7 +173,7 @@ fn ensure_ssh_folder() {
         return;
     }
     if let Err(error) = std::fs::create_dir_all(&folder) {
-        eprintln!("tether-desktop: {}: {error}", folder.display());
+        eprintln!("cordis-desktop: {}: {error}", folder.display());
         return;
     }
     #[cfg(unix)]
@@ -248,11 +248,11 @@ impl Questions {
     }
 
     async fn confirm(&self, prompt: &str) -> Option<String> {
-        let question = tether_desktop_core::dialog::Dialog::confirm(
+        let question = cordis_desktop_core::dialog::Dialog::confirm(
             prompt.lines().next().unwrap_or("Allow?").trim(),
             None,
             "Allow",
-            tether_desktop_core::dialog::Role::Confirm,
+            cordis_desktop_core::dialog::Role::Confirm,
             Vec::new(),
         );
         self.asker.ask(question).await.map(|_| String::new())

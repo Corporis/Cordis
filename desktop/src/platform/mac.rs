@@ -1,11 +1,13 @@
 //! The Mac's own services for the workspace window: its frame fix, the
 //! process table, and the files and links it opens. The terminal's child
-//! surface is `tether_view::ChildSurface`.
+//! surface is `cordis_view::ChildSurface`.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use cordis_desktop_core::quick::Terminate;
+use cordis_ui::Chrome;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
 use objc2::{MainThreadMarker, sel};
@@ -17,8 +19,6 @@ use objc2_foundation::{
     NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLIsExcludedFromBackupKey,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use tether_desktop_core::quick::Terminate;
-use tether_ui::Chrome;
 
 pub(crate) fn open_external(url: &str) -> bool {
     NSURL::URLWithString(&NSString::from_str(url))
@@ -39,23 +39,23 @@ fn companion(plugin: &str, raw: &str) -> Option<Retained<objc2_foundation::NSBun
     let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
     let bundle = NSBundle::bundleWithURL(&app)?;
     let owner = bundle
-        .objectForInfoDictionaryKey(&NSString::from_str("TetherCompanionPlugin"))?
+        .objectForInfoDictionaryKey(&NSString::from_str("CordisCompanionPlugin"))?
         .downcast::<NSString>()
         .ok()?;
     (*owner == *NSString::from_str(plugin)).then_some(bundle)
 }
 
-/// A companion app explicitly declares which settings it publishes to Tether.
+/// A companion app explicitly declares which settings it publishes to Cordis.
 pub(crate) fn companion_settings(plugin: &str, raw: &str) -> Option<String> {
     use objc2_foundation::{NSData, NSUserDefaults};
     let bundle = companion(plugin, raw)?;
     let domain = bundle.bundleIdentifier()?;
     let key = bundle
-        .objectForInfoDictionaryKey(&NSString::from_str("TetherPublicSettingsKey"))?
+        .objectForInfoDictionaryKey(&NSString::from_str("CordisPublicSettingsKey"))?
         .downcast::<NSString>()
         .ok()?;
     let fields = bundle
-        .objectForInfoDictionaryKey(&NSString::from_str("TetherPublicSettingsFields"))?
+        .objectForInfoDictionaryKey(&NSString::from_str("CordisPublicSettingsFields"))?
         .downcast::<objc2_foundation::NSArray>()
         .ok()?;
     objc2_core_foundation::CFPreferencesAppSynchronize((*domain).as_ref());
@@ -79,7 +79,7 @@ pub(crate) fn companion_settings(plugin: &str, raw: &str) -> Option<String> {
 pub(crate) fn companion_service(plugin: &str, raw: &str) -> Option<std::path::PathBuf> {
     let bundle = companion(plugin, raw)?;
     let name = bundle
-        .objectForInfoDictionaryKey(&NSString::from_str("TetherCompanionExecutable"))?
+        .objectForInfoDictionaryKey(&NSString::from_str("CordisCompanionExecutable"))?
         .downcast::<NSString>()
         .ok()?;
     if !name.to_string().bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
@@ -160,7 +160,7 @@ pub fn restart_frames(window: &gpui::Window) {
     if !objc2_foundation::NSObjectProtocol::respondsToSelector(&*delegate, selector) {
         return;
     }
-    eprintln!("tether-desktop: no frame came after input; restarting the display link");
+    eprintln!("cordis-desktop: no frame came after input; restarting the display link");
     // SAFETY: GPUI's window delegate implements `windowDidChangeScreen:` (checked
     // above) and ignores the notification it is passed; this is the main thread.
     unsafe {
@@ -181,7 +181,7 @@ pub fn restart_frames(window: &gpui::Window) {
 pub fn place_window(title: &str) {
     // A summon already put the window on the pointer's display.
     if super::mac_quick::is_summoned() {
-        eprintln!("tether-desktop: place skipped, summoned");
+        eprintln!("cordis-desktop: place skipped, summoned");
         return;
     }
     let Some(marker) = MainThreadMarker::new() else {
@@ -244,7 +244,7 @@ fn show_workspace(window: &NSWindow, frame: NSRect) {
     window.makeKeyWindow();
     let got = window.frame();
     eprintln!(
-        "tether-desktop: placed {}x{} at {},{}",
+        "cordis-desktop: placed {}x{} at {},{}",
         got.size.width, got.size.height, got.origin.x, got.origin.y
     );
 }
@@ -302,7 +302,7 @@ pub fn install_quit_guard(title: &str) {
     }
     let Some(class) = AnyClass::get(c"GPUIApplicationDelegate") else {
         INSTALLED.store(false, Ordering::SeqCst);
-        eprintln!("tether-desktop: quit confirmation unavailable");
+        eprintln!("cordis-desktop: quit confirmation unavailable");
         return;
     };
     if let Some(method) =
@@ -335,7 +335,7 @@ pub fn install_quit_guard(title: &str) {
     };
     if !added.as_bool() && class.instance_method(sel!(applicationShouldTerminate:)).is_none() {
         INSTALLED.store(false, Ordering::SeqCst);
-        eprintln!("tether-desktop: quit confirmation unavailable");
+        eprintln!("cordis-desktop: quit confirmation unavailable");
     }
 }
 
@@ -353,7 +353,7 @@ unsafe extern "C-unwind" fn application_should_terminate(
     const NOW: usize = 1;
     const LATER: usize = 2;
     let asking = TERMINATE.load(Ordering::SeqCst) != IDLE;
-    match tether_desktop_core::quick::terminate(super::close_allowed(), workspace_open(), asking) {
+    match cordis_desktop_core::quick::terminate(super::close_allowed(), workspace_open(), asking) {
         Terminate::Now => {
             super::mac_quick::keep_frame();
             NOW
@@ -476,7 +476,7 @@ pub fn foreground_command(shell: Option<u32>) -> Option<String> {
     let info = process(shell_pid)?;
     let group = if info.pbi_pgid == 0 { shell_pid } else { info.pbi_pgid };
     let leader = process(info.e_tpgid).map(|leader| name(&leader));
-    tether_desktop_core::foreground::picked(group, info.e_tpgid, leader.as_deref())
+    cordis_desktop_core::foreground::picked(group, info.e_tpgid, leader.as_deref())
 }
 
 /// Whether a local shell waits at its prompt with nothing in front of it.
@@ -485,7 +485,7 @@ pub fn shell_waits(shell: Option<u32>) -> Option<bool> {
     let shell_pid = shell?;
     let info = process(shell_pid)?;
     let group = if info.pbi_pgid == 0 { shell_pid } else { info.pbi_pgid };
-    Some(tether_desktop_core::foreground::shell_in_front(group, info.e_tpgid))
+    Some(cordis_desktop_core::foreground::shell_in_front(group, info.e_tpgid))
 }
 
 fn process(pid: u32) -> Option<libc::proc_bsdinfo> {
@@ -521,7 +521,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
         let shell =
-            tether_core::Local::running(tether_core::local_shell::Command::shell("/bin/zsh"));
+            cordis_core::Local::running(cordis_core::local_shell::Command::shell("/bin/zsh"));
         let session = runtime.block_on(shell.open()).unwrap();
         let pid = session.local_process_id();
         let until = |want: Option<bool>| {
@@ -535,7 +535,7 @@ mod tests {
             false
         };
         assert!(until(Some(true)), "the shell at rest");
-        session.send(&tether_core::terminal::Input::Paste("sleep 5\r".into())).unwrap();
+        session.send(&cordis_core::terminal::Input::Paste("sleep 5\r".into())).unwrap();
         assert!(until(Some(false)), "sleep in front");
         session.close_in_place();
         assert_eq!(super::shell_waits(None), None);
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_link_is_not_opened_through() {
-        let dir = std::env::temp_dir().join(format!("tether-no-follow-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("cordis-no-follow-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("file"), "kept").unwrap();
         std::os::unix::fs::symlink(dir.join("file"), dir.join("link")).unwrap();

@@ -2,8 +2,8 @@
 //! (`SyncSettings`), Trusted Devices (`DeviceSettings`), and a password
 //! manager's export waiting to be given hosts.
 
+use cordis_ui::{Group, Row, Tone};
 use serde_json::Value;
-use tether_ui::{Group, Row, Tone};
 
 use super::{Apple, array, string};
 use crate::workspace::Desktop;

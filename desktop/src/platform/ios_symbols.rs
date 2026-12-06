@@ -10,14 +10,14 @@ use objc2_foundation::NSString;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
+use cordis_desktop_core::sync::lock;
+use cordis_ui_gpui::{Drawn, Style, Symbols};
 use objc2::{AllocAnyThread, Message};
 use objc2_ui_kit::{
     UIColor, UIGraphicsImageRenderer, UIGraphicsImageRendererContext,
     UIGraphicsImageRendererFormat, UIImage, UIImageRenderingMode, UIImageSymbolConfiguration,
     UIImageSymbolScale, UIImageSymbolWeight,
 };
-use tether_desktop_core::sync::lock;
-use tether_ui_gpui::{Drawn, Style, Symbols};
 
 /// Pixels per point in the PNG: a phone's screen.
 const SCALE: f64 = 3.0;

@@ -3,7 +3,7 @@
 #
 # It provides nothing (apple/Extensions/CredentialProvider). A password manager
 # offers to export to an app only when the app carries one that says it takes
-# Credential Exchange, so this is what puts Tether in that list; the import
+# Credential Exchange, so this is what puts Cordis in that list; the import
 # itself is the app's. It needs the AutoFill capability, which only a team's
 # profile grants: an ad-hoc build carries no extension and cannot import.
 #
@@ -21,8 +21,8 @@
 embed_credential_provider() {
   local platform="$1" app="$2" team="$3" sdk target appex contents binary profile identity entitlements
   local app_profile
-  app_profile=$(signing_profile "$platform" "$team" "$TETHER_BUNDLE_ID" icloud+autofill 2>/dev/null) || return 1
-  profile=$(signing_profile "$platform" "$team" "$TETHER_PROVIDER_ID" autofill 2>/dev/null) || return 1
+  app_profile=$(signing_profile "$platform" "$team" "$CORDIS_BUNDLE_ID" icloud+autofill 2>/dev/null) || return 1
+  profile=$(signing_profile "$platform" "$team" "$CORDIS_PROVIDER_ID" autofill 2>/dev/null) || return 1
   case "$platform" in
     macos)
       sdk=macosx; target="$(uname -m)-apple-macos26.0"
@@ -52,8 +52,8 @@ embed_credential_provider() {
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key><string>CredentialProvider</string>
-    <key>CFBundleDisplayName</key><string>Tether</string>
-    <key>CFBundleIdentifier</key><string>$TETHER_PROVIDER_ID</string>
+    <key>CFBundleDisplayName</key><string>Cordis</string>
+    <key>CFBundleIdentifier</key><string>$CORDIS_PROVIDER_ID</string>
     <key>CFBundleExecutable</key><string>CredentialProvider</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleShortVersionString</key><string>0.0.0</string>
@@ -89,7 +89,7 @@ PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>$application</key><string>$team.$TETHER_PROVIDER_ID</string>
+    <key>$application</key><string>$team.$CORDIS_PROVIDER_ID</string>
     <key>com.apple.developer.team-identifier</key><string>$team</string>
     <key>$AUTOFILL_ENTITLEMENT</key><true/>
     $sandbox

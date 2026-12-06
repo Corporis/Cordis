@@ -12,8 +12,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use cordis_core::ssh::{Challenge, Endpoint, HostKey, HostVerifier, Prompter, Verdict};
 use serde::{Deserialize, Serialize};
-use tether_core::ssh::{Challenge, Endpoint, HostKey, HostVerifier, Prompter, Verdict};
 
 use crate::hosts::{ConnectionMethod, Host};
 use crate::known_hosts;
@@ -21,7 +21,7 @@ use crate::login::{self, Prompt, Saved};
 use crate::totp::Totp;
 
 /// The keychain item the snapshot is kept in.
-pub const SERVICE: &str = "Roy-Kid.Tether.shared-hosts";
+pub const SERVICE: &str = "Roy-Kid.Cordis.shared-hosts";
 pub const ACCOUNT: &str = "hosts";
 
 /// One keychain item, by its service and account.
@@ -254,7 +254,7 @@ mod tests {
         let challenge = |text: &str| Challenge {
             name: String::new(),
             instruction: String::new(),
-            prompts: vec![tether_core::ssh::Prompt { text: text.into(), echo: false }],
+            prompts: vec![cordis_core::ssh::Prompt { text: text.into(), echo: false }],
         };
         assert_eq!(unattended.answer(&challenge("Password:")).await, Some(vec!["secret".into()]));
         assert!(!unattended.asked.load(Ordering::Relaxed));

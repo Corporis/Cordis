@@ -8,13 +8,13 @@
 
 use std::sync::Arc;
 
+use cordis_desktop_core::labels::{self, Label};
+use cordis_desktop_core::quick::{Preferences, TerminalAppearance};
+use cordis_desktop_core::settings::{Page as SettingsPage, Route};
+use cordis_desktop_core::split::{PaneId, Path};
+use cordis_desktop_core::workspaces::{WorkspaceId, Workspaces};
+use cordis_ui_gpui::{ChromeEvent, ChromeView, Ink};
 use gpui::{App, Context, Entity, FocusHandle, Subscription, Window};
-use tether_desktop_core::labels::{self, Label};
-use tether_desktop_core::quick::{Preferences, TerminalAppearance};
-use tether_desktop_core::settings::{Page as SettingsPage, Route};
-use tether_desktop_core::split::{PaneId, Path};
-use tether_desktop_core::workspaces::{WorkspaceId, Workspaces};
-use tether_ui_gpui::{ChromeEvent, ChromeView, Ink};
 use tokio::runtime::Runtime;
 
 use crate::palette::Palette;
@@ -57,9 +57,9 @@ pub(crate) struct Desktop {
     /// dropped in `forget`.
     pub(crate) terminals: Terminals,
     /// The library, this machine first.
-    pub(crate) hosts: Vec<tether_desktop_core::hosts::Host>,
+    pub(crate) hosts: Vec<cordis_desktop_core::hosts::Host>,
     /// The host library, written here; `None` when it could not be opened.
-    pub(crate) library: Option<tether_desktop_core::library::Library>,
+    pub(crate) library: Option<cordis_desktop_core::library::Library>,
     /// The Settings window, once opened.
     pub(crate) settings: Option<crate::settings_window::Settings>,
     /// The host the window shows; the strip is its terminals.
@@ -82,7 +82,7 @@ pub(crate) struct Desktop {
     pub(crate) guarding: bool,
     /// Tabs whose typing goes to every terminal in them (Broadcast Input).
     pub(crate) broadcasting:
-        std::collections::HashSet<tether_desktop_core::workspaces::WorkspaceId>,
+        std::collections::HashSet<cordis_desktop_core::workspaces::WorkspaceId>,
     /// Where a login's questions go.
     pub(crate) questions: tokio::sync::mpsc::UnboundedSender<crate::connect::Question>,
     /// A close is being checked or asked; another waits for it.
@@ -92,7 +92,7 @@ pub(crate) struct Desktop {
     /// The chip that is a rename field: the name is its, wherever the chip is by then.
     renaming: Option<Renaming>,
     /// The terminal the host bar's find field searches, while it is up.
-    finding: Option<tether_desktop_core::split::PaneId>,
+    finding: Option<cordis_desktop_core::split::PaneId>,
     /// A terminal's menu open on a phone's screen, waiting on a pick.
     pub(crate) phone_menu: Option<crate::menus::PhoneMenu>,
     /// Whether the window is the active one: a phone's app in front.
@@ -102,7 +102,7 @@ pub(crate) struct Desktop {
     pub(crate) devices_generation: u64,
     /// Macs continued from through Handoff, listed for this run while a
     /// terminal is on them; never in the library.
-    pub(crate) continued: Vec<tether_desktop_core::hosts::Host>,
+    pub(crate) continued: Vec<cordis_desktop_core::hosts::Host>,
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
@@ -142,7 +142,7 @@ impl Desktop {
             chrome,
             workspaces: Workspaces::default(),
             terminals: Terminals::default(),
-            current: tether_desktop_core::hosts::LOCAL_ID.to_owned(),
+            current: cordis_desktop_core::hosts::LOCAL_ID.to_owned(),
             hosts: Vec::new(),
             library,
             settings: None,
@@ -170,7 +170,7 @@ impl Desktop {
             bindings: crate::commands::Bindings::new(bindings),
             quick_unregistered: [false; 2],
             appearance: preferences.terminal,
-            window_dark: tether_ui_gpui::is_dark(window.appearance()),
+            window_dark: cordis_ui_gpui::is_dark(window.appearance()),
             runtime,
             plugins,
             history: session_history::History::open(preferences.history_lines),
@@ -199,7 +199,7 @@ impl Desktop {
         (events, focus, questions)
     }
 
-    fn open_library() -> (Option<tether_desktop_core::library::Library>, Option<String>) {
+    fn open_library() -> (Option<cordis_desktop_core::library::Library>, Option<String>) {
         match crate::host_library::open() {
             Ok(library) => (Some(library), None),
             Err(problem) => (None, Some(problem)),
@@ -212,7 +212,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) -> crate::plugin_host::Plugins {
         let mut registry = crate::builtins::registry();
-        tether_desktop_core::web_plugins::register_installed(&mut registry);
+        cordis_desktop_core::web_plugins::register_installed(&mut registry);
         crate::plugin_host::Plugins::new(registry, runtime.handle().clone(), window, cx)
     }
 
@@ -228,8 +228,8 @@ impl Desktop {
         self.hosts = self.listed();
         self.set_terminal_appearance(terminal, cx);
         self.restore_column_widths(cx);
-        let prefs = tether_desktop_core::quick::Preferences::load();
-        let order = tether_ui::phone::bar_order(&prefs.key_bar);
+        let prefs = cordis_desktop_core::quick::Preferences::load();
+        let order = cordis_ui::phone::bar_order(&prefs.key_bar);
         self.chrome.update(cx, |view, _| view.phone.key_order = order);
         let reopen = prefs.reopen_tabs && self.open_at_launch.is_none();
         if !self.open_named_host(window, cx) && !(reopen && self.reopen_left_open(window, cx)) {
@@ -241,7 +241,7 @@ impl Desktop {
         }
         if let Some(problem) = unopened {
             let dialog =
-                tether_desktop_core::dialog::Dialog::notice(crate::host_library::UNOPENED, problem);
+                cordis_desktop_core::dialog::Dialog::notice(crate::host_library::UNOPENED, problem);
             self.tell(dialog, cx);
         }
         self.offer_import(cx);
@@ -419,13 +419,13 @@ impl Desktop {
             let chip = self.renaming_chip(renaming)?;
             strip.iter().position(|other| *other == chip)
         });
-        let chips: Vec<tether_ui::Tab> = strip
+        let chips: Vec<cordis_ui::Tab> = strip
             .into_iter()
             .map(|id| {
                 let mark = self.plugins.mark(id);
                 let indicator = self.plugin_indicator(id).map(|mark| (mark.color, mark.label));
                 let attention = self.terminals.get(id).map(|record| record.attention);
-                tether_ui::Tab {
+                cordis_ui::Tab {
                     title: mark
                         .as_ref()
                         .map(|mark| mark.title.clone())
@@ -568,15 +568,15 @@ impl Desktop {
 }
 
 /// Light or dark as Settings chose or the window is, on that theme's background.
-fn themed_ink(appearance: &TerminalAppearance, window_dark: bool) -> Ink {
+pub(crate) fn themed_ink(appearance: &TerminalAppearance, window_dark: bool) -> Ink {
     let dark = appearance.scheme.is_dark(window_dark);
-    let theme = tether_desktop_core::appearance::colors(appearance.theme, dark);
+    let theme = cordis_desktop_core::appearance::colors(appearance.theme, dark);
     Ink::for_dark(dark).on(theme.background)
 }
 
 #[cfg(test)]
 mod ink_tests {
-    use tether_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Scheme, Theme};
+    use cordis_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Scheme, Theme};
 
     use super::*;
 

@@ -7,7 +7,7 @@ Phase: 4 (Windows)
 
 ## Context
 
-A WinUI 3 host is C#. The session API lives in `tether-ffi` as UniFFI
+A WinUI 3 host is C#. The session API lives in `cordis-ffi` as UniFFI
 proc-macro exports: objects, records, enums, foreign async traits
 (`InteractivePrompter`, `HostTrust`, `TransferProgress`), and Tokio-backed
 futures. Swift already consumes that surface through generated bindings
@@ -17,11 +17,11 @@ Three ways to get there:
 
 1. **`uniffi-bindgen-cs`** (NordSecurity) — generates the C# from the same
    library metadata the Swift generator reads.
-2. **A hand-written C ABI + P/Invoke** — the generated `TetherFFI.h` is 1272
+2. **A hand-written C ABI + P/Invoke** — the generated `CordisFFI.h` is 1272
    lines of uniffi's async and callback machinery (`UniffiRustFuture*`,
    `UniffiForeignFuture*`, vtables). Hand-writing that is re-implementing
    UniFFI's plumbing, which Decisions/0001 rejected for `swift-bridge`.
-3. **A Rust `windows-rs` control** calling `tether-core` directly — no
+3. **A Rust `windows-rs` control** calling `cordis-core` directly — no
    bindings, but WinUI types then reach into the SDK and XAML authoring
    becomes a Rust problem (law: the SDK does not know its consumers).
 
@@ -32,11 +32,11 @@ Three ways to get there:
 - Generator: `uniffi-bindgen-cs v0.11.0+v0.31.0`, which pairs with uniffi
   0.31. The workspace pins `uniffi = "0.31"` for that reason: 0.32's metadata
   is not readable by the generator (`Invalid string data`).
-- Output: `dotnet/Tether/Generated/tether_ffi.cs`. Generated types are
+- Output: `dotnet/Cordis/Generated/cordis_ffi.cs`. Generated types are
   `internal`, which is the façade isolation 0004 wants — a consumer cannot
   name `FfiConverterTypeSession` any more than a Swift consumer can name
-  `TetherFFIBindings`.
-- Façade: `dotnet/Tether`, the only published product. It re-exports the
+  `CordisFFIBindings`.
+- Façade: `dotnet/Cordis`, the only published product. It re-exports the
   contract (`TerminalSession`, `ScreenFrame`, `TerminalInput`,
   `TerminalPalette`, `HostTrust`, …) with C# naming and no UniFFI types.
 - Foreign traits work: `HostTrust` and `InteractivePrompter` cross as C#

@@ -1,0 +1,64 @@
+//! Terminal state → GPU draw.
+//!
+//! `cordis-terminal` produces screen state and damage; this crate turns a
+//! frame into pixels. It sits beside the core, never inside it (spec §14), so
+//! the core is tested headless and drawn by whatever holds this crate: the
+//! GPUI view in `cordis-view`.
+//!
+//! What is composed (spec §4): [`wgpu`] for GPU submission, [`cosmic-text`]
+//! for shaping and font fallback, [`glyphon`] for the glyph atlas. What is
+//! written here is the terminal-specific part — grid layout, cursor, damage
+//! driven redraw, the theming surface (spec §14).
+//!
+//! This crate is headless-first: [`layout::prepare`] is pure, and its tests
+//! link no UI framework and no GPU (spec §8, §15).
+
+mod draw;
+mod fallback;
+mod fonts;
+mod frame;
+mod images;
+#[cfg(target_os = "ios")]
+mod ios_fonts;
+mod layout;
+mod metrics;
+mod palette;
+mod placement;
+mod platform;
+mod renderer;
+
+#[cfg(feature = "diagnostics")]
+#[doc(hidden)]
+pub mod diagnostics;
+
+pub use draw::{
+    BgRect, Cell, CellSpan, CursorQuad, DrawList, ImageQuad, Overlay, Rgba, TextRun, handle_knobs,
+};
+pub use fonts::{FontFace, font_faces, register_font};
+pub use frame::{Caret, Frame, Image, Name, Paint, Row, Run, RunStyle, Underline};
+pub use layout::{prepare, prepare_with_overlay};
+pub use metrics::FontMetrics;
+pub use palette::Palette;
+pub use placement::Placement;
+pub use platform::NativeAttachment;
+pub use renderer::{RenderError, SurfaceSize, TerminalRenderer};
+
+/// The byte-stream boundary in executable form, restated for the
+/// presentation layer.
+///
+/// `cordis-render` must never reach a network and must never see an SSH
+/// type. It draws what a frontend contract describes — which is also why
+/// `libghostty-vt`'s types stop inside `cordis-terminal` and never
+/// arrive here (spec §3, §8).
+pub const NO_SSH_DEPENDENCY: &str =
+    "cordis-render links no SSH symbol and no UI toolkit type; it draws a frontend contract";
+
+/// Which GPU text stack answers, for diagnostics and about screens.
+///
+/// Named for the same reason [`cordis_terminal::engine_description`] names
+/// the VT engine: a rendering bug is reported against a stack, not against
+/// "a renderer".
+pub fn render_stack_description() -> &'static str {
+    // The pins in `Cargo.toml` are the authority (Decisions/0016).
+    "wgpu + cosmic-text + glyphon"
+}

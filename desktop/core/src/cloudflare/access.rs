@@ -136,7 +136,7 @@ pub struct AppInfo {
 /// and a time that is now.
 pub fn app_info(metadata: &str, hostname: &str, now: i64) -> Result<AppInfo, String> {
     let unreadable =
-        || "Cloudflare described the sign-in in a way Tether does not read.".to_owned();
+        || "Cloudflare described the sign-in in a way Cordis does not read.".to_owned();
     let claims = claims(metadata).ok_or_else(unreadable)?;
     let text = |key: &str| claims[key].as_str().unwrap_or_default().to_owned();
     if !text("hostname").eq_ignore_ascii_case(hostname) || text("type") != "match" {
@@ -207,7 +207,7 @@ impl SignIn {
     /// The application's token, from what the transfer service gave: the
     /// sealed message (base64), and the key it was sealed with.
     pub fn open(&self, body: &[u8], sender: &str) -> Result<String, String> {
-        let refused = || "The sign-in came back in a form Tether cannot open.".to_owned();
+        let refused = || "The sign-in came back in a form Cordis cannot open.".to_owned();
         let sealed = STANDARD.decode(body.trim_ascii()).map_err(|_| refused())?;
         let sender: [u8; 32] = URL_SAFE
             .decode(sender.trim())

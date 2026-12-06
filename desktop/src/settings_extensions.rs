@@ -7,20 +7,20 @@
 
 use std::sync::Arc;
 
+use cordis_desktop_core::dialog::{Dialog, Role};
+use cordis_desktop_core::settings::Section;
+use cordis_desktop_core::web_plugins::{Declared, Package};
+use cordis_plugin::{Host, Metadata, Plugin, Row, SettingsEvent};
+use cordis_ui::{Group, Page, Tone};
 use gpui::Context;
-use tether_desktop_core::dialog::{Dialog, Role};
-use tether_desktop_core::settings::Section;
-use tether_desktop_core::web_plugins::{Declared, Package};
-use tether_plugin::{Host, Metadata, Plugin, Row, SettingsEvent};
-use tether_ui::{Group, Page, Tone};
 
 use crate::platform;
 use crate::workspace::Desktop;
 
 fn install_picked(path: &std::path::Path) -> Result<Arc<dyn Package>, &'static str> {
-    let root = tether_desktop_core::web_plugins::directory().ok_or("unreadable")?;
+    let root = cordis_desktop_core::web_plugins::directory().ok_or("unreadable")?;
     std::fs::create_dir_all(&root).map_err(|_| "unreadable")?;
-    tether_desktop_core::web_plugins::install(path, &root)
+    cordis_desktop_core::web_plugins::install(path, &root)
 }
 
 /// A switch's id: which plugin it turns on or off.
@@ -48,21 +48,21 @@ pub(crate) fn status_bar_groups(
                 label: name.clone(),
                 value: String::new(),
                 actions: vec![
-                    tether_ui::RowAction {
+                    cordis_ui::RowAction {
                         id: format!("{MOVE_EARLIER}{id}"),
-                        icon: tether_ui::Icon::ChevronUp,
+                        icon: cordis_ui::Icon::ChevronUp,
                         help: "Move Up".into(),
                         enabled: at > 0,
                     },
-                    tether_ui::RowAction {
+                    cordis_ui::RowAction {
                         id: format!("{MOVE_LATER}{id}"),
-                        icon: tether_ui::Icon::ChevronDown,
+                        icon: cordis_ui::Icon::ChevronDown,
                         help: "Move Down".into(),
                         enabled: at + 1 < buttons.len(),
                     },
-                    tether_ui::RowAction {
+                    cordis_ui::RowAction {
                         id: format!("{MOVE_ACROSS}{id}"),
-                        icon: tether_ui::Icon::ArrowLeftRight,
+                        icon: cordis_ui::Icon::ArrowLeftRight,
                         help: across.into(),
                         enabled: true,
                     },
@@ -92,8 +92,8 @@ pub(crate) fn status_bar_groups(
 }
 
 /// The status bar move an action id asks for.
-fn status_move(id: &str) -> Option<(&str, tether_desktop_core::status_bar::Move)> {
-    use tether_desktop_core::status_bar::Move;
+fn status_move(id: &str) -> Option<(&str, cordis_desktop_core::status_bar::Move)> {
+    use cordis_desktop_core::status_bar::Move;
     [(MOVE_EARLIER, Move::Earlier), (MOVE_LATER, Move::Later), (MOVE_ACROSS, Move::Across)]
         .into_iter()
         .find_map(|(prefix, step)| id.strip_prefix(prefix).map(|plugin| (plugin, step)))
@@ -122,7 +122,7 @@ pub(crate) fn release_group(form: &ReleaseForm) -> Group {
         secure: false,
     }];
     rows.push(Row::Button {
-        id: tether_desktop_core::web_plugins::INSTALL.into(),
+        id: cordis_desktop_core::web_plugins::INSTALL.into(),
         title: "Install from Folder…".into(),
         destructive: false,
     });
@@ -256,7 +256,7 @@ fn scoped(row: Row, plugin: &str) -> Row {
         Row::Search { id, value, placeholder } => Row::Search { id: scope(id), value, placeholder },
         Row::Shortcut { title, slots, reset } => Row::Shortcut {
             title,
-            slots: slots.map(|slot| tether_ui::Slot { id: scope(slot.id), ..slot }),
+            slots: slots.map(|slot| cordis_ui::Slot { id: scope(slot.id), ..slot }),
             reset: reset.map(scope),
         },
         Row::Picker { id, label, value } => Row::Picker { id: scope(id), label, value },
@@ -269,7 +269,7 @@ fn scoped(row: Row, plugin: &str) -> Row {
             value,
             actions: actions
                 .into_iter()
-                .map(|action| tether_ui::RowAction { id: scope(action.id), ..action })
+                .map(|action| cordis_ui::RowAction { id: scope(action.id), ..action })
                 .collect(),
         },
         Row::Detail { title, detail, actions } => Row::Detail {
@@ -277,7 +277,7 @@ fn scoped(row: Row, plugin: &str) -> Row {
             detail,
             actions: actions
                 .into_iter()
-                .map(|action| tether_ui::RowAction { id: scope(action.id), ..action })
+                .map(|action| cordis_ui::RowAction { id: scope(action.id), ..action })
                 .collect(),
         },
         row @ (Row::Value { .. } | Row::Note { .. }) => row,
@@ -324,13 +324,13 @@ impl Desktop {
             && let Some((plugin, step)) = status_move(id)
         {
             if let Err(error) = self.plugins.move_status_button(plugin, step) {
-                eprintln!("tether-desktop: status bar: {error}");
+                eprintln!("cordis-desktop: status bar: {error}");
             }
             self.sync_plugins(cx);
             return true;
         }
         if let SettingsEvent::Button(id) = event {
-            if id == tether_desktop_core::web_plugins::INSTALL {
+            if id == cordis_desktop_core::web_plugins::INSTALL {
                 self.pick_installed_plugin(cx);
                 return true;
             }
@@ -490,9 +490,9 @@ impl Desktop {
             let installed = cx
                 .background_executor()
                 .spawn(async move {
-                    let root = tether_desktop_core::web_plugins::directory().ok_or("unreadable")?;
+                    let root = cordis_desktop_core::web_plugins::directory().ok_or("unreadable")?;
                     std::fs::create_dir_all(&root).map_err(|_| "unreadable")?;
-                    tether_desktop_core::web_plugins::install_latest_release(&address, &root)
+                    cordis_desktop_core::web_plugins::install_latest_release(&address, &root)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -528,7 +528,7 @@ impl Desktop {
                         self.report_package_error("Installed Without Network Access", &reason, cx);
                     }
                 } else {
-                    let reason = match tether_desktop_core::web_plugins::remove_installed(&id) {
+                    let reason = match cordis_desktop_core::web_plugins::remove_installed(&id) {
                         Ok(()) => "already installed".to_owned(),
                         Err(error) => {
                             format!("already installed; the copy was not removed: {error}")
@@ -549,11 +549,11 @@ impl Desktop {
         let start = dirs::home_dir().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_directory(&start) else { return };
-            let updated = match tether_desktop_core::web_plugins::directory() {
+            let updated = match cordis_desktop_core::web_plugins::directory() {
                 Some(root) => {
                     cx.background_executor()
                         .spawn(async move {
-                            tether_desktop_core::web_plugins::update(&id, &path, &root)
+                            cordis_desktop_core::web_plugins::update(&id, &path, &root)
                         })
                         .await
                 }
@@ -580,10 +580,10 @@ impl Desktop {
     pub(crate) fn reload_installed_plugin(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
         cx.spawn(async move |this, cx| {
-            let reopened = match tether_desktop_core::web_plugins::directory() {
+            let reopened = match cordis_desktop_core::web_plugins::directory() {
                 Some(root) => {
                     cx.background_executor()
-                        .spawn(async move { tether_desktop_core::web_plugins::reopen(&root, &id) })
+                        .spawn(async move { cordis_desktop_core::web_plugins::reopen(&root, &id) })
                         .await
                 }
                 None => Err("unreadable"),
@@ -609,7 +609,7 @@ impl Desktop {
         error: &str,
         cx: &mut Context<Self>,
     ) {
-        eprintln!("tether-desktop: plugins: {error}");
+        eprintln!("cordis-desktop: plugins: {error}");
         self.settings_notice(title, error, cx);
     }
 }
@@ -647,15 +647,15 @@ mod tests {
         assert!(status_bar_groups(&[], &[]).is_empty());
         assert_eq!(
             status_move("status-bar:across:dev.example.b"),
-            Some(("dev.example.b", tether_desktop_core::status_bar::Move::Across))
+            Some(("dev.example.b", cordis_desktop_core::status_bar::Move::Across))
         );
         assert_eq!(status_move("status-bar:sideways:x"), None);
     }
 
     #[test]
     fn a_package_that_declares_access_shows_whether_it_is_allowed() {
-        use tether_desktop_core::web_plugins::Declared;
-        let host = tether_plugin::testing::FakeHost::default();
+        use cordis_desktop_core::web_plugins::Declared;
+        let host = cordis_plugin::testing::FakeHost::default();
         let bare = || Extension {
             metadata: Metadata {
                 id: "dev.example".into(),

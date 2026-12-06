@@ -29,7 +29,7 @@ impl Activity {
 }
 
 /// `comm` keeps command arguments out of it.
-pub const LIST_COMMAND: &str = "printf '%s\\n' TETHER-PROCESSES; LC_ALL=C ps -ax -o pid= -o ppid= -o tty= -o stat= -o comm= && printf '%s\\n' TETHER-PROCESSES-END";
+pub const LIST_COMMAND: &str = "printf '%s\\n' CORDIS-PROCESSES; LC_ALL=C ps -ax -o pid= -o ppid= -o tty= -o stat= -o comm= && printf '%s\\n' CORDIS-PROCESSES-END";
 
 struct Row {
     pid: u64,
@@ -71,8 +71,8 @@ pub fn is_device(path: &str) -> bool {
 
 pub fn parse(text: &str, terminal: &str) -> Activity {
     let lines: Vec<&str> = text.lines().collect();
-    let start = lines.iter().position(|line| *line == "TETHER-PROCESSES");
-    let end = lines.iter().position(|line| *line == "TETHER-PROCESSES-END");
+    let start = lines.iter().position(|line| *line == "CORDIS-PROCESSES");
+    let end = lines.iter().position(|line| *line == "CORDIS-PROCESSES-END");
     let (Some(start), Some(end)) = (start, end) else { return Activity::Unknown };
     if !is_device(terminal) || start >= end {
         return Activity::Unknown;
@@ -134,7 +134,7 @@ mod tests {
     use super::*;
 
     fn activity(rows: &str) -> Activity {
-        parse(&format!("banner\nTETHER-PROCESSES\n{rows}\nTETHER-PROCESSES-END\n"), "/dev/pts/5")
+        parse(&format!("banner\nCORDIS-PROCESSES\n{rows}\nCORDIS-PROCESSES-END\n"), "/dev/pts/5")
     }
 
     // `ShellActivityTests.jobs`.
@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn a_waiting_shell_is_idle_on_a_mac_tty() {
-        let text = "TETHER-PROCESSES\n300 1 ttys012 Ss -zsh\nTETHER-PROCESSES-END";
+        let text = "CORDIS-PROCESSES\n300 1 ttys012 Ss -zsh\nCORDIS-PROCESSES-END";
         assert_eq!(parse(text, "/dev/ttys012"), Activity::Idle);
     }
 

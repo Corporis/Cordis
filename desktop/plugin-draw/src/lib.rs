@@ -1,8 +1,8 @@
 //! The inspector a plugin paints with GPUI, beside the contract
-//! (`tether_plugin`), which links no toolkit.
+//! (`cordis_plugin`), which links no toolkit.
 //!
-//! The data path stays a `tether_plugin::Panel`. A plugin that draws returns
-//! one of these from `tether_plugin::Attachment::canvas`, and the host mounts
+//! The data path stays a `cordis_plugin::Panel`. A plugin that draws returns
+//! one of these from `cordis_plugin::Attachment::canvas`, and the host mounts
 //! it in the same column. Ports and Tmux never construct one.
 
 use std::sync::Mutex;

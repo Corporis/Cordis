@@ -110,7 +110,7 @@ pub(crate) fn no_server(stdout: &[u8], stderr: &[u8]) -> bool {
 
 /// One device, however `ps` or tmux spelled it: the contract's rule, so
 /// the host and this plugin agree on what is one terminal.
-pub(crate) use tether_plugin::terminal_name::{canonical, same as same_tty};
+pub(crate) use cordis_plugin::terminal_name::{canonical, same as same_tty};
 
 #[cfg(test)]
 mod tests {

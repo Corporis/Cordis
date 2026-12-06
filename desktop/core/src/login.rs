@@ -147,8 +147,8 @@ pub const MY_ADDRESS: &str = "My Address";
 /// A refusal that may be about where the connection comes from: a login
 /// refused (a key limited by `from=`) or a server that turned it away
 /// before one (`MaxStartups`, `PerSourcePenalties`, an allow list).
-pub fn by_source(error: &tether_core::TetherError) -> bool {
-    use tether_core::TetherError as E;
+pub fn by_source(error: &cordis_core::CordisError) -> bool {
+    use cordis_core::CordisError as E;
     match error {
         E::TurnedAway { .. } => true,
         E::OpenSshLogin { cause } => {
@@ -197,9 +197,9 @@ pub fn lost_because(cause: &str) -> String {
 /// Why a connection failed, in the words a person is shown. `keys` names
 /// the credentials offered, by
 /// position, so a key that was left out is named.
-pub fn describe(error: &tether_core::TetherError, keys: &[String]) -> String {
-    use tether_core::TetherError as E;
-    use tether_core::ssh::KeyError;
+pub fn describe(error: &cordis_core::CordisError, keys: &[String]) -> String {
+    use cordis_core::CordisError as E;
+    use cordis_core::ssh::KeyError;
     match error {
         E::Cancelled => "Cancelled.".into(),
         E::TimedOut { millis } => format!("Timed out after {millis}ms."),
@@ -252,8 +252,8 @@ pub fn describe(error: &tether_core::TetherError, keys: &[String]) -> String {
 }
 
 /// A refused login asks for the password again rather than resend one.
-pub fn refused(error: &tether_core::TetherError) -> bool {
-    use tether_core::TetherError as E;
+pub fn refused(error: &cordis_core::CordisError) -> bool {
+    use cordis_core::CordisError as E;
     match error {
         E::AuthenticationFailed { .. } | E::MoreFactorsNeeded { .. } | E::NothingToOffer => true,
         // `Permission denied (publickey,password).` is how `ssh` ends a refusal.
@@ -431,9 +431,9 @@ mod tests {
 
     #[test]
     fn a_failure_reads_as_the_mac_says_it() {
-        use tether_core::ssh::KeyError;
-        use tether_core::{SkippedKey, TetherError};
-        let failed = TetherError::AuthenticationFailed {
+        use cordis_core::ssh::KeyError;
+        use cordis_core::{CordisError, SkippedKey};
+        let failed = CordisError::AuthenticationFailed {
             remaining: vec!["publickey".into(), "password".into()],
             skipped: vec![SkippedKey { position: 0, fingerprint: None, problem: KeyError::Locked }],
         };
@@ -442,10 +442,10 @@ mod tests {
             "Authentication failed. The server accepts: publickey, password. id_ed25519 was not used: it needs a passphrase that was not given."
         );
         assert!(refused(&failed));
-        let gone = TetherError::Unreachable { endpoint: "h:22".into(), cause: "refused".into() };
+        let gone = CordisError::Unreachable { endpoint: "h:22".into(), cause: "refused".into() };
         assert_eq!(describe(&gone, &[]), "Could not reach the host. refused");
         assert!(!refused(&gone));
-        let closed = TetherError::TurnedAway {
+        let closed = CordisError::TurnedAway {
             endpoint: "h:22".into(),
             said: Some("Access to the system has been closed.".into()),
         };
@@ -476,7 +476,7 @@ mod tests {
             titles(could_not_connect("h", "r", true, true)),
             ["Not Now", MY_ADDRESS, "Retry"]
         );
-        let turned = tether_core::TetherError::TurnedAway { endpoint: "h:22".into(), said: None };
+        let turned = cordis_core::CordisError::TurnedAway { endpoint: "h:22".into(), said: None };
         assert!(by_source(&turned));
         let found = with_address("Refused.", Some([203, 0, 113, 4].into()));
         assert_eq!(found, "Refused. This device connects from 203.0.113.4.");

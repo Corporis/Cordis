@@ -1,10 +1,10 @@
 //! Keys, commands and the palette: what the person asks of the window.
 
+use cordis_core::terminal::Input;
+use cordis_desktop_core::hosts::ConnectionMethod;
+use cordis_desktop_core::settings::Route;
+use cordis_desktop_core::workspaces::WorkspaceId;
 use gpui::{Context, KeyDownEvent, Keystroke, Window, prelude::*};
-use tether_core::terminal::Input;
-use tether_desktop_core::hosts::ConnectionMethod;
-use tether_desktop_core::settings::Route;
-use tether_desktop_core::workspaces::WorkspaceId;
 
 use super::Desktop;
 use super::window::keep_open;
@@ -252,7 +252,7 @@ impl Desktop {
                 if let Some(host) = self.hosts.get(index).map(|host| host.id.clone()) {
                     self.chrome.update(cx, |view, cx| {
                         view.host_open = false;
-                        view.picker = tether_ui_gpui::Picker::default();
+                        view.picker = cordis_ui_gpui::Picker::default();
                         cx.notify();
                     });
                     window.focus(&self.focus, cx);
@@ -303,7 +303,7 @@ impl Desktop {
         if chrome.workspace.zen {
             return;
         }
-        let docked = |accessory: &&tether_ui_gpui::AccessoryButton| {
+        let docked = |accessory: &&cordis_ui_gpui::AccessoryButton| {
             !accessory.status_meter && !accessory.hidden
         };
         let accessories = &chrome.accessories;
@@ -317,7 +317,7 @@ impl Desktop {
 
     /// Keep Window on Top, as Settings ▸ General keeps it.
     fn toggle_on_top(&self, window: &mut Window) {
-        let mut prefs = tether_desktop_core::quick::Preferences::load();
+        let mut prefs = cordis_desktop_core::quick::Preferences::load();
         prefs.always_on_top = !prefs.always_on_top;
         match prefs.try_save() {
             Ok(()) => platform::apply_preferences(),
@@ -390,7 +390,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Some(host) = self.hosts.iter().find(|host| host.id == id) else { return };
-        let selected = tether_desktop_core::hosts::Host { method: Some(method), ..host.clone() };
+        let selected = cordis_desktop_core::hosts::Host { method: Some(method), ..host.clone() };
         if let Some(problem) = selected.route_problem() {
             self.notice("Could Not Connect", &problem, window);
             return;
@@ -477,7 +477,7 @@ impl Desktop {
                 self.sync(cx);
             }
             palette::Event::Choose(Pick::AddTunnel) => self.open_settings(
-                Some(Route::showing(Some(tether_desktop_core::settings::Page::NewTunnelHost))),
+                Some(Route::showing(Some(cordis_desktop_core::settings::Page::NewTunnelHost))),
                 cx,
             ),
             palette::Event::Choose(Pick::Connect(id, method)) => {

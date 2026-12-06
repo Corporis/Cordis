@@ -3,7 +3,7 @@
 //! The extension is Swift (`apple/Extensions/FileProvider`); everything it
 //! does to a host is here, behind one C entry point: a JSON request in, a
 //! JSON reply out. A request carries the snapshot the desktop keeps for the
-//! extension (`tether_desktop_core::shared_hosts`), the host it is for, the
+//! extension (`cordis_desktop_core::shared_hosts`), the host it is for, the
 //! secrets the snapshot names for that host — read from the keychain by
 //! the extension — and one operation on a path.
 //!
@@ -19,14 +19,14 @@ use std::ffi::{CStr, CString, c_char};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use cordis_core::files::{Entry, Error as FilesError, Kind};
+use cordis_core::ssh::{Endpoint, SshError};
+use cordis_core::{CancellationToken, Connection, Credential, Dial, DialError, RemoteFiles};
+use cordis_desktop_core::intents::open_cordis;
+use cordis_desktop_core::shared_hosts::{Item, Pinned, SharedHost, Snapshot, Unattended};
+use cordis_desktop_core::totp::Totp;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tether_core::files::{Entry, Error as FilesError, Kind};
-use tether_core::ssh::{Endpoint, SshError};
-use tether_core::{CancellationToken, Connection, Credential, Dial, DialError, RemoteFiles};
-use tether_desktop_core::intents::open_tether;
-use tether_desktop_core::shared_hosts::{Item, Pinned, SharedHost, Snapshot, Unattended};
-use tether_desktop_core::totp::Totp;
 
 /// A keychain item the snapshot names, as the extension read it.
 #[derive(Deserialize)]
@@ -160,7 +160,7 @@ pub fn handle(text: &str) -> Value {
 
 async fn answer(request: Request) -> Result<Value, Failure> {
     let Some(host) = request.snapshot.host(&request.host).cloned() else {
-        return Err(Failure::App(open_tether(&request.host)));
+        return Err(Failure::App(open_cordis(&request.host)));
     };
     // A session that ended since the last request is opened again, once.
     for attempt in 0..2 {
@@ -243,11 +243,11 @@ async fn log_in(
             let questioned =
                 pinned.unknown.load(Ordering::Relaxed) || unattended.asked.load(Ordering::Relaxed);
             Err(match error {
-                _ if questioned => Failure::App(open_tether(&host.name)),
+                _ if questioned => Failure::App(open_cordis(&host.name)),
                 DialError::Refused { .. }
                 | DialError::Unusable { .. }
                 | DialError::MoreFactorsNeeded { .. }
-                | DialError::NothingToOffer => Failure::App(open_tether(&host.name)),
+                | DialError::NothingToOffer => Failure::App(open_cordis(&host.name)),
                 DialError::Ssh(SshError::Unreachable { .. }) => {
                     Failure::Unreachable(error.to_string())
                 }
@@ -345,13 +345,13 @@ async fn perform(files: &RemoteFiles, home: &str, op: &Op) -> Result<Value, Fail
 }
 
 /// The extension's one entry point: `request` is JSON text; the reply is
-/// JSON text the caller hands back to [`tether_file_provider_free`].
+/// JSON text the caller hands back to [`cordis_file_provider_free`].
 /// Blocks until the operation is done.
 ///
 /// # Safety
 /// `request` is null or a NUL-terminated string that lives for the call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tether_file_provider_v1(request: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn cordis_file_provider_v1(request: *const c_char) -> *mut c_char {
     let reply = if request.is_null() {
         Failure::Other("No request.".into()).reply()
     } else {
@@ -361,12 +361,12 @@ pub unsafe extern "C" fn tether_file_provider_v1(request: *const c_char) -> *mut
     CString::new(reply.to_string()).unwrap_or_default().into_raw()
 }
 
-/// Frees a reply of [`tether_file_provider_v1`].
+/// Frees a reply of [`cordis_file_provider_v1`].
 ///
 /// # Safety
 /// `reply` is null or a reply not yet freed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tether_file_provider_free(reply: *mut c_char) {
+pub unsafe extern "C" fn cordis_file_provider_free(reply: *mut c_char) {
     if !reply.is_null() {
         // SAFETY: made by `CString::into_raw` above, freed once.
         drop(unsafe { CString::from_raw(reply) });
@@ -379,7 +379,7 @@ mod tests {
 
     fn scratch(name: &str) -> String {
         let dir = std::env::temp_dir()
-            .join(format!("tether-file-provider-{name}-{}", std::process::id()));
+            .join(format!("cordis-file-provider-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::canonicalize(dir).unwrap().to_string_lossy().into_owned()
@@ -405,7 +405,7 @@ mod tests {
                 "op": "list", "path": ""}"#,
         );
         assert_eq!(reply["kind"], "app");
-        assert_eq!(reply["error"], open_tether("lab"));
+        assert_eq!(reply["error"], open_cordis("lab"));
     }
 
     #[test]

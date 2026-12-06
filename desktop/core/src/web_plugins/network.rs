@@ -116,7 +116,7 @@ impl Network {
         let state = self.stream.clone();
         let id = stream.id;
         let task =
-            std::thread::Builder::new().name("tether-plugin-stream".into()).spawn(move || {
+            std::thread::Builder::new().name("cordis-plugin-stream".into()).spawn(move || {
                 let deliver = |value| {
                     allowed(stream.url.as_str())
                         && !stream.cancelled.load(Ordering::Acquire)

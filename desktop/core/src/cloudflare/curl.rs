@@ -39,7 +39,7 @@ pub struct Request<'a> {
 
 /// Marks where the headers curl wrote end and the status line it was told
 /// to add begins. Never part of an HTTP response.
-const TRAILER: &str = "\n--tether-status--";
+const TRAILER: &str = "\n--cordis-status--";
 
 pub fn send(request: &Request<'_>) -> Result<Answer, String> {
     let mut config = String::new();
@@ -134,13 +134,13 @@ mod tests {
 
     #[test]
     fn the_final_answer_is_read_past_an_interim_one() {
-        let output = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200\r\nService-Public-Key: abc\r\ncontent-type: text/plain\r\n\r\nbody\nmore\n--tether-status--200";
+        let output = b"HTTP/1.1 100 Continue\r\n\r\nHTTP/2 200\r\nService-Public-Key: abc\r\ncontent-type: text/plain\r\n\r\nbody\nmore\n--cordis-status--200";
         let answer = parse(output).unwrap();
         assert_eq!(answer.status, 200);
         assert_eq!(answer.header("service-public-key"), Some("abc"));
         assert_eq!(answer.body, b"body\nmore");
         let head =
-            parse(b"HTTP/2 302\r\nlocation: https://x\r\n\r\n\n--tether-status--302").unwrap();
+            parse(b"HTTP/2 302\r\nlocation: https://x\r\n\r\n\n--cordis-status--302").unwrap();
         assert_eq!((head.status, head.header("Location")), (302, Some("https://x")));
         assert!(parse(b"nothing").is_err());
     }

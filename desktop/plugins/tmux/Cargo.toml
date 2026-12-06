@@ -1,5 +1,5 @@
 [package]
-name = "tether-plugin-tmux"
+name = "cordis-plugin-tmux"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ publish = false
 
 [dependencies]
 # The plugin contract and nothing else: no UI toolkit, no runtime, no SDK.
-tether-plugin = { path = "../../plugin-api" }
+cordis-plugin = { path = "../../plugin-api" }
 serde_json = "1"
 
 [dev-dependencies]
-tether-plugin = { path = "../../plugin-api", features = ["testing"] }
+cordis-plugin = { path = "../../plugin-api", features = ["testing"] }

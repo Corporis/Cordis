@@ -40,7 +40,7 @@ pub(crate) fn coordinate_file_write<T>(
 }
 
 pub(crate) fn menu_bar_icon(_main: MainThreadMarker) -> Option<Retained<NSImage>> {
-    let icon = super::apple_services::symbol(c"tether_desktop_menu_bar_icon_v1")?;
+    let icon = super::apple_services::symbol(c"cordis_desktop_menu_bar_icon_v1")?;
     // SAFETY: the entry point takes nothing and returns a retained NSImage or null.
     unsafe {
         let icon = std::mem::transmute::<

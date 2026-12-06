@@ -1,15 +1,15 @@
-//! The workspace on a phone (`tether_ui::phone`): the same terminals, hosts
+//! The workspace on a phone (`cordis_ui::phone`): the same terminals, hosts
 //! and commands, one screen at a time. What a phone's chrome sends is the
 //! window's chrome's events and the command table's commands; this is only
 //! which screen is up, the key bar, and what the screen's bars are told.
 
+use cordis_core::terminal::{Key, Modifiers};
+use cordis_desktop_core::settings::{Page as SettingsPage, Route};
+use cordis_desktop_core::split::PaneId;
+use cordis_ui::phone::{BarKey, COMMANDS, DESTRUCTIVE, Held, Insets, NEW_TERMINAL, Screen};
+use cordis_ui_gpui::Mark;
+use cordis_ui_gpui::{ChromeEvent, HostAction, PhoneCommand, TerminalChoice, TerminalGroup};
 use gpui::{Context, Window};
-use tether_core::terminal::{Key, Modifiers};
-use tether_desktop_core::settings::{Page as SettingsPage, Route};
-use tether_desktop_core::split::PaneId;
-use tether_ui::phone::{BarKey, COMMANDS, DESTRUCTIVE, Held, Insets, NEW_TERMINAL, Screen};
-use tether_ui_gpui::Mark;
-use tether_ui_gpui::{ChromeEvent, HostAction, PhoneCommand, TerminalChoice, TerminalGroup};
 
 use super::Desktop;
 use crate::commands::{self, Command};
@@ -101,7 +101,7 @@ impl Desktop {
             }
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = this.delete_host(&id, cx) {
-                    let notice = tether_desktop_core::dialog::Dialog::notice(
+                    let notice = cordis_desktop_core::dialog::Dialog::notice(
                         format!("Could Not Delete {name}"),
                         error,
                     );
@@ -229,7 +229,7 @@ impl Desktop {
         let motion = !crate::platform::reduce_motion();
         let hardware_keyboard = crate::platform::hardware_keyboard();
         self.chrome.update(cx, |view, _| {
-            if let tether_ui::Form::Phone(phone) = &mut view.workspace.form {
+            if let cordis_ui::Form::Phone(phone) = &mut view.workspace.form {
                 phone.insets = insets;
                 phone.keyboard = keyboard;
                 phone.hardware_keyboard = hardware_keyboard;

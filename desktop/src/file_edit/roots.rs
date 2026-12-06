@@ -7,9 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Weak;
 
+use cordis_desktop_core::history::Target;
+use cordis_desktop_core::sync::lock;
 use sha2::{Digest, Sha256};
-use tether_desktop_core::history::Target;
-use tether_desktop_core::sync::lock;
 use uuid::Uuid;
 
 use super::record::{Aside, LocalVersion, Record, file_name};
@@ -23,7 +23,7 @@ fn editing(support: &Path) -> PathBuf {
 
 /// Where the edit copies are: what Settings ▸ Files shows.
 pub(crate) fn editing_location() -> Option<PathBuf> {
-    tether_desktop_core::storage::support_dir().map(|support| editing(&support))
+    cordis_desktop_core::storage::support_dir().map(|support| editing(&support))
 }
 
 /// What the edit copies take on disk. Shown, never cleared by hand: a copy
@@ -116,7 +116,7 @@ fn remove_stranded(root: &Path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => forget(&directory, &record),
             Ok(stamp) if !record.unsent(stamp) => {
                 if let Err(error) = remove_copy(&directory, &record) {
-                    eprintln!("tether-desktop: edit copies: {error}");
+                    eprintln!("cordis-desktop: edit copies: {error}");
                 }
             }
             _ => {}
@@ -130,7 +130,7 @@ fn remove_stranded(root: &Path) {
 /// nothing unsent are removed. `targets` are the hosts' profiles as they
 /// are now. Walks the directory: not for the window's thread.
 pub(crate) fn stranded_edits(targets: &[Target]) -> Option<(usize, PathBuf)> {
-    let support = tether_desktop_core::storage::support_dir()?;
+    let support = cordis_desktop_core::storage::support_dir()?;
     let current = targets.iter().filter_map(|target| roots(&support, target)).map(|(_, root)| root);
     sweep_stranded(&editing(&support), &current.collect())
 }
@@ -296,6 +296,6 @@ mod tests {
             fs::write(directory.join("copy"), bytes).unwrap();
         }
         assert_eq!(directory_bytes(&editing(&support.0)), 10);
-        assert!(editing_location().unwrap().ends_with("Tether/Editing GPUI"));
+        assert!(editing_location().unwrap().ends_with("Cordis/Editing GPUI"));
     }
 }

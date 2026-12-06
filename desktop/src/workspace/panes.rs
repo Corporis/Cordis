@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
+use cordis_core::TerminalSession;
+use cordis_desktop_core::quick::TerminalAppearance;
+use cordis_desktop_core::split::{Direction, PaneId};
+use cordis_desktop_core::workspaces::WorkspaceId;
+use cordis_view::ChildSurface;
 use gpui::{Context, Window};
-use tether_core::TerminalSession;
-use tether_desktop_core::quick::TerminalAppearance;
-use tether_desktop_core::split::{Direction, PaneId};
-use tether_desktop_core::workspaces::WorkspaceId;
-use tether_view::ChildSurface;
 
 use super::Desktop;
 use crate::hosting::Stage;
@@ -64,12 +64,12 @@ impl Desktop {
 
     pub(crate) fn start_shell(&mut self, id: PaneId, window: &mut Window, cx: &mut Context<Self>) {
         self.terminals.set_stage(id, Stage::Connecting);
-        self.note_dialled(id, &tether_desktop_core::hosts::Host::local());
+        self.note_dialled(id, &cordis_desktop_core::hosts::Host::local());
         let launch = self.history_launch(id);
         let surface = match ChildSurface::attach(window) {
             Ok(surface) => surface,
             Err(error) => {
-                eprintln!("tether-desktop: {error}");
+                eprintln!("cordis-desktop: {error}");
                 self.terminals.set_stage(id, Stage::Down(error.clone()));
                 self.sync(cx);
                 self.notice("Could Not Open Terminal", &error, window);
@@ -200,9 +200,9 @@ impl Desktop {
             view.glass = glass;
             view.glass_opacity = opacity.unwrap_or(1.0);
             view.workspace.placement = if appearance.vertical_tabs {
-                tether_ui::Placement::Vertical
+                cordis_ui::Placement::Vertical
             } else {
-                tether_ui::Placement::Horizontal
+                cordis_ui::Placement::Horizontal
             };
             cx.notify();
         });

@@ -1,6 +1,6 @@
 //! Paths on the far side, as strings: joined, split, and guessed at.
 
-use tether_plugin::text;
+use cordis_plugin::text;
 
 /// `directory` and `name` joined the way a POSIX path joins.
 pub fn join(directory: &str, name: &str) -> String {
@@ -15,7 +15,7 @@ pub fn parent(path: &str) -> String {
     }
 }
 
-/// The last component of a local path, cleaned (`tether_plugin::text`).
+/// The last component of a local path, cleaned (`cordis_plugin::text`).
 pub fn file_name(source: &str) -> String {
     std::path::Path::new(source)
         .file_name()

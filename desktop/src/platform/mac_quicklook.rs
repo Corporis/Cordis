@@ -23,7 +23,7 @@ define_class!(
     // implements no Drop.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "TetherQuickLookSource"]
+    #[name = "CordisQuickLookSource"]
     #[ivars = Vec<Retained<NSURL>>]
     struct PreviewSource;
 

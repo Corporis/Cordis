@@ -50,7 +50,7 @@ fn library() -> Option<PathBuf> {
     } else {
         folder.parent()?.join("Frameworks")
     };
-    Some(frameworks.join("libTetherDesktopServices.dylib"))
+    Some(frameworks.join("libCordisDesktopServices.dylib"))
 }
 
 fn load() -> Option<Services> {
@@ -60,10 +60,10 @@ fn load() -> Option<Services> {
     unsafe {
         let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
         if handle.is_null() {
-            eprintln!("tether-desktop: could not load Apple services");
+            eprintln!("cordis-desktop: could not load Apple services");
             return None;
         }
-        let symbol = libc::dlsym(handle, c"tether_desktop_services_v1".as_ptr());
+        let symbol = libc::dlsym(handle, c"cordis_desktop_services_v1".as_ptr());
         if symbol.is_null() {
             libc::dlclose(handle);
             return None;

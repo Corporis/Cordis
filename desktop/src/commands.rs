@@ -2,19 +2,19 @@
 
 use std::collections::HashMap;
 
+use cordis_desktop_core::keys::KeyBinding;
+use cordis_desktop_core::split::Direction;
+use cordis_ui_gpui::edit;
 use gpui::{App, Keystroke, WindowHandle};
-use tether_desktop_core::keys::KeyBinding;
-use tether_desktop_core::split::Direction;
-use tether_ui_gpui::edit;
 
 use crate::workspace::Desktop;
 
 // The app's own verbs, which no window owns: AppKit's standard ones on a Mac.
-gpui::actions!(tether, [About, KeyboardShortcuts, HideApp, HideOthers, ShowAll]);
+gpui::actions!(cordis, [About, KeyboardShortcuts, HideApp, HideOthers, ShowAll]);
 
 /// A plugin's item in the Plugins menu: its panel, or one of its commands.
 #[derive(Clone, Debug, PartialEq, Eq, gpui::Action)]
-#[action(namespace = tether, no_json)]
+#[action(namespace = cordis, no_json)]
 pub(crate) struct PluginItem {
     pub plugin: String,
     /// `None` opens the plugin's panel.
@@ -22,7 +22,7 @@ pub(crate) struct PluginItem {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
-#[action(namespace = tether, no_json)]
+#[action(namespace = cordis, no_json)]
 pub(crate) enum Command {
     Settings,
     Quit,
@@ -75,7 +75,7 @@ pub(crate) enum Command {
 }
 
 type Slots = [Option<KeyBinding>; 2];
-pub(crate) use tether_desktop_core::keys::KeyBindings as Overrides;
+pub(crate) use cordis_desktop_core::keys::KeyBindings as Overrides;
 
 struct Definition {
     title: &'static str,
@@ -97,10 +97,10 @@ use Command::*;
 
 const GROUPS: &[(&str, &[Definition])] = &[
     (
-        "Tether",
+        "Cordis",
         &[
             command("Settings…", "settings", Settings, "Cmd+,"),
-            command("Quit Tether", "quit", Quit, "Cmd+q"),
+            command("Quit Cordis", "quit", Quit, "Cmd+q"),
         ],
     ),
     (
@@ -397,7 +397,7 @@ fn install_app_verbs(workspace: WindowHandle<Desktop>, cx: &mut App) {
     #[cfg(target_os = "macos")]
     cx.on_action(|_: &About, _| crate::platform::about());
     cx.on_action(move |_: &KeyboardShortcuts, cx| {
-        use tether_desktop_core::settings::{Route, Section};
+        use cordis_desktop_core::settings::{Route, Section};
         let _ = workspace.update(cx, |this, _, cx| {
             this.open_settings(Some(Route::default().choosing(Section::KeyBindings)), cx);
         });

@@ -23,10 +23,10 @@ a WebSocket route with headers.
 
 ## Decision
 
-**Every tunnel Tether makes gets an Access application, and two account-wide
+**Every tunnel Cordis makes gets an Access application, and two account-wide
 policies decide who it lets through.**
 
-- **One application per hostname** (`self_hosted`, named `Tether — <host>`,
+- **One application per hostname** (`self_hosted`, named `Cordis — <host>`,
   24-hour sessions, kept out of the App Launcher, `401` rather than a
   redirect when a service token is refused).
   - It is made before the hostname's DNS record, so the name never
@@ -35,16 +35,16 @@ policies decide who it lets through.**
   - An application someone else put on the hostname is theirs: the setup
     stops rather than take it over.
 - **Two reusable policies** link to every such application:
-  - *Tether devices* (`non_identity`): the service tokens of devices that
+  - *Cordis devices* (`non_identity`): the service tokens of devices that
     hold an API token.
-  - *Tether people* (`allow`): the emails that may sign in through a
+  - *Cordis people* (`allow`): the emails that may sign in through a
     browser, set in Settings ▸ Network. Made when the first email is saved,
     and linked then to the applications already made.
-- **A device with the API token has a service token** (`tether-<device>-…`,
+- **A device with the API token has a service token** (`cordis-<device>-…`,
   one year), one per account.
   - It is made at the first setup in an account and kept in the keychain.
     Cloudflare gives its secret once.
-  - It is added to *Tether devices*.
+  - It is added to *Cordis devices*.
   - It is sent (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) only to a
     tunnel whose record names that account.
 - **A device without one signs in through the browser**, as cloudflared does
@@ -77,13 +77,13 @@ policies decide who it lets through.**
   - Agreeing opens the browser and dials again once the token is kept.
   - Not Now ends quietly.
 - **Settings ▸ Network shows what the account holds**, read from Cloudflare:
-  - *Machines*: the `tether-` tunnels, with their hostname and whether the
+  - *Machines*: the `cordis-` tunnels, with their hostname and whether the
     connector is up.
     - One no host has can be added as a host. The editor opens with its name
       and tunnel; its identifiers are kept once it is saved.
     - Any can be removed. A host's goes through that host's Remove Tunnel.
-  - *Devices*: the `tether-` service tokens, this device's marked.
-    - Revoke takes a token out of *Tether devices* and deletes it.
+  - *Devices*: the `cordis-` service tokens, this device's marked.
+    - Revoke takes a token out of *Cordis devices* and deletes it.
     - When it is the last one, the policy keeps a rule that can no longer
       match rather than become empty.
 - **Access that cannot be set up does not undo the tunnel.** The setup

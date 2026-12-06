@@ -1,8 +1,8 @@
 //! A plugin's popup over the status bar: dragged to a size, kept, and dismissed.
 
+use cordis_desktop_core::plugins::POPUP_SIZE_KEY;
+use cordis_desktop_core::sync::lock;
 use gpui::Context;
-use tether_desktop_core::plugins::POPUP_SIZE_KEY;
-use tether_desktop_core::sync::lock;
 
 use super::Plugins;
 use crate::workspace::Desktop;
@@ -21,7 +21,7 @@ impl Plugins {
     fn remember_popup_size(&self, plugin: &str, size: &str) {
         let mut store = lock(&self.store);
         if let Err(error) = store.set(plugin, POPUP_SIZE_KEY, size) {
-            eprintln!("tether-desktop: plugins: {plugin}: popup size: {error}");
+            eprintln!("cordis-desktop: plugins: {plugin}: popup size: {error}");
         }
     }
 }
@@ -30,7 +30,7 @@ impl Desktop {
     pub(crate) fn begin_plugin_popup_resize(
         &mut self,
         event: &gpui::MouseDownEvent,
-        rect: tether_ui::Rect,
+        rect: cordis_ui::Rect,
         cx: &mut Context<Self>,
     ) {
         if event.click_count == 2 {

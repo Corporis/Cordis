@@ -1,12 +1,12 @@
 //! Files dropped on a terminal from outside it.
 //!
 //! On this machine a terminal types their paths, as every terminal does and
-//! as a local shell needs: each one a word (`tether_plugin::text`), and no
+//! as a local shell needs: each one a word (`cordis_plugin::text`), and no
 //! Return. Anywhere else a path here means nothing there.
 
 use std::path::Path;
 
-use tether_plugin::text::shell_words;
+use cordis_plugin::text::shell_words;
 
 /// What a local shell is given for `paths`: each one as one word, a space
 /// between them and after the last. `None` when there is nothing to type.

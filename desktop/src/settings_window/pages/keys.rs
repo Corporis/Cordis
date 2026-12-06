@@ -3,9 +3,9 @@
 //! A shortcut is recorded by pressing it; one that two commands share is
 //! marked, and a command changed from its default resets on its own.
 
-use tether_desktop_core::keys::KeyBinding;
-use tether_desktop_core::settings::Section;
-use tether_ui::{Group, Page, Row, Slot, Tone};
+use cordis_desktop_core::keys::KeyBinding;
+use cordis_desktop_core::settings::Section;
+use cordis_ui::{Group, Page, Row, Slot, Tone};
 
 /// The page's own state: what is searched for, how it is laid out, which
 /// slot is listening, and what the last change could not do.
@@ -82,8 +82,8 @@ fn key_bar_group() -> Option<Group> {
     if !cfg!(target_os = "ios") {
         return None;
     }
-    use tether_ui::phone::bar_order;
-    let order = bar_order(&tether_desktop_core::quick::Preferences::load().key_bar);
+    use cordis_ui::phone::bar_order;
+    let order = bar_order(&cordis_desktop_core::quick::Preferences::load().key_bar);
     let last = order.len().saturating_sub(1);
     let rows = order
         .iter()
@@ -92,15 +92,15 @@ fn key_bar_group() -> Option<Group> {
             label: key.label().into(),
             value: String::new(),
             actions: vec![
-                tether_ui::RowAction {
+                cordis_ui::RowAction {
                     id: format!("{BAR_EARLIER}{}", key.name()),
-                    icon: tether_ui::Icon::ChevronUp,
+                    icon: cordis_ui::Icon::ChevronUp,
                     help: "Move Up".into(),
                     enabled: at > 0,
                 },
-                tether_ui::RowAction {
+                cordis_ui::RowAction {
                     id: format!("{BAR_LATER}{}", key.name()),
-                    icon: tether_ui::Icon::ChevronDown,
+                    icon: cordis_ui::Icon::ChevronDown,
                     help: "Move Down".into(),
                     enabled: at < last,
                 },

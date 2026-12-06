@@ -4,17 +4,17 @@
 //! is its name, and the selected one carries the accent rule along its top
 //! edge (`SplitCanvas`). The views place their own surfaces.
 
+use cordis_desktop_core::split::{Direction, Divider, PaneId};
+use cordis_desktop_core::workspaces::drop_side;
+use cordis_plugin_draw::DraggedPaths;
+use cordis_ui::pane::{PaneState, state_frame};
+use cordis_ui::{Chrome, Kind, Rect, layout};
+use cordis_ui_gpui::Ink;
 use gpui::{
     Bounds, Context, CursorStyle, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Rgba, Window, div, point,
     prelude::*, px, rgb, size,
 };
-use tether_desktop_core::split::{Direction, Divider, PaneId};
-use tether_desktop_core::workspaces::drop_side;
-use tether_plugin_draw::DraggedPaths;
-use tether_ui::pane::{PaneState, state_frame};
-use tether_ui::{Chrome, Kind, Rect, layout};
-use tether_ui_gpui::Ink;
 
 use crate::hosting::Stage;
 use crate::workspace::{Desktop, Drag};
@@ -97,11 +97,11 @@ impl Desktop {
     /// The frame the terminal is laid out in, and how far across it is: on
     /// a phone whose stack is moving, the terminal's page slides over the
     /// host list, and its surface with it. At rest, the window's own frame.
-    fn page(&self, width: f32, cx: &gpui::App) -> (tether_ui::Frame, f32) {
+    fn page(&self, width: f32, cx: &gpui::App) -> (cordis_ui::Frame, f32) {
         let chrome = self.chrome.read(cx);
         match chrome.stack_depth() {
             Some(depth) if depth.value() > 0.0 => (
-                tether_ui::phone::page(&chrome.workspace, tether_ui::phone::Screen::Terminal),
+                cordis_ui::phone::page(&chrome.workspace, cordis_ui::phone::Screen::Terminal),
                 depth.top(width),
             ),
             _ => (layout(&chrome.workspace, &chrome.tabs), 0.0),
@@ -127,9 +127,9 @@ impl Desktop {
         let chrome = self.chrome.read(cx);
         chrome
             .host_open
-            .then(|| tether_ui_gpui::host_picker_frame(height, &chrome.hosts))
+            .then(|| cordis_ui_gpui::host_picker_frame(height, &chrome.hosts))
             .flatten()
-            .or_else(|| tether_ui_gpui::notes_frame(width, &chrome.notes))
+            .or_else(|| cordis_ui_gpui::notes_frame(width, &chrome.notes))
             .or_else(|| chrome.phone_menu_frame())
     }
 
@@ -211,7 +211,7 @@ impl Desktop {
         // A list the host draws is a menu, as the host picker is.
         if let Some(menu) = self.plugins.popup_menu() {
             let fill = self.chrome.read(cx).popover_fill();
-            return tether_ui_gpui::menu::menu_at(rect, ink, fill)
+            return cordis_ui_gpui::menu::menu_at(rect, ink, fill)
                 .id("status-plugin-popup")
                 .child(menu)
                 .on_mouse_down_out(dismiss)
@@ -363,7 +363,7 @@ impl Desktop {
     ) -> Option<gpui::AnyElement> {
         let state = self.pane_state(placed.pane)?;
         let symbols = self.chrome.read(cx).symbols.clone();
-        Some(tether_ui_gpui::pane_state(
+        Some(cordis_ui_gpui::pane_state(
             state,
             placed.terminal,
             self.backdrop().0,

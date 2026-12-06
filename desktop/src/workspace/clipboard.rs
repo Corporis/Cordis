@@ -16,9 +16,9 @@
 
 use std::path::PathBuf;
 
+use cordis_core::terminal::Input;
+use cordis_desktop_core::split::PaneId;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Image, ImageFormat, Keystroke, Window};
-use tether_core::terminal::Input;
-use tether_desktop_core::split::PaneId;
 
 use super::Desktop;
 use crate::cache;
@@ -104,7 +104,7 @@ impl Desktop {
             return false;
         }
         let Some(pane) = self.shown() else { return false };
-        if self.terminals.host(pane) == Some(tether_desktop_core::hosts::LOCAL_ID) {
+        if self.terminals.host(pane) == Some(cordis_desktop_core::hosts::LOCAL_ID) {
             return false;
         }
         match cx.read_from_clipboard().and_then(pasted) {
@@ -136,7 +136,7 @@ impl Desktop {
             },
             Pasted::Text(_) => return,
         };
-        if self.terminals.host(pane) == Some(tether_desktop_core::hosts::LOCAL_ID) {
+        if self.terminals.host(pane) == Some(cordis_desktop_core::hosts::LOCAL_ID) {
             let typed: Vec<String> =
                 sources.iter().map(|path| path.display().to_string()).collect();
             self.paste_paths(pane, &typed);

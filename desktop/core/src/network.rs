@@ -4,12 +4,12 @@
 //! goes where `ssh` would send it, and `ssh` reads no proxy variables.
 //!
 //! Automatic is what the rest of this account's tools would use: the
-//! `https_proxy` family when it is set (curl's rules, `tether_tunnel`), and
+//! `https_proxy` family when it is set (curl's rules, `cordis_tunnel`), and
 //! otherwise the system's HTTPS proxy. Manual is one proxy for everything.
 //! None goes direct. Kept in `network.json`, beside the window's file.
 
+use cordis_tunnel::{ProxyRules, ProxyServer};
 use serde_json::{Value, json};
-use tether_tunnel::{ProxyRules, ProxyServer};
 
 /// How a tunnel finds its proxy.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

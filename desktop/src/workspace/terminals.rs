@@ -5,13 +5,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use cordis_core::TerminalSession;
+use cordis_core::terminal::{Input, Link};
+use cordis_desktop_core::split::PaneId;
+use cordis_plugin::WheelClaim;
+use cordis_ui_gpui::Ink;
+use cordis_view::{ChildSurface, TerminalEvent, TerminalStyle, TerminalView, Wheel, WheelRoute};
 use gpui::{App, AppContext, ClipboardItem, Context, Focusable, IntoElement, Window};
-use tether_core::TerminalSession;
-use tether_core::terminal::{Input, Link};
-use tether_desktop_core::split::PaneId;
-use tether_plugin::WheelClaim;
-use tether_ui_gpui::Ink;
-use tether_view::{ChildSurface, TerminalEvent, TerminalStyle, TerminalView, Wheel, WheelRoute};
 
 use super::Desktop;
 use crate::pane::Pane;
@@ -33,7 +33,7 @@ impl Desktop {
             let typed = desktop.clone();
             view.route_input(move |input, cx| {
                 if let Err(error) = typed.update(cx, |this, _| this.send_to(id, input)) {
-                    eprintln!("tether-desktop: input: {error}");
+                    eprintln!("cordis-desktop: input: {error}");
                 }
             });
             let wheeled = desktop.clone();
@@ -46,7 +46,7 @@ impl Desktop {
                 let ink = desktop
                     .upgrade()
                     .map_or_else(|| Ink::for_dark(true), |this| this.read(cx).ink(cx));
-                tether_ui_gpui::tip_card(ink, hint).into_any_element()
+                cordis_ui_gpui::tip_card(ink, hint).into_any_element()
             });
         });
         let ended = session.clone();
@@ -121,12 +121,12 @@ impl Desktop {
         };
         record.told.surface = true;
         let title = format!("Could Not Draw Terminal for {}", self.host_name(id));
-        self.tell(tether_desktop_core::dialog::Dialog::notice(title, problem.to_owned()), cx);
+        self.tell(cordis_desktop_core::dialog::Dialog::notice(title, problem.to_owned()), cx);
     }
 
     /// A web page opens in the browser; a path, with the tab's plugins.
     fn open_link(&mut self, pane: PaneId, link: &Link, cx: &mut Context<Self>) {
-        if let Some(address) = tether_view::links::web_address(link) {
+        if let Some(address) = cordis_view::links::web_address(link) {
             cx.open_url(address);
         } else if let Some(file) = self.file_link(pane, link, cx) {
             self.open_printed_path(pane, file, None);
@@ -136,7 +136,7 @@ impl Desktop {
     /// Paths on the shell's machine, typed at its prompt as words, with no
     /// Return, behind any key still waiting for it.
     pub(crate) fn paste_paths(&self, pane: PaneId, paths: &[String]) {
-        let text = tether_plugin::text::shell_words(paths);
+        let text = cordis_plugin::text::shell_words(paths);
         if text.is_empty() {
             return;
         }
@@ -146,7 +146,7 @@ impl Desktop {
         let waits = self.plugins.input_waits(pane);
         self.plugins.dispatch_key(pane, Input::Paste(text), waits, move |input| {
             if let Err(error) = session.send(&input) {
-                eprintln!("tether-desktop: drop: {error}");
+                eprintln!("cordis-desktop: drop: {error}");
             }
         });
     }
@@ -154,7 +154,7 @@ impl Desktop {
     /// Files from this machine: a local shell types their paths; elsewhere a
     /// path here means nothing there, so the first plugin to take them decides.
     fn drop_files(&mut self, pane: PaneId, paths: &[PathBuf]) {
-        let local = self.terminals.host(pane) == Some(tether_desktop_core::hosts::LOCAL_ID);
+        let local = self.terminals.host(pane) == Some(cordis_desktop_core::hosts::LOCAL_ID);
         if local {
             let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
             if let Some(target) = self.terminals.live(pane) {
@@ -193,7 +193,7 @@ impl Desktop {
         let waits = self.plugins.input_waits(id);
         self.plugins.dispatch_key(id, input, waits, move |input| {
             if let Err(error) = session.send(&input) {
-                eprintln!("tether-desktop: input: {error}");
+                eprintln!("cordis-desktop: input: {error}");
             }
         });
     }
@@ -234,8 +234,8 @@ impl Desktop {
     }
 }
 
-fn plugin_wheel(wheel: Wheel) -> tether_plugin::Wheel {
-    tether_plugin::Wheel { lines: wheel.lines, column: wheel.column, row: wheel.row }
+fn plugin_wheel(wheel: Wheel) -> cordis_plugin::Wheel {
+    cordis_plugin::Wheel { lines: wheel.lines, column: wheel.column, row: wheel.row }
 }
 
 fn route(claim: WheelClaim) -> WheelRoute {

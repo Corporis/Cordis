@@ -17,17 +17,17 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/provision.sh --team <TEAMID>
 
-Ask Xcode to create or renew the Mac development profiles for Tether.
+Ask Xcode to create or renew the Mac development profiles for Cordis.
 
 Options:
-  --team <TEAMID>   the Apple developer team to sign with (or TETHER_TEAM)
+  --team <TEAMID>   the Apple developer team to sign with (or CORDIS_TEAM)
   -h, --help        show this help
 
 Needs Xcode signed into the team's account and xcodegen (brew install xcodegen).
 EOF
 }
 
-TEAM="${TETHER_TEAM:-}"
+TEAM="${CORDIS_TEAM:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --team) TEAM="${2:?--team needs a value}"; shift 2 ;;
@@ -86,7 +86,7 @@ EOF
 target() {
   # A Mac runs an extension only in a sandbox.
   cat <<EOF
-  Tether$1:
+  Cordis$1:
     type: application
     platform: $2
     deploymentTarget: "26.0"
@@ -97,7 +97,7 @@ target() {
     entitlements:
       path: $1.entitlements
       properties:
-        com.apple.developer.icloud-container-identifiers: [$TETHER_CLOUD_CONTAINER]
+        com.apple.developer.icloud-container-identifiers: [$CORDIS_CLOUD_CONTAINER]
         com.apple.developer.icloud-services: [CloudKit]
         $AUTOFILL_ENTITLEMENT: true
   Provider$1:
@@ -107,7 +107,7 @@ target() {
     sources: [provider]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $TETHER_PROVIDER_ID
+        PRODUCT_BUNDLE_IDENTIFIER: $CORDIS_PROVIDER_ID
         INFOPLIST_FILE: provider/Info.plist
         GENERATE_INFOPLIST_FILE: NO
     entitlements:
@@ -122,7 +122,7 @@ target() {
     sources: [files]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $TETHER_FILES_ID
+        PRODUCT_BUNDLE_IDENTIFIER: $CORDIS_FILES_ID
         INFOPLIST_FILE: files/Info.plist
         GENERATE_INFOPLIST_FILE: NO
     entitlements:
@@ -130,18 +130,18 @@ target() {
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
-        keychain-access-groups: [$TEAM.$TETHER_BUNDLE_ID]
+        keychain-access-groups: [$TEAM.$CORDIS_BUNDLE_ID]
 EOF
 }
 
 {
   cat <<EOF
-name: TetherProvision
+name: CordisProvision
 settings:
   base:
     DEVELOPMENT_TEAM: $TEAM
     CODE_SIGN_STYLE: Automatic
-    PRODUCT_BUNDLE_IDENTIFIER: $TETHER_BUNDLE_ID
+    PRODUCT_BUNDLE_IDENTIFIER: $CORDIS_BUNDLE_ID
     GENERATE_INFOPLIST_FILE: YES
 targets:
 EOF
@@ -154,7 +154,7 @@ EOF
 # register this machine, and a Mac development profile lists the Macs it runs on.
 provision() {
   echo "== $1 =="
-  xcodebuild -project "$work/TetherProvision.xcodeproj" -scheme "$1" -destination "$2" \
+  xcodebuild -project "$work/CordisProvision.xcodeproj" -scheme "$1" -destination "$2" \
     -derivedDataPath "$work/DerivedData" \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
     build >"$work/$1.log" 2>&1 || {
@@ -163,8 +163,8 @@ provision() {
   }
 }
 
-provision TetherMac "platform=macOS,arch=$(uname -m)"
+provision CordisMac "platform=macOS,arch=$(uname -m)"
 
-echo "macOS: $(signing_profile macos "$TEAM" "$TETHER_BUNDLE_ID" icloud+autofill)"
-echo "       $(signing_profile macos "$TEAM" "$TETHER_PROVIDER_ID" autofill)"
-echo "       $(signing_profile macos "$TEAM" "$TETHER_FILES_ID" none)"
+echo "macOS: $(signing_profile macos "$TEAM" "$CORDIS_BUNDLE_ID" icloud+autofill)"
+echo "       $(signing_profile macos "$TEAM" "$CORDIS_PROVIDER_ID" autofill)"
+echo "       $(signing_profile macos "$TEAM" "$CORDIS_FILES_ID" none)"

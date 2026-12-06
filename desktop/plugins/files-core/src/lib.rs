@@ -1,11 +1,11 @@
 //! Files: every terminal carries a browser of the machine its shell is on,
 //! kept in the inspector beside it. This is the browser itself, painted by
 //! nothing: what it lists, chooses, previews and moves, and the plugin the
-//! host registers. `tether-plugin-files` paints it with GPUI.
+//! host registers. `cordis-plugin-files` paints it with GPUI.
 //!
 //! The host mounts the painted view. The same contract's panel path is what
 //! Ports and Tmux use; this one leaves the panel empty. Listings, previews
-//! and transfers go through [`tether_plugin::FileShelf`].
+//! and transfers go through [`cordis_plugin::FileShelf`].
 
 pub mod actions;
 pub mod drag;
@@ -22,13 +22,13 @@ pub mod upload;
 use std::any::Any;
 use std::sync::Arc;
 
-use model::Inner;
-use tether_plugin::{
+use cordis_plugin::{
     Accessory, Attachment, BoxFuture, Command, Host, LinkAction, Metadata, Offer, Placement,
     Plugin, Pointed, Row, SettingsEvent, Tab,
 };
+use model::Inner;
 
-pub const ID: &str = "dev.tether.files";
+pub const ID: &str = "dev.cordis.files";
 
 /// Paints a tab's browser: the view the host mounts in the inspector.
 pub type Paint = fn(Arc<Inner>) -> Arc<dyn Any + Send + Sync>;
@@ -109,14 +109,14 @@ const COMMANDS: [(&str, &str); 4] = [
 ];
 
 impl Attachment for FilesTab {
-    fn connection_changed(&mut self, lease: Option<Arc<dyn tether_plugin::Lease>>) {
+    fn connection_changed(&mut self, lease: Option<Arc<dyn cordis_plugin::Lease>>) {
         if lease.is_some() {
             self.inner.connection_restored();
         }
     }
 
-    fn inspector(&self) -> tether_plugin::Panel {
-        tether_plugin::Panel::default()
+    fn inspector(&self) -> cordis_plugin::Panel {
+        cordis_plugin::Panel::default()
     }
 
     fn canvas(&self) -> Option<Arc<dyn Any + Send + Sync>> {
@@ -160,7 +160,7 @@ impl Attachment for FilesTab {
                 "Quick Look",
                 "Open in Editor",
                 "Show in Files",
-                tether_plugin::text::SHOW_IN_FILE_MANAGER,
+                cordis_plugin::text::SHOW_IN_FILE_MANAGER,
                 "Download",
             ])
             .filter(|(id, _)| match *id {

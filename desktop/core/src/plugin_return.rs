@@ -1,8 +1,8 @@
 //! Where a tap on a plugin's notification or Live Activity goes:
-//! `tether://plugin/<id>`, the address its widget uses, so one already on
+//! `cordis://plugin/<id>`, the address its widget uses, so one already on
 //! a lock screen still lands.
 
-const SCHEME: &str = "tether";
+const SCHEME: &str = "cordis";
 const HOST: &str = "plugin";
 
 /// The address of `plugin`, its id percent-encoded as one path segment.
@@ -53,8 +53,8 @@ mod tests {
 
     #[test]
     fn a_plugin_goes_there_and_back() {
-        assert_eq!(url("nerve.jobs").as_deref(), Some("tether://plugin/nerve.jobs"));
-        assert_eq!(plugin("tether://plugin/nerve.jobs").as_deref(), Some("nerve.jobs"));
+        assert_eq!(url("nervi.jobs").as_deref(), Some("cordis://plugin/nervi.jobs"));
+        assert_eq!(plugin("cordis://plugin/nervi.jobs").as_deref(), Some("nervi.jobs"));
         for id in ["a/b", "space here", "名前"] {
             assert_eq!(plugin(&url(id).unwrap()).as_deref(), Some(id), "{id}");
         }
@@ -64,9 +64,9 @@ mod tests {
     #[test]
     fn only_a_plugin_address_names_one() {
         assert_eq!(plugin("https://plugin/x"), None);
-        assert_eq!(plugin("tether://host/x"), None);
-        assert_eq!(plugin("tether://plugin/"), None);
-        assert_eq!(plugin("tether://plugin/a/b"), None);
+        assert_eq!(plugin("cordis://host/x"), None);
+        assert_eq!(plugin("cordis://plugin/"), None);
+        assert_eq!(plugin("cordis://plugin/a/b"), None);
         assert_eq!(plugin("not a url"), None);
     }
 }

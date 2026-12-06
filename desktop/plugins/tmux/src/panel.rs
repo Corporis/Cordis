@@ -1,7 +1,7 @@
 //! The inspector panel, the tab's mark, and the command catalog.
 
-use tether_plugin::ui::{Empty, Item, TextStyle, Tone};
-use tether_plugin::{Chord, Command, Mark, Offer, Panel};
+use cordis_plugin::ui::{Empty, Item, TextStyle, Tone};
+use cordis_plugin::{Chord, Command, Mark, Offer, Panel};
 
 use crate::SYMBOL;
 use crate::sessions::{self, Session};
@@ -203,8 +203,8 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use tether_plugin::Attachment;
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease};
+    use cordis_plugin::Attachment;
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease};
 
     use super::*;
     use crate::fixtures::{info, opened};
@@ -309,7 +309,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(sessions_and_windows(&tab), ["session:$1 level:$1", "session:$2 level:$2"]);
-        tab.event(tether_plugin::PanelEvent::Press("level:$1".into()));
+        tab.event(cordis_plugin::PanelEvent::Press("level:$1".into()));
         assert_eq!(
             sessions_and_windows(&tab),
             [
@@ -324,7 +324,7 @@ mod tests {
             _ => None,
         });
         assert_eq!(chevron.as_deref(), Some("chevron.down"));
-        tab.event(tether_plugin::PanelEvent::Press("level:$1".into()));
+        tab.event(cordis_plugin::PanelEvent::Press("level:$1".into()));
         assert_eq!(sessions_and_windows(&tab), ["session:$1 level:$1", "session:$2 level:$2"]);
     }
 
@@ -351,7 +351,7 @@ mod tests {
         assert!(matches!(&row[0], Item::Text { press: Some(id), .. } if id == "session:$1"));
         assert!(row.iter().any(|item| matches!(item, Item::Button { id, .. } if id == "level:$1")));
         let spawned = host.spawned.load(Ordering::SeqCst);
-        tab.event(tether_plugin::PanelEvent::Press("session:$1".into()));
+        tab.event(cordis_plugin::PanelEvent::Press("session:$1".into()));
         assert!(tab.core.busy());
         assert_eq!(host.spawned.load(Ordering::SeqCst), spawned + 1);
         assert!(tab.core.lock().expanded.is_empty(), "a press switches; it does not open");

@@ -199,7 +199,7 @@ pub(super) fn take_password(
         return Ok(());
     }
     let item = synced_password_id(host);
-    keychain.remember(&item, &format!("Tether — {address}"), typed)?;
+    keychain.remember(&item, &format!("Cordis — {address}"), typed)?;
     set_pair(state, "passwordBindings", host, Some(json!(item)));
     Ok(())
 }

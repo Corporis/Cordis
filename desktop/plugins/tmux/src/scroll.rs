@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tether_plugin::{BoxFuture, Lease, LinkLocation, Wheel, WheelClaim};
+use cordis_plugin::{BoxFuture, Lease, LinkLocation, Wheel, WheelClaim};
 
 use crate::client::client_of;
 use crate::state::Core;
@@ -290,8 +290,8 @@ async fn pane_directories(lease: &dyn Lease, session: &str) -> Option<Vec<wheel:
 
 #[cfg(test)]
 mod tests {
-    use tether_plugin::Attachment;
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
+    use cordis_plugin::Attachment;
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease, block_on};
 
     use super::*;
     use crate::clients;

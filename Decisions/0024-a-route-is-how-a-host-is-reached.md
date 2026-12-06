@@ -13,7 +13,7 @@ as WebSocket messages. A laptop that can only go out through an HTTP proxy
 needs that proxy's `CONNECT`. The bastion can be down while the edge is up,
 and the opposite can be true too.
 
-`tether_ssh::Connection::connect_over` already takes a handshake over any
+`cordis_ssh::Connection::connect_over` already takes a handshake over any
 byte stream. What was missing was a way to open those streams, and a way to
 select the transport a host profile uses.
 
@@ -22,7 +22,7 @@ select the transport a host profile uses.
 **A dial takes one selected route. A route reaches the first
 machine over a transport, then forwards through any jump hosts.**
 
-- **`tether-tunnel`** is a new crate. It opens a `Stream` from a
+- **`cordis-tunnel`** is a new crate. It opens a `Stream` from a
   `Transport`, which is one of:
   - TCP;
   - TCP through an HTTP proxy's `CONNECT`;
@@ -61,7 +61,7 @@ machine over a transport, then forwards through any jump hosts.**
 
 Downloads are from crates.io on 2026-11-12. All of these are infrastructure
 (§5): each provides a primitive, and none shapes our code. Their types stop
-at `tether-tunnel`.
+at `cordis-tunnel`.
 
 | Crate | Governance | Activity | Adoption | Licence |
 |---|---|---|---|---|
@@ -74,7 +74,7 @@ at `tether-tunnel`.
 | `base64` 0.22 | personal, mainstream | 2026-08 | 1.95B | MIT/Apache-2.0 |
 | `futures-util` 0.3 | rust-lang | 2026-11 | 1.13B | MIT/Apache-2.0 |
 
-- The TLS provider follows `tether-ssh`: `aws-lc-rs`, or `ring` on Windows.
+- The TLS provider follows `cordis-ssh`: `aws-lc-rs`, or `ring` on Windows.
   That keeps one crypto stack in the graph.
 - `tungstenite`'s own TLS features stay off.
 - `base64` 0.22 is the version the desktop host already builds.
@@ -87,4 +87,4 @@ at `tether-tunnel`.
 - SOCKS proxies and proxies reached over TLS. Both are refused rather than
   misused.
 - Reconnecting a session that was lost. That is a later change in
-  `tether-core` (spec §16).
+  `cordis-core` (spec §16).

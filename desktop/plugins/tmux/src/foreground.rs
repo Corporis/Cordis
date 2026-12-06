@@ -4,7 +4,7 @@
 //! known, the far side's process table says the same thing: the terminal's
 //! foreground group is the shell's own group while the prompt waits.
 
-use tether_plugin::Lease;
+use cordis_plugin::Lease;
 
 use crate::commands::quote;
 

@@ -21,7 +21,7 @@ The Mac offers the terminal in front; it is never a host in the library.
 
 - While Settings ▸ General ▸ Offer Terminals to My Other Devices is on,
   the Mac serves over SSH as 0032 says, and advertises the terminal in
-  front as a user activity (`Roy-Kid.Tether.terminal`, declared in both
+  front as a user activity (`Roy-Kid.Cordis.terminal`, declared in both
   apps' `NSUserActivityTypes`). Its `userInfo` is strings: the Mac's name,
   its network name, the port, the user, the server's host key
   fingerprint, the terminal's title and a login key (`handoff::Offer`).

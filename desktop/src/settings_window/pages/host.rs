@@ -5,11 +5,11 @@
 
 use std::time::SystemTime;
 
-use tether_desktop_core::hosts::{ConnectionMethod, Host};
-use tether_desktop_core::library::authorization::Authorization;
-use tether_desktop_core::library::{HostEdit, KeyChoice, Library};
-use tether_desktop_core::ssh_config::abbreviate;
-use tether_ui::{Footer, Group, Icon, Page, Row, RowAction, Tone};
+use cordis_desktop_core::hosts::{ConnectionMethod, Host};
+use cordis_desktop_core::library::authorization::Authorization;
+use cordis_desktop_core::library::{HostEdit, KeyChoice, Library};
+use cordis_desktop_core::ssh_config::abbreviate;
+use cordis_ui::{Footer, Group, Icon, Page, Row, RowAction, Tone};
 
 use crate::settings_window::Draft;
 use crate::settings_window::draft::{CONFIRMATIONS, confirmation_choice};
@@ -258,7 +258,7 @@ fn secret_rows(draft: &Draft) -> Vec<Row> {
     if draft.key {
         let shown = match (&draft.picked, &edit.key) {
             (Some(_), _) => "Chosen".to_owned(),
-            (_, KeyChoice::Keychain(_)) => "Saved in Tether".to_owned(),
+            (_, KeyChoice::Keychain(_)) => "Saved in Cordis".to_owned(),
             (_, KeyChoice::File(path)) => abbreviate(path),
             (_, KeyChoice::Default) => "Default SSH Keys".to_owned(),
             _ => "None".to_owned(),
@@ -283,15 +283,15 @@ fn certificate_row(key: &str) -> Option<Row> {
         None => std::path::PathBuf::from(key),
     };
     let text = std::fs::read_to_string(crate::connect::certificate_path(&path)).ok()?;
-    let info = tether_core::ssh::read_certificate(&text).ok()?;
+    let info = cordis_core::ssh::read_certificate(&text).ok()?;
     Some(Row::Value {
         label: "Certificate".into(),
         value: certificate_value(&info, SystemTime::now()),
     })
 }
 
-fn certificate_value(info: &tether_core::ssh::CertificateInfo, now: SystemTime) -> String {
-    use tether_desktop_core::config_import::when;
+fn certificate_value(info: &cordis_core::ssh::CertificateInfo, now: SystemTime) -> String {
+    use cordis_desktop_core::config_import::when;
     match info.valid_before {
         None => "No Expiry".into(),
         Some(until) if info.expired_at(now) => format!("Expired {}", when(until)),
@@ -443,7 +443,7 @@ fn two_factor_rows(library: &Library, host: &Host) -> Vec<Row> {
     rows.push(field("otp-seed", "Secret Key", "", "Base32 secret or otpauth:// link", true));
     rows.push(button("otp-save", if has { "Replace Secret" } else { "Save Secret" }));
     rows.push(Row::Note {
-        text: "Tether fills in the code when the server asks for it.".into(),
+        text: "Cordis fills in the code when the server asks for it.".into(),
         tone: Tone::Secondary,
     });
     rows
@@ -488,15 +488,15 @@ fn conflict_group(library: &Library, host: &Host) -> Option<Group> {
 
 #[cfg(test)]
 mod tests {
+    use cordis_desktop_core::library::{HostEdit, KeyChoice};
     use serde_json::json;
-    use tether_desktop_core::library::{HostEdit, KeyChoice};
 
     use super::*;
 
     #[test]
     fn a_certificate_says_until_when_or_that_it_ran_out() {
         let at = |seconds| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
-        let info = |until: Option<u64>| tether_core::ssh::CertificateInfo {
+        let info = |until: Option<u64>| cordis_core::ssh::CertificateInfo {
             key_id: "lab".into(),
             principals: Vec::new(),
             valid_after: at(0),
@@ -508,7 +508,7 @@ mod tests {
     }
 
     struct NoKeychain;
-    impl tether_desktop_core::library::Keychain for NoKeychain {
+    impl cordis_desktop_core::library::Keychain for NoKeychain {
         fn password(&self, _: &str) -> Result<Option<String>, String> {
             Ok(None)
         }
@@ -531,7 +531,7 @@ mod tests {
 
     fn library(name: &str) -> (Library, String, std::path::PathBuf) {
         let dir =
-            std::env::temp_dir().join(format!("tether-host-page-{name}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("cordis-host-page-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut library = Library::open(&dir.join("identity.sqlite")).unwrap();
         let edit = HostEdit {
@@ -546,7 +546,7 @@ mod tests {
             identity: None,
             confirmation: None,
             otp_prompt: None,
-            method: Some(tether_desktop_core::hosts::ConnectionMethod::Direct),
+            method: Some(cordis_desktop_core::hosts::ConnectionMethod::Direct),
             jumps: None,
             tunnel: None,
         };
@@ -632,9 +632,9 @@ mod tests {
         library
             .update(&NoKeychain, false, |state| {
                 let mut record =
-                    tether_desktop_core::library::pair(state, "records", &id).cloned().unwrap();
+                    cordis_desktop_core::library::pair(state, "records", &id).cloned().unwrap();
                 record["conflicts"] = json!({"label": {"local": "Im15Ig==", "remote": null}});
-                tether_desktop_core::library::set_pair(state, "records", &id, Some(record));
+                cordis_desktop_core::library::set_pair(state, "records", &id, Some(record));
                 Ok(())
             })
             .unwrap();

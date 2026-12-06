@@ -45,7 +45,7 @@ fn a_key_made_here_is_kept_bound_and_marked_to_sync() {
     let public = library.generate_key(&id, &keychain).unwrap();
     let secret = synced_key_id(&id);
     assert!(public.starts_with("ecdsa-sha2-nistp256 "));
-    assert!(public.ends_with(&format!(" tether-{secret}")));
+    assert!(public.ends_with(&format!(" cordis-{secret}")));
     let pem = keychain.kept.borrow().get(&secret).cloned().unwrap();
     assert!(pem.starts_with("-----BEGIN PRIVATE KEY-----"));
     let record = library.record(&id).unwrap().clone();

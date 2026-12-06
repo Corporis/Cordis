@@ -3,8 +3,8 @@
 
 use std::sync::atomic::Ordering;
 
-use tether_plugin::testing::block_on;
-use tether_plugin::{FileKind, Host, TransferError};
+use cordis_plugin::testing::block_on;
+use cordis_plugin::{FileKind, Host, TransferError};
 
 use super::{entry, names, open_on};
 use crate::model::Ask;
@@ -118,7 +118,7 @@ fn upload_asks_the_view_for_files_into_the_open_directory() {
 fn files_dropped_on_the_terminal_go_where_the_browser_is_and_their_paths_are_typed() {
     let (tab, _, surface, shelf) = open_on(&[]);
     let mut attached = tab;
-    use tether_plugin::Attachment;
+    use cordis_plugin::Attachment;
     assert!(!attached.receive_files(&[]));
     assert!(attached.receive_files(&["/tmp/a b.txt".into()]));
     block_on(attached.inner.upload_for_shell(vec!["/tmp/a b.txt".into()]));
@@ -131,7 +131,7 @@ fn files_dropped_on_the_terminal_go_where_the_browser_is_and_their_paths_are_typ
 
 #[test]
 fn before_the_browser_opens_a_drop_on_the_terminal_goes_home_and_moves_nothing() {
-    let shelf = tether_plugin::testing::FakeShelf::new("/home/a");
+    let shelf = cordis_plugin::testing::FakeShelf::new("/home/a");
     let (tab, _, surface) = super::browser(Some("/srv"), Some(shelf.clone()));
     block_on(tab.inner.upload_for_shell(vec!["/tmp/a.txt".into()]));
     assert!(shelf.has("/home/a/a.txt"));
@@ -162,7 +162,7 @@ fn a_folder_downloads_with_what_is_in_it_under_a_free_name_and_skips_links() {
     shelf.put("/home/a/src", entry("/home/a/src", "lib", FileKind::Directory, 0));
     shelf.put("/home/a/src/lib", entry("/home/a/src/lib", "mod.rs", FileKind::File, 3));
     shelf.put("/home/a/src", entry("/home/a/src", "loop", FileKind::Link, 0));
-    let here = std::env::temp_dir().join(format!("tether-files-test-{}", std::process::id()));
+    let here = std::env::temp_dir().join(format!("cordis-files-test-{}", std::process::id()));
     std::fs::create_dir_all(here.join("src")).unwrap();
     let folder = here.display().to_string();
     block_on(tab.inner.save_into(vec![src], folder.clone()));
@@ -177,7 +177,7 @@ fn a_folder_downloads_with_what_is_in_it_under_a_free_name_and_skips_links() {
 
 #[test]
 fn a_folder_name_from_the_far_side_stays_one_component_here() {
-    let here = std::env::temp_dir().join(format!("tether-files-name-{}", std::process::id()));
+    let here = std::env::temp_dir().join(format!("cordis-files-name-{}", std::process::id()));
     std::fs::create_dir_all(&here).unwrap();
     let made = crate::save::fresh_directory(&here.display().to_string(), "../escape").unwrap();
     assert_eq!(std::path::Path::new(&made), here.join(".._escape"));

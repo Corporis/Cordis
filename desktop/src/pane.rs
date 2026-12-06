@@ -1,5 +1,5 @@
 //! One terminal as the workspace keeps it: its session, the view that shows
-//! and drives it (`tether_view::TerminalView`), and what its chip is named
+//! and drives it (`cordis_view::TerminalView`), and what its chip is named
 //! from. What the terminal is drawn with is `look`; the faces it can be
 //! drawn in, `fonts`.
 
@@ -9,12 +9,14 @@ mod look;
 use std::path::Path;
 use std::sync::Arc;
 
+use cordis_core::TerminalSession;
+use cordis_core::terminal::Input;
+use cordis_view::TerminalView;
 use gpui::{Entity, Subscription};
-use tether_core::TerminalSession;
-use tether_core::terminal::Input;
-use tether_view::TerminalView;
 
 pub(crate) use self::fonts::{faces as font_faces, import as import_font};
+#[cfg(feature = "snapshot")]
+pub(crate) use self::look::style_in;
 pub(crate) use self::look::{apply_window_look, backdrop, glass, style, window_background};
 
 pub struct Pane {
@@ -49,9 +51,9 @@ impl Pane {
 
     /// Files dropped on a shell on this machine: their paths, typed.
     pub fn type_paths(&self, paths: &[&Path]) {
-        let Some(text) = tether_desktop_core::dropped::typed(paths) else { return };
+        let Some(text) = cordis_desktop_core::dropped::typed(paths) else { return };
         if let Err(error) = self.session.send(&Input::Paste(text)) {
-            eprintln!("tether-desktop: drop: {error}");
+            eprintln!("cordis-desktop: drop: {error}");
         }
     }
 

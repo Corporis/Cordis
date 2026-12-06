@@ -3,11 +3,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cordis_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Reply, Role};
+use cordis_desktop_core::plugins::Store;
+use cordis_desktop_core::sync::lock;
+use cordis_plugin::{BoxFuture, FocusRequest, Focused, Host, MenuItem, Notice, Notification};
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Reply, Role};
-use tether_desktop_core::plugins::Store;
-use tether_desktop_core::sync::lock;
-use tether_plugin::{BoxFuture, FocusRequest, Focused, Host, MenuItem, Notice, Notification};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -254,7 +254,7 @@ impl Host for DesktopHost {
             Ok(true) => Ok(()),
             Ok(false) => Err(format!("{} keeps all it may.", self.plugin)),
             Err(error) => {
-                eprintln!("tether-desktop: plugins: {}: {error}", self.plugin);
+                eprintln!("cordis-desktop: plugins: {}: {error}", self.plugin);
                 Err(error.to_string())
             }
         }
@@ -413,8 +413,8 @@ impl Host for DesktopHost {
 mod lifecycle_tests {
     use super::*;
     use crate::plugin_host::surface::{InputSeq, SessionSurface};
-    use tether_desktop_core::split::PaneId;
-    use tether_plugin::Surface;
+    use cordis_desktop_core::split::PaneId;
+    use cordis_plugin::Surface;
     use tokio::sync::watch;
 
     #[test]

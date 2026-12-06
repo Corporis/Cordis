@@ -94,11 +94,11 @@ fn target(word: &str) -> Option<Destination> {
     valid.then(|| Destination { host: host.to_owned(), user, port })
 }
 
-/// `tether://run?host=<name>&command=<line>`, a Shortcut's Run Command:
+/// `cordis://run?host=<name>&command=<line>`, a Shortcut's Run Command:
 /// the host it names — as an `ssh://` link names one — and the command
 /// line. Either missing or empty is no request.
 pub fn run_request(url: &str) -> Option<(Destination, String)> {
-    let query = url.strip_prefix("tether://run?")?;
+    let query = url.strip_prefix("cordis://run?")?;
     let field = |name: &str| {
         query.split('&').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
@@ -176,16 +176,16 @@ mod tests {
     #[test]
     fn a_run_request_names_its_host_and_carries_its_command() {
         let (to_lab, command) =
-            run_request("tether://run?host=My%20Lab&command=tail%20-f%20log%20%26%26%20ls")
+            run_request("cordis://run?host=My%20Lab&command=tail%20-f%20log%20%26%26%20ls")
                 .unwrap();
         assert_eq!(to_lab, Destination { host: "My Lab".into(), user: None, port: None });
         assert_eq!(command, "tail -f log && ls");
-        let (with_user, _) = run_request("tether://run?command=ls&host=ada%40lab%3A2222").unwrap();
+        let (with_user, _) = run_request("cordis://run?command=ls&host=ada%40lab%3A2222").unwrap();
         assert_eq!(with_user, to("lab", Some("ada"), Some(2222)).unwrap());
-        assert_eq!(run_request("tether://run?host=lab&command="), None);
-        assert_eq!(run_request("tether://run?host=&command=ls"), None);
-        assert_eq!(run_request("tether://run?host=lab"), None);
-        assert_eq!(run_request("tether://plugin/ports"), None);
+        assert_eq!(run_request("cordis://run?host=lab&command="), None);
+        assert_eq!(run_request("cordis://run?host=&command=ls"), None);
+        assert_eq!(run_request("cordis://run?host=lab"), None);
+        assert_eq!(run_request("cordis://plugin/ports"), None);
     }
 
     fn to(host: &str, user: Option<&str>, port: Option<u16>) -> Option<Destination> {

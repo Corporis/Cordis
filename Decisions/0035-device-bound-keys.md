@@ -16,7 +16,7 @@ not be copied between machines need that model.
 
 russh signs through an external signer (`authenticate_publickey_with`,
 `authenticate_certificate_with` take an `auth::Signer`), so a key the
-Secure Enclave holds can log in without its private half reaching Tether.
+Secure Enclave holds can log in without its private half reaching Cordis.
 On a Mac the login is OpenSSH's (0028), which reaches such a key through
 an agent socket (`IdentityAgent`), as Secretive does.
 
@@ -33,7 +33,7 @@ A host may use **this device's key** instead of a library key:
   its public half from the record everywhere; it does not touch the other
   devices' keys. This is the one exception to "let go of one, let go of it
   everywhere", and the host page says which devices can log in.
-- On a Mac, Tether serves an agent socket for its Enclave keys and passes
+- On a Mac, Cordis serves an agent socket for its Enclave keys and passes
   it to OpenSSH; on an iPhone russh signs through the Enclave directly.
 - FIDO2 tokens (`sk-ecdsa`, `sk-ed25519`) are a later step on the same
   record shape.
@@ -53,10 +53,10 @@ A host may use **this device's key** instead of a library key:
   signs with it on a blocking thread, where the system shows Touch ID or
   the passcode. Dismissing that ends the login as declining a passphrase
   does. Its public half reaches OpenSSH form through
-  `tether_ssh::p256_public_key`.
-- **The login.** `tether_ssh::DeviceKey` is a key the caller holds and
+  `cordis_ssh::p256_public_key`.
+- **The login.** `cordis_ssh::DeviceKey` is a key the caller holds and
   signs with (DER ECDSA), and `Connection::device_key` logs in through
-  russh's external signer. `tether_core::Credential::DeviceKey` carries
+  russh's external signer. `cordis_core::Credential::DeviceKey` carries
   it. A host that lets this device's key in is offered it first.
 - **On a Mac it is the built-in client, not an agent.** OpenSSH cannot
   reach the Enclave, and a host with this device's key logs in with the
@@ -69,7 +69,7 @@ A host may use **this device's key** instead of a library key:
 - **Not yet:** FIDO2 keys. The key needs a team-signed build: an ad-hoc
   one is refused by the keychain and says so in a dialog. No suite touches
   the Enclave. The signing path is tested with a software key standing in
-  for it (`tether-ssh/tests/device_keys.rs`).
+  for it (`cordis-ssh/tests/device_keys.rs`).
 
 ## Consequences
 

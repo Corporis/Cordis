@@ -10,20 +10,19 @@
 # to create or renew them; nothing here talks to Apple.
 
 # The app's identifiers with Apple. Bundle IDs and iCloud containers are
-# global, and these two are registered to the team that ships Tether; another
-# team signing its own build needs identifiers of its own.
-TETHER_BUNDLE_ID="${TETHER_BUNDLE_ID:-Roy-Kid.Tether}"
-TETHER_CLOUD_CONTAINER="${TETHER_CLOUD_CONTAINER:-iCloud.Roy-Kid.Tether}"
+# global. The signing team needs profiles for these identifiers.
+CORDIS_BUNDLE_ID="${CORDIS_BUNDLE_ID:-Roy-Kid.Cordis}"
+CORDIS_CLOUD_CONTAINER="${CORDIS_CLOUD_CONTAINER:-iCloud.Roy-Kid.Cordis}"
 # The credential provider extension (credential-provider.sh), which is what
-# a password manager looks for before it offers to export to Tether.
-TETHER_PROVIDER_ID="${TETHER_PROVIDER_ID:-$TETHER_BUNDLE_ID.CredentialProvider}"
+# a password manager looks for before it offers to export to Cordis.
+CORDIS_PROVIDER_ID="${CORDIS_PROVIDER_ID:-$CORDIS_BUNDLE_ID.CredentialProvider}"
 # The Live Activity extension (live-activity.sh). The app publishes the
 # state; this is what the lock screen and the island draw.
-TETHER_LIVE_ID="${TETHER_LIVE_ID:-$TETHER_BUNDLE_ID.LiveActivity}"
+CORDIS_LIVE_ID="${CORDIS_LIVE_ID:-$CORDIS_BUNDLE_ID.LiveActivity}"
 # The App Intents extension (app-intents.sh): Shortcuts' Connect to Host.
-TETHER_INTENTS_ID="${TETHER_INTENTS_ID:-$TETHER_BUNDLE_ID.Intents}"
+CORDIS_INTENTS_ID="${CORDIS_INTENTS_ID:-$CORDIS_BUNDLE_ID.Intents}"
 # The Files extension (file-provider.sh): a host's files in Finder.
-TETHER_FILES_ID="${TETHER_FILES_ID:-$TETHER_BUNDLE_ID.FileProvider}"
+CORDIS_FILES_ID="${CORDIS_FILES_ID:-$CORDIS_BUNDLE_ID.FileProvider}"
 AUTOFILL_ENTITLEMENT=com.apple.developer.authentication-services.autofill-credential-provider
 
 PROFILE_DIRS=(
@@ -40,7 +39,7 @@ PROFILE_DIRS=(
 # rather than at signing; the AutoFill capability, or no password manager
 # lists the app as somewhere to export to.
 signing_profile() {
-  local platform="$1" team="$2" bundle="${3:-$TETHER_BUNDLE_ID}" needs="${4:-icloud}" key extension wanted
+  local platform="$1" team="$2" bundle="${3:-$CORDIS_BUNDLE_ID}" needs="${4:-icloud}" key extension wanted
   case "$platform" in
     macos) key=":Entitlements:com.apple.application-identifier"; extension=provisionprofile; wanted=OSX ;;
     ios) key=":Entitlements:application-identifier"; extension=mobileprovision; wanted=iOS ;;
@@ -62,7 +61,7 @@ signing_profile() {
       /usr/libexec/PlistBuddy -c "Print :Platform" "$plist" 2>/dev/null | grep -qx " *$wanted" || continue
       if [[ "$needs" == *icloud* ]]; then
         /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.icloud-container-identifiers" "$plist" 2>/dev/null \
-          | grep -qx " *$TETHER_CLOUD_CONTAINER" || continue
+          | grep -qx " *$CORDIS_CLOUD_CONTAINER" || continue
       fi
       if [[ "$needs" == *autofill* ]]; then
         [[ "$(/usr/libexec/PlistBuddy -c "Print :Entitlements:$AUTOFILL_ENTITLEMENT" "$plist" 2>/dev/null)" == true ]] || continue
@@ -154,10 +153,10 @@ signing_entitlements() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>$application</key><string>$team.$TETHER_BUNDLE_ID</string>
+    <key>$application</key><string>$team.$CORDIS_BUNDLE_ID</string>
     <key>com.apple.developer.team-identifier</key><string>$team</string>
     <key>com.apple.developer.icloud-container-identifiers</key>
-    <array><string>$TETHER_CLOUD_CONTAINER</string></array>
+    <array><string>$CORDIS_CLOUD_CONTAINER</string></array>
     <key>com.apple.developer.icloud-services</key>
     <array><string>CloudKit</string></array>
     $autofill

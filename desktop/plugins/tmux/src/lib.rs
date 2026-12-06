@@ -24,7 +24,7 @@ mod wheel;
 
 use std::sync::Arc;
 
-use tether_plugin::{
+use cordis_plugin::{
     Accessory, Attachment, BoxFuture, Command, Lease, LinkLocation, Mark, Metadata, Offer, Panel,
     PanelEvent, Placement, Plugin, Tab, Wheel, WheelClaim,
 };
@@ -33,7 +33,7 @@ use panel::catalog;
 use shared::Shared;
 use state::Core;
 
-pub const ID: &str = "dev.tether.tmux";
+pub const ID: &str = "dev.cordis.tmux";
 const SYMBOL: &str = "rectangle.3.offgrid";
 
 pub struct Tmux {
@@ -226,8 +226,8 @@ impl Drop for TmuxTab {
 mod fixtures {
     use std::sync::Arc;
 
-    use tether_plugin::testing::{Blank, FakeHost, FakeLease};
-    use tether_plugin::{Lease, Tab};
+    use cordis_plugin::testing::{Blank, FakeHost, FakeLease};
+    use cordis_plugin::{Lease, Tab};
 
     use crate::sessions::Session;
     use crate::{Tmux, TmuxTab};

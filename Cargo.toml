@@ -1,4 +1,4 @@
-# Tether — embeddable SSH terminal components.
+# Cordis — embeddable SSH terminal components.
 #
 # Crates appear here only when they have work to do. An empty crate would be
 # a layer added "because it may be useful later", which the specification
@@ -6,16 +6,16 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/tether-terminal",
-    "crates/tether-ssh",
-    "crates/tether-tunnel",
-    "crates/tether-local",
-    "crates/tether-core",
-    "crates/tether-files",
-    "crates/tether-render",
-    "crates/tether-view",
-    "crates/tether-ui",
-    "crates/tether-ui-gpui",
+    "crates/cordis-terminal",
+    "crates/cordis-ssh",
+    "crates/cordis-tunnel",
+    "crates/cordis-local",
+    "crates/cordis-core",
+    "crates/cordis-files",
+    "crates/cordis-render",
+    "crates/cordis-view",
+    "crates/cordis-ui",
+    "crates/cordis-ui-gpui",
     "desktop/core",
     "desktop",
     "desktop/plugin-api",
@@ -38,7 +38,7 @@ license = "MIT"
 #
 # russh crypto is target-specific (`aws-lc-rs` was measured on Apple; on `*-pc-windows-msvc` its `aws-lc-sys` build wants NASM, which is
 # not in the toolchain contract). `ring` is russh's own fallback feature and
-# is what Windows uses until that gate is re-measured. See tether-ssh.
+# is what Windows uses until that gate is re-measured. See cordis-ssh.
 russh = { version = "0.63", default-features = false, features = ["flate2", "rsa"] }
 portable-pty = "0.9"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync"] }
@@ -62,7 +62,7 @@ gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0", default
 gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0" }
 gpui_ios = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0" }
 
-# The xcframework is a release build. Thin LTO and stripped symbols are what
+# A release build is what ships. Thin LTO and stripped symbols are what
 # ship; debug builds stay unoptimised so tests stay quick. Line tables keep
 # a panic readable. Full DWARF is most of a debug compile, and the tests
 # never read it.

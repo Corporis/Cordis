@@ -1,4 +1,4 @@
-//! The running app's end of `askpass` (`tether_desktop_core::askpass`): one Unix
+//! The running app's end of `askpass` (`cordis_desktop_core::askpass`): one Unix
 //! socket, in this account's own temporary directory and open to this
 //! account alone, that hands each question to the login it belongs to.
 //!
@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use tether_desktop_core::askpass::{self, Request, Response};
+use cordis_desktop_core::askpass::{self, Request, Response};
 
 /// The longest question read: `ssh`'s host-key notice is a few hundred bytes.
 const LONGEST: u64 = 64 * 1024;
@@ -73,7 +73,7 @@ pub(crate) fn register(answers: Arc<dyn Answers>) -> Result<Registration, String
 #[cfg(unix)]
 fn start() -> Result<Arc<Server>, String> {
     use std::os::unix::fs::PermissionsExt;
-    let path = std::env::temp_dir().join(format!("tether-askpass-{}.sock", std::process::id()));
+    let path = std::env::temp_dir().join(format!("cordis-askpass-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = tokio::net::UnixListener::bind(&path)
         .map_err(|error| format!("askpass socket {}: {error}", path.display()))?;
@@ -88,7 +88,7 @@ fn start() -> Result<Arc<Server>, String> {
                     tokio::spawn(serve(serving.clone(), stream));
                 }
                 Err(error) => {
-                    eprintln!("tether-desktop: askpass: {error}");
+                    eprintln!("cordis-desktop: askpass: {error}");
                     return;
                 }
             }

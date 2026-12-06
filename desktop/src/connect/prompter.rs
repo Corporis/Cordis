@@ -3,10 +3,10 @@
 
 use std::sync::{Arc, Mutex};
 
-use tether_core::ssh::{Challenge, KeyDescription, KeyUnlocker};
-use tether_desktop_core::hosts::Host;
-use tether_desktop_core::login::{self, Prompt};
-use tether_desktop_core::totp::Totp;
+use cordis_core::ssh::{Challenge, KeyDescription, KeyUnlocker};
+use cordis_desktop_core::hosts::Host;
+use cordis_desktop_core::login::{self, Prompt};
+use cordis_desktop_core::totp::Totp;
 
 use super::Asker;
 use crate::platform::{self, CodeProblem, DeviceCode, secrets};
@@ -35,7 +35,7 @@ pub(super) fn code_source(host: &Host) -> Option<(String, Code)> {
         Ok(seed) => Code::Seed(seed),
         Err(problem) => {
             // The keychain's reason names the item, never what it holds.
-            eprintln!("tether-desktop: one-time code: {problem}");
+            eprintln!("cordis-desktop: one-time code: {problem}");
             Code::Unreadable
         }
     };
@@ -179,7 +179,7 @@ impl Prompter {
 
 /// `None` is the person declining, which ends the login as a decline.
 #[async_trait::async_trait]
-impl tether_core::ssh::Prompter for Prompter {
+impl cordis_core::ssh::Prompter for Prompter {
     async fn answer(&self, challenge: &Challenge) -> Option<Vec<String>> {
         let prompts: Vec<Prompt> = challenge
             .prompts
@@ -228,10 +228,10 @@ impl KeyUnlocker for Unlocker {
 
 #[cfg(test)]
 mod prompter_tests {
-    use tether_desktop_core::dialog::Reply;
+    use cordis_desktop_core::dialog::Reply;
     use tokio::sync::mpsc;
 
-    use tether_core::ssh::Prompter as _;
+    use cordis_core::ssh::Prompter as _;
 
     use super::*;
 
@@ -240,7 +240,7 @@ mod prompter_tests {
         Challenge {
             name: String::new(),
             instruction: String::new(),
-            prompts: vec![tether_core::ssh::Prompt { text: text.into(), echo: false }],
+            prompts: vec![cordis_core::ssh::Prompt { text: text.into(), echo: false }],
         }
     }
 

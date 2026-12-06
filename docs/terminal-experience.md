@@ -28,7 +28,7 @@ printed web address and a printed path are found the same way and shown the
 same way: the pointer over one underlines all of it, on every row it is drawn
 on, and resting there says "Open Link (⌘-click)". Holding ⌘ turns the pointer
 into a hand. ⌘-click opens it — a web page in the browser, a path with the
-tab's plugins — and is Tether's even while a program has the mouse; a plain
+tab's plugins — and is Cordis's even while a program has the mouse; a plain
 click goes to the program. Cells a program marked with one `OSC 8` id are one
 link wherever they are drawn, as when a full-screen program reopens a link on
 each row it draws.

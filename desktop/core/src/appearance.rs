@@ -8,8 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+use cordis_core::terminal::{Palette, Rgb};
 use sha2::{Digest, Sha256};
-use tether_core::terminal::{Palette, Rgb};
 
 /// Settings ▸ Appearance ▸ Appearance: the window follows the system, or not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn imported_faces_are_kept_once_by_content() {
-        let root = std::env::temp_dir().join(format!("tether-fonts-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("cordis-fonts-{}", uuid::Uuid::new_v4()));
         let from = root.join("from");
         assert!(stored_fonts(&from).unwrap().is_empty());
         let name = stored_font_name(b"face");

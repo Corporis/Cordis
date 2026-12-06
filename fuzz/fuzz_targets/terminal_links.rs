@@ -9,8 +9,8 @@
 
 #![no_main]
 
+use cordis_terminal::{LinkTarget, Options, Position, ScreenSize, Terminal};
 use libfuzzer_sys::fuzz_target;
-use tether_terminal::{LinkTarget, Options, Position, ScreenSize, Terminal};
 
 fuzz_target!(|data: &[u8]| {
     let Some((&first, stream)) = data.split_first() else { return };

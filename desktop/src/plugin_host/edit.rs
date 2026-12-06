@@ -1,7 +1,7 @@
 //! What a file being edited on a Mac asks of the window.
 
+use cordis_desktop_core::dialog::Dialog;
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_desktop_core::dialog::Dialog;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 

@@ -1,5 +1,4 @@
-//! A remote tab's shell tty, looked up when a plugin asks for it (the Mac
-//! `SessionModel.terminalNameForPlugin` and `ensureShellTTY`).
+//! A remote tab's shell tty, looked up when a plugin asks for it.
 //!
 //! What is found is kept for the session it was found on; a miss is asked
 //! again no sooner than [`RETRY`], because the plugin asking polls for a few
@@ -9,12 +8,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cordis_core::Connection;
+use cordis_desktop_core::shell_tty;
+use cordis_desktop_core::split::PaneId;
+use cordis_desktop_core::sync::lock;
+use cordis_plugin::BoxFuture;
 use gpui::{AsyncWindowContext, WeakEntity};
-use tether_core::Connection;
-use tether_desktop_core::shell_tty;
-use tether_desktop_core::split::PaneId;
-use tether_desktop_core::sync::lock;
-use tether_plugin::BoxFuture;
 
 use crate::workspace::Desktop;
 
@@ -100,7 +99,7 @@ pub(super) fn answer_find(
 impl Desktop {
     /// Starts looking for `pane`'s remote shell tty unless it is known or
     /// being looked for, as a surface asking for it does.
-    pub(super) fn ask_shell_tty(&mut self, pane: PaneId, session: &tether_core::TerminalSession) {
+    pub(super) fn ask_shell_tty(&mut self, pane: PaneId, session: &cordis_core::TerminalSession) {
         if session.terminal_name().is_some() || session.local_process_id().is_some() {
             return;
         }

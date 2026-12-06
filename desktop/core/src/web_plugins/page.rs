@@ -1,5 +1,5 @@
 //! The page runner. One JavaScript context on the page's own thread:
-//! Boa's context is not `Send`. The only way out is `__tether_call`.
+//! Boa's context is not `Send`. The only way out is `__cordis_call`.
 //! HTML is read for its scripts; it is not laid out.
 
 use std::cell::RefCell;
@@ -18,7 +18,7 @@ const MAX_SCRIPTS: usize = 32;
 const MAX_LOOP: u64 = 1_000_000;
 
 const PRELUDE: &str = r#"
-var tether = {
+var cordis = {
   onEvent: null,
   _event: function (message) {
     if (typeof this.onEvent === "function") {
@@ -27,7 +27,7 @@ var tether = {
   },
   call: function (method, payload) {
     var text = JSON.stringify(payload === undefined ? null : payload);
-    var raw = __tether_call(String(method), text);
+    var raw = __cordis_call(String(method), text);
     var message = JSON.parse(raw);
     if (!message.ok) {
       throw new Error(message.error || "rejected");
@@ -57,9 +57,9 @@ impl Session {
         context.runtime_limits_mut().set_loop_iteration_limit(MAX_LOOP);
         context
             .register_global_builtin_callable(
-                js_string!("__tether_call"),
+                js_string!("__cordis_call"),
                 2,
-                NativeFunction::from_fn_ptr(tether_call),
+                NativeFunction::from_fn_ptr(cordis_call),
             )
             .map_err(|_| "script failed")?;
         eval(&mut context, PRELUDE)?;
@@ -72,7 +72,7 @@ impl Session {
     pub fn event(&mut self, bridge: &Arc<Bridge>, message: &Value) -> Result<(), &'static str> {
         let _entered = enter(bridge);
         let text = serde_json::to_string(message).unwrap_or_else(|_| "null".to_owned());
-        eval(&mut self.context, &format!("tether._event({})", super::script_safe(&text)))
+        eval(&mut self.context, &format!("cordis._event({})", super::script_safe(&text)))
     }
 }
 
@@ -120,7 +120,7 @@ fn enter(bridge: &Arc<Bridge>) -> Entered {
     Entered
 }
 
-fn tether_call(_this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
+fn cordis_call(_this: &JsValue, args: &[JsValue], _context: &mut Context) -> JsResult<JsValue> {
     let method = args
         .first()
         .and_then(JsValue::as_string)
@@ -284,9 +284,9 @@ fn read_script(root: &Path, entry: &Path, src: &str) -> Result<String, &'static 
 mod tests {
     use std::sync::Arc;
 
-    use tether_plugin::Tab;
-    use tether_plugin::testing::{Blank, FakeHost};
-    use tether_ui::panel::Item;
+    use cordis_plugin::Tab;
+    use cordis_plugin::testing::{Blank, FakeHost};
+    use cordis_ui::panel::Item;
 
     use super::*;
     use crate::web_plugins::manifest::{Contribution, Kind, Manifest};
@@ -340,7 +340,7 @@ mod tests {
         );
         std::fs::write(
             root.join("web/app.js"),
-            r#"tether.call("panel.set", {rows:[[{type:"text", text:"ok"}]]});"#,
+            r#"cordis.call("panel.set", {rows:[[{type:"text", text:"ok"}]]});"#,
         )
         .unwrap();
         let bridge = open_bridge();
@@ -378,9 +378,9 @@ mod tests {
 
         let (root, entry) = page(
             r#"<script>
-                try { tether.call("@host.shown", true); } catch (error) {}
-                try { tether.call("host.copyText", {text: "taken"}); } catch (error) {
-                    tether.call("panel.set", {rows:[[{type:"text", text:error.message}]]});
+                try { cordis.call("@host.shown", true); } catch (error) {}
+                try { cordis.call("host.copyText", {text: "taken"}); } catch (error) {
+                    cordis.call("panel.set", {rows:[[{type:"text", text:error.message}]]});
                 }
             </script>"#,
         );

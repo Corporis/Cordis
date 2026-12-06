@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use tether_desktop_core::dialog::{Dialog, Reply};
-use tether_desktop_core::split::PaneId;
+use cordis_desktop_core::dialog::{Dialog, Reply};
+use cordis_desktop_core::split::PaneId;
 use tokio::sync::{mpsc, oneshot};
 
 /// A question nobody answers ends the login (`IdentityModel` "No answer in time.").
@@ -58,7 +58,7 @@ mod asker_tests {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    use tether_desktop_core::login;
+    use cordis_desktop_core::login;
 
     use super::*;
 

@@ -1,4 +1,4 @@
-//! The browser against a far side in memory (`tether_plugin::testing`).
+//! The browser against a far side in memory (`cordis_plugin::testing`).
 //! Work the browser spawns is counted, not run: each test awaits the
 //! piece it is about.
 
@@ -10,8 +10,8 @@ mod transfers;
 
 use std::sync::Arc;
 
-use tether_plugin::testing::{Blank, FakeHost, FakeShelf};
-use tether_plugin::{FileEntry, FileKind, FileShelf, Tab};
+use cordis_plugin::testing::{Blank, FakeHost, FakeShelf};
+use cordis_plugin::{FileEntry, FileKind, FileShelf, Tab};
 
 use super::{Files, FilesTab};
 use crate::model::Row;
@@ -53,7 +53,7 @@ pub(super) fn open_on(names: &[&str]) -> (FilesTab, Arc<FakeHost>, Arc<Blank>, A
         shelf.put("/home/a", entry("/home/a", name, FileKind::File, 3));
     }
     let (tab, host, surface) = browser(Some("/home/a"), Some(Arc::clone(&shelf)));
-    tether_plugin::testing::block_on(tab.inner.open_browser());
+    cordis_plugin::testing::block_on(tab.inner.open_browser());
     (tab, host, surface, shelf)
 }
 

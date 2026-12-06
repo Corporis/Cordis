@@ -2,11 +2,11 @@
 
 ## What this repo is
 
-Tether is a set of Rust components an application imports to embed a working
+Cordis is a set of Rust components an application imports to embed a working
 SSH terminal. Two products live here: **the SDK**, which is the primary
 product, and **the app**, a standalone terminal client and the first consumer
-of that SDK. The app is the GPUI desktop, on macOS and Windows
-(`Decisions/0027`).
+of that SDK. The app is the GPUI desktop, on macOS, Windows and the
+iPhone (`Decisions/0027`, amended by `0032`).
 
 The value is composition, boundaries and API — not engine internals. SSH,
 cryptography, VT parsing and text shaping are composed from mature upstream
@@ -14,7 +14,7 @@ crates (`russh`, `aws-lc-rs`, `libghostty-vt`, `wgpu`, `cosmic-text`).
 
 The defining document is `.claude/notes/remote-platform-spec.md`. Read it
 before touching architecture. A consumer embeds the SDK as Rust crates:
-`tether-core` for sessions, and `tether-view`, which gives any GPUI program
+`cordis-core` for sessions, and `cordis-view`, which gives any GPUI program
 the same `TerminalView` the desktop shows (`Decisions/0031`).
 
 ## Where things live
@@ -23,8 +23,8 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   an empty crate for a future phase is a layer added "because it may be useful
   later", which the spec forbids (§22).
 - `desktop/` — the GPUI workspace (`Decisions/0022`). It owns the
-  macOS `Tether.app` executable and also runs on Windows. `desktop/src` is
-  the app, which paints; `desktop/core` (`tether-desktop-core`) is what it
+  macOS `Cordis.app` executable and also runs on Windows. `desktop/src` is
+  the app, which paints; `desktop/core` (`cordis-desktop-core`) is what it
   decides, which draws nothing — hosts, keys, logins, imports, plugins.
   `desktop/plugin-api` is its plugin contract, `desktop/plugin-draw` the
   inspector a plugin paints, and `desktop/plugins/` the built-in plugins,
@@ -34,16 +34,16 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   `apple/Extensions/FileProvider`.
   `desktop/core/src/web_plugins` is the web plugin host. Everything tmux the
   app shows is in `desktop/plugins/tmux`.
-- `apple/` — `TetherDesktopServices`, the Apple services the desktop embeds
+- `apple/` — `CordisDesktopServices`, the Apple services the desktop embeds
   on a Mac: the host library's iCloud (CloudKit) sync, Credential Exchange,
   Handoff, trusted devices and key-binding sync. It writes neither the
   library nor the keychain: what it brings is handed to the desktop, the
   library's one writer, and the desktop hands the library back
   (`Decisions/0029`; `check.py` is the test). A Swift package with no
   package dependencies, reached through one JSON C entry point
-  (`tether_desktop_services_v1`). It draws nothing and asks nothing.
-  `apple/Extensions/CredentialProvider` is the extension that makes Tether a
-  Credential Exchange destination; `apple/Assets.xcassets` holds the icon.
+  (`cordis_desktop_services_v1`). It draws nothing and asks nothing.
+  `apple/Extensions/CredentialProvider` is the extension that makes Cordis a
+  Credential Exchange destination; `apple/AppIcon.icon` is the app icon and `apple/Assets.xcassets` the logo.
 - `.claude/notes/` — the specification and durable project knowledge.
 
 ## Law (never violated)
@@ -53,32 +53,32 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   types out of our public surface, never to re-implement it.
 - **The SDK does not know its consumers.** No consumer's name, identifier,
   storage path or wording appears in the components.
-- **`tether-terminal` links no SSH symbol.** `cargo tree -p tether-terminal`
+- **`cordis-terminal` links no SSH symbol.** `cargo tree -p cordis-terminal`
   is the test (spec §3, §8).
 - **Producers do not reach each other.** A session reads from a `Producer`;
   SSH and a local PTY are two of them, and neither crate appears in the
-  other's tree. `cargo tree -p tether-local | grep russh` is the test.
-- **Backends are confined.** `russh` types stop inside `tether-ssh`;
-  `portable-pty` and `anyhow` stop inside `tether-local`;
-  `libghostty-vt` types stop inside `tether-terminal`; `russh-sftp`
-  types stop inside `tether-files` (spec §8).
+  other's tree. `cargo tree -p cordis-local | grep russh` is the test.
+- **Backends are confined.** `russh` types stop inside `cordis-ssh`;
+  `portable-pty` and `anyhow` stop inside `cordis-local`;
+  `libghostty-vt` types stop inside `cordis-terminal`; `russh-sftp`
+  types stop inside `cordis-files` (spec §8).
 - **Headless first.** The core must connect, authenticate, run a shell and
   expose terminal state with no UI framework linked. An acceptance criterion,
   not an aspiration (spec §15).
 - **What paints is GPUI; the rest is core.** No feature switches the
   toolkit off. A crate either paints with GPUI unconditionally —
-  `tether-desktop`, `tether-ui-gpui`, `tether-plugin-draw`,
-  `tether-plugin-files`, `tether-view` — or links no toolkit at all: the
-  SDK's core, `tether-ui`, `tether-desktop-core`, the plugin contract,
-  tmux, ports and `tether-plugin-files-core`. Logic goes in the core,
+  `cordis-desktop`, `cordis-ui-gpui`, `cordis-plugin-draw`,
+  `cordis-plugin-files`, `cordis-view` — or links no toolkit at all: the
+  SDK's core, `cordis-ui`, `cordis-desktop-core`, the plugin contract,
+  tmux, ports and `cordis-plugin-files-core`. Logic goes in the core,
   where CI and fuzz test it. There is no other toolkit to be compatible
   with: the Mac, Windows and the iPhone are all GPUI.
 - **No UI toolkit types in the frontend contract** (spec §14).
 - **Chrome, cells, and platform services stay apart.** On Windows and Mac
-  GPUI owns the window (ADR 0022). `tether-ui` lays out the chrome as
-  data and `tether-ui-gpui` paints it; neither opens a window or calls a
-  platform API. `tether-render` draws the terminal into a child surface
-  and does not link GPUI. `tether-view` is the
+  GPUI owns the window (ADR 0022). `cordis-ui` lays out the chrome as
+  data and `cordis-ui-gpui` paints it; neither opens a window or calls a
+  platform API. `cordis-render` draws the terminal into a child surface
+  and does not link GPUI. `cordis-view` is the
   terminal any GPUI program embeds (`TerminalView`): it owns its child
   surface and places it at its own bounds, and knows no plugin, chrome or
   desktop. What belongs to a platform — Keychain, iCloud,
@@ -86,7 +86,7 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   `desktop/src/platform/`, which reaches the Apple services in `apple/`
   through their one entry point. `cargo tree` and `check.py` are the test.
 - **The app names no plugin.** A plugin reaches the app through
-  `tether-plugin`, built-in plugins included: `desktop/src/builtins.rs` is
+  `cordis-plugin`, built-in plugins included: `desktop/src/builtins.rs` is
   the one file that names them. `check.py` is the test.
 - **Errors are ours.** Backend error numbers are diagnostic context, never the
   public API (spec §18).
@@ -103,7 +103,7 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   does not load downloaded native code. Host access goes through the
   capability API (`.claude/notes/law.md`, web-plugin-host).
 - **One dialog path.** Every alert, confirmation and question — the app's,
-  a plugin's, a handshake's — is a `tether_desktop_core::dialog::Dialog` shown
+  a plugin's, a handshake's — is a `cordis_desktop_core::dialog::Dialog` shown
   through `platform::ask`. Only `desktop/src/platform/mac_dialog.rs` touches
   `NSAlert`, and on an iPhone only `desktop/src/platform/ios_dialog.rs`
   touches `UIAlertController`; the Apple services ask nothing. `check.py`
@@ -123,8 +123,8 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
 Install the repository-local commit gate once per clone with
 `python scripts/install-hooks.py`. It rejects partial staging. On a Mac a
 commit runs `linux` only: source checks, `cargo fmt`, Clippy, and `cargo test`
-over the core — every crate but the four that paint, so no UI toolkit is
-compiled. The `desktop` job builds and tests those four.
+over the core — every crate but the five that paint (`GPUI_CRATES`), so no UI toolkit is
+compiled. The `desktop` job builds and tests those five.
 Before a push, run the Mac jobs here:
 `python scripts/check.py --job apple --job desktop --job gpui-release`.
 GitHub Actions runs one job, `linux`, on a push to master; nothing on dev,
@@ -133,29 +133,37 @@ nothing nightly, no other platform. A Windows machine runs `linux` and
 Commits go straight to dev and master. A CI job is one `check.py --job <name>`.
 
 ```bash
-./scripts/tether.sh --help                        # every flag, in one place
-./scripts/tether.sh --check                       # cargo clippy --workspace --all-targets -- -D warnings
-./scripts/tether.sh --test                        # cargo test --workspace
-./scripts/tether.sh --build-app                   # macOS Tether.app
-./scripts/tether.sh --build-app --install         # and replace /Applications/Tether.app: a running one is killed, the new one opened
-./scripts/tether.sh --build-ios                   # build/Tether-iOS.app for the simulator; --device --team <TEAMID> for an iPhone
+./scripts/cordis.sh --help                        # every flag, in one place
+./scripts/cordis.sh --check                       # cargo clippy --workspace --all-targets -- -D warnings
+./scripts/cordis.sh --test                        # cargo test --workspace
+./scripts/cordis.sh --build-app                   # macOS Cordis.app
+./scripts/cordis.sh --build-app --install         # and replace /Applications/Cordis.app: a running one is killed, the new one opened
+./scripts/cordis.sh --build-ios                   # build/Cordis-iOS.app for the simulator; --device --team <TEAMID> for an iPhone
+./scripts/cordis.sh --snapshot build/snapshot     # Settings, chrome, inspector → PNGs + tokens.json, no window
 
 cargo build
 cargo test
-cargo tree -p tether-terminal    # must show no russh
-cargo tree -p tether-local       # must show no russh either
-cargo tree -p tether-ui          # must show no gpui, wgpu or tether-render
-cargo tree -p tether-desktop-core  # must show no gpui: what the app decides draws nothing
-cargo tree -p tether-render      # must show no gpui
-cargo tree -p tether-view        # no tether-ui, tether-plugin or tether-desktop
-cargo tree -p tether-plugin-ports  # the contract only: no gpui, tokio or tether-core
-cargo test -p tether-ui-gpui --features test-support   # the chrome's click tests
-cargo build -p tether-view --examples  # the embedding proof (spec §27)
-cargo run -p tether-desktop                       # the GPUI host
+cargo tree -p cordis-terminal    # must show no russh
+cargo tree -p cordis-local       # must show no russh either
+cargo tree -p cordis-ui          # must show no gpui, wgpu or cordis-render
+cargo tree -p cordis-desktop-core  # must show no gpui: what the app decides draws nothing
+cargo tree -p cordis-render      # must show no gpui
+cargo tree -p cordis-view        # no cordis-ui, cordis-plugin or cordis-desktop
+cargo tree -p cordis-plugin-ports  # the contract only: no gpui, tokio or cordis-core
+cargo test -p cordis-ui-gpui --features test-support   # the chrome's click tests
+cargo build -p cordis-view --examples  # the embedding proof (spec §27)
+cargo run -p cordis-desktop                       # the GPUI host
 python scripts/bump-gpui.py                       # GPUI to Zed's latest stable tag
 
 swift test --package-path apple                   # the Apple services
 ```
+
+To see the UI without a window — an agent checking a change, or a design
+file checked against the code — use `--snapshot` (`desktop/src/snapshot.rs`).
+It draws sample hosts and a sample session, never this Mac's library unless
+`CORDIS_SNAPSHOT_LIBRARY` names a copy, and writes `tokens.json`: the
+chrome's colours and metrics as the code has them. A design copies those, not
+a screenshot.
 
 The gate runs the cargo and Swift commands above, on this Mac. The app links
 nothing from outside this repository; its native plugins are the built-in
@@ -176,46 +184,47 @@ the resulting missing-credential error as a reason to re-enter or delete secrets
 
 iCloud sync needs a team-signed build; an ad-hoc one runs but never syncs,
 and carries no credential provider, so it cannot import from a password
-manager either. The app is `Roy-Kid.Tether` with container
-`iCloud.Roy-Kid.Tether` and extension `Roy-Kid.Tether.CredentialProvider`
-(AutoFill capability on both), all registered to the team that ships it
-(`dev.tether.app` belongs to someone else). Profiles come from Xcode's own
+manager either. The app is `Roy-Kid.Cordis` with container
+`iCloud.Roy-Kid.Cordis` and extension `Roy-Kid.Cordis.CredentialProvider`
+(AutoFill capability on both). The signing team must provision these identifiers.
+Profiles come from Xcode's own
 store, asked for once per machine and again when they expire:
 
 ```bash
-./scripts/tether.sh --provision --team <TEAMID>          # needs xcodegen + Xcode signed in
-./scripts/tether.sh --build-app --team <TEAMID>          # or export TETHER_TEAM
+./scripts/cordis.sh --provision --team <TEAMID>          # needs xcodegen + Xcode signed in
+./scripts/cordis.sh --build-app --team <TEAMID>          # or export CORDIS_TEAM
 ```
 
 Two things run on demand rather than on every change:
 
 ```bash
-./scripts/tether.sh --fuzz 60                     # needs nightly + cargo-fuzz
-cargo run --release -p tether-view --bin frame-cost  # what a frame costs
+./scripts/cordis.sh --fuzz 60                     # needs nightly + cargo-fuzz
+cargo run --release -p cordis-view --bin frame-cost  # what a frame costs
 ```
 
-The terminal's compatibility corpus (`crates/tether-terminal/tests/corpus/`)
+The terminal's compatibility corpus (`crates/cordis-terminal/tests/corpus/`)
 is real output recorded from real programs, committed so the test needs none
 of them. Re-recording is deliberate:
 
 ```bash
-./scripts/tether.sh --record-corpus               # re-record the §12 workloads
-TETHER_BLESS=1 cargo test -p tether-terminal --test corpus   # then read the diff
+./scripts/cordis.sh --record-corpus               # re-record the §12 workloads
+CORDIS_BLESS=1 cargo test -p cordis-terminal --test corpus   # then read the diff
 ```
 
 ## Status
 
-Phase 0 is closed. `aws-lc-rs` is the cryptography on every target. The
+Phase 0 is closed. `aws-lc-rs` is the cryptography on Apple targets; Windows
+uses russh's `ring` (`crates/cordis-ssh/Cargo.toml`). The
 binding seam and artifact shape it decided served the Swift and C# apps,
 which are gone (`Decisions/0027`), and so is the facade they were bound
-through. `tether-core` is the one public API a consumer imports — one
-`TerminalSession`, its leases and files, `TetherError` and the frontend
-contract — and `tether-view` draws it with `tether-render`.
-`tether_view::TerminalView` is one session shown and driven
+through. `cordis-core` is the one public API a consumer imports — one
+`TerminalSession`, its leases and files, `CordisError` and the frontend
+contract — and `cordis-view` draws it with `cordis-render`.
+`cordis_view::TerminalView` is one session shown and driven
 in any GPUI program: keys, the input method, the pointer, selection, the
 wheel and links are its own, and it tells its host what happened through
 one `TerminalEvent`. The desktop is one consumer, a view per pane; its
-example (`crates/tether-view/examples/embed.rs`) is another.
+example (`crates/cordis-view/examples/embed.rs`) is another.
 
 Phase 2's acceptance is in place — recorded §12 workloads asserted against
 screen state, and `cargo-fuzz` over everything that reads remote bytes. Phase 4
@@ -225,7 +234,6 @@ through DirectComposition. Neither takes input: keys and the pointer reach
 GPUI, and the view handles them. On Windows the input method's composing text
 is not drawn over the terminal yet. There is no second
 terminal painter. Pixel readback tests exercise the same shared render pass.
-Device release qualification is recorded separately (ADR 0021).
 
 A login asks through dialogs, and reads a question that comes back as the
 answer before it refused. A refused saved password is never sent again, and a
@@ -233,7 +241,7 @@ password typed at a login is only offered to be kept once it has worked. The
 password asked before dialling is a dialog too, not a sheet.
 
 A session reads from a `Producer` rather than from SSH, so
-`tether-local` gives the same `TerminalSession` over a shell on this machine.
+`cordis-local` gives the same `TerminalSession` over a shell on this machine.
 The app lists `localhost` as an ordinary host and opens one at launch; there is
 no kind field, and there should not be one.
 
@@ -256,7 +264,7 @@ Apple services in `apple/` fetch and send iCloud's records, and hand what
 arrives to the desktop, which applies it and hands the library back.
 
 A password manager can export into the library (Credential Exchange). The
-export is started there; Tether is offered as a destination because it
+export is started there; Cordis is offered as a destination because it
 carries a credential provider extension that provides nothing, and the
 export arrives at the app as a one-time token. Only the host library
 filters it: an item that names an existing host — by its name or address,
@@ -278,7 +286,7 @@ button reads the whole library through iCloud again.
 On a Mac GPUI owns the workspace window. The native integration under
 `desktop/src/platform/` presents that same workspace as the quick terminal.
 The shortcut shows it on the display
-under the pointer, as a non-activating overlay — key without making Tether
+under the pointer, as a non-activating overlay — key without making Cordis
 the active app, on every Space, another app's full-screen one on another
 display included — and only a panel can be that. Closing it puts the window
 back at the frame it had, and at the visibility it had. The Dock and the
@@ -315,7 +323,7 @@ this plugin.
 
 Files are SFTP over the same lease: the `sftp` subsystem
 on a remote session, `ssh -s` through a ControlMaster, and this machine's own
-`sftp-server` locally — one client, `tether-files`, over any byte stream.
+`sftp-server` locally — one client, `cordis-files`, over any byte stream.
 Transfers land whole or not at all, and nothing is replaced unless asked.
 The browser is a tab plugin kept in the inspector, and a
 path printed in the terminal opens with ⌘-click, as every terminal link
@@ -351,7 +359,7 @@ An edit copy
 lives under Application Support and goes once it is written back and its
 editor has quit; one with an edit not yet written back stays across launches.
 Previews, and files pasted into a terminal, live in one cache, the same
-place on every machine: `~/.cache/tether` (`previews`, `pasted`), closed to
+place on every machine: `~/.cache/cordis` (`previews`, `pasted`), closed to
 other accounts, never the shared `/tmp`. Each is a folder named by when it
 was made; the app sweeps folders older than a week on a timer, here and on
 each machine a terminal is connected to, rather than checking as it writes
@@ -371,7 +379,7 @@ and iTerm2's OSC 1337 are not drawn: libghostty-vt does not decode them.
 
 Handoff is offered, as Safari offers a page (`Decisions/0033`). Settings ▸
 General ▸ Other Devices serves this Mac's terminals over SSH
-(`tether_ssh::Server`, port 2223, keys only, a shell only) and advertises
+(`cordis_ssh::Server`, port 2223, keys only, a shell only) and advertises
 the terminal in front as a user activity. The activity carries the one key
 the server lets in, made when serving starts: Handoff carries it only to
 devices on the same Apple ID, so nothing is paired or approved. A phone that
@@ -385,7 +393,7 @@ phone falls back to when no address answers (`Decisions/0034`).
 
 On a phone a plugin whose light sweeps is a Live Activity
 (`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap
-on it is `tether://plugin/<id>`, which opens that plugin.
+on it is `cordis://plugin/<id>`, which opens that plugin.
 
 A key file's certificate (`<key>-cert.pub`) is offered with it, an
 expired one is said before dialling, and a host certificate signed by a
@@ -402,7 +410,7 @@ by the desktop over a terminal's login, a kept one, or one of its own
 (`desktop/src/intents.rs`). In Finder a host is a location: the Files
 extension (`apple/Extensions/FileProvider`, its Rust `desktop/file-provider`)
 reads a snapshot of the hosts the desktop keeps in the app's keychain group
-and asks nothing; what would need a question says to open Tether
+and asks nothing; what would need a question says to open Cordis
 (`Decisions/0037`).
 
 A consumer can hand its palette down, and the engine answers the far side's

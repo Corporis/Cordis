@@ -58,7 +58,7 @@ impl Library {
             "trust" => self.set_trust(change, keychain),
             "credentials" => self.adopt_credentials(&change["items"], keychain),
             kind => {
-                Err(format!("The Apple services sent a change Tether does not know (“{kind}”)."))
+                Err(format!("The Apple services sent a change Cordis does not know (“{kind}”)."))
             }
         }
     }

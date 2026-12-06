@@ -4,10 +4,10 @@
 //! work; the system is told, and a click there brings it forward. And a
 //! password prompt in front guards the keyboard while it waits.
 
+use cordis_core::terminal::{Notice, Progress};
+use cordis_desktop_core::split::PaneId;
+use cordis_ui::{Meter, MeterTone};
 use gpui::{Context, Window};
-use tether_core::terminal::{Notice, Progress};
-use tether_desktop_core::split::PaneId;
-use tether_ui::{Meter, MeterTone};
 
 use super::Desktop;
 
@@ -53,7 +53,7 @@ impl Desktop {
         }
     }
 
-    fn living_terminals(&self) -> Vec<tether_desktop_core::live::Live> {
+    fn living_terminals(&self) -> Vec<cordis_desktop_core::live::Live> {
         self.terminals
             .ids()
             .filter_map(|id| {
@@ -64,7 +64,7 @@ impl Desktop {
                     MeterTone::Paused => WARNING,
                 };
                 let title = self.title_of(id).unwrap_or_else(|| self.host_name(id));
-                Some(tether_desktop_core::live::terminal(id.0, &title, done, tint))
+                Some(cordis_desktop_core::live::terminal(id.0, &title, done, tint))
             })
             .collect()
     }
