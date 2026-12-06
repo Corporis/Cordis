@@ -110,7 +110,11 @@ impl MenuView {
             Item::Dot { color, help } => {
                 let dot = menu_dot(Some(paint(*color, 1.0))).id(named(key));
                 match help {
-                    Some(help) => dot.tooltip(tip(help.clone(), ink)).into_any_element(),
+                    Some(help) => dot
+                        .role(gpui::Role::Image)
+                        .aria_label(help.clone())
+                        .tooltip(tip(help.clone(), ink))
+                        .into_any_element(),
                     None => dot.into_any_element(),
                 }
             }

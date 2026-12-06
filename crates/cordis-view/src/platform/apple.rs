@@ -86,6 +86,13 @@ impl ChildSurface {
         // Surface configuration can disable this. Acquiring a drawable must
         // be allowed to return when the compositor has none.
         self.layer.setAllowsNextDrawableTimeout(true);
+        // Metal clears this tag on surface configuration. An untagged child
+        // layer on macOS presents our sRGB bytes in the monitor's own profile.
+        #[cfg(target_os = "macos")]
+        if self.layer.colorspace().is_none() {
+            let srgb = objc2_app_kit::NSColorSpace::sRGBColorSpace();
+            self.layer.setColorspace(srgb.CGColorSpace().as_deref());
+        }
         if self.mask.borrow().is_some() && self.layer.isOpaque() {
             self.layer.setOpaque(false);
         }

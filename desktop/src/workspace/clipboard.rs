@@ -82,6 +82,33 @@ impl Desktop {
     /// ⌘V on the terminal in front.
     pub(crate) fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match cx.read_from_clipboard().and_then(pasted) {
+            #[cfg(target_os = "macos")]
+            Some(Pasted::Text(text)) if text.contains(['\r', '\n']) => {
+                use cordis_desktop_core::dialog::{Dialog, Role};
+
+                let Some(pane) = self.shown() else { return };
+                let Some(live) = self.terminals.live(pane) else { return };
+                let session_id = live.session.id();
+                let dialog =
+                    Dialog::confirm("Paste multiple lines?", None, "Paste", Role::Confirm, vec![]);
+                let answer = crate::platform::ask(window, &dialog);
+                cx.spawn(async move |this, cx| {
+                    let Ok(Some(reply)) = answer.await else { return };
+                    if dialog.affirms(&reply) {
+                        let _ = this.update(cx, |this, _| {
+                            if this.shown() == Some(pane)
+                                && this
+                                    .terminals
+                                    .live(pane)
+                                    .is_some_and(|p| p.session.id() == session_id)
+                            {
+                                this.send_one(pane, Input::Paste(text));
+                            }
+                        });
+                    }
+                })
+                .detach();
+            }
             Some(Pasted::Text(text)) => self.send(Input::Paste(text)),
             Some(other) => {
                 if let Some(pane) = self.shown() {

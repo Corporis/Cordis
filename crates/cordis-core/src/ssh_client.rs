@@ -256,7 +256,7 @@ impl SshClient {
             shell,
             size,
             options,
-            Connection::OpenSsh(self),
+            Some(Connection::OpenSsh(self)),
             None,
             None,
             history,

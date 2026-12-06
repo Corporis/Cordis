@@ -34,7 +34,7 @@ impl TerminalView {
             f32::from(event.position.y - self.bounds.origin.y),
         );
         let (row, column) = self.grid.cell_at(x, y);
-        let shift = event.modifiers.shift;
+        let shift = event.modifiers.shift || self.dimmed;
         let route = match (&mut self.wheel_claim, shift) {
             (Some(claim), false) => claim(Wheel { lines, row, column }, cx),
             _ => WheelRoute::Pass,

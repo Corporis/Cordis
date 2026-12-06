@@ -120,13 +120,16 @@ impl Desktop {
         if let Some(terminal) = self.terminals.get_mut(id) {
             terminal.command = None;
         }
-        let mut pane = self.terminal_pane(id, session, surface, window, cx);
+        let mut pane = self.terminal_pane(id, Arc::clone(&session), surface, window, cx);
         pane.refresh_labels();
         // A reconnect: the screen kept while it dialled is let go.
         if let Some(previous) = self.terminals.attach(id, pane) {
             previous.close();
         }
         self.attach_plugins(id);
+        // Discover the remote shell while it can still be distinguished from
+        // the next tab opened on the same connection.
+        self.ask_shell_tty(id, &session);
         self.sync(cx);
     }
 

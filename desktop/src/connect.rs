@@ -44,7 +44,7 @@ pub const TERM: &str = "xterm-256color";
 /// graphics backend, so that clients such as Codex enable Kitty graphics.
 /// `TERM` still describes the text capabilities.
 pub(crate) fn environment() -> Vec<(String, String)> {
-    vec![("TERM_PROGRAM".into(), "cordis-ghostty".into())]
+    vec![("TERM_PROGRAM".into(), "cordis-ghostty".into()), ("COLORTERM".into(), "truecolor".into())]
 }
 pub const SCROLLBACK: usize = 10_000;
 

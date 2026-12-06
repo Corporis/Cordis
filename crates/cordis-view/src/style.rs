@@ -31,9 +31,8 @@ pub struct TerminalStyle {
     pub fonts: Fonts,
     /// The least margin at the sides of the grid, in points.
     pub padding: f32,
-    /// See-through, at this opacity: the grid's background is clear, so
-    /// whatever the host draws behind the view shows, and a program's own
-    /// backgrounds are drawn at this opacity. `None` is opaque.
+    /// Opacity of the host's backdrop beneath a clear grid background.
+    /// On macOS, colored cell fills stay solid. `None` makes the grid opaque.
     pub glass: Option<f32>,
 }
 

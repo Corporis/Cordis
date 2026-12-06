@@ -288,7 +288,7 @@ impl Connection {
                     shell,
                     size,
                     options,
-                    self.clone(),
+                    Some(self.clone()),
                     None,
                     None,
                     history,

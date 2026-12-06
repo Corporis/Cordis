@@ -288,7 +288,7 @@ impl TerminalView {
     }
 
     fn tracking(&self) -> MouseTracking {
-        self.frame.as_ref().map(|frame| frame.mouse).unwrap_or_default()
+        self.frame.as_ref().filter(|_| !self.dimmed).map(|frame| frame.mouse).unwrap_or_default()
     }
 
     /// A window point, in this view's points from its top left.

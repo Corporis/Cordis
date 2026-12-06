@@ -54,13 +54,22 @@ fn main() {
     if let Some(out) = std::env::var_os("CORDIS_SNAPSHOT_DIR") {
         return snapshot::pages(out.into());
     }
+    let open = open_argument(std::env::args().skip(1));
+    #[cfg(target_os = "macos")]
+    let _instance = match platform::mac_instance::claim(open.as_deref()) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("cordis-desktop: {error}");
+            std::process::exit(1);
+        }
+    };
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     platform::load_apple_services();
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     platform::notifications::install();
     // A launch by a password manager's export: before the scene connects.
     platform::catch_activities();
-    let open = open_argument(std::env::args().skip(1));
     if let Err(error) = workspace::run(open) {
         eprintln!("cordis-desktop: {error}");
         std::process::exit(1);

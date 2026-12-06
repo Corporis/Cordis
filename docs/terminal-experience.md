@@ -1,5 +1,8 @@
 # Terminal controls
 
+On macOS, opening Cordis again brings the existing workspace forward.
+Launching the executable with `--open <host>` opens the saved host there.
+
 Copy (⌘C) and Paste (⌘V) are workspace commands, changed like any other in
 **Settings → Key Bindings**. Drag across terminal text to select it.
 
@@ -8,10 +11,10 @@ A separate CJK / wide-character family controls Chinese and other wide glyphs;
 missing glyphs continue through system fallback. Font changes apply immediately
 and persist. Font size is in the same page and persists across launches.
 
-Multi-line pastes always ask for confirmation. Single-line pastes ask at 4096
-UTF-16 code units by default; the threshold is configurable. Cancel sends nothing.
-The clipboard payload is captured before asking, then sent as a semantic paste
-so the terminal engine can honor bracketed-paste mode.
+On macOS, pasting text that contains a line break opens a confirmation.
+Cancel leaves the terminal untouched. Paste sends the captured text to the
+original pane if its session is still active and selected, including when
+broadcast input is on. The terminal engine honors bracketed-paste mode.
 
 The status bar distinguishes `Exited (0)`, other exit codes, `Closed`, and
 `Connection lost`. Hovering a connection failure exposes its cause. Final output
@@ -51,10 +54,13 @@ paste confirmation is open; run `exit 0` and `exit 7`; disconnect an SSH transpo
 ### Native terminal presentation
 
 Appearance settings separate terminal light/dark appearance from ANSI color
-style. Soft is the app default; Classic preserves the original colors. Named ANSI
-slots keep their meaning, and explicit RGB output is untouched. The palette
-used for the selected tab, terminal background and remote color-query responses
-is the same. Soft Light's dim gray was adjusted to meet the text contrast floor.
+style. Classic is the default. Soft offers a muted palette. Shells receive
+`COLORTERM=truecolor` locally and over SSH when the server accepts it. Named
+ANSI slots use the selected palette. On macOS, Frosted Glass adjusts the
+backdrop opacity. ANSI and RGB highlights stay solid even at 50% opacity,
+and the terminal layer uses sRGB. The selected tab, terminal background and
+remote color-query responses share one palette. Soft Light's dim gray was
+adjusted to meet the text contrast floor.
 
 Terminal padding is adjustable from 0 to 40 points and defaults to 16.
 Changing it refits the PTY and updates input/selection geometry. Font choices

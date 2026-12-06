@@ -88,7 +88,7 @@ impl Local {
             shell,
             self.size,
             self.options,
-            crate::Connection::Local,
+            Some(crate::Connection::Local),
             terminal_name,
             process_id,
             self.history,

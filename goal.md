@@ -1,4 +1,81 @@
-# Cordis 打磨目标
+# Cordis 与 Nervi 的 macOS 打磨目标
+
+在 Mac 上用 Cordis 连到主机，在 tmux 里开始工作，然后切到别的应用。任务需要输入时，用户能从 Nervi 看到是哪台机器上的哪个任务，再从 Cordis 的任务列表回到原来的终端。即使连接中断、任务结束或窗口藏在另一个屏幕上，用户也能辨认当前状态，知道接下来可以做什么。
+
+本轮以这条工作流和两款应用各自的日常体验为范围。Cordis 管理终端、连接和焦点。每台机器的 Nervi hub 决定任务状态、顺序及通知投递。菜单栏应用和 Cordis 插件都呈现 hub 的快照。本轮清单按 2026-12-06 的源码整理，勾选表示场景已在本轮验收。
+
+## P0 · 打通从任务到终端的路径
+
+- [x] **安装后能收到任务，也能操作。** 本轮开始时，Nervi 插件清单只声明了 `network` 和 `storage.plugin`，后台页还调用 `network.put`、`network.post`、`host.ensureCompanion` 和 `host.settingsSnapshot`。Cordis 分别要求 `network.write` 和 `companion`。先对齐清单与调用，再走一次首次安装、一次旧版更新。验收时从 hub 未运行开始，在已安装 Nervi.app 的 Mac 上启用插件，确认 hub 启动、刷新成功，并且在 Nervi 设置中改动的颜色能反映到 Cordis。撤销对应授权后，受限操作应停止，恢复授权后可继续。[宿主权限契约](docs/plugins.md#web-plugin-host) · [Nervi 插件清单](https://github.com/Corporis/Nervi/blob/dev/surfaces/cordis/manifest.json)
+- [x] **同一台主机开两个终端也能找对。** 在同一主机、同一目录打开两个标签页，只在第二个发起会请求输入的任务。对照菜单栏面板与 Cordis 列表中的任务、主机和状态，再从 Cordis 点开任务。焦点应落到第二个终端，下一次键入也送到那里。在另一个 tmux pane 里重复一次。关闭目标后再点旧条目，应保留可辨认的结果，其他终端的焦点和输入不受影响。[终端标记与定位](docs/plugins.md#tab-indicators)
+- [x] **通知点得回去，重连后也不会重放。** 让两款应用同时运行，分别验证已启用通知、已静音和 macOS 拒绝通知三种情况。对 hub 指定的每个接收实例，同一通知只投递一次。点击 Cordis 的通知能定位到仍存在的任务。任务列表在通知关闭时仍可用。重新打开列表、重载插件、重新连上 hub 后，旧通知都不应再响。[Nervi 插件的通知流程](https://github.com/Corporis/Nervi/blob/dev/surfaces/cordis/README.md)
+- [x] **分得清是终端断线，还是任务数据过期。** 用测试主机分别断开 SSH、断开远端 Nervi hub。前者在 Cordis 保留可复制的最后一屏，显式重连后可接回仍存在的 tmux 会话。后者在 Nervi 保留该机最后一份任务并标为离线。恢复后用原任务核对主机、会话和状态，列表里应只有一条记录。
+
+## P1 · 打磨两款 Mac 应用的日常操作
+
+| 场景 | 验收动作与通过条件 |
+| --- | --- |
+| Cordis 快速终端与窗口 | 从另一个应用用全局快捷键召出、隐藏、再召出。核对活动分屏、当前目录与未提交的命令行都还在。接外屏时把指针移到另一屏重复一次，召出位置跟随指针，收起后窗口回到原处。 |
+| Cordis 输入与焦点 | 在分屏里用中文输入法选词，打开 ⌘F 搜索滚动历史，再按 Esc 回终端。候选词按回车只提交一次。粘贴多行后取消，终端不收到内容。确认时只送到当前分屏。 |
+| Cordis 设置与终端空间 | 在 860×520 和 1100×700 两档窗口、浅色与深色下检查设置分段控件、长主机名、标签页和检查器。当前选项可辨，主要控件能点到。开关检查器后，终端按实际可用宽度重排，光标与选区仍对齐。 |
+| Nervi 通知与再次打开 | 分别允许、拒绝系统通知，确认两种情况下都能看到任务。启用 Hide When Idle 后让任务清空，从 Finder 再开 Nervi.app，应显示面板或设置。已完成的欢迎页不会重现。 |
+| Nervi 菜单栏与键盘 | 用空列表、一个任务、60 个含长标题及路径的任务检查面板。用方向键选行、空格展开、回车打开，Esc 逐层返回。展开末行后能看到详情，状态变化时仍能认出原来选中的任务。在深浅外观及「增强对比度」下核对离线标记和键盘焦点。 |
+| Nervi 保持唤醒 | 仅远端有任务时记录本机休眠断言，再开始一个本机任务并开启保持唤醒。用 `pmset -g assertions` 核对 Nervi 的断言与设置页一致。暂停、任务结束或 hub 离线后断言应释放。如启用了合盖保持唤醒，再单独验证关闭该选项后恢复系统休眠。 |
+
+## 如何验收
+
+在已安装 Nervi.app 的测试 Mac 上，从 Nervi 仓库运行 `./scripts/nervi.sh --cordis` 安装或更新插件。若 Cordis 已打开，在「设置 → 扩展」中重载 Nervi。在已接入 Nervi hub 和任务钩子的测试主机上，用 Cordis 打开两个相同目录的终端，各运行一次 `tty` 并记下设备名。在第二个终端发起需要用户回应的任务，用设备名核对标记和通知最终把焦点送到了哪里。[插件安装说明](https://github.com/Corporis/Nervi/blob/dev/surfaces/cordis/README.md)
+
+**开始时的基线（2026-12-06）。** 在 Cordis `40a8beb`、Nervi `b4917f5` 下，插件模型测试 35 项全部通过。当时首次安装的权限、系统通知和窗口焦点尚待联合实测，结果见下表。Nervi 上轮的首启、离线恢复和面板可读性记录可供前后对照。[Nervi 上轮验收记录](https://github.com/Corporis/Nervi/blob/dev/goal.md)
+
+| 入口（各自在仓库根目录执行） | 能回答的问题 |
+| --- | --- |
+| Cordis · `python3 scripts/check.py --job apple --job desktop --job gpui-release` | Mac 服务、桌面交互和发布配置是否通过仓库已有检查？ |
+| Nervi · `python3 scripts/check.py`、`node --test testing/cordis/model.test.cjs` | hub、Mac 应用以及插件对同一快照的排序、标记、通知处理是否符合各自契约？ |
+| Nervi · `./scripts/nervi.sh --verify-remote`（测试机的 17890 端口须空闲） | 模拟远端掉线再恢复时，上一次快照里的任务是否保留并正确更新？ |
+| Cordis · `./scripts/cordis.sh --snapshot build/snapshot`<br>Nervi · `./scripts/nervi.sh --snapshot target/snapshot` | 两款应用在样例数据下的布局、间距和文字截断是否出现回归？ |
+
+**完成条件。** P0 四条路径全部走通，P1 六个场景逐项满足表中的通过条件。每条记录写明两个仓库的提交、macOS 版本、步骤及实际表现。视觉问题附前后截图。涉及系统权限、跨屏焦点、通知回跳和休眠的项目用 Mac 实测。受设备或权限限制的项目标为「待实测」，补验通过后再勾选。
+
+### 本轮验收记录
+
+**本轮已完成，P0 四项、P1 六项均已通过。** 2026-12-06 在 macOS 27.0.1（26A434）实测。Cordis 基于 `40a8beb`，Nervi 基于 `b4917f5`，均包含本轮工作区修改。按本轮确认的范围，省略在全新 macOS 登录账号下重复首启。
+
+| 项目 | 已验证 | 待实测 |
+| --- | --- | --- |
+| P0 安装与权限 | 在两个临时用户目录中，通过 Cordis.app 分别全新安装、从旧清单更新。两次均只安装了一份插件，写入六个 hub 地址和一个伴随应用地址。hub 已停止时打开 Cordis，向 Launch Services 注册新构建的 Nervi.app 后，插件自动重试并启动包内的 `nervi-hub`，建立订阅。点击刷新后 hub 日志新增一条 refresh。在 Nervi 设置中将「Needs You」从橙色改为绿色，Cordis 标签与状态条相同位置的像素均从 RGB(253,167,53) 变为 RGB(52,210,102)。在 Cordis 设置中撤销授权，持久授权变为 0、订阅减少一个，界面显示 Disconnected；重新允许后恢复 7 条授权、订阅和任务计数。 | 已通过。 |
+| P0 定位 | 本地和通过回环 OpenSSH 连接的两个同目录标签页均通过。远端第一页为 `/dev/ttys005`，第二页为 `/dev/ttys007`。从第一页点击第二页的任务后，实际键入的 `echo $TTY` 返回了后者。tmux 两分屏中从 `%0` 点任务，随后的命令在 `%1` 执行。Nervi 与 Cordis 同时显示 `upgrade` 请求批准，Nervi 展开行显示机器 RoydeMacBook-Air、操作 Permission: Bash，与 hub 快照及 Cordis 当前主机一致。关闭目标后再点击旧任务，列表保留并显示警示，同目录的另一终端未接收输入。 | 已通过。 |
+| P0 通知 | 给两个测试应用允许通知后，同一请求在通知中心各出现一次，hub 收到两个不同 ID 的成功回执。选中设备 `/dev/ttys002` 后点击 Cordis 系统通知，随后的键入到达请求所属的 `/dev/ttys005`。打开列表、重载插件并重建订阅，回执数保持 2。另用两个独立的测试包在系统提示里各选 Don’t Allow，任务仍显示在两边。暂停后产生的新请求正常标记为需要输入，通知中心与回执均无新增。修复 hub 后恢复通知并再次切断、重建真实 SSE 连接，静音期间的旧请求也没有补发。 | 已通过。 |
+| P0 断线 | 切断回环 OpenSSH 连接，选择 Not Now 后能选中并复制最后一屏的测试串。修复 tmux 客户端识别后，显式重连前后的 `list-clients` 均为 `cordis-qa-polish $0 @0 %1 /dev/ttys005`，右侧原分屏仍显示 `CORDIS-SSH-RECONNECT-PROOF`。Nervi 的 `--verify-remote` 另行切断并恢复测试远端通道，在在线、离线、再次在线三个阶段逐一比对机器、任务 ID、终端主机与设备、状态及记录数，全部一致，离线阶段保留任务并显示 Offline。 | 已通过。 |
+
+| P1 项目 | 本轮实测进度 |
+| --- | --- |
+| Cordis 快速终端 | 已通过。从另一个原生应用用全局快捷键召出和收起，两个屏幕分别得到 2560×470 和 1440×844 的快速终端。收起后焦点回到原应用。恢复普通窗口后位置和大小与原来的 1100×700 窗口一致。右分屏仍为 `/dev/ttys005`，先前留在命令行的 `pwd` 按回车后输出原工作目录。 |
+| Cordis 输入与焦点 | 已通过。在右分屏用系统简体拼音输入「你好」，选词回车时终端没有执行命令，下一次回车只写入一份「你好」。修复搜索框首字后失焦，⌘F 连续输入 `needle` 能在滚动历史里选中匹配，回车切换结果，Esc 后输入回到原来的 `/dev/ttys010`。多行粘贴取消后两个分屏均收到 0 字节，确认后仅右分屏收到与剪贴板逐字节相同的 36 字节。 |
+| Cordis 设置与终端空间 | 已通过。860×520、1100×700 两档都在深浅外观中点击了主机设置的 Direct 与 Tunnel，选中底色和对应字段随之改变。长 SSH 别名、标签和 Files 按钮可见可用。小窗开关 Files 时，双分屏当前终端的列数为 50→26→50，单分屏为 104→55→104。大窗分别为 65→41→65 和 134→85→134。两档窗口均在打开、收起检查器前后把光标定位到第 2 行第 6 列，并用鼠标选中、复制了第 1 行的完整测试串。 |
+| Nervi 通知与再次打开 | 已通过。两个独立测试包分别在系统提示里选择允许、拒绝通知，均能看到任务。开启 Hide When Idle 并清空任务后，从 Finder 再开 Nervi.app，原进程显示空面板。关闭重开后直接回到面板。此前在本机临时配置里走完五页引导，修复并复测了最后一步悬停时的崩溃。 |
+| Nervi 菜单栏与键盘 | 已通过。用空列表、一个任务及 60 个长标题和长路径任务分别打开原生面板。方向键选到末行，空格展开后可见完整详情区域，Esc 先收起再关闭。将选中的末项改为需要输入后，修复了视口留在旧位置的问题。现在高亮和详情随同一任务移动，按回车后 Finder 打开了它自己的长路径。系统深浅外观各自搭配增强对比度开和关，四种组合均能读到 Offline，键盘焦点可见。[修复前](docs/images/nervi-focus-before.png) · [修复后](docs/images/nervi-focus-after.png) |
+| Nervi 保持唤醒 | 已通过。只有远端任务时本机工作数为 0，`pmset -g assertions` 查不到 Nervi 的断言。新增一个本机任务后，设置页显示 1 个 agent 正在工作，同一进程持有 `PreventUserIdleSystemSleep`。暂停后断言释放，恢复后重新出现。结束本机任务或在工作中断开 hub，断言均释放。断开后实测连续 8.5 秒无断言。测试时合盖保持唤醒为关闭。 |
+
+最终复验通过了 Cordis 的 `apple`、`desktop`、`gpui-release` 三组检查、Nervi 的 `macos` 检查和 36 项插件模型测试。重新渲染后，Cordis 的 21 张快照与本轮早先的快照逐像素一致。Nervi 的 16 张中，15 张逐像素一致，展开任务的详情页仅有两处时间从 22:09 更新为 22:56。两款应用包均通过了 `codesign --verify --deep --strict`。打包时修复了 Xcode 将相对资源输出目录解析到另一个仓库的问题。
+
+### 追加验收 · 单实例与颜色
+
+2026-12-06 在同一台 Mac 上，用两款应用的新构建和独立测试偏好完成以下检查。
+
+| 项目 | 实测结果 |
+| --- | --- |
+| 单实例 | Cordis 和 Nervi 各从冷启动并发运行六次，每组都只留下一个进程，另外五个正常退出。`open -n` 再次打开时沿用原进程。Cordis 的 `--open` 在原工作区打开指定主机，Nervi 再次打开时显示已有面板，`nervi://settings` 在同一进程打开设置。强制结束两个测试实例后，两款应用均能重新启动并继续接受打开请求。 |
+| Cordis 中的 Nervi 计数 | 已重载插件并打开任务列表。在线页脚依次显示运行中、需要输入的两个彩点及数量，状态名称留在悬停提示中。两个计数都为零时显示两个 0。[修改前](docs/images/nervi-counts-before.png) · [修改后](docs/images/nervi-counts-after.png) |
+| Nervi 状态色 | 在「Settings → Appearance → Status Colors」打开 Monitor 的系统选色器，输入 `#238EB7`，保存值与输入一致。点击绿色预设后得到 `#30D158`，点击 Default 后恢复 Monitor 默认紫色 `#BF5AF2`。 |
+| Cordis 终端颜色 | 同一窗口、同一组 ANSI 与 RGB 色块，在深色 Frosted Glass、50% 不透明度下对照截图。指定红色 `#FF3B30` 的屏幕 sRGB 取样从 `#B45551` 恢复为 `#FF3B30`。八个 RGB 色块各通道与输入最多相差 2 级，窗口底色两次取样均为 `#68696C`。[修复前](docs/images/macos-terminal-glass-before.png) · [修复后](docs/images/macos-terminal-glass-after.png) |
+
+---
+
+<details>
+<summary>2026-12-04 Cordis 原打磨计划与进度（历史记录）</summary>
+
+## Cordis 打磨目标（2026-12-04）
 
 2026-12-04 调研。对照对象：iPhone 上的 Termius、Blink、Prompt 3、Secure ShellFish、
 La Terminal、WebSSH、Moshi、Echo、Pocketty；桌面上的 Ghostty、iTerm2、Warp、WezTerm、
@@ -403,3 +480,5 @@ Connect to Host、Run Command、Upload / Download。ShellFish 和 WebSSH 都有�
 - LUMI：<https://docs.lumi-supercomputer.eu/firststeps/loggingin>；CSC：<https://docs.csc.fi/support/wn/comp-new/>；
   NSC：<https://nsc.liu.se/support/2fa/power-user/>；PDC：<https://support.pdc.kth.se/doc/login/ssh_login/>
 - PerSourcePenalties：<https://lists.mindrot.org/pipermail/openssh-unix-dev/2025-September/042118.html>
+
+</details>

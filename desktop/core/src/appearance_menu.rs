@@ -164,7 +164,7 @@ mod tests {
         let prefs = Preferences::default();
         let menu = |id| entries(id, &prefs, &faces()).unwrap();
         assert_eq!(ticked(&menu(SCHEME)), ["System"]);
-        assert_eq!(ticked(&menu(THEME)), ["Soft"]);
+        assert_eq!(ticked(&menu(THEME)), ["Classic"]);
         assert_eq!(ticked(&menu(OPACITY)), ["60%"]);
         assert_eq!(menu(OPACITY).len(), 11);
         assert_eq!(ticked(&menu(TAB_LAYOUT)), ["Horizontal"]);

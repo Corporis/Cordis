@@ -148,6 +148,7 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
     "CFCGTypes",
     "CFPreferences",
+    "CFData", "CFDate", "CFMessagePort", "CFRunLoop", "CFString",
 ] }
 # The inspector's web view, on a Mac. Devtools, transparency and fullscreen stay off;
 # those call private WebKit entry points.

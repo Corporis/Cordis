@@ -183,7 +183,7 @@ impl Desktop {
         self.send_one(id, input);
     }
 
-    fn send_one(&self, id: PaneId, input: Input) {
+    pub(super) fn send_one(&self, id: PaneId, input: Input) {
         if !self.is_live(id) {
             return;
         }

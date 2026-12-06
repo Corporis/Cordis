@@ -99,7 +99,7 @@ pub(super) fn answer_find(
 impl Desktop {
     /// Starts looking for `pane`'s remote shell tty unless it is known or
     /// being looked for, as a surface asking for it does.
-    pub(super) fn ask_shell_tty(&mut self, pane: PaneId, session: &cordis_core::TerminalSession) {
+    pub(crate) fn ask_shell_tty(&mut self, pane: PaneId, session: &cordis_core::TerminalSession) {
         if session.terminal_name().is_some() || session.local_process_id().is_some() {
             return;
         }
@@ -132,8 +132,6 @@ impl Desktop {
             })
             .filter_map(|(other, live)| ttys.known(other, live.session.id()))
             .collect();
-        let frame = session.frame();
-        let size = (clamp(frame.columns), clamp(frame.rows));
         let reserved: Vec<BoxFuture<Option<Vec<String>>>> = match super::surface::lease(&session) {
             Some(plugin_lease) => self
                 .plugins
@@ -145,14 +143,12 @@ impl Desktop {
         };
         self.runtime.spawn(async move {
             tokio::time::sleep(SETTLE).await;
-            let tty = find(&connection, size, &taken, reserved).await;
+            // The first layout resizes the shell after attachment.
+            let size = session.size();
+            let tty = find(&connection, (size.columns, size.rows), &taken, reserved).await;
             ttys.found(pane, id, tty);
         });
     }
-}
-
-fn clamp(value: u32) -> u16 {
-    u16::try_from(value).unwrap_or(u16::MAX)
 }
 
 /// `ShellTTY.find`: the sibling pty of this size that is no other

@@ -334,7 +334,7 @@ impl Dial {
             shell,
             size,
             options,
-            crate::Connection::Remote(connection),
+            Some(crate::Connection::Remote(connection)),
             None,
             None,
             history,

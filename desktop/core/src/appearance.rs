@@ -71,21 +71,21 @@ impl Scheme {
 /// over a see-through window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Theme {
-    #[default]
     Soft,
+    #[default]
     Classic,
     Frosted,
 }
 
 impl Theme {
-    pub const ALL: [Self; 3] = [Self::Soft, Self::Classic, Self::Frosted];
+    pub const ALL: [Self; 3] = [Self::Classic, Self::Soft, Self::Frosted];
 
     /// Anything unknown is the default.
     pub fn parse(value: &str) -> Self {
         match value {
-            "classic" => Self::Classic,
+            "soft" => Self::Soft,
             "frosted" => Self::Frosted,
-            _ => Self::Soft,
+            _ => Self::default(),
         }
     }
 
@@ -138,7 +138,7 @@ pub const LIGHT: Colors = Colors {
     ],
 };
 
-/// `Palette.softDark`, the default.
+/// `Palette.softDark`, the muted dark preset.
 pub const SOFT_DARK: Colors = Colors {
     background: 0x171B22,
     foreground: 0xD8DEE9,
@@ -294,7 +294,8 @@ mod tests {
             assert_eq!(Theme::parse(theme.stored()), theme);
         }
         assert_eq!(Scheme::parse("sepia"), Scheme::System);
-        assert_eq!(Theme::parse("neon"), Theme::Soft);
+        assert_eq!(Theme::parse("neon"), Theme::Classic);
+        assert_eq!(Theme::parse("soft"), Theme::Soft);
         assert_eq!(Theme::Frosted.label(), "Frosted Glass");
     }
 

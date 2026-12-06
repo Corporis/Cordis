@@ -275,24 +275,32 @@ impl Core {
             return Err(NO_NAME.into());
         }
         self.attach_by_typing(&session, window, self.surface.shell_waits())?;
-        self.learn_tty(lease.as_ref(), &before.unwrap_or_default(), &session.id).await;
+        self.learn_tty(lease.as_ref(), None, &before.unwrap_or_default(), &session.id).await;
         Ok(())
     }
 
     /// Polls `list-clients` until the client this terminal just started on
     /// `session` shows, and keeps its tty so the next switch is
     /// `switch-client` rather than a line typed into tmux.
-    async fn learn_tty(&self, lease: &dyn Lease, before: &str, session: &str) {
+    async fn learn_tty(&self, lease: &dyn Lease, tty: Option<&str>, before: &str, session: &str) {
+        let epoch = self.epoch();
         for _ in 0..15 {
             self.host.sleep(Duration::from_millis(200)).await;
-            if self.is_closed() || self.shell_session().is_some() {
+            if self.is_closed() || self.shell_session().is_some() || self.epoch() != epoch {
                 return;
             }
             let after = client_listing(lease).await;
-            if let Some(tty) =
-                self.surface.tty().or_else(|| clients::newcomer(before, &after, session))
-            {
-                self.note_shell(Some(tty), Some(session.to_owned()));
+            let known = tty.map(str::to_owned).or_else(|| self.surface.tty());
+            let found = match known {
+                Some(tty) => {
+                    (clients::session_for(&tty, &after).as_deref() == Some(session)).then_some(tty)
+                }
+                None => clients::newcomer(before, &after, session),
+            };
+            if let Some(tty) = found {
+                if self.epoch() == epoch {
+                    self.note_shell(Some(tty), Some(session.to_owned()));
+                }
                 return;
             }
         }
@@ -361,7 +369,11 @@ impl Core {
         if self.is_closed() {
             return Ok(());
         }
-        self.attach_by_typing(chosen, window, waits)
+        self.attach_by_typing(chosen, window, waits)?;
+        // A hidden inspector polls infrequently. Remember the confirmed client
+        // now so a link lost before its next poll can still resume this session.
+        self.learn_tty(lease.as_ref(), Some(tty), "", &chosen.id).await;
+        Ok(())
     }
 
     /// Types the attach at the shell's prompt, when `waits` says that is

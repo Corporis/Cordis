@@ -215,13 +215,26 @@ impl Desktop {
         machine_name(host, self.local_machine())
     }
 
+    fn shell_target(&self, pane: PaneId, machine: &str) -> Option<TerminalTarget> {
+        let session = &self.terminals.live(pane)?.session;
+        let tty = session
+            .terminal_name()
+            .map(str::to_owned)
+            .or_else(|| self.plugins.shell_ttys.known(pane, session.id()))?;
+        Some(TerminalTarget::new(machine, &tty))
+    }
+
     pub(crate) fn plugin_indicator(&self, pane: PaneId) -> Option<TabIndicator> {
         let machine = self.terminal_machine(pane)?;
-        let tty = self.terminals.live(pane)?.session.terminal_name().map(str::to_owned);
-        let targets: Vec<_> = tty
+        let targets: Vec<_> = self
+            .shell_target(pane, &machine)
             .into_iter()
-            .chain(self.plugins.attachments.shown_terminals(pane))
-            .map(|tty| TerminalTarget::new(&machine, &tty))
+            .chain(
+                self.plugins
+                    .attachments
+                    .shown_terminals(pane)
+                    .map(|tty| TerminalTarget::new(&machine, &tty)),
+            )
             .collect();
         self.plugins
             .registry
@@ -243,21 +256,16 @@ impl Desktop {
                 })
                 .collect();
             candidates.sort_unstable();
-            if let Some(id) = candidates.iter().copied().find(|id| {
-                self.terminals.live(*id).is_some_and(|pane| {
-                    pane.session
-                        .terminal_name()
-                        .is_some_and(|tty| TerminalTarget::new(&target.host, tty) == *target)
-                })
-            }) {
-                return Some(id);
-            }
             if let Some(id) = candidates
-                .into_iter()
-                .find(|id| self.plugins.attachments.claim_terminal(*id, &target.terminal))
+                .iter()
+                .copied()
+                .find(|id| self.shell_target(*id, &target.host).as_ref() == Some(target))
             {
                 return Some(id);
             }
+            return candidates
+                .into_iter()
+                .find(|id| self.plugins.attachments.claim_terminal(*id, &target.terminal));
         }
         let directory = std::path::Path::new(request.directory.as_deref()?);
         self.terminals

@@ -305,8 +305,9 @@ impl Desktop {
             ChromeEvent::NewTab => self.open(None, window, cx),
             ChromeEvent::Renamed(_, name) => self.finish_rename(&name),
             ChromeEvent::RenameCancelled => self.renaming = None,
-            ChromeEvent::Find(text) => self.find_text(&text, cx),
-            ChromeEvent::FindStep { older } => self.find_step(older, window, cx),
+            // The field keeps the keyboard while the query or selected match changes.
+            ChromeEvent::Find(text) => return self.find_text(&text, cx),
+            ChromeEvent::FindStep { older } => return self.find_step(older, window, cx),
             ChromeEvent::FindEnded => self.end_find(window, cx),
             ChromeEvent::PickHost(index) => {
                 if let Some(id) = self.picker_ids.get(index).cloned() {

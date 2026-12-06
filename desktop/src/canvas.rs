@@ -337,7 +337,7 @@ impl Desktop {
                 Some(rect) => cover.filter(|cover| cover.intersects(rect)).or(own),
                 None => cover,
             };
-            let dimmed = matches!(self.terminals.stage(id), Some(Stage::Down(_)));
+            let dimmed = matches!(self.terminals.stage(id), Some(Stage::Down(_) | Stage::Ended));
             pane.view.update(cx, |view, _| {
                 view.set_covered(covered.map(bounds));
                 view.set_dimmed(dimmed);
@@ -346,12 +346,12 @@ impl Desktop {
     }
 
     /// What a pane shows over itself, as the session view did: a spinner
-    /// while it connects or asks, the session's end once its shell exited.
+    /// while it connects or asks. Keep a finished terminal available for copying.
     fn pane_state(&self, id: PaneId) -> Option<PaneState> {
         match self.terminals.stage(id)? {
             Stage::Connecting | Stage::Asking => Some(PaneState::Busy),
-            Stage::Ended => Some(PaneState::Ended),
-            Stage::Connected | Stage::Down(_) => None,
+            Stage::Ended if self.terminals.live(id).is_none() => Some(PaneState::Ended),
+            Stage::Connected | Stage::Down(_) | Stage::Ended => None,
         }
     }
 

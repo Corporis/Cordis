@@ -27,6 +27,7 @@ pub(super) async fn pump<P: Producer>(
     shared: Arc<Shared>,
     mut producer: P,
     mut inbox: tokio::sync::mpsc::UnboundedReceiver<Command>,
+    master: Option<crate::SshClient>,
 ) {
     let mut paused = false;
     let mut hold: Option<Instant> = None;
@@ -127,10 +128,18 @@ pub(super) async fn pump<P: Producer>(
                         // its own terms; without one, the channel went away
                         // underneath us.
                         let status = *shared.exit_status.lock().expect("exit status lock poisoned");
-                        shared.finish(match status {
-                            Some(status) => Ending::Exited(status),
-                            None => Ending::Lost("the shell closed".to_owned()),
-                        });
+                        let ending = match (status, &master) {
+                            // A remote shell can itself exit 255. Ask the same control
+                            // socket before treating ssh's reserved status as a lost link.
+                            (Some(255), Some(client))
+                                if !client.master_running().await =>
+                            {
+                                Ending::Lost(format!("The SSH connection to {} closed.", client.target()))
+                            }
+                            (Some(status), _) => Ending::Exited(status),
+                            (None, _) => Ending::Lost("the shell closed".to_owned()),
+                        };
+                        shared.finish(ending);
                         return;
                     }
                 }

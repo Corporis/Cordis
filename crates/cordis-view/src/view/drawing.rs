@@ -169,10 +169,11 @@ impl TerminalView {
         self.style.font_points * self.grid.scale
     }
 
-    /// See-through over glass, with a program's own backgrounds drawn at
-    /// the glass's opacity; opaque otherwise.
+    /// On macOS, vibrancy belongs to the backdrop. Keep colored terminal
+    /// cells opaque so compositing the window preserves ANSI and RGB fills.
     pub(super) fn apply_glass(&self) {
         self.layer.set_translucent(self.style.glass.is_some());
+        #[cfg(not(target_os = "macos"))]
         if let Some(surface) = &self.surface {
             surface.set_cell_background_opacity(self.style.glass.unwrap_or(1.0));
         }

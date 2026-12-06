@@ -19,6 +19,8 @@ mod mac_columns;
 #[cfg(target_os = "macos")]
 mod mac_dialog;
 #[cfg(target_os = "macos")]
+pub(crate) mod mac_instance;
+#[cfg(target_os = "macos")]
 mod mac_menu;
 #[cfg(target_os = "macos")]
 mod mac_open;
@@ -336,6 +338,8 @@ pub enum CloseDecision {
 /// has no menu bar to quit from.
 #[cfg_attr(target_os = "ios", allow(dead_code))]
 pub enum Command {
+    #[cfg(target_os = "macos")]
+    Reopen(Option<String>),
     Quit,
     #[cfg(target_os = "macos")]
     PluginNotification {

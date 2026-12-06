@@ -264,7 +264,7 @@ impl Default for TerminalAppearance {
             padding: 12,
             vertical_tabs: false,
             scheme: Scheme::System,
-            theme: Theme::Soft,
+            theme: Theme::default(),
             opacity: appearance::DEFAULT_OPACITY,
         }
     }

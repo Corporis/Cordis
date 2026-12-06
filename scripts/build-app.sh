@@ -39,6 +39,7 @@ done
 [[ "$CONFIG" == debug || "$CONFIG" == release ]] || { echo "--config must be debug or release" >&2; exit 2; }
 
 mkdir -p "$output_dir"
+output_dir="$(cd "$output_dir" && pwd -P)"
 destination="$output_dir/Cordis.app"
 flags=(--locked -p cordis-desktop)
 [[ "$CONFIG" == release ]] && flags+=(--release)

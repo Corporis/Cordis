@@ -196,6 +196,15 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
             let command = platform::NextCommand.await;
             let quit = matches!(command, platform::Command::Quit);
             let alive = this.update_in(cx, |this, window, cx| match command {
+                #[cfg(target_os = "macos")]
+                platform::Command::Reopen(name) => {
+                    platform::reveal();
+                    window.activate_window();
+                    if let Some(name) = name {
+                        this.open_at_launch = Some((name, std::time::Instant::now()));
+                        this.open_named_host(window, cx);
+                    }
+                }
                 platform::Command::Quit => this.request_quit(window, cx),
                 platform::Command::OpenPlugin(plugin) => this.open_plugin(&plugin, window, cx),
                 platform::Command::OpenUrl(url) => cx.open_url(&url),

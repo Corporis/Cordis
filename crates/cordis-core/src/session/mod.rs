@@ -58,7 +58,6 @@ pub enum Ending {
 pub struct TerminalSession {
     id: u64,
     connection: Option<Connection>,
-
     terminal_name: Option<String>,
     local_process_id: Option<u32>,
     shared: Arc<Shared>,
@@ -88,6 +87,20 @@ impl TerminalSession {
         producer: P,
         size: ScreenSize,
         options: Options,
+        history: Option<crate::history::HistoryArchive>,
+    ) -> Self {
+        Self::start_with(producer, size, options, None, None, None, history)
+    }
+
+    /// Starts a session that can also run a second command where its shell
+    /// is running.
+    pub(crate) fn start_with<P: Producer>(
+        producer: P,
+        size: ScreenSize,
+        options: Options,
+        connection: Option<Connection>,
+        terminal_name: Option<String>,
+        local_process_id: Option<u32>,
         history: Option<crate::history::HistoryArchive>,
     ) -> Self {
         let (commands, inbox) = tokio::sync::mpsc::unbounded_channel();
@@ -134,37 +147,23 @@ impl TerminalSession {
             next_share: AtomicU64::new(OWN + 1),
         });
 
-        let pump = tokio::spawn(pump::pump(Arc::clone(&shared), producer, inbox));
+        let master = match &connection {
+            Some(Connection::OpenSsh(client)) => Some(client.clone()),
+            _ => None,
+        };
+        let pump = tokio::spawn(pump::pump(Arc::clone(&shared), producer, inbox, master));
 
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            connection: None,
-            terminal_name: None,
-            local_process_id: None,
+            connection,
+            terminal_name,
+            local_process_id,
             shared,
             commands,
             updates: tokio::sync::Mutex::new(updates),
             pump: Mutex::new(Some(pump)),
         }
-    }
-
-    /// Starts a session that can also run a second command where its shell
-    /// is running.
-    pub(crate) fn start_with<P: Producer>(
-        producer: P,
-        size: ScreenSize,
-        options: Options,
-        connection: Connection,
-        terminal_name: Option<String>,
-        local_process_id: Option<u32>,
-        history: Option<crate::history::HistoryArchive>,
-    ) -> Self {
-        let mut session = Self::start_recorded(producer, size, options, history);
-        session.connection = Some(connection);
-        session.terminal_name = terminal_name;
-        session.local_process_id = local_process_id;
-        session
     }
 
     /// Which session this is, of all this process started. Unlike a lease's
