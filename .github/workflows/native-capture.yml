@@ -1,0 +1,32 @@
+name: Capture Cordis from source
+on:
+  push:
+    branches: [capture/native-cordis]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+      - name: Compile app and capture native views
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git rev-parse HEAD
+          xcodebuild -version
+          sudo xcodebuild -downloadComponent MetalToolchain || true
+          ./scripts/cordis.sh --snapshot "$RUNNER_TEMP/cordis-captures"
+          test -s "$RUNNER_TEMP/cordis-captures/files-panel-dark.png"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cordis-native-captures
+          path: ${{ runner.temp }}/cordis-captures/
+          if-no-files-found: error
+          retention-days: 7

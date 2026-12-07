@@ -23,8 +23,9 @@ use std::sync::{Arc, Mutex};
 use cordis_desktop_core::labels::{self, Label};
 use cordis_desktop_core::plugins::Registry;
 use cordis_desktop_core::split::{Direction, PaneId, Split};
-use cordis_plugin::testing::Blank;
-use cordis_plugin::{Attachment, Host, Mark, Panel, PanelEvent, Placement, Tab};
+use cordis_plugin::testing::{Blank, FakeShelf};
+use cordis_plugin::{Attachment, FileKind, Host, Mark, Panel, PanelEvent, Placement, Tab};
+use cordis_plugin_draw::Canvas;
 use cordis_ui::{Chrome, Kind, Rect, Workspace, layout};
 use cordis_ui_gpui::{AccessoryButton, ChromeView, Ink, PanelView};
 use gpui::{
@@ -59,6 +60,7 @@ pub(super) fn draw(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     hero(cx, out, &mut Painter::new(style(false), scale), false);
     tmux(cx, out, &mut dark);
     files(cx, out, &mut dark);
+    files_panel(cx, out, &mut dark);
 }
 
 /// One picture: the window's chrome and what is shown in it. Each
@@ -74,9 +76,14 @@ struct Shot {
     split: Split,
     selected: PaneId,
     /// The inspector's panel, when it is open.
-    panel: Option<Panel>,
+    panel: Option<Inspector>,
     /// The cell the pointer rests on, in which terminal.
     pointer: Option<(PaneId, u16, u16)>,
+}
+
+enum Inspector {
+    Rows(Panel),
+    PluginCanvas(Arc<Canvas>),
 }
 
 fn hero(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painter, dark: bool) {
@@ -116,10 +123,10 @@ fn hero(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painte
         width: LARGE.0,
         height: LARGE.1,
         tabs,
-        accessories: accessories(&registry, true),
+        accessories: accessories(&registry, Some("tmux sessions")),
         split,
         selected: PaneId(1),
-        panel: Some(train.inspector()),
+        panel: Some(Inspector::Rows(train.inspector())),
         pointer: None,
     };
     shoot(cx, out, painter, shot, |grid, pane| match pane {
@@ -142,10 +149,10 @@ fn tmux(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painte
         width: SMALL.0,
         height: SMALL.1,
         tabs: vec![chip(train.mark(), String::new(), true), chip(None, PROJECT_NAME.into(), false)],
-        accessories: accessories(&registry, true),
+        accessories: accessories(&registry, Some("tmux sessions")),
         split: Split::Pane(PaneId(1)),
         selected: PaneId(1),
-        panel: Some(train.inspector()),
+        panel: Some(Inspector::Rows(train.inspector())),
         pointer: None,
     };
     shoot(cx, out, painter, shot, |grid, _| samples::training(grid));
@@ -162,7 +169,7 @@ fn files(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Paint
         width: SMALL.0,
         height: SMALL.1,
         tabs: vec![chip(train.mark(), String::new(), false), chip(None, PROJECT_NAME.into(), true)],
-        accessories: accessories(&registry, false),
+        accessories: accessories(&registry, None),
         split: Split::Pane(PaneId(2)),
         selected: PaneId(2),
         panel: None,
@@ -171,6 +178,58 @@ fn files(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Paint
     };
     shoot(cx, out, painter, shot, |_, _| samples::search());
     train.close();
+}
+
+/// Mount the built-in Files plugin itself, showing a clean sample directory.
+fn files_panel(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painter) {
+    const PROJECT: &str = "/home/you/projects/polymer-md";
+    cx.update(|cx| cx.set_window_appearance(Some(gpui::WindowAppearance::Dark)));
+    let registry = crate::builtins::registry();
+    let plugin = registry
+        .plugins()
+        .iter()
+        .find(|plugin| plugin.metadata().id == "dev.cordis.files")
+        .expect("built-in Files");
+    let shelf = FakeShelf::new(PROJECT);
+    for name in ["configs", "results", "src", "tests"] {
+        shelf.put(PROJECT, FakeShelf::entry(PROJECT, name, FileKind::Directory, 0));
+    }
+    for (name, bytes) in [("README.md", 2410), ("pyproject.toml", 1805), ("train.py", 8931)] {
+        shelf.put(PROJECT, FakeShelf::entry(PROJECT, name, FileKind::File, bytes));
+    }
+    let mut attachment = plugin.attach(Tab {
+        host_id: HOST.into(),
+        host_label: HOST.into(),
+        host: Arc::new(Once::default()),
+        lease: Some(Arc::new(Sample)),
+        surface: Arc::new(Blank {
+            directory: Mutex::new(Some(PROJECT.into())),
+            ..Blank::default()
+        }),
+        files: Some(shelf.clone()),
+    });
+    attachment.shown(true);
+    assert!(shelf.calls().iter().any(|call| call == &format!("list {PROJECT}")));
+    let panel = attachment
+        .canvas()
+        .expect("Files canvas")
+        .downcast::<Canvas>()
+        .ok()
+        .expect("built-in Files GPUI view");
+    let shot = Shot {
+        name: "files-panel-dark",
+        dark: true,
+        width: LARGE.0,
+        height: SMALL.1,
+        tabs: vec![chip(None, PROJECT_NAME.into(), true)],
+        accessories: accessories(&registry, Some("Files")),
+        split: Split::Pane(PaneId(2)),
+        selected: PaneId(2),
+        panel: Some(Inspector::PluginCanvas(panel)),
+        pointer: None,
+    };
+    shoot(cx, out, painter, shot, |_, _| samples::search());
+    attachment.close();
 }
 
 /// A terminal on `gpu-box` whose shell is the tmux client on `tty`, with
@@ -214,8 +273,8 @@ fn chip(mark: Option<Mark>, title: String, selected: bool) -> cordis_ui::Tab {
 
 /// The status bar's plugin toggles, as `Plugins::accessories` gives them
 /// with nothing rearranged: a status meter leads, the rest trail, in
-/// registration order. With the inspector open, the shell picker's has it.
-fn accessories(registry: &Registry, inspector: bool) -> Vec<AccessoryButton> {
+/// registration order. The open accessory is marked active.
+fn accessories(registry: &Registry, inspector: Option<&str>) -> Vec<AccessoryButton> {
     let mut buttons: Vec<AccessoryButton> = registry
         .plugins()
         .iter()
@@ -223,10 +282,11 @@ fn accessories(registry: &Registry, inspector: bool) -> Vec<AccessoryButton> {
             let accessory = plugin.accessory()?;
             let leading = plugin.contributes_status_bar();
             let shell = accessory.placement == Placement::Shell;
+            let showing = inspector == Some(accessory.name.as_str());
             Some(AccessoryButton {
                 symbol: accessory.symbol,
                 name: accessory.name,
-                showing: inspector && shell,
+                showing,
                 segments: Vec::new(),
                 status_meter: leading,
                 ribbon_size: None,
@@ -300,12 +360,17 @@ fn shoot(
                 ..chrome_view(ink, workspace, tabs, Vec::new())
             });
             let inspector = plugin.map(|(rect, panel)| {
-                let view = cx.new(|cx| {
-                    let mut view = PanelView::new(ink, platform::symbols());
-                    view.show(panel, cx);
-                    view
-                });
-                (rect, AnyView::from(view))
+                let view = match panel {
+                    Inspector::Rows(panel) => cx
+                        .new(|cx| {
+                            let mut view = PanelView::new(ink, platform::symbols());
+                            view.show(panel, cx);
+                            view
+                        })
+                        .into(),
+                    Inspector::PluginCanvas(canvas) => canvas.mount(cx),
+                };
+                (rect, view)
             });
             cx.new(|_| Scene { around, chrome: chrome.into(), inspector })
         })
