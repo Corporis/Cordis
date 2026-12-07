@@ -5,9 +5,7 @@ use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, SetForegroundWindow, WM_NULL};
 
-use super::menu::track;
 use super::{branding, quick, wide};
 
 pub(super) fn set(window: HWND, show: bool) -> bool {
@@ -29,15 +27,19 @@ pub(super) fn set(window: HWND, show: bool) -> bool {
     unsafe { Shell_NotifyIconW(if show { NIM_ADD } else { NIM_DELETE }, &icon) != 0 }
 }
 
-pub(super) fn menu(window: HWND) -> Option<usize> {
+pub(super) fn menu(
+    position: gpui::Point<gpui::Pixels>,
+    display: gpui::DisplayId,
+    cx: &mut gpui::App,
+) -> tokio::sync::oneshot::Receiver<usize> {
     let items = [
         Entry::Item { title: "Show Main Window".into(), enabled: true, checked: false, choice: 0 },
         Entry::Item { title: "Quit Cordis".into(), enabled: true, checked: false, choice: 1 },
     ];
-    // SAFETY: bringing the tray menu's owner forward lets clicks elsewhere
-    // dismiss it. The wake-up message completes the tracking loop's cleanup.
-    unsafe { SetForegroundWindow(window) };
-    let choice = track(window, &items);
-    unsafe { PostMessageW(window, WM_NULL, 0, 0) };
-    choice
+    crate::choice_menu::Anchor::at(position).show_on_screen(
+        &items,
+        cx.find_display(display),
+        None,
+        cx,
+    )
 }

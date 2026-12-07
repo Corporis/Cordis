@@ -343,13 +343,21 @@ fn menu(
         })
         .collect();
     cx.spawn(async move |_cx| {
-        #[cfg(windows)]
-        if let Some((x, y)) = _position {
-            let anchor =
-                _cx.update(|window, _| platform::MenuAnchor::new(window, x, y)).ok().flatten();
-            let _ = reply.send(anchor.and_then(|anchor| anchor.show(&entries)));
-            return;
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let menu = _cx.update(|window, cx| {
+                let anchor = _position
+                    .map(|(x, y)| gpui::point(gpui::px(x), gpui::px(y)))
+                    .unwrap_or_else(|| window.mouse_position());
+                crate::choice_menu::Anchor::at(anchor).show(&entries, window, cx)
+            });
+            let choice = match menu {
+                Ok(menu) => menu.await.ok(),
+                Err(_) => None,
+            };
+            let _ = reply.send(choice);
         }
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = reply.send(platform::menu(&entries));
     })
     .detach();

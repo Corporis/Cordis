@@ -1,7 +1,7 @@
 //! Each page drawn off screen to a PNG, to compare with a reference:
 //! `./scripts/cordis.sh --snapshot <dir>`, or
 //! `CORDIS_SNAPSHOT_DIR=<dir> [CORDIS_SNAPSHOT_LIBRARY=<copy of identity.sqlite>]
-//! [CORDIS_SNAPSHOT_HEIGHT=<points>] cargo run -p cordis-desktop --features snapshot`.
+//! [CORDIS_SNAPSHOT_HEIGHT=<points>] [CORDIS_SNAPSHOT_THEME=soft|classic|frosted] cargo run -p cordis-desktop --features snapshot`.
 //! On the main thread, as the Mac platform must be, so not a test.
 //!
 //! What is drawn is the app's own: the chrome on the default theme's
@@ -123,11 +123,14 @@ pub(crate) fn pages(out: PathBuf) {
 
 /// The app's text system and assets, with no window on screen.
 fn headless() -> HeadlessAppContext {
-    let text = gpui_platform::current_platform(true).text_system();
+    let text = gpui_platform::current_platform(!cfg!(windows)).text_system();
     HeadlessAppContext::with_platform(
         text,
         Arc::new(Assets),
+        #[cfg(not(windows))]
         gpui_platform::current_headless_renderer,
+        #[cfg(windows)]
+        || Ok(Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?))),
     )
 }
 
@@ -163,10 +166,18 @@ impl Render for Bare {
     }
 }
 
+fn terminal_appearance() -> TerminalAppearance {
+    let mut appearance = TerminalAppearance::default();
+    if let Ok(theme) = std::env::var("CORDIS_SNAPSHOT_THEME") {
+        appearance.theme = cordis_desktop_core::appearance::Theme::parse(&theme);
+    }
+    appearance
+}
+
 /// The chrome's ink in either appearance, as the app draws it with its
 /// default terminal appearance.
 fn ink(dark: bool) -> cordis_ui_gpui::Ink {
-    crate::workspace::themed_ink(&TerminalAppearance::default(), dark)
+    crate::workspace::themed_ink(&terminal_appearance(), dark)
 }
 
 fn appearance(dark: bool) -> gpui::WindowAppearance {

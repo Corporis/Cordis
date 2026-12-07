@@ -52,6 +52,8 @@ pub fn run(
         }
     });
     app.run(move |cx: &mut App| {
+        #[cfg(any(windows, target_os = "macos"))]
+        crate::dialog::install(cx);
         #[cfg(windows)]
         {
             cx.set_app_identity(platform::notifications::APP_ID, TITLE);
@@ -349,6 +351,10 @@ pub(super) fn keep_open(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
+    if window.has_active_prompt() {
+        crate::platform::dismiss(window);
+        return false;
+    }
     if platform::close_allowed() {
         return true;
     }

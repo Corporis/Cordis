@@ -9,9 +9,10 @@ publish = false
 
 [features]
 # Draws Settings and the chrome off screen to PNGs (`snapshot.rs`), by hand.
-snapshot = ["gpui/test-support", "gpui_platform/test-support", "cordis-plugin/testing"]
+snapshot = ["gpui/test-support", "gpui_platform/test-support", "cordis-plugin/testing", "dep:gpui_wgpu"]
 
 [dependencies]
+zeroize = "1"
 # What a host decides, which draws nothing: the core this app paints.
 cordis-desktop-core = { path = "core" }
 cordis-ui-gpui = { path = "../crates/cordis-ui-gpui" }
@@ -228,6 +229,7 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(windows)'.dependencies]
+gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0", optional = true, features = ["test-support"] }
 wry = "0.53.5"
 webview2-com = "0.38.2"
 webview2-core = { package = "windows-core", version = "0.61" }
@@ -265,7 +267,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
-zeroize = "1"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.62", features = ["Win32_UI_Accessibility"] }

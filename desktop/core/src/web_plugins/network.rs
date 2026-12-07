@@ -394,6 +394,8 @@ mod tests {
                 Err(error) => panic!("curl did not connect: {error}"),
             }
         };
+        // An accepted Windows socket inherits the listener's nonblocking mode.
+        socket.set_nonblocking(false).unwrap();
         socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut input = BufReader::new(&socket);
         let mut header = String::new();

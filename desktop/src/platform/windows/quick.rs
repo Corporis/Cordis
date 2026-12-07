@@ -29,6 +29,7 @@ pub(super) const TRAY: u32 = WM_APP + 0x137;
 const HOTKEY_FIRST: i32 = 0x1240;
 
 enum Action {
+    TrayMenu(POINT),
     Toggle { point: POINT, foreground: HWND },
     Reveal,
     Relaunch(Option<Command>),
@@ -409,11 +410,13 @@ unsafe extern "system" fn window_proc(
         TRAY => {
             match lparam as u32 {
                 WM_LBUTTONUP | WM_LBUTTONDBLCLK => reveal(),
-                WM_RBUTTONUP => match tray::menu(window) {
-                    Some(0) => reveal(),
-                    Some(1) => push_command(Command::Quit),
-                    _ => {}
-                },
+                WM_RBUTTONUP => {
+                    let mut position = POINT::default();
+                    // SAFETY: the tray callback supplies no coordinates; GetCursorPos fills the local point.
+                    if unsafe { GetCursorPos(&mut position) } != 0 {
+                        enqueue(Action::TrayMenu(position));
+                    }
+                }
                 _ => {}
             }
             return 0;
@@ -522,6 +525,29 @@ async fn perform(window: HWND, action: Action, prefs: Preferences, cx: &mut Asyn
             restore(window, false, &prefs)
         }
         Action::Toggle { point, foreground } => summon(window, point, foreground, &prefs, cx).await,
+        Action::TrayMenu(position) => {
+            // SAFETY: both calls query the monitor containing the cursor; the DPI output buffers are local.
+            let (monitor, dpi) = unsafe {
+                let monitor = MonitorFromPoint(position, MONITOR_DEFAULTTONEAREST);
+                let (mut x, mut y) = (96, 96);
+                if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) < 0 || x == 0 {
+                    x = 96;
+                }
+                (monitor, x as f32 / 96.)
+            };
+            let at =
+                gpui::point(gpui::px(position.x as f32 / dpi), gpui::px(position.y as f32 / dpi));
+            if let Ok(reply) =
+                cx.update(|_, cx| tray::menu(at, gpui::DisplayId::new(monitor as u64), cx))
+            {
+                match reply.await {
+                    Ok(0) => reveal(),
+                    Ok(1) => push_command(Command::Quit),
+                    _ => {}
+                }
+            }
+            false
+        }
         Action::Reveal => show_main(window, &prefs),
         Action::Relaunch(request) => {
             let fullscreen = show_main(window, &prefs);

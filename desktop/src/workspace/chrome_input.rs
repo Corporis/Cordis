@@ -32,9 +32,7 @@ impl Desktop {
         use cordis_desktop_core::tab_menu::Entry;
 
         let above = placement == cordis_ui::Placement::Vertical;
-        let Some(anchor) = platform::MenuAnchor::on_button(window, button, above) else {
-            return;
-        };
+        let anchor = crate::choice_menu::Anchor::button(button, above);
         let ids = self.strip();
         let entries: Vec<_> = self
             .chrome
@@ -50,8 +48,9 @@ impl Desktop {
                 choice,
             })
             .collect();
+        let reply = anchor.show(&entries, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(&id) = anchor.show(&entries).and_then(|choice| ids.get(choice)) else {
+            let Some(&id) = reply.await.ok().and_then(|choice| ids.get(choice)) else {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {

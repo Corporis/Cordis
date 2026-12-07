@@ -64,8 +64,10 @@ impl Render for Desktop {
             .host_open
             .then(|| cordis_ui_gpui::host_picker_frame(height, &chrome.hosts))
             .flatten();
+        let modal = window.has_active_prompt().then_some(Rect { x: 0., y: 0., width, height });
         #[cfg(not(windows))]
         let covers = [
+            modal,
             palette.as_ref().map(|(_, rect)| *rect),
             popup.map(|(_, rect)| rect),
             picker,
@@ -86,6 +88,7 @@ impl Render for Desktop {
         #[cfg(windows)]
         let covers: Vec<_> = {
             [
+                modal.map(|rect| SurfaceOverlay::from(bounds(rect))),
                 palette_overlay,
                 popup.map(|(_, rect)| {
                     let radius = if self.plugins.popup_menu().is_some() {
@@ -103,7 +106,9 @@ impl Render for Desktop {
             .collect()
         };
         self.cover_terminals(&covers, &placed, cx);
-        self.follow_focus(window, cx);
+        if modal.is_none() {
+            self.follow_focus(window, cx);
+        }
         let ink = self.ink(cx);
         let plugin_rect = frame.region(Kind::Plugin).map(shifted);
         #[cfg(windows)]
@@ -113,13 +118,14 @@ impl Render for Desktop {
                 overlays.clear();
             }
             overlays.extend(palette_overlay);
+            overlays.extend(modal.map(|rect| SurfaceOverlay::from(bounds(rect))));
             overlays
         };
         // The page, when the open plugin names one, is a child of the window
         // over this rect. The column under it stays empty.
         #[cfg(any(target_os = "macos", windows))]
         self.place_plugin_page(
-            popup.map(|(_, rect)| page_in(rect)).or(plugin_rect),
+            popup.map(|(_, rect)| page_in(rect)).or(plugin_rect).filter(|_| modal.is_none()),
             #[cfg(target_os = "macos")]
             palette.is_some(),
             #[cfg(windows)]

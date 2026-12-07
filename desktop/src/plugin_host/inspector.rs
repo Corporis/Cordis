@@ -59,9 +59,7 @@ impl Desktop {
     ) {
         use cordis_desktop_core::tab_menu::Entry;
 
-        let Some(anchor) = crate::platform::MenuAnchor::on_button(window, button, true) else {
-            return;
-        };
+        let anchor = crate::choice_menu::Anchor::button(button, true);
         let accessories = self.plugins.accessories();
         let choices: Vec<_> = indices.iter().filter_map(|&index| accessories.get(index)).collect();
         let entries: Vec<_> = choices
@@ -75,9 +73,9 @@ impl Desktop {
             })
             .collect();
         let ids: Vec<_> = choices.into_iter().map(|(id, _)| id.clone()).collect();
-        // The native menu has its own message loop. Wait until GPUI's event ends.
+        let reply = anchor.show(&entries, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(id) = anchor.show(&entries).and_then(|choice| ids.get(choice)) else {
+            let Some(id) = reply.await.ok().and_then(|choice| ids.get(choice)) else {
                 return;
             };
             let _ = this.update_in(cx, |this, window, cx| {

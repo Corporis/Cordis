@@ -41,7 +41,7 @@ use crate::platform;
 use crate::workspace::Desktop;
 
 pub(crate) struct Settings {
-    window: WindowHandle<SettingsView>,
+    pub(crate) window: WindowHandle<SettingsView>,
     view: Entity<SettingsView>,
     route: Route,
     draft: Option<Draft>,

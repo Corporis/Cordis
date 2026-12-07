@@ -308,9 +308,24 @@ impl Desktop {
             .map(|host| (host.id.clone(), host.display_name()))
             .collect();
         let entries = menu_items(hosts.iter().map(|(_, name)| name.as_str()));
+        #[cfg(any(windows, target_os = "macos"))]
+        let Some(reply) = self.settings.as_ref().and_then(|settings| {
+            settings
+                .window
+                .update(cx, |_, window, cx| {
+                    crate::choice_menu::Anchor::at(window.mouse_position())
+                        .show(&entries, window, cx)
+                })
+                .ok()
+        }) else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
-            let Some((host, _)) = platform::menu(&entries).and_then(|index| hosts.get(index))
-            else {
+            #[cfg(any(windows, target_os = "macos"))]
+            let selection = reply.await.ok();
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let selection = platform::menu(&entries);
+            let Some((host, _)) = selection.and_then(|index| hosts.get(index)) else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {

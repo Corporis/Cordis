@@ -38,13 +38,13 @@ impl Desktop {
         cx: &mut Context<Self>,
         chosen: impl FnOnce(&mut Self, usize, &mut Context<Self>) + 'static,
     ) {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let Some((settings_window, route)) =
             self.settings.as_ref().map(|settings| (settings.window, settings.route.clone()))
         else {
             return;
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         let picker = picker.to_owned();
         let entries: Vec<Entry> = entries
             .into_iter()
@@ -52,19 +52,30 @@ impl Desktop {
             .map(|(choice, (title, checked))| Entry::Item { title, enabled: true, checked, choice })
             .collect();
         cx.spawn(async move |this, cx| {
-            #[cfg(windows)]
-            let selection = settings_window
-                .update(cx, |view, window, _| {
-                    platform::MenuAnchor::below(window, view.picker_anchor(&picker)?)
+            #[cfg(any(windows, target_os = "macos"))]
+            let reply = settings_window
+                .update(cx, |view, window, cx| {
+                    #[cfg(windows)]
+                    let anchor = crate::choice_menu::Anchor::below(view.picker_anchor(&picker)?);
+                    #[cfg(target_os = "macos")]
+                    let anchor = {
+                        let _ = (&view, &picker);
+                        crate::choice_menu::Anchor::at(window.mouse_position())
+                    };
+                    Some(anchor.show(&entries, window, cx))
                 })
                 .ok()
-                .flatten()
-                .and_then(|anchor| anchor.show(&entries));
-            #[cfg(not(windows))]
+                .flatten();
+            #[cfg(any(windows, target_os = "macos"))]
+            let selection = match reply {
+                Some(reply) => reply.await.ok(),
+                None => None,
+            };
+            #[cfg(not(any(windows, target_os = "macos")))]
             let selection = platform::menu(&entries);
             let Some(index) = selection else { return };
             let _ = this.update(cx, |this, cx| {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 if this.settings.as_ref().is_none_or(|settings| {
                     settings.window != settings_window || settings.route != route
                 }) {

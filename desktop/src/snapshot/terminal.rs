@@ -10,7 +10,6 @@
 
 use cordis_core::ScreenFrame;
 use cordis_core::terminal::{Link, Position, ScreenSize, Terminal};
-use cordis_desktop_core::quick::TerminalAppearance;
 use cordis_ui::Rect;
 use cordis_view::render::{
     CellSpan, FontMetrics, Overlay, Placement, SurfaceSize, TerminalRenderer,
@@ -136,12 +135,12 @@ impl Painter {
 /// own face: what a new install draws, read from no settings.
 pub(super) fn style(dark: bool) -> TerminalStyle {
     let accent = super::ink(dark).accent;
-    crate::pane::style_in(TerminalAppearance::default(), dark, accent, Fonts::default())
+    crate::pane::style_in(super::terminal_appearance(), dark, accent, Fonts::default())
 }
 
 /// The palette's background under the terminals.
 pub(super) fn backdrop(dark: bool) -> u32 {
-    crate::pane::backdrop(TerminalAppearance::default(), dark).0
+    crate::pane::backdrop(super::terminal_appearance(), dark).0
 }
 
 /// A screen of `grid` with `bytes` fed to it, as a shell's output arrives.

@@ -9,6 +9,7 @@ use cordis_desktop_core::tab_menu::{self, Choice, Menu, Terminals};
 use cordis_view::links;
 use gpui::{ClipboardItem, Context, Pixels, Point, Window};
 
+#[cfg(not(any(windows, target_os = "macos")))]
 use crate::platform;
 use crate::plugin_host::FileLink;
 use crate::workspace::Desktop;
@@ -201,19 +202,14 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(windows)]
-        let Some(anchor) = platform::MenuAnchor::new(window, f32::from(at.x), f32::from(at.y))
-        else {
-            return;
-        };
-        #[cfg(not(windows))]
+        #[cfg(any(windows, target_os = "macos"))]
+        let reply = crate::choice_menu::Anchor::at(at).show(&menu.entries, window, cx);
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = at;
-        // Opened from a task, not this handler: the menu's tracking loop
-        // delivers events while it runs, and GPUI is mid-dispatch here.
         cx.spawn_in(window, async move |this, cx| {
-            #[cfg(windows)]
-            let answer = anchor.show(&menu.entries);
-            #[cfg(not(windows))]
+            #[cfg(any(windows, target_os = "macos"))]
+            let answer = reply.await.ok();
+            #[cfg(not(any(windows, target_os = "macos")))]
             let answer = platform::menu(&menu.entries);
             let Some(choice) = answer.and_then(|answer| menu.choice(answer)) else {
                 return;

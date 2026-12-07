@@ -4,12 +4,12 @@ use cordis_desktop_core::sync::lock;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use crate::dialog::ask_with_confirmation;
 #[cfg(not(windows))]
 pub(crate) use open_external as open_plugin_settings;
 #[cfg(windows)]
 pub(crate) use windows::LocalShelf;
-#[cfg(windows)]
-pub(crate) use windows::ask_with_confirmation;
 #[cfg(windows)]
 pub(crate) use windows::instance::{Launch, claim_instance};
 #[cfg(windows)]
@@ -19,7 +19,7 @@ pub(crate) use windows::start_file_drag;
 #[cfg(windows)]
 pub(crate) use windows::web_page::PageLook;
 #[cfg(windows)]
-pub use windows::{ask, choose_directory, choose_file, dismiss, menu, secrets};
+pub use windows::{choose_directory, choose_file, secrets};
 #[cfg(windows)]
 pub(crate) use windows::{companion_service, companion_settings, open_plugin_settings};
 #[cfg(windows)]
@@ -43,8 +43,7 @@ pub mod apple_keychain;
 mod mac;
 #[cfg(target_os = "macos")]
 mod mac_columns;
-#[cfg(target_os = "macos")]
-mod mac_dialog;
+
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_instance;
 #[cfg(target_os = "macos")]
@@ -163,19 +162,19 @@ pub fn exclude_from_backup(_path: &std::path::Path) -> Result<(), String> {
 pub fn opaque_required() -> bool {
     false
 }
+#[cfg(any(windows, target_os = "macos"))]
+pub use crate::dialog::{ask, dismiss};
 #[cfg(target_os = "macos")]
 pub use mac_columns::{column_width, keep_column_width};
-#[cfg(target_os = "macos")]
-pub use mac_dialog::{ask, dismiss};
 #[cfg(target_os = "macos")]
 pub(crate) use mac_menu::{about, add_character_palette, hide_app};
 #[cfg(target_os = "macos")]
 pub use mac_titlebar::titlebar_double_click;
 
 #[cfg(windows)]
-pub(crate) use windows::{MenuAnchor, contrast_ink, restore_workspace, track_workspace};
-#[cfg(windows)]
 pub use windows::{column_width, keep_column_width, opaque_required};
+#[cfg(windows)]
+pub(crate) use windows::{contrast_ink, restore_workspace, track_workspace};
 
 #[cfg(not(windows))]
 pub(crate) fn contrast_ink() -> Option<cordis_ui_gpui::Ink> {
@@ -195,8 +194,6 @@ pub fn keep_column_width(_side: cordis_ui::Side, _width: f32) {}
 pub fn titlebar_double_click(window: &gpui::Window) {
     window.zoom_window();
 }
-#[cfg(target_os = "macos")]
-pub use mac_menu::menu;
 #[cfg(target_os = "macos")]
 pub use mac_open::{choose_directory, choose_file};
 #[cfg(any(target_os = "macos", windows))]

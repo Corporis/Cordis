@@ -444,9 +444,7 @@ impl Desktop {
         let Some(bar) = &self.menu_bar else { return };
         let reserve = self.chrome.read(cx).workspace.leading_reserve;
         let button = Rect { x: 0.0, y: 0.0, width: reserve, height: Chrome::TAB };
-        let Some(anchor) = crate::platform::MenuAnchor::on_button(window, button, false) else {
-            return;
-        };
+        let anchor = crate::choice_menu::Anchor::button(button, false);
         let (entries, actions) = bar.popup(|act| match act {
             Act::Command(Command::WindowMenu) => !window.is_fullscreen(),
             Act::Edit(Edit::Undo | Edit::Redo | Edit::Cut | Edit::SelectAll) => {
@@ -454,9 +452,9 @@ impl Desktop {
             }
             _ => true,
         });
-        // The native menu has its own message loop. Wait until GPUI's event ends.
+        let reply = anchor.show(&entries, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(action) = anchor.show(&entries).and_then(|choice| actions.get(choice)) else {
+            let Some(action) = reply.await.ok().and_then(|choice| actions.get(choice)) else {
                 return;
             };
             let _ = this.update_in(cx, |_, window, cx| window.dispatch_action(action.action(), cx));

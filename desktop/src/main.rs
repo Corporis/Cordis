@@ -15,9 +15,13 @@ mod askpass_server;
 mod builtins;
 mod cache;
 mod canvas;
+#[cfg(any(windows, target_os = "macos"))]
+mod choice_menu;
 mod close;
 mod commands;
 mod connect;
+#[cfg(any(windows, target_os = "macos"))]
+mod dialog;
 #[cfg(any(target_os = "macos", windows))]
 mod file_edit;
 mod files_shelf;
