@@ -23,7 +23,7 @@ jobs:
           xcodebuild -version
           sudo xcodebuild -downloadComponent MetalToolchain || true
           ./scripts/cordis.sh --snapshot "$RUNNER_TEMP/cordis-captures"
-          test -s "$RUNNER_TEMP/cordis-captures/files-panel-dark.png"
+          test -s "$RUNNER_TEMP/cordis-captures/files-panel-light.png"
       - uses: actions/upload-artifact@v7
         with:
           name: cordis-native-captures

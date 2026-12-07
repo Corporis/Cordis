@@ -60,7 +60,7 @@ pub(super) fn draw(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     hero(cx, out, &mut Painter::new(style(false), scale), false);
     tmux(cx, out, &mut dark);
     files(cx, out, &mut dark);
-    files_panel(cx, out, &mut dark);
+    files_panel(cx, out, &mut Painter::new(style(false), scale));
 }
 
 /// One picture: the window's chrome and what is shown in it. Each
@@ -183,7 +183,6 @@ fn files(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Paint
 /// Mount the built-in Files plugin itself, showing a clean sample directory.
 fn files_panel(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painter) {
     const PROJECT: &str = "/home/you/projects/polymer-md";
-    cx.update(|cx| cx.set_window_appearance(Some(gpui::WindowAppearance::Dark)));
     let registry = crate::builtins::registry();
     let plugin = registry
         .plugins()
@@ -217,8 +216,8 @@ fn files_panel(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut
         .ok()
         .expect("built-in Files GPUI view");
     let shot = Shot {
-        name: "files-panel-dark",
-        dark: true,
+        name: "files-panel-light",
+        dark: false,
         width: LARGE.0,
         height: SMALL.1,
         tabs: vec![chip(None, PROJECT_NAME.into(), true)],
