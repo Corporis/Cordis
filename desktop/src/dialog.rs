@@ -431,9 +431,10 @@ mod tests {
     use super::*;
     use cordis_desktop_core::dialog::{Action, Field};
     #[gpui::test]
-    fn prompts_stay_on_their_owner_and_advance_in_order(cx: &mut gpui::TestAppContext) {
+    fn queued_prompts_restore_focus_after_the_last_answer(cx: &mut gpui::TestAppContext) {
         cx.update(install);
-        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let (original, cx) =
+            cx.add_window_view(|window, cx| TextField::new("tab", 0, 0x327ecc, window, cx));
         let login = Dialog::new(
             "Connect",
             None,
@@ -445,6 +446,7 @@ mod tests {
             cx.update(|window, _| (ask(window, &login), ask(window, &destructive)));
         cx.run_until_parked();
         assert!(cx.update(|window, _| window.has_active_prompt()));
+        assert!(!cx.update(|window, cx| original.read(cx).focus_handle().is_focused(window)));
         cx.simulate_input("123456");
         cx.simulate_keystrokes("enter");
         assert_eq!(
@@ -456,17 +458,6 @@ mod tests {
         cx.simulate_keystrokes("escape");
         assert_eq!(close.try_recv().unwrap().unwrap().action, 0);
         assert!(!cx.update(|window, _| window.has_active_prompt()));
-    }
-    #[gpui::test]
-    fn dismissing_restores_the_original_field_focus(cx: &mut gpui::TestAppContext) {
-        cx.update(install);
-        let (original, cx) =
-            cx.add_window_view(|window, cx| TextField::new("tab", 0, 0x327ecc, window, cx));
-        let mut answer = cx.update(|window, _| ask(window, &Dialog::notice("Active jobs", "")));
-        cx.run_until_parked();
-        assert!(!cx.update(|window, cx| original.read(cx).focus_handle().is_focused(window)));
-        cx.simulate_keystrokes("escape");
-        assert!(answer.try_recv().unwrap().is_some());
         assert!(cx.update(|window, cx| original.read(cx).focus_handle().is_focused(window)));
     }
     #[cfg(windows)]

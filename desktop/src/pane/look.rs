@@ -216,17 +216,8 @@ mod tests {
             SWP_NOSIZE, SetWindowPos, ShowWindow,
         };
 
-        const CHILD: &str = "CORDIS_NATIVE_FRAME_TEST_CHILD";
-        const NAME: &str =
-            "pane::look::tests::the_native_frame_follows_the_scheme_after_fullscreen_and_restore";
         const SETTLE: Duration = Duration::from_millis(140);
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([NAME, "--exact", "--ignored", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "native frame test exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 

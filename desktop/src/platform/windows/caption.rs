@@ -259,18 +259,7 @@ mod tests {
     #[test]
     #[ignore = "requires Windows UI Automation and a GPUI compositor"]
     fn the_accessible_caption_invokes_native_window_actions() {
-        // Isolate GPUI's Windows compositor from the other native window fixtures.
-        const CHILD: &str = "CORDIS_CAPTION_ACCESSIBILITY_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let name =
-                concat!(module_path!(), "::the_accessible_caption_invokes_native_window_actions");
-            let (_, name) = name.split_once("::").unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([name, "--exact", "--ignored", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "caption test process exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 
@@ -397,17 +386,7 @@ mod tests {
         use cordis_view::{ChildSurface, TerminalStyle, TerminalView};
         use gpui::Focusable;
 
-        const CHILD: &str = "CORDIS_TERMINAL_ACCESSIBILITY_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let name =
-                concat!(module_path!(), "::the_terminal_exposes_current_output_to_ui_automation");
-            let (_, name) = name.split_once("::").unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([name, "--exact", "--ignored", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "terminal automation test exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 

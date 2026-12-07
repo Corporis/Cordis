@@ -343,20 +343,7 @@ mod tests {
             MINMAXINFO, SW_RESTORE, SW_SHOWMINNOACTIVE, SendMessageW, ShowWindow, WM_GETMINMAXINFO,
         };
 
-        // GPUI cannot start a second Windows compositor in the same process.
-        const CHILD: &str = "CORDIS_WORKSPACE_PLACEMENT_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let name = concat!(
-                module_path!(),
-                "::a_saved_maximized_window_opens_with_its_ordinary_restore_frame"
-            );
-            let (_, name) = name.split_once("::").unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([name, "--exact", "--ignored", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "workspace placement test process exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 

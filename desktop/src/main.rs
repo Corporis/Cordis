@@ -126,6 +126,26 @@ fn open_argument(mut args: impl Iterator<Item = String>) -> Option<String> {
 mod tests {
     use super::open_argument;
 
+    /// Each Windows GPUI compositor needs a fresh process. Rerun just the
+    /// current libtest case there, then report its exit status in the parent.
+    #[cfg(windows)]
+    pub(crate) fn in_compositor_process() -> bool {
+        const CHILD_TEST: &str = "CORDIS_COMPOSITOR_TEST";
+        let thread = std::thread::current();
+        let name = thread.name().expect("named libtest thread");
+        assert!(name.contains("::"), "expected the full libtest name, got {name}");
+        if std::env::var(CHILD_TEST).as_deref() == Ok(name) {
+            return true;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--ignored", "--test-threads=1"])
+            .env(CHILD_TEST, name)
+            .status()
+            .expect("start the compositor test process");
+        assert!(status.success(), "{name} exited with {status}");
+        false
+    }
+
     fn args(text: &[&str]) -> impl Iterator<Item = String> {
         text.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>().into_iter()
     }

@@ -472,19 +472,7 @@ mod tests {
             SendMessageW, WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE,
         };
 
-        const CHILD: &str = "CORDIS_GLASS_TAB_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "workspace::window::tests::a_frosted_tab_continues_the_terminal_backdrop",
-                    "--exact",
-                    "--ignored",
-                    "--test-threads=1",
-                ])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "glass tab test process exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 

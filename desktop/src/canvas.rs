@@ -848,15 +848,7 @@ mod tests {
     fn a_frosted_split_has_the_same_painted_backdrop_on_both_sides() {
         use gpui::{AppContext, WindowBackgroundAppearance, WindowBounds, WindowOptions};
 
-        const CHILD: &str = "CORDIS_GLASS_PANE_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let name = "canvas::tests::a_frosted_split_has_the_same_painted_backdrop_on_both_sides";
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([name, "--exact", "--ignored", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "glass test process exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 

@@ -594,19 +594,7 @@ mod tests {
     #[test]
     #[ignore = "requires the installed Edge WebView2 runtime and a desktop session"]
     fn a_native_plugin_page_tracks_dpi_and_overlay_regions() {
-        const CHILD: &str = "CORDIS_WEB_PAGE_DPI_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "platform::plugin_page::tests::a_native_plugin_page_tracks_dpi_and_overlay_regions",
-                    "--exact",
-                    "--ignored",
-                    "--test-threads=1",
-                ])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "plugin page DPI test exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 

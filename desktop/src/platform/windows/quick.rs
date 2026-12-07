@@ -1322,17 +1322,7 @@ mod tests {
         use gpui::{AppContext, Empty, TitlebarOptions, WindowKind, WindowOptions};
         use std::rc::Rc;
 
-        const CHILD: &str = "CORDIS_TASKBAR_PROGRESS_TEST_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let name =
-                concat!(module_path!(), "::taskbar_button_receives_progress_after_show_and_reveal");
-            let (_, name) = name.split_once("::").unwrap();
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([name, "--exact", "--ignored", "--test-threads=1"])
-                .env(CHILD, "1")
-                .status()
-                .unwrap();
-            assert!(status.success(), "taskbar progress test process exited with {status}");
+        if !crate::tests::in_compositor_process() {
             return;
         }
 
