@@ -14,6 +14,7 @@ use crate::{BoxFuture, FileEntry, FileKind, FileShelf, Transfer, TransferError};
 pub struct FakeShelf {
     home: String,
     dirs: Mutex<HashMap<String, Vec<FileEntry>>>,
+    browser_paths: Mutex<HashMap<String, String>>,
     bodies: Mutex<HashMap<String, Vec<u8>>>,
     calls: Mutex<Vec<String>>,
     delayed_read: Mutex<Option<(String, Arc<AtomicBool>)>>,
@@ -59,11 +60,16 @@ impl FakeShelf {
 
     /// An entry named `name` in `directory`.
     pub fn entry(directory: &str, name: &str, kind: FileKind, size: u64) -> FileEntry {
-        FileEntry { name: name.into(), path: join(directory, name), kind, size }
+        FileEntry { name: name.into(), path: join(directory, name), kind, size, hidden: false }
     }
 
     pub fn body(&self, path: &str, bytes: &[u8]) {
         self.bodies.lock().unwrap().insert(path.into(), bytes.to_vec());
+    }
+
+    /// Gives a native shell path a spelling in the file browser.
+    pub fn map_browser_path(&self, native: &str, browser: &str) {
+        self.browser_paths.lock().unwrap().insert(native.to_owned(), browser.to_owned());
     }
 
     /// Takes `directory`'s listing away: listing it fails from now on.
@@ -122,6 +128,10 @@ impl FileShelf for FakeShelf {
         true
     }
 
+    fn browser_path(&self, path: &str) -> Option<String> {
+        self.browser_paths.lock().unwrap().get(path).cloned()
+    }
+
     fn home(&self) -> BoxFuture<Result<String, String>> {
         self.note("home");
         let home = self.home.clone();
@@ -142,8 +152,13 @@ impl FileShelf for FakeShelf {
 
     fn make_directory(&self, path: String) -> BoxFuture<Result<(), String>> {
         self.note(format!("mkdir {path}"));
-        let entry =
-            FileEntry { name: last(&path), path: path.clone(), kind: FileKind::Directory, size: 0 };
+        let entry = FileEntry {
+            name: last(&path),
+            path: path.clone(),
+            kind: FileKind::Directory,
+            size: 0,
+            hidden: false,
+        };
         self.put(&parent(&path), entry);
         Box::pin(async { Ok(()) })
     }
@@ -213,7 +228,13 @@ impl FileShelf for FakeShelf {
                 self.take(&path);
                 self.put(
                     &parent(&path),
-                    FileEntry { name: last(&path), path, kind: FileKind::File, size: 1 },
+                    FileEntry {
+                        name: last(&path),
+                        path,
+                        kind: FileKind::File,
+                        size: 1,
+                        hidden: false,
+                    },
                 );
             })
         };

@@ -168,7 +168,7 @@ impl Desktop {
             .chain(library.trusted_devices().into_iter().map(|(id, name)| (Some(id), name)))
             .collect();
         let entries = devices.iter().map(|(id, name)| (name.clone(), *id == current)).collect();
-        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+        self.pick_from_menu("mfa-device", entries, cx, move |this, chosen, cx| {
             let Some((device, _)) = devices.get(chosen) else { return };
             this.change_library(cx, |library| {
                 library.set_approval_device(&host, device.as_deref(), &DeviceKeychain)

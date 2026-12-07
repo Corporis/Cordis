@@ -3,12 +3,12 @@
 
 use std::sync::atomic::Ordering;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use cordis_plugin::BoxFuture;
 use cordis_plugin::{FocusRequest, Focused, Notice, Notification};
 use serde_json::{Value, json};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use super::queue_event;
 use super::validate::{activation, err, notice, object, ok, terminal_target, wait};
 use super::{Bridge, MAX_BODY, MAX_TITLE};
@@ -56,7 +56,7 @@ impl Bridge {
         ok(json!({"focused":focused}))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn event_after<T: Send + 'static>(
         &self,
         answer: BoxFuture<T>,
@@ -99,7 +99,7 @@ impl Bridge {
             sound: map.get("sound").and_then(Value::as_bool).unwrap_or(true),
             activation,
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             let id = id.to_owned();
             self.event_after(
@@ -108,7 +108,7 @@ impl Bridge {
             );
             ok(Value::Null)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = (id, answer);
             err("unavailable")
@@ -122,7 +122,7 @@ impl Bridge {
         ok(json!({"authorized":wait(self.host.notification_permission(false))}))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn request_notifications(&self) -> String {
         if self.web.status.is_none() {
             return err("permissionDenied");
@@ -144,7 +144,7 @@ impl Bridge {
     }
 
     /// `host.ensureCompanion`: starts the companion app's service. Not awaited.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn ensure_companion(&self) -> String {
         let url = match self.companion() {
             Ok(url) => url,

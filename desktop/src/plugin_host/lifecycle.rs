@@ -9,7 +9,7 @@ use cordis_plugin::Tab;
 use gpui::{AsyncWindowContext, Context, WeakEntity};
 use tokio::sync::{oneshot, watch};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use super::edit::EditUi;
 use super::surface::{SessionSurface, lease};
 use crate::workspace::Desktop;
@@ -79,11 +79,16 @@ impl Desktop {
             lease,
             host: self.plugins.host(plugin),
             surface,
-            files: self
-                .plugins
-                .files
-                .get(&pane)
-                .map(|shelf| shelf.clone() as Arc<dyn cordis_plugin::FileShelf>),
+            files: self.plugins.files.get(&pane).map(|shelf| {
+                #[cfg(windows)]
+                if shelf.on_this_machine {
+                    return Arc::new(crate::platform::LocalShelf::new(
+                        shelf.connection.clone(),
+                        EditUi(self.plugins.requests.clone()),
+                    )) as Arc<dyn cordis_plugin::FileShelf>;
+                }
+                shelf.clone() as Arc<dyn cordis_plugin::FileShelf>
+            }),
         })
     }
 
@@ -99,7 +104,7 @@ impl Desktop {
             || crate::files_shelf::FileConnection::new(binding.subscribe()),
             |shelf| shelf.connection.clone(),
         );
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let editor = self.file_editor(pane, &connection);
         let on_this_machine = crate::platform::REVEALS_FILES
             && self.terminals.host(pane) == Some(cordis_desktop_core::hosts::LOCAL_ID);
@@ -107,7 +112,7 @@ impl Desktop {
             Arc::new(crate::files_shelf::SessionFiles {
                 connection,
                 on_this_machine,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 editor,
             })
         });
@@ -137,7 +142,7 @@ impl Desktop {
     }
 
     /// The editor for the file target `pane` is on, shared by every terminal on it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn file_editor(
         &mut self,
         pane: PaneId,
@@ -185,7 +190,17 @@ impl Desktop {
             .iter()
             .filter_map(|plugin| {
                 let id = plugin.metadata().id;
-                let state = self.plugins.attachments.get(pane, &id)?.saved_state()?;
+                let state = self
+                    .plugins
+                    .attachments
+                    .get(pane, &id)
+                    .and_then(|attachment| attachment.saved_state());
+                #[cfg(windows)]
+                let state = state.or_else(|| {
+                    let pending = &self.terminals.get(pane)?.plugin_states;
+                    pending.iter().find(|(plugin, _)| *plugin == id).map(|(_, bytes)| bytes.clone())
+                });
+                let state = state?;
                 (state.len() <= MAX_PLUGIN_STATE)
                     .then(|| serde_json::json!({ "pluginID": id, "state": STANDARD.encode(state) }))
             })

@@ -25,7 +25,7 @@ mod tests;
 
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, MouseButton, MouseDownEvent, Render, ScrollHandle,
-    Subscription, Window, div, prelude::*, px,
+    Subscription, Window, WindowControlArea, div, prelude::*, px,
 };
 
 use std::sync::Arc;
@@ -33,17 +33,19 @@ use std::sync::Arc;
 use crate::field::{FieldEvent, TextField};
 use crate::icons::Symbols;
 use crate::paint::{SYSTEM_FONT, at, bar, drag_strip, hairline, paint};
-use cordis_ui::{Chrome, Kind, Placement, Rect, Side, Tab, Workspace, layout};
+use cordis_ui::{Chrome, Icon, Kind, Placement, Rect, Side, Tab, Workspace, layout};
 pub use drag::Dragging;
 use drag::{canvas_target, column_handles, follow_columns};
 use host_picker::host_picker;
 pub use host_picker::{Picker, host_picker_frame};
+#[cfg(windows)]
+pub use notes::note_card_frames;
 pub use notes::{Note, Notes, notes_frame};
 pub use phone::{
     MenuItem, PhoneChrome, PhoneColors, PhoneCommand, Pick, TerminalChoice, TerminalGroup,
 };
 use status::status;
-use tab_shape::{Opening, strip_ground};
+use tab_shape::{Opening, SelectedTabFill, strip_ground};
 use tabs::{chips, plus, tab_row};
 
 /// Ink the host supplies. Chrome follows the platform's semantic colours, so
@@ -63,6 +65,15 @@ pub struct Ink {
     pub text_alpha: f32,
     pub subtle_alpha: f32,
     pub separator_alpha: f32,
+    /// Selection and disabled colours supplied by a system contrast theme.
+    pub contrast: Option<Contrast>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contrast {
+    pub selection: u32,
+    pub selected_text: u32,
+    pub disabled: u32,
 }
 
 impl Ink {
@@ -76,6 +87,16 @@ impl Ink {
     /// colours rather than the system's grey.
     pub fn on(self, surface: u32) -> Self {
         Self { surface, ..self }
+    }
+
+    /// Keep foregrounds legible as the tint over Windows glass fades.
+    pub fn over_windows_glass(mut self, opacity: f32) -> Self {
+        if cfg!(windows) && self.contrast.is_none() {
+            let lift = ((1.0 - opacity) * 2.0).clamp(0.0, 1.0);
+            self.text_alpha += (1.0 - self.text_alpha) * 0.8 * lift;
+            self.subtle_alpha += (1.0 - self.subtle_alpha) * 0.6 * lift;
+        }
+        self
     }
 
     /// Shared chrome roles, light or dark.
@@ -93,6 +114,7 @@ impl Ink {
             text_alpha: 0.85,
             subtle_alpha: if dark { 0.55 } else { 0.62 },
             separator_alpha: 0.10,
+            contrast: None,
         }
     }
 
@@ -113,13 +135,20 @@ pub fn is_dark(appearance: gpui::WindowAppearance) -> bool {
     matches!(appearance, gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark)
 }
 
-/// What a click on the chrome asks the host to do. Indices are into the
+/// What the chrome tells its host. Indices are into the
 /// `tabs` and `hosts` the view was given.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChromeEvent {
     Select(usize),
+    /// Activate a focused tab and give its terminal the keyboard.
+    ActivateTab(usize),
     /// A right click on a chip: the host opens that terminal's menu.
     Menu(usize),
+    TabMenuAt {
+        index: usize,
+        x: f32,
+        y: f32,
+    },
     Close(usize),
     NewTab,
     PickHost(usize),
@@ -130,7 +159,21 @@ pub enum ChromeEvent {
     /// A plugin's toggle on the status bar: its panel in the inspector.
     Accessory(usize),
     StatusAccessory(usize, Rect),
+    /// Where the open status panel's button is now, including overflow.
+    StatusAnchorMoved {
+        index: usize,
+        anchor: Rect,
+    },
+    StatusOverflow {
+        indices: Vec<usize>,
+        anchor: Rect,
+    },
+    TabsMenu {
+        anchor: Rect,
+        placement: Placement,
+    },
     Settings,
+    AppMenu,
     /// A chip's rename finished with this text. Empty clears the name.
     Renamed(usize, String),
     /// A chip's rename was abandoned.
@@ -276,7 +319,9 @@ pub struct Rename {
 #[derive(Default)]
 pub struct TabScroll {
     handle: ScrollHandle,
-    selected: Option<(Placement, usize)>,
+    revealed: Option<(Placement, usize, f32)>,
+    overflow: Option<Placement>,
+    keyboard: Option<tabs::TabKeyboard>,
 }
 
 /// The workspace chrome. Mount it in the window the host opened.
@@ -332,16 +377,20 @@ impl EventEmitter<ChromeEvent> for ChromeView {}
 
 pub struct StatusRibbons {
     anchors: std::rc::Rc<std::cell::RefCell<std::collections::BTreeMap<usize, Rect>>>,
+    open_anchor: std::rc::Rc<std::cell::Cell<Option<(usize, Rect)>>>,
     widths: std::cell::RefCell<std::collections::BTreeMap<usize, RibbonWidth>>,
     clock: std::time::Instant,
+    keyboard: status::StatusKeyboard,
 }
 
 impl Default for StatusRibbons {
     fn default() -> Self {
         Self {
             anchors: Default::default(),
+            open_anchor: Default::default(),
             widths: Default::default(),
             clock: std::time::Instant::now(),
+            keyboard: Default::default(),
         }
     }
 }
@@ -360,16 +409,65 @@ impl RibbonWidth {
 }
 
 impl ChromeView {
-    /// What the titlebar, the tab column and the status bar are filled
-    /// with: the surface, or nothing over glass.
-    pub(crate) fn bar_fill(&self) -> gpui::Rgba {
-        paint(self.ink.surface, if self.glass { 0.0 } else { 1.0 })
+    const MIN_GLASS_BAR_OPACITY: f32 = 0.77;
+    const MIN_GLASS_TAB_TITLE_OPACITY: f32 = 0.66;
+
+    /// The foreground used by the workspace chrome and its floating panels.
+    pub fn chrome_ink(&self) -> Ink {
+        if self.workspace.caption_buttons && self.glass {
+            self.ink.over_windows_glass(self.glass_opacity)
+        } else {
+            self.ink
+        }
     }
 
-    /// What the selected horizontal tab is filled with: the terminal's own
-    /// background, as translucent over glass as the grid paints it.
-    pub(crate) fn terminal_fill(&self) -> gpui::Rgba {
-        paint(self.ink.surface, if self.glass { self.glass_opacity } else { 1.0 })
+    /// What the workspace bars and the Windows inspector are filled with.
+    pub fn bar_fill(&self) -> gpui::Rgba {
+        if self.glass {
+            self.glass_tint(Self::MIN_GLASS_BAR_OPACITY)
+        } else {
+            paint(self.ink.surface, 1.0)
+        }
+    }
+
+    fn glass_tint(&self, minimum: f32) -> gpui::Rgba {
+        let opacity = self.glass_opacity;
+        // The workspace already paints its tint under the chrome. Add just enough
+        // of the same colour to keep text readable over an opposite backdrop.
+        let alpha = if cfg!(windows)
+            && self.workspace.caption_buttons
+            && self.ink.contrast.is_none()
+            && opacity < minimum
+        {
+            (minimum - opacity) / (1.0 - opacity)
+        } else {
+            0.0
+        };
+        paint(self.ink.surface, alpha)
+    }
+
+    fn tab_strip_wash(&self) -> gpui::Rgba {
+        let wash = paint(self.ink.text, Chrome::TAB_STRIP_WASH);
+        if !self.glass {
+            return wash;
+        }
+        let tint = self.glass_tint(Self::MIN_GLASS_BAR_OPACITY);
+        // Composite the wash and tint into one paint so the selected tab can
+        // leave a hole through both to the terminal backdrop.
+        let alpha = wash.a + tint.a * (1.0 - wash.a);
+        tint.blend(wash.alpha(wash.a / alpha)).alpha(alpha)
+    }
+
+    /// What the selected horizontal tab is filled with. The Windows glass tab
+    /// shares the workspace backdrop and may tint the area behind its title.
+    fn selected_tab_fill(&self) -> SelectedTabFill {
+        if cfg!(windows) && self.workspace.caption_buttons && self.glass {
+            return SelectedTabFill::Backdrop(self.glass_tint(Self::MIN_GLASS_TAB_TITLE_OPACITY));
+        }
+        SelectedTabFill::Surface(paint(
+            self.ink.surface,
+            if self.glass { self.glass_opacity } else { 1.0 },
+        ))
     }
 
     /// What a popover — the host picker, a note — is filled with: the
@@ -379,8 +477,33 @@ impl ChromeView {
         crate::menu::menu_fill(self.ink, self.glass, self.glass_opacity)
     }
 
+    /// Retints the chrome and its open host search when the workspace material changes.
+    pub fn set_glass(&mut self, opacity: Option<f32>, cx: &mut Context<Self>) {
+        self.glass = opacity.is_some();
+        self.glass_opacity = opacity.unwrap_or(1.0);
+        self.retint_picker(cx);
+        cx.notify();
+    }
+
     pub fn status_anchor(&self, index: usize) -> Option<Rect> {
         self.status_ribbons.anchors.borrow().get(&index).copied()
+    }
+
+    /// Applies a theme change to the chrome and its open editors.
+    pub fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
+        self.ink = ink;
+        if let Some(rename) = &self.renaming {
+            rename.field.update(cx, |field, cx| field.set_ink(ink, cx));
+        }
+        self.retint_picker(cx);
+        cx.notify();
+    }
+
+    fn retint_picker(&self, cx: &mut Context<Self>) {
+        if let Some((field, _)) = &self.picker.search {
+            let ink = self.chrome_ink();
+            field.update(cx, |field, cx| field.set_ink(ink, cx));
+        }
     }
 
     /// The chip at `index` becomes a field holding `seed`, selected
@@ -392,8 +515,10 @@ impl ChromeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (text, accent) = (self.ink.text, self.ink.accent);
-        let field = cx.new(|cx| TextField::new(seed, text, accent, window, cx));
+        let ink = self.ink;
+        let field = cx.new(|cx| {
+            TextField::new(seed, ink.text, ink.accent, window, cx).with_contrast(ink.contrast)
+        });
         let events = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, _, cx| {
             // A rename reports when it ends, not as it is typed.
             let ended = match event {
@@ -410,6 +535,10 @@ impl ChromeView {
             cx.notify();
         });
         self.renaming = Some(Rename { index, field, _events: events });
+        if self.workspace.caption_buttons {
+            // The selected chip can be offscreen after scrolling the strip.
+            self.tab_scroll.revealed = None;
+        }
         cx.notify();
     }
 
@@ -451,27 +580,39 @@ impl ChromeView {
 
 impl Render for ChromeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.workspace.caption_buttons {
+            crate::caption::begin_layout(window, cx);
+        }
         if let Some(phone) = self.phone() {
             return phone::render(self, phone, window, cx).into_any_element();
         }
         let frame = layout(&self.workspace, &self.tabs);
         let ink = self.ink;
         let width = self.workspace.width;
-        let show = self.workspace.tab_bar && !self.workspace.zen;
-        let horizontal = show && self.workspace.placement == Placement::Horizontal;
-        let selected = self
-            .tabs
-            .iter()
-            .position(|tab| tab.selected)
-            .filter(|_| show)
-            .map(|index| (self.workspace.placement, index));
-        if self.tab_scroll.selected != selected {
-            self.tab_scroll.selected = selected;
-            if let Some((_, index)) = selected {
+        let strip = frame.region(Kind::TabStrip);
+        let column = frame.region(Kind::TabSidebar);
+        let placement = strip
+            .map(|strip| (Placement::Horizontal, strip.width))
+            .or(column.map(|column| (Placement::Vertical, column.height)));
+        if let Some(keyboard) = &mut self.tab_scroll.keyboard {
+            keyboard.index = keyboard.index.min(self.tabs.len().saturating_sub(1));
+        }
+        let reveal = self
+            .renaming
+            .as_ref()
+            .filter(|_| self.workspace.caption_buttons)
+            .map(|rename| rename.index)
+            .or_else(|| self.tab_keyboard_index(window))
+            .or_else(|| self.tabs.iter().position(|tab| tab.selected))
+            .zip(placement)
+            .map(|(index, (placement, span))| (placement, index, span));
+        if self.tab_scroll.revealed != reveal {
+            self.tab_scroll.revealed = reveal;
+            if let Some((_, index, _)) = reveal {
                 self.tab_scroll.handle.scroll_to_item(index);
             }
         }
-        let top = frame.region(Kind::TabStrip).or_else(|| frame.region(Kind::DragStrip));
+        let top = strip.or_else(|| frame.region(Kind::DragStrip));
         let picker = self.host_open && !self.hosts.is_empty();
         follow_columns(div(), cx)
             .relative()
@@ -479,15 +620,15 @@ impl Render for ChromeView {
             .h(px(self.workspace.height))
             .font_family(SYSTEM_FONT)
             .text_color(paint(ink.text, ink.text_alpha))
-            .children(top.map(|strip| titlebar(self, strip.height, horizontal, cx)))
-            .children(frame.region(Kind::TabSidebar).map(|column| sidebar(self, column, cx)))
+            .children(top.map(|top| titlebar(self, top.height, strip.is_some(), window, cx)))
+            .children(column.map(|column| sidebar(self, column, cx)))
             .children(
                 frame
                     .regions_of(Kind::Divider)
                     .map(|rect| at(rect).bg(paint(ink.separator, ink.separator_alpha))),
             )
             .children(frame.region(Kind::Status).map(|rect| status(self, rect, window, cx)))
-            .children(column_handles(&frame))
+            .children(column_handles(self.workspace.caption_buttons, &frame, cx))
             .children(canvas_target(&frame, cx))
             .children(notes::note_stack(self, cx))
             .when(picker, |root| root.child(host_picker(self, cx)))
@@ -499,9 +640,10 @@ fn titlebar(
     view: &ChromeView,
     height: f32,
     horizontal: bool,
+    window: &Window,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     let width = view.workspace.width;
     view.status_ribbons.anchors.borrow_mut().clear();
     let mut row = div()
@@ -512,27 +654,82 @@ fn titlebar(
         .h(px(height))
         .flex()
         .flex_row()
-        .items_center()
-        .child(div().flex_none().w(px(view.workspace.leading_reserve)).h(px(height)));
+        .items_center();
+    row = if view.workspace.caption_buttons {
+        row.child(app_menu(view, height, cx))
+    } else {
+        row.child(div().flex_none().w(px(view.workspace.leading_reserve)).h(px(height)))
+    };
     let line = paint(ink.separator, ink.separator_alpha);
     // Tabs stand on the strip's bottom line; without them it is a plain hairline.
     let ground = if horizontal {
         let opening = Opening::default();
         row = row
             .child(tab_row(view, &opening, cx))
-            .child(plus(view, Chrome::TAB - Chrome::TAB_LIFT, cx).self_end());
-        strip_ground(&opening, paint(ink.text, Chrome::TAB_STRIP_WASH), line).into_any_element()
+            .child(plus(view, Chrome::TAB - Chrome::TAB_LIFT, cx).self_end())
+            .children(
+                (view.workspace.caption_buttons
+                    && view.tab_scroll.overflow == Some(Placement::Horizontal))
+                .then(|| tabs::tabs_menu_button(view, Placement::Horizontal, cx).self_end()),
+            );
+        strip_ground(&opening, view.tab_strip_wash(), line).into_any_element()
     } else {
         hairline(width, false, line).into_any_element()
     };
-    bar(0.0, width, height).bg(view.bar_fill()).child(ground).child(row.child(
-        drag_strip(height).on_mouse_down(
+    let row = if view.workspace.shows_caption_controls() {
+        row.child(crate::caption::control_area(
+            drag_strip(height).min_w(px(Chrome::WINDOWS_DRAG_WIDTH)),
+            WindowControlArea::Drag,
+            true,
+            cx,
+        ))
+        .child(crate::caption::buttons(ink, height, window, cx))
+    } else if view.workspace.caption_buttons {
+        row.child(div().flex_1())
+    } else {
+        row.child(drag_strip(height).on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, window, cx| {
                 this.titlebar_press(event, window, cx)
             }),
-        ),
-    ))
+        ))
+    };
+    bar(0.0, width, height)
+        .when(!horizontal || !view.glass, |bar| bar.bg(view.bar_fill()))
+        .child(ground)
+        .child(row)
+}
+
+fn app_menu(view: &ChromeView, height: f32, cx: &mut Context<ChromeView>) -> impl IntoElement {
+    let ink = view.chrome_ink();
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(view.workspace.leading_reserve))
+        .h(px(height))
+        .child(
+            crate::paint::hit(
+                "app-menu",
+                "app-menu",
+                false,
+                ink,
+                cx.listener(|this, _, _, cx| this.send(ChromeEvent::AppMenu, cx)),
+            )
+            .aria_label("Application Menu")
+            .tooltip(crate::paint::tip("Application Menu", ink))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(26.0))
+            .child(
+                gpui::svg()
+                    .path(Icon::Menu.path())
+                    .size(px(14.0))
+                    .text_color(paint(ink.subtle, ink.subtle_alpha)),
+            ),
+        )
 }
 
 fn sidebar(view: &ChromeView, column: Rect, cx: &mut Context<ChromeView>) -> gpui::Div {
@@ -540,15 +737,30 @@ fn sidebar(view: &ChromeView, column: Rect, cx: &mut Context<ChromeView>) -> gpu
         .bg(view.bar_fill())
         .flex()
         .flex_col()
-        .child(
+        .child(tabs::keyboard_tabs(
             div()
                 .id("vertical-tabs")
+                .debug_selector(|| "vertical-tabs".to_owned())
                 .min_h(px(0.0))
                 .flex()
                 .flex_col()
                 .overflow_y_scroll()
                 .track_scroll(&view.tab_scroll.handle)
                 .children(chips(view, false, column.width, None, cx)),
+            view,
+            false,
+            cx,
+        ))
+        .child(
+            div().flex().flex_none().child(plus(view, Chrome::TAB_SIDEBAR_ROW, cx)).children(
+                (view.workspace.caption_buttons
+                    && view.tab_scroll.overflow == Some(Placement::Vertical))
+                .then(|| tabs::tabs_menu_button(view, Placement::Vertical, cx)),
+            ),
         )
-        .child(plus(view, Chrome::TAB_SIDEBAR_ROW, cx))
+        .children(
+            view.workspace
+                .caption_buttons
+                .then(|| tabs::overflow_probe(view, Placement::Vertical, cx)),
+        )
 }

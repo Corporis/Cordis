@@ -21,8 +21,9 @@ use cordis_desktop_core::settings::{Page as Route_, Route, Section};
 use cordis_ui::{Icon, Page, SectionRow, SettingsEvent};
 use cordis_ui_gpui::{Ink, SettingsInk, SettingsView, settings_metrics};
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, Subscription, TitlebarOptions, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
+    App, AppContext, Bounds, Context, Entity, Subscription, TitlebarOptions, Window,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point,
+    px, size,
 };
 
 pub(crate) use self::draft::Draft;
@@ -62,6 +63,8 @@ pub(crate) struct Settings {
     /// the tunnel record the host gets once saved.
     adopting: Option<serde_json::Value>,
     _events: Subscription,
+    #[cfg(windows)]
+    _closed: Option<Subscription>,
 }
 
 impl Settings {
@@ -86,11 +89,16 @@ impl Settings {
             cloudflare: Default::default(),
             adopting: None,
             _events: events,
+            #[cfg(windows)]
+            _closed: None,
         }
     }
 }
 
-fn ink(appearance: WindowAppearance) -> SettingsInk {
+pub(crate) fn ink(appearance: WindowAppearance) -> SettingsInk {
+    if let Some(chrome) = platform::contrast_ink() {
+        return contrast_settings_ink(chrome);
+    }
     let chrome = Ink::for_appearance(appearance);
     let dark = matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark);
     // A phone's Settings is a grouped table in the system's colours.
@@ -128,6 +136,19 @@ fn ink(appearance: WindowAppearance) -> SettingsInk {
     }
 }
 
+fn contrast_settings_ink(chrome: Ink) -> SettingsInk {
+    SettingsInk {
+        chrome,
+        window: chrome.surface,
+        group: chrome.surface,
+        selection: chrome.contrast.map_or(chrome.accent, |colors| colors.selection),
+        selection_alpha: 1.0,
+        control: chrome.surface,
+        control_alpha: 1.0,
+        sidebar_alpha: 1.0,
+    }
+}
+
 /// The sidebar material's tint, as `NSVisualEffectView.Material.sidebar`
 /// draws it: dark enough that a bright desktop shows only as a hint.
 const SIDEBAR_TINT_DARK: f32 = 0.78;
@@ -160,7 +181,7 @@ fn badge(section: Section) -> Icon {
 }
 
 /// The window's content before a page is shown: the sections, and this build.
-pub(crate) fn view(appearance: WindowAppearance) -> SettingsView {
+pub(crate) fn view(appearance: WindowAppearance, #[cfg(windows)] cx: &App) -> SettingsView {
     let sections = Section::ALL
         .iter()
         .map(|section| SectionRow {
@@ -172,16 +193,63 @@ pub(crate) fn view(appearance: WindowAppearance) -> SettingsView {
         .collect();
     let mut view = SettingsView::new(sections, ink(appearance), platform::symbols());
     view.version = env!("CARGO_PKG_VERSION").into();
-    view.app_icon = platform::app_icon(settings_metrics::APP_ICON);
+    #[cfg(not(windows))]
+    {
+        view.app_icon = platform::app_icon(settings_metrics::APP_ICON);
+    }
+    #[cfg(windows)]
+    view.set_prepared_app_icon(platform::settings_icon(cx.svg_renderer()));
+    view.caption_buttons = cfg!(windows);
     view
+}
+
+fn refresh_ink(view: &mut SettingsView, window: &mut Window, cx: &mut Context<SettingsView>) {
+    let appearance = crate::pane::effective_window_appearance(window.appearance(), cx);
+    view.set_ink(ink(appearance), cx);
+}
+
+fn observed_view(window: &mut Window, cx: &mut Context<SettingsView>) -> SettingsView {
+    cx.observe_window_appearance(window, refresh_ink).detach();
+    #[cfg(windows)]
+    {
+        crate::pane::track_native_frame(window, cx);
+        cx.observe_global_in::<crate::pane::WindowScheme>(window, refresh_ink).detach();
+        cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.cancel_percentage_preview(cx);
+            }
+        })
+        .detach();
+    }
+    view(
+        crate::pane::effective_window_appearance(window.appearance(), cx),
+        #[cfg(windows)]
+        cx,
+    )
 }
 
 fn options(cx: &App) -> WindowOptions {
     let wanted = size(px(settings_metrics::WIDTH), px(settings_metrics::HEIGHT));
-    let bounds = cx
-        .primary_display()
-        .map(|display| Bounds::centered_at(display.visible_bounds().center(), wanted))
+    let display = cx.primary_display();
+    let extent = |size| {
+        if cfg!(windows) {
+            if let Some(display) = &display {
+                let work = display.visible_bounds().size;
+                let gpui::Size { width, height } = size;
+                return gpui::size(work.width.min(width), work.height.min(height));
+            }
+        }
+        size
+    };
+    let bounds = display
+        .as_ref()
+        .map(|display| Bounds::centered_at(display.visible_bounds().center(), extent(wanted)))
         .unwrap_or_else(|| Bounds::new(point(px(120.0), px(120.0)), wanted));
+    let minimum = if cfg!(windows) {
+        size(px(settings_metrics::WINDOWS_MIN_WIDTH), px(settings_metrics::WINDOWS_MIN_HEIGHT))
+    } else {
+        size(px(settings_metrics::MIN_WIDTH), px(settings_metrics::MIN_HEIGHT))
+    };
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
@@ -190,11 +258,12 @@ fn options(cx: &App) -> WindowOptions {
             traffic_light_position: None,
         }),
         // The sidebar shows the desktop through it; the form paints its own.
-        window_background: WindowBackgroundAppearance::Blurred,
-        window_min_size: Some(size(
-            px(settings_metrics::MIN_WIDTH),
-            px(settings_metrics::MIN_HEIGHT),
-        )),
+        window_background: if cfg!(windows) && platform::opaque_required() {
+            WindowBackgroundAppearance::Opaque
+        } else {
+            WindowBackgroundAppearance::Blurred
+        },
+        window_min_size: Some(extent(minimum)),
         focus: true,
         show: true,
         ..Default::default()
@@ -202,6 +271,29 @@ fn options(cx: &App) -> WindowOptions {
 }
 
 impl Desktop {
+    #[cfg(windows)]
+    pub(crate) fn refresh_settings_appearance(
+        &mut self,
+        opaque_changed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(settings) = &self.settings else { return };
+        let _ = settings.window.update(cx, |view, window, cx| {
+            if opaque_changed {
+                let background = if platform::opaque_required() {
+                    WindowBackgroundAppearance::Opaque
+                } else {
+                    WindowBackgroundAppearance::Blurred
+                };
+                window.set_background_appearance(background);
+            }
+            refresh_ink(view, window, cx);
+        });
+        if opaque_changed {
+            self.show_settings(cx);
+        }
+    }
+
     /// Opens Settings, or brings it forward, at `route`'s page when one is given.
     pub(crate) fn open_settings(&mut self, route: Option<Route>, cx: &mut Context<Self>) {
         let alive = self.settings.as_ref().is_some_and(|settings| {
@@ -234,12 +326,10 @@ impl Desktop {
             .unwrap_or_else(|| self.settings.take().map(|s| s.route.closed()).unwrap_or_default());
         let options = options(cx);
         let opened = cx.open_window(options, |window, cx| {
+            #[cfg(windows)]
+            platform::set_window_icon(window);
             cx.new(|cx| {
-                cx.observe_window_appearance(window, |view: &mut SettingsView, window, cx| {
-                    view.set_ink(ink(window.appearance()), cx);
-                })
-                .detach();
-                let mut settings = view(window.appearance());
+                let mut settings = observed_view(window, cx);
                 settings.phone = phone;
                 settings
             })
@@ -257,7 +347,24 @@ impl Desktop {
             this.settings_event(event.clone(), cx)
         });
         let draft = self.draft_for(&route);
-        self.settings = Some(Settings::new(window, view, route, draft, events));
+        let settings = Settings::new(window, view, route, draft, events);
+        #[cfg(windows)]
+        let settings = {
+            let id = gpui::AnyWindowHandle::from(window).window_id();
+            let desktop = cx.entity().downgrade();
+            let closed = cx.on_window_closed(move |cx, closed| {
+                if closed == id {
+                    let _ = desktop.update(cx, |this, cx| {
+                        if this.settings.as_ref().is_some_and(|settings| settings.window == window)
+                        {
+                            this.preview_terminal_opacity(None, cx);
+                        }
+                    });
+                }
+            });
+            Settings { _closed: Some(closed), ..settings }
+        };
+        self.settings = Some(settings);
         self.measure_storage_if_shown(cx);
         self.show_settings(cx);
     }
@@ -425,6 +532,23 @@ impl Desktop {
                 if route.section == Section::Appearance {
                     self.step_terminal_appearance(&id, up, cx);
                 }
+                false
+            }
+            SettingsEvent::SetPercentage(id, value) => {
+                if route.section == Section::Appearance {
+                    self.set_terminal_percentage(&id, value, cx);
+                }
+                false
+            }
+            SettingsEvent::PreviewPercentage(id, value) => {
+                #[cfg(windows)]
+                if id == cordis_desktop_core::appearance_menu::OPACITY
+                    && (value.is_none() || route.section == Section::Appearance)
+                {
+                    self.preview_terminal_opacity(value, cx);
+                }
+                #[cfg(not(windows))]
+                let _ = (id, value);
                 false
             }
             SettingsEvent::Button(id) => self.settings_button(&route, &id, cx),
@@ -640,6 +764,8 @@ impl Desktop {
             "jump" => self.pick_jump(cx),
             "proxy" => self.pick_proxy(cx),
             "ssh-client" => self.pick_ssh_client(cx),
+            #[cfg(windows)]
+            cordis_desktop_core::windows_shell::PICKER => self.pick_local_shell(cx),
             "close-window" => self.pick_close_window(cx),
             "last-tab" => self.pick_last_tab(cx),
             "mfa-device" => self.pick_approval_device(cx),
@@ -674,6 +800,13 @@ impl Desktop {
             "cancel" => self.settings_pop(cx),
             "save" => self.save_draft(cx),
             "import" => self.import_config_from_settings(cx),
+            #[cfg(windows)]
+            "ssh-links" => {
+                if let Err(error) = platform::open_ssh_link_settings() {
+                    self.settings_notice("Could Not Configure SSH Links", &error, cx);
+                }
+                return false;
+            }
             "quick-reset" => platform::reset_quick_size(),
             "quick-toggle" => platform::toggle_quick_terminal(),
             "quick-change" => {
@@ -726,6 +859,70 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(windows, feature = "snapshot"))]
+    #[gpui::test]
+    fn windows_settings_follow_the_frosted_workspaces_appearance(cx: &mut gpui::TestAppContext) {
+        use cordis_desktop_core::appearance::{Scheme, Theme};
+        use cordis_desktop_core::quick::TerminalAppearance;
+
+        let dark = TerminalAppearance {
+            scheme: Scheme::Dark,
+            theme: Theme::Frosted,
+            opacity: 65,
+            ..Default::default()
+        };
+        cx.update(|cx| crate::pane::apply_window_look(dark, None, cx));
+        let settings = cx.add_window(observed_view);
+        let light = TerminalAppearance { scheme: Scheme::Light, ..dark };
+        let system = TerminalAppearance { scheme: Scheme::System, ..dark };
+
+        cx.update(|cx| {
+            settings
+                .update(cx, |view, _, _| assert_eq!(view.ink, ink(WindowAppearance::Dark)))
+                .unwrap();
+            crate::pane::apply_window_look(light, Some(dark), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            settings
+                .update(cx, |view, _, _| assert_eq!(view.ink, ink(WindowAppearance::Light)))
+                .unwrap();
+            crate::pane::apply_window_look(system, Some(light), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            settings
+                .update(cx, |view, window, _| {
+                    assert_eq!(
+                        view.ink,
+                        ink(crate::pane::system_window_appearance(window.appearance()))
+                    );
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
+    fn settings_contrast_uses_opaque_surfaces_and_system_selection() {
+        let system = cordis_ui_gpui::Contrast {
+            selection: 0xD6F550,
+            selected_text: 0x201000,
+            disabled: 0xBBBBBB,
+        };
+        let chrome = Ink { contrast: Some(system), surface: 0x0A1420, ..Ink::for_dark(true) };
+        let settings = contrast_settings_ink(chrome);
+        assert_eq!(
+            (settings.window, settings.group, settings.control),
+            (chrome.surface, chrome.surface, chrome.surface)
+        );
+        assert_eq!(
+            (settings.sidebar_alpha, settings.selection_alpha, settings.control_alpha),
+            (1.0, 1.0, 1.0)
+        );
+        assert_eq!(settings.selection, system.selection);
+        assert_eq!(settings.chrome.contrast, Some(system));
+    }
 
     #[test]
     fn every_section_has_a_page_of_its_own() {

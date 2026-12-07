@@ -6,7 +6,7 @@
 //! page alive while enabled, independently of terminal tabs. The page calls
 //! `cordis.call`. It does not load native code. The script runner is the
 //! `web` feature; without it a package still installs and its page stays
-//! idle. On a Mac the app shows the page in the inspector. The files that
+//! idle. The Mac and Windows apps show the page in the inspector. The files that
 //! page may read are decided here, before any web view is opened.
 
 mod contract;
@@ -14,7 +14,7 @@ mod contract;
 mod fixtures;
 mod gateway;
 mod manifest;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod network;
 mod package;
 mod panel;
@@ -22,14 +22,14 @@ mod plugin;
 mod serve;
 
 pub use contract::{AttachedPage, Declared, Package, PageCall, WebPage};
+pub use manifest::custom_url as settings_url;
 pub use serve::{
     MAX_IPC, PAGE_CONTEXT, PAGE_SHOWN, bridge_script, dispatch, event_script, navigation_allowed,
     page_url, read_asset, unavailable,
 };
 
-/// The headless runner. On a Mac the page shows in a web view instead,
-/// so this module stays out of that compile.
-#[cfg(not(target_os = "macos"))]
+/// The headless runner, for builds without a native web view.
+#[cfg(not(any(target_os = "macos", windows)))]
 mod page;
 
 #[doc(hidden)]

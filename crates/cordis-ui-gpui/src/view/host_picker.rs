@@ -8,16 +8,16 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    ClickEvent, Context, Entity, IntoElement, KeyDownEvent, MouseDownEvent, Stateful, Subscription,
-    Window, div, prelude::*, px,
+    App, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Role,
+    ScrollHandle, Stateful, Subscription, Window, div, prelude::*, px,
 };
 
 use super::{ChromeEvent, ChromeView, HostRow, Ink};
 use crate::field::{FieldEvent, FormStyle, TextField};
 use crate::icons::{Icon, Style, icon};
 use crate::menu::{
-    MENU_DIVIDER, MENU_GAP, MenuText, menu_action, menu_body, menu_divider, menu_dot, menu_footer,
-    menu_frame, menu_height, menu_label, menu_list, menu_row,
+    MENU_DIVIDER, MENU_GAP, MenuText, glass_menu_indicator, menu_action, menu_body, menu_divider,
+    menu_dot, menu_footer, menu_frame, menu_height, menu_label, menu_line, menu_list, menu_row,
 };
 use crate::paint::{UI_ROW, named, paint, tip};
 use crate::picking::{movement, navigate, reconcile};
@@ -31,13 +31,29 @@ const PROMPT: &str = "Find a host…";
 /// The open picker's own state: its search, and the highlighted host.
 #[derive(Default)]
 pub struct Picker {
-    search: Option<(Entity<TextField>, Subscription)>,
+    pub(super) search: Option<(Entity<TextField>, Subscription)>,
     query: String,
     /// An index into the hosts the view was given.
     highlight: Option<usize>,
+    scroll: ScrollHandle,
+    keyboard: Option<PickerKeyboard>,
     /// Where the host cluster painted. A press on it is the cluster's own
     /// toggle; any other press outside the picker closes it.
     pub(super) cluster: Rc<Cell<Option<Rect>>>,
+}
+
+struct PickerKeyboard {
+    add: FocusHandle,
+    manage: FocusHandle,
+    return_to_status: bool,
+}
+
+impl Picker {
+    fn reveal_highlight(&self, shown: &[usize]) {
+        if let Some(position) = shown.iter().position(|&index| Some(index) == self.highlight) {
+            self.scroll.scroll_to_item(position);
+        }
+    }
 }
 
 /// The hosts `query` matches, by index, in the order given. A host matches
@@ -59,7 +75,12 @@ pub(super) fn matching(hosts: &[HostRow], query: &str) -> Vec<usize> {
 impl ChromeView {
     /// Opens the picker with its search focused (`hostPicker = true`).
     pub fn open_host_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ink = self.ink;
+        let keyboard = self.workspace.caption_buttons.then(|| PickerKeyboard {
+            add: cx.focus_handle(),
+            manage: cx.focus_handle(),
+            return_to_status: self.status_has_focus(window),
+        });
+        let ink = self.chrome_ink();
         let style = FormStyle {
             placeholder: PROMPT.to_owned(),
             secure: false,
@@ -67,13 +88,18 @@ impl ChromeView {
             subtle_alpha: ink.subtle_alpha,
             leading: true,
         };
-        let field = cx.new(|cx| TextField::form("", style, ink.text, ink.accent, cx));
+        let field = cx.new(|cx| {
+            TextField::form("", style, ink.text, ink.accent, cx)
+                .with_contrast(ink.contrast)
+                .with_focused_placeholder(self.workspace.caption_buttons)
+        });
         window.focus(&field.read(cx).focus_handle().clone(), cx);
         let events = cx.subscribe(&field, |this, _, event: &FieldEvent, cx| match event {
             FieldEvent::Changed(text) => {
                 this.picker.query = text.clone();
                 let shown = matching(&this.hosts, text);
                 this.picker.highlight = reconcile(this.picker.highlight, &shown);
+                this.picker.reveal_highlight(&shown);
                 cx.notify();
             }
             FieldEvent::Submit(_) => {
@@ -88,6 +114,8 @@ impl ChromeView {
             query: String::new(),
             highlight: reconcile(None, &matching(&self.hosts, "")),
             cluster: self.picker.cluster.clone(),
+            scroll: ScrollHandle::new(),
+            keyboard,
         };
         self.host_open = true;
         cx.notify();
@@ -100,10 +128,54 @@ impl ChromeView {
         }
     }
 
-    fn move_highlight(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Whether the open picker's search field owns the keyboard.
+    pub fn host_picker_has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.host_open
+            && self
+                .picker
+                .search
+                .as_ref()
+                .is_some_and(|(field, _)| field.read(cx).focus_handle().is_focused(window))
+    }
+
+    fn picker_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(keyboard) = &self.picker.keyboard {
+            let keys = &event.keystroke;
+            let mods = keys.modifiers;
+            if keys.key == "escape" && !mods.modified() {
+                if keyboard.return_to_status {
+                    self.focus_status(window, cx);
+                }
+                self.close_host_picker(cx);
+                cx.stop_propagation();
+                return;
+            }
+            let Some((field, _)) = &self.picker.search else { return };
+            let search = field.read(cx).focus_handle();
+            if keys.key == "tab" && !(mods.control || mods.alt || mods.platform || mods.function) {
+                let order = [search, &keyboard.add, &keyboard.manage];
+                let current =
+                    order.iter().position(|handle| handle.is_focused(window)).unwrap_or(0);
+                let step = if mods.shift { order.len() - 1 } else { 1 };
+                let next = order[(current + step) % order.len()].clone();
+                window.focus(&next, cx);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !search.is_focused(window) {
+                return;
+            }
+        }
         let Some(movement) = movement(&event.keystroke) else { return };
         let shown = matching(&self.hosts, &self.picker.query);
         self.picker.highlight = navigate(self.picker.highlight, movement, &shown);
+        self.picker.reveal_highlight(&shown);
         cx.stop_propagation();
         cx.notify();
     }
@@ -131,21 +203,24 @@ pub fn host_picker_frame(window_height: f32, hosts: &[HostRow]) -> Option<Rect> 
 }
 
 pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     let footer = picker_footer(view, cx);
     let grouped = view.picker.query.trim().is_empty();
     let rows: Vec<gpui::AnyElement> = matching(&view.hosts, &view.picker.query)
         .into_iter()
-        .flat_map(|index| {
+        .map(|index| {
             let host = &view.hosts[index];
             let divider = (grouped && host.divider_above).then(|| menu_divider(ink));
-            divider
-                .into_iter()
-                .map(IntoElement::into_any_element)
-                .chain(std::iter::once(host_row(view, index, host, cx).into_any_element()))
+            // The scroll handle addresses one list child per matching host.
+            div()
+                .flex_none()
+                .children(divider)
+                .child(host_row(view, index, host, cx))
+                .into_any_element()
         })
         .collect();
     let search = view.picker.search.as_ref().map(|(field, _)| search_row(ink, field));
+    let no_matches = view.workspace.caption_buttons && rows.is_empty();
     // Sits on the terminal hole, just above the host bar.
     // The terminal's surface covers this rect; `host_picker_frame` is the hole it leaves.
     let frame = host_picker_frame(view.workspace.height, &view.hosts);
@@ -156,7 +231,7 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
         .bottom(px(Chrome::STATUS + MENU_GAP))
         .w(px(PICKER_WIDTH))
         .h(px(frame.map_or(0.0, |rect| rect.height)))
-        .capture_key_down(cx.listener(ChromeView::move_highlight))
+        .capture_key_down(cx.listener(ChromeView::picker_key_down))
         // A press anywhere else — the terminal, the tabs, the empty bar —
         // closes it, as a popover does. The cluster toggles it itself.
         .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -165,7 +240,21 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
                 this.close_host_picker(cx);
             }
         }))
-        .child(menu_body(search, menu_list("host-picker-rows", rows), Some(footer)))
+        .child(menu_body(
+            search,
+            menu_list("host-picker-rows", rows).track_scroll(&view.picker.scroll).when(
+                no_matches,
+                |list| {
+                    list.child(
+                        menu_line("host-picker-no-results")
+                            .debug_selector(|| "host-picker-no-results".to_owned())
+                            .role(Role::Status)
+                            .child(menu_label(ink, "No matching hosts", MenuText::Detail)),
+                    )
+                },
+            ),
+            Some(footer),
+        ))
 }
 
 /// The search: no box, only a hairline under it, its text at the leading edge.
@@ -185,8 +274,17 @@ fn search_row(ink: Ink, field: &Entity<TextField>) -> gpui::Div {
 
 /// Under the list, as the Mac's: add on the left, manage on the right.
 fn picker_footer(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
+    let keyboard = view.picker.keyboard.as_ref();
     menu_footer(view.ink)
-        .child(picker_action(view, "add-host", Icon::Plus, "Add host", ChromeEvent::AddHost, cx))
+        .child(picker_action(
+            view,
+            "add-host",
+            Icon::Plus,
+            "Add host",
+            ChromeEvent::AddHost,
+            keyboard.map(|keys| &keys.add),
+            cx,
+        ))
         .child(div().flex_1())
         .child(picker_action(
             view,
@@ -194,6 +292,7 @@ fn picker_footer(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
             Icon::List,
             "Manage hosts",
             ChromeEvent::ManageHosts,
+            keyboard.map(|keys| &keys.manage),
             cx,
         ))
 }
@@ -205,18 +304,23 @@ fn host_row(
     host: &HostRow,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
+    let highlighted = view.picker.highlight == Some(index);
     let dot = menu_dot(Some(paint(if host.live { ink.presence } else { ink.danger }, 1.0)));
     let state = if host.live { "Connected" } else { "Not connected" };
-    let hint =
-        host.shortcut.as_deref().map(|chord| named(&ink, chord, Chrome::DETAIL, false, false));
+    let mut description = format!("{}, {state}", host.caption);
+    let hint = host.shortcut.as_deref().map(|shortcut| {
+        description.push_str(", ");
+        description.push_str(shortcut);
+        named(&ink, shortcut, Chrome::DETAIL, false, false)
+    });
     let check = host.current.then(|| {
         icon(view.symbols.as_deref(), Icon::Check, Style::Accessory, ink.text, ink.text_alpha)
     });
     menu_row(
         ("host-row", index),
         "host-row",
-        view.picker.highlight == Some(index),
+        highlighted,
         ink,
         cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -224,13 +328,15 @@ fn host_row(
         }),
     )
     .aria_label(host.name.clone())
-    .aria_description(format!("{}, {state}", host.caption))
+    .aria_description(description)
     .aria_selected(host.current)
     .debug_selector(move || format!("host-row-{index}"))
     .tooltip(tip(host.caption.clone(), ink))
+    .when_some(glass_menu_indicator(ink, view.glass && highlighted), |row, marker| {
+        row.relative().child(marker)
+    })
     .child(dot)
-    .child(menu_label(ink, &host.name, MenuText::Title))
-    .child(div().flex_1())
+    .child(menu_label(ink, &host.name, MenuText::Title).flex_1())
     .children(hint)
     .child(div().flex_none().w(px(Chrome::ICON)).flex().justify_center().children(check))
 }
@@ -242,9 +348,10 @@ fn picker_action(
     symbol: Icon,
     help: &str,
     event: ChromeEvent,
+    focus: Option<&FocusHandle>,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     menu_action(
         id,
         id,
@@ -254,6 +361,12 @@ fn picker_action(
         ink,
         cx.listener(move |this, _: &ClickEvent, _, cx| this.send(event.clone(), cx)),
     )
+    .when_some(focus, |action, focus| {
+        action
+            .track_focus(focus)
+            .border_1()
+            .focus(move |style| style.border_color(paint(ink.accent, 1.0)))
+    })
 }
 
 #[cfg(test)]

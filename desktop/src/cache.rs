@@ -197,6 +197,7 @@ fn private_directory(root: &Path, parts: &[&str]) -> io::Result<PathBuf> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn scratch() -> PathBuf {
         let path = std::env::temp_dir().join(format!("cordis-cache-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path).unwrap();

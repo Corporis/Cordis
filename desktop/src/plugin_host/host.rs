@@ -193,6 +193,16 @@ impl DesktopHost {
         request_active(&self.tasks, &self.requests, request)
     }
 
+    fn request_menu(
+        &self,
+        items: Vec<MenuItem>,
+        position: Option<(f32, f32)>,
+    ) -> BoxFuture<Option<usize>> {
+        let (reply, answer) = oneshot::channel();
+        self.request(Request::Menu { items, position, reply });
+        Box::pin(async move { answer.await.ok().flatten() })
+    }
+
     /// Sends a question, one at a time. `None` when another is up, or the
     /// plugin is retired; the guard ends the question when it is dropped.
     fn ask_one(&self, request: Request) -> Option<Asking> {
@@ -305,9 +315,12 @@ impl Host for DesktopHost {
     }
 
     fn menu(&self, items: Vec<MenuItem>) -> BoxFuture<Option<usize>> {
-        let (reply, answer) = oneshot::channel();
-        self.request(Request::Menu { items, reply });
-        Box::pin(async move { answer.await.ok().flatten() })
+        self.request_menu(items, None)
+    }
+
+    #[cfg(windows)]
+    fn menu_at(&self, x: f32, y: f32, items: Vec<MenuItem>) -> BoxFuture<Option<usize>> {
+        self.request_menu(items, Some((x, y)))
     }
 
     fn choose_folder(&self, key: &str) {
@@ -315,12 +328,18 @@ impl Host for DesktopHost {
     }
 
     fn can_quick_look(&self) -> bool {
-        cfg!(target_os = "macos")
+        cfg!(any(target_os = "macos", windows))
     }
 
     fn quick_look(&self, paths: Vec<String>) -> BoxFuture<bool> {
         let (reply, answer) = oneshot::channel();
-        self.request(Request::QuickLook { paths, reply });
+        self.request(Request::QuickLook { expected: None, paths, reply });
+        Box::pin(async move { answer.await.unwrap_or(false) })
+    }
+
+    fn replace_quick_look(&self, expected: Vec<String>, paths: Vec<String>) -> BoxFuture<bool> {
+        let (reply, answer) = oneshot::channel();
+        self.request(Request::QuickLook { expected: Some(expected), paths, reply });
         Box::pin(async move { answer.await.unwrap_or(false) })
     }
 
@@ -381,7 +400,13 @@ impl Host for DesktopHost {
         Box::pin(async move {
             let Some(executable) = answer.await.ok().flatten() else { return false };
             tokio::task::spawn_blocking(move || {
-                std::process::Command::new(executable)
+                let mut command = std::process::Command::new(executable);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+                }
+                command
                     .arg("ensure")
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())

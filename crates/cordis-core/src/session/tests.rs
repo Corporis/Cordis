@@ -104,6 +104,27 @@ async fn typing_does_not_wait_for_the_parser() {
     assert_eq!(session.viewport().offset, 0, "typing returned to the live screen");
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_plain_paste_uses_one_return_per_line_break() {
+    let (mut session, sender, writes) = probe();
+    let text = "甲\nsecond\r\nthird\rfourth\n\n";
+    let paste = Input::Paste(text.into());
+    session.send(&paste).unwrap();
+    received(&writes, text.as_bytes()).await;
+    writes.lock().unwrap().clear();
+
+    session.connection = Some(Connection::Local);
+    session.send(&paste).unwrap();
+    received(&writes, "甲\rsecond\rthird\rfourth\r\r".as_bytes()).await;
+    writes.lock().unwrap().clear();
+
+    printed(&session, &sender, b"\x1b[?2004h").await;
+    session.send(&paste).unwrap();
+    let bracketed = format!("\x1b[200~{text}\x1b[201~");
+    received(&writes, bracketed.as_bytes()).await;
+}
+
 /// A wheel that scrolls this side's history wakes the repaint loop, as
 /// `scroll` does. Without it the viewport moved and nothing redrew.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -198,6 +219,7 @@ async fn drawing_does_not_wait_for_the_archive() {
     assert!(session.screen().text().contains('7'));
 
     other.execute_batch("COMMIT").unwrap();
+    drop(other);
     session.close().await.unwrap();
     std::fs::remove_dir_all(directory).unwrap();
 }

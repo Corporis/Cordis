@@ -532,12 +532,14 @@ async fn upload(connection: &Connection, files: &[(&str, &String)]) -> Result<()
 
 fn staging_dir() -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join(format!("cordis-tunnel-{}", uuid::Uuid::new_v4().simple()));
-    let mut builder = std::fs::DirBuilder::new();
+    let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let builder = {
         use std::os::unix::fs::DirBuilderExt as _;
+        let mut builder = builder;
         builder.mode(0o700);
-    }
+        builder
+    };
     builder.create(&dir).map_err(|error| error.to_string())?;
     Ok(dir)
 }

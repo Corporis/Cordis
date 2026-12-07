@@ -16,21 +16,23 @@ pub fn answer_terminate(_quit: bool) -> bool {
 }
 
 /// No process table read here yet: whether the prompt waits is not known.
+#[cfg(not(windows))]
 pub fn shell_waits(_shell: Option<u32>) -> Option<bool> {
     None
 }
 
 /// No process table read here yet; a chip falls back to the directory.
+#[cfg(not(windows))]
 pub fn foreground_command(_shell: Option<u32>) -> Option<String> {
     None
 }
 
 /// No dialog surface here yet: every question goes unanswered, which a
 /// caller treats as Cancel. A phone has the system's alerts (`ios_dialog`).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", windows)))]
 pub fn dismiss(_window: &gpui::Window) {}
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", windows)))]
 pub fn ask(
     _window: &gpui::Window,
     _dialog: &cordis_desktop_core::dialog::Dialog,
@@ -41,6 +43,7 @@ pub fn ask(
 }
 
 /// No native menu here yet; nothing is chosen.
+#[cfg(not(windows))]
 pub fn menu(_entries: &[cordis_desktop_core::tab_menu::Entry]) -> Option<usize> {
     None
 }
@@ -62,7 +65,7 @@ pub mod device_key {
 }
 
 /// No secret store here yet: nothing is saved, nothing is found.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", windows)))]
 pub mod secrets {
     pub const PASSWORDS: &str = "host-password";
     pub const CREDENTIALS: &str = "device-credentials";
@@ -85,11 +88,13 @@ pub mod secrets {
 }
 
 /// No file panel here yet.
+#[cfg(not(windows))]
 pub fn choose_file(_start: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
 /// No directory panel here yet.
+#[cfg(not(windows))]
 pub fn choose_directory(_start: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }

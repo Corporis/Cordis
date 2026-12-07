@@ -63,6 +63,9 @@ impl Engine {
 /// The client that logs in now: Settings ▸ Network's choice, or OpenSSH
 /// when nothing is chosen and this machine has it.
 pub fn current() -> Engine {
+    if cfg!(windows) {
+        return Engine::BuiltIn;
+    }
     let saved = crate::network::Network::load().ssh;
     Engine::chosen(saved, available(&cordis_core::SshClient::system_program()))
 }

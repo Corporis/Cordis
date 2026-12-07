@@ -87,8 +87,22 @@ fn appearance_window_rows(prefs: &Preferences) -> Vec<Row> {
     if terminal.theme == Theme::Frosted && crate::platform::GLASS {
         if crate::platform::opaque_required() {
             note = Some(Row::Note {
-                text: "Reduce Transparency is on, so the background stays opaque.".into(),
+                text: if cfg!(windows) {
+                    "Windows settings require an opaque background."
+                } else {
+                    "Reduce Transparency is on, so the background stays opaque."
+                }
+                .into(),
                 tone: Tone::Secondary,
+            });
+        } else if cfg!(windows) {
+            use cordis_desktop_core::appearance::{MAX_OPACITY, MIN_OPACITY};
+            rows.push(Row::Percentage {
+                id: OPACITY.into(),
+                label: "Background Opacity".into(),
+                value: terminal.opacity,
+                min: MIN_OPACITY,
+                max: MAX_OPACITY,
             });
         } else {
             let opacity = percent_label(terminal.opacity);
@@ -153,6 +167,16 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
                 header: Some("Window".into()),
                 rows: vec![
                     toggle("open-local", "Open a Local Terminal at Launch", prefs.open_local),
+                    #[cfg(windows)]
+                    Row::Picker {
+                        id: cordis_desktop_core::windows_shell::PICKER.into(),
+                        label: "Local Shell".into(),
+                        value: if prefs.local_shell.available() {
+                            prefs.local_shell.label().into()
+                        } else {
+                            format!("{} (unavailable)", prefs.local_shell.label())
+                        },
+                    },
                     toggle("always-on-top", "Keep Window on Top", prefs.always_on_top),
                     Row::Picker {
                         id: "close-window".into(),
@@ -170,6 +194,20 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
         ]
         .into_iter()
         .chain(other_devices(prefs))
+        .chain(cfg!(windows).then(|| Group {
+            header: Some("Windows Integration".into()),
+            rows: vec![
+                Row::Button {
+                    id: "ssh-links".into(),
+                    title: "Configure SSH Links…".into(),
+                    destructive: false,
+                },
+                Row::Note {
+                    text: "Choose Cordis for SSH links in Windows Default apps.".into(),
+                    tone: Tone::Secondary,
+                },
+            ],
+        }))
         .collect(),
         ..Page::default()
     }
@@ -229,7 +267,8 @@ fn quick_group(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Group
             },
             Row::Toggle {
                 id: "quick-menubar".into(),
-                label: "Show in Menu Bar".into(),
+                label: if cfg!(windows) { "Show in System Tray" } else { "Show in Menu Bar" }
+                    .into(),
                 symbol: None,
                 on: prefs.menu_bar,
                 help: None,
@@ -298,9 +337,24 @@ mod tests {
         let off = Preferences { enabled: false, ..Preferences::default() };
         assert_eq!(ids(&general_rows("⌃`", "", &off), QUICK_GROUP), ["quick-enabled"]);
         let window = &page.groups[0];
-        assert!(
-            matches!(&window.rows[3], Row::Picker { value, .. } if value == "Keep Window Open")
-        );
+        assert!(window.rows.iter().any(|row| matches!(
+            row,
+            Row::Picker { id, value, .. } if id == "last-tab" && value == "Keep Window Open"
+        )));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_general_page_shows_the_saved_local_shell() {
+        use cordis_desktop_core::windows_shell::{LocalShell, PICKER};
+
+        let prefs =
+            Preferences { local_shell: LocalShell::CommandPrompt, ..Preferences::default() };
+        let page = general_rows("", "", &prefs);
+        assert!(page.groups[0].rows.iter().any(|row| matches!(
+            row,
+            Row::Picker { id, value, .. } if id == PICKER && value == "Command Prompt"
+        )));
     }
 
     #[test]

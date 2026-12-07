@@ -129,6 +129,22 @@ impl Split {
         place(self, rect, &mut Vec::new(), &mut layout);
         layout
     }
+
+    #[cfg(windows)]
+    fn minimum_extent(&self, horizontal: bool) -> f32 {
+        match self {
+            Self::Pane(_) => minimum(horizontal),
+            Self::Branch { direction, first, second, .. } => {
+                let first = first.minimum_extent(horizontal);
+                let second = second.minimum_extent(horizontal);
+                if direction.horizontal() == horizontal {
+                    first + Chrome::HAIRLINE + second
+                } else {
+                    first.max(second)
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -146,6 +162,9 @@ pub struct Divider {
     pub horizontal: bool,
     /// The branch's whole rect, which a drag measures against.
     pub span: Rect,
+    /// Bounds of the first child's length, shared by placement and dragging.
+    #[cfg(windows)]
+    limits: (f32, f32),
 }
 
 impl Divider {
@@ -161,8 +180,11 @@ impl Divider {
         if usable <= 0.0 {
             return 0.5;
         }
-        let minimum = minimum(self.horizontal);
-        length((at - origin) / usable, usable, minimum) / usable
+        #[cfg(windows)]
+        let limits = self.limits;
+        #[cfg(not(windows))]
+        let limits = child_limits(usable, minimum(self.horizontal), minimum(self.horizontal));
+        length((at - origin) / usable, usable, limits) / usable
     }
 }
 
@@ -171,14 +193,20 @@ fn minimum(horizontal: bool) -> f32 {
     if horizontal { 120.0 } else { Chrome::TAB + 48.0 }
 }
 
-/// The first child's length. Below the minimum, both children share what is left.
-fn length(fraction: f32, usable: f32, minimum: f32) -> f32 {
-    if usable <= 0.0 {
-        return 0.0;
+/// When the children no longer fit, divide the space in proportion to what
+/// each needs and hold the divider there until the window grows again.
+fn child_limits(usable: f32, first: f32, second: f32) -> (f32, f32) {
+    if usable < first + second {
+        let length = usable * (first / (first + second));
+        (length, length)
+    } else {
+        (first, (usable - second).max(first))
     }
-    let floor = minimum.min(usable / 2.0);
+}
+
+fn length(fraction: f32, usable: f32, (lower, upper): (f32, f32)) -> f32 {
     let fraction = if fraction.is_finite() { fraction } else { 0.5 };
-    (fraction * usable).clamp(floor, usable - floor)
+    (fraction * usable).clamp(lower, upper)
 }
 
 fn place(split: &Split, rect: Rect, path: &mut Path, layout: &mut Layout) {
@@ -193,29 +221,56 @@ fn place(split: &Split, rect: Rect, path: &mut Path, layout: &mut Layout) {
     };
     let horizontal = direction.horizontal();
     let extent = if horizontal { rect.width } else { rect.height };
-    let usable = (extent - Chrome::HAIRLINE).max(0.0);
-    let size = length(*fraction, usable, minimum(horizontal));
+    let rule = Chrome::HAIRLINE;
+    #[cfg(windows)]
+    let rule = rule.min(extent.max(0.0));
+    let usable = (extent - rule).max(0.0);
+    #[cfg(windows)]
+    let limits =
+        child_limits(usable, first.minimum_extent(horizontal), second.minimum_extent(horizontal));
+    #[cfg(not(windows))]
+    let limits = child_limits(usable, minimum(horizontal), minimum(horizontal));
+    let size = length(*fraction, usable, limits);
     let rest = usable - size;
     let (a, line, b) = if horizontal {
         (
             Rect { width: size, ..rect },
-            Rect { x: rect.x + size, width: Chrome::HAIRLINE, ..rect },
-            Rect { x: rect.x + size + Chrome::HAIRLINE, width: rest, ..rect },
+            Rect { x: rect.x + size, width: rule, ..rect },
+            Rect { x: rect.x + size + rule, width: rest, ..rect },
         )
     } else {
         (
             Rect { height: size, ..rect },
-            Rect { y: rect.y + size, height: Chrome::HAIRLINE, ..rect },
-            Rect { y: rect.y + size + Chrome::HAIRLINE, height: rest, ..rect },
+            Rect { y: rect.y + size, height: rule, ..rect },
+            Rect { y: rect.y + size + rule, height: rest, ..rect },
         )
     };
-    let grab = (Chrome::COLUMN_HANDLE - Chrome::HAIRLINE) / 2.0;
+    let grab = (Chrome::COLUMN_HANDLE - rule) / 2.0;
+    let handle_size = Chrome::COLUMN_HANDLE;
     let handle = if horizontal {
-        Rect { x: line.x - grab, width: Chrome::COLUMN_HANDLE, ..line }
+        Rect { x: line.x - grab, width: handle_size, ..line }
     } else {
-        Rect { y: line.y - grab, height: Chrome::COLUMN_HANDLE, ..line }
+        Rect { y: line.y - grab, height: handle_size, ..line }
     };
-    layout.dividers.push(Divider { line, handle, path: path.clone(), horizontal, span: rect });
+    #[cfg(windows)]
+    let handle = if horizontal {
+        let left = handle.x.max(rect.x);
+        let right = (handle.x + handle.width).min(rect.x + rect.width);
+        Rect { x: left, width: (right - left).max(0.0), ..handle }
+    } else {
+        let top = handle.y.max(rect.y);
+        let bottom = (handle.y + handle.height).min(rect.y + rect.height);
+        Rect { y: top, height: (bottom - top).max(0.0), ..handle }
+    };
+    layout.dividers.push(Divider {
+        line,
+        handle,
+        path: path.clone(),
+        horizontal,
+        span: rect,
+        #[cfg(windows)]
+        limits,
+    });
     path.push(false);
     place(first, a, path, layout);
     path.pop();
@@ -283,6 +338,62 @@ mod tests {
         let layout = split.layout(rect(0.0, 0.0, 400.0, 101.0));
         assert_eq!(layout.panes[0].1.height, 50.0);
         assert_eq!(layout.panes[1].1.height, 50.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_nested_split_gives_each_terminal_room_and_recovers_its_saved_fraction() {
+        for direction in [Direction::Right, Direction::Down] {
+            let horizontal = direction.horizontal();
+            let split = Split::Pane(A)
+                .splitting(A, B, direction)
+                .splitting(A, C, direction)
+                .with_fraction(&[], 0.4);
+            let extent =
+                |rectangle: Rect| if horizontal { rectangle.width } else { rectangle.height };
+            let canvas = |length| {
+                if horizontal {
+                    rect(10.0, 20.0, length, 300.0)
+                } else {
+                    rect(10.0, 20.0, 400.0, length)
+                }
+            };
+            let pane_min = minimum(horizontal);
+            let gap = Chrome::HAIRLINE;
+            let fit = split.layout(canvas(3.0 * pane_min + 2.0 * gap));
+            for (_, pane) in fit.panes {
+                assert_eq!(extent(pane), pane_min);
+            }
+
+            let narrow = split.layout(canvas(2.5 * pane_min + 2.0 * gap));
+            let divider = &narrow.dividers[0];
+            assert_eq!(divider.fraction_at(0.0, 0.0), divider.fraction_at(1000.0, 1000.0));
+            for (_, pane) in narrow.panes {
+                assert!((extent(pane) - 2.5 * pane_min / 3.0).abs() < 1.0);
+            }
+
+            let wide = split.layout(canvas(6.0 * pane_min + gap));
+            let divider = &wide.dividers[0];
+            assert!((divider.fraction_at(divider.line.x, divider.line.y) - 0.4).abs() < 0.0001);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tiny_nested_splits_keep_dividers_and_panes_inside_the_canvas() {
+        let split = right(A, B).splitting(A, C, Direction::Right);
+        let canvas = rect(10.0, 20.0, 1.5, 80.0);
+        let layout = split.layout(canvas);
+        for area in layout
+            .panes
+            .iter()
+            .map(|(_, area)| *area)
+            .chain(layout.dividers.iter().flat_map(|divider| [divider.line, divider.handle]))
+        {
+            assert!(area.width >= 0.0 && area.height >= 0.0);
+            assert!(area.x >= canvas.x && area.x + area.width <= canvas.x + canvas.width);
+            assert!(area.y >= canvas.y && area.y + area.height <= canvas.y + canvas.height);
+        }
     }
 
     #[test]

@@ -8,20 +8,23 @@ mod apple_preedit;
 mod unsupported;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) mod windows_wheel;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple::ChildSurface;
 #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 pub use unsupported::ChildSurface;
 #[cfg(windows)]
-pub use windows::ChildSurface;
+pub use windows::{ChildSurface, SurfaceClip, snap_device_bounds};
 
+#[cfg(any(test, target_os = "macos", target_os = "ios"))]
 use crate::model::grid::Area;
 
 /// The part of `hole` that lies on `terminal`, in points from the
 /// terminal's top left. A point of slack, so a device-pixel border does not
 /// leave a sliver of terminal over the hole's edge.
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios", windows)), allow(dead_code))]
+#[cfg(any(test, target_os = "macos", target_os = "ios"))]
 fn clip_hole(terminal: Area, hole: Area) -> Option<Area> {
     const PAD: f32 = 1.0;
     let x0 = terminal.x.max(hole.x - PAD);

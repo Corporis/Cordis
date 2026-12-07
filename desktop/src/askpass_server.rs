@@ -70,7 +70,6 @@ pub(crate) fn register(answers: Arc<dyn Answers>) -> Result<Registration, String
     Ok(Registration { server, token })
 }
 
-#[cfg(unix)]
 fn start() -> Result<Arc<Server>, String> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::temp_dir().join(format!("cordis-askpass-{}.sock", std::process::id()));
@@ -97,12 +96,6 @@ fn start() -> Result<Arc<Server>, String> {
     Ok(server)
 }
 
-#[cfg(not(unix))]
-fn start() -> Result<Arc<Server>, String> {
-    Err("askpass needs a Unix socket".into())
-}
-
-#[cfg(unix)]
 async fn serve(server: Arc<Server>, stream: tokio::net::UnixStream) {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (read, mut write) = stream.into_split();

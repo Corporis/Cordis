@@ -139,7 +139,11 @@ impl Desktop {
     }
 
     pub(crate) fn resize_split(&mut self, fraction: f32, cx: &mut Context<Self>) {
-        let Some(drag) = &self.drag else { return };
+        let Some(drag) = &mut self.drag else { return };
+        #[cfg(windows)]
+        {
+            drag.moved = true;
+        }
         self.workspaces = self.workspaces.with_fraction(drag.page, &drag.path, fraction);
         cx.notify();
     }
@@ -179,11 +183,61 @@ impl Desktop {
         self.detach_plugins(id);
         if let Some(terminal) = self.terminals.remove(id) {
             if terminal.attention.progress.is_some() {
-                self.show_dock_progress();
+                self.show_system_progress();
             }
             terminal.close();
         }
         self.renaming = self.renaming.filter(|renamed| *renamed != super::Renaming::Terminal(id));
+    }
+
+    /// Apply a Settings change to the window as well as its contents.
+    pub(crate) fn apply_terminal_appearance(
+        &mut self,
+        appearance: TerminalAppearance,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.terminal_appearance();
+        #[cfg(windows)]
+        {
+            self.opacity_preview = None;
+        }
+        crate::pane::apply_window_look(appearance, Some(previous), cx);
+        self.set_terminal_appearance(appearance, cx);
+    }
+
+    pub(crate) fn terminal_appearance(&self) -> TerminalAppearance {
+        #[cfg(windows)]
+        if let Some(opacity) = self.opacity_preview {
+            return TerminalAppearance { opacity, ..self.appearance };
+        }
+        self.appearance
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn preview_terminal_opacity(&mut self, value: Option<u8>, cx: &mut Context<Self>) {
+        use cordis_desktop_core::appearance::{Theme, clamp_opacity};
+
+        if value.is_some() && self.appearance.theme != Theme::Frosted {
+            return;
+        }
+        let previous = self.terminal_appearance();
+        self.opacity_preview = value.map(|opacity| clamp_opacity(u64::from(opacity)));
+        let preview = self.terminal_appearance();
+        if preview == previous {
+            return;
+        }
+        crate::pane::apply_window_look(preview, Some(previous), cx);
+        let opacity = crate::pane::glass(preview);
+        self.apply_glass(opacity, cx);
+        // The tint can change often during a drag. Keep the current font,
+        // palette and layout, and update just the terminal's transparency.
+        for (_, pane) in self.terminals.lives() {
+            pane.view.update(cx, |view, cx| {
+                let style = cordis_view::TerminalStyle { glass: opacity, ..view.style().clone() };
+                view.set_style(style, cx);
+            });
+        }
+        cx.notify();
     }
 
     pub(crate) fn set_terminal_appearance(
@@ -193,15 +247,8 @@ impl Desktop {
     ) {
         self.appearance = appearance;
         // The bars go clear over glass, by the decision the terminal makes.
-        let opacity = crate::pane::glass(appearance);
-        let glass = opacity.is_some();
-        self.plugins.panel.update(cx, |view, cx| {
-            view.glass = glass;
-            cx.notify();
-        });
+        self.apply_glass(crate::pane::glass(self.terminal_appearance()), cx);
         self.chrome.update(cx, |view, cx| {
-            view.glass = glass;
-            view.glass_opacity = opacity.unwrap_or(1.0);
             view.workspace.placement = if appearance.vertical_tabs {
                 cordis_ui::Placement::Vertical
             } else {
@@ -211,5 +258,36 @@ impl Desktop {
         });
         // The terminals take the new look with the chrome's ink (`apply_ink`).
         self.apply_ink(cx);
+    }
+
+    fn apply_glass(&self, opacity: Option<f32>, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if let Some((palette, _)) = &self.palette {
+            palette.update(cx, |view, cx| view.set_glass(opacity, cx));
+        }
+        let glass = opacity.is_some();
+        let menu_ink = self.chrome.update(cx, |view, cx| {
+            view.set_glass(opacity, cx);
+            view.chrome_ink()
+        });
+        self.plugins.panel.update(cx, |view, cx| {
+            #[cfg(windows)]
+            let ink = menu_ink;
+            #[cfg(not(windows))]
+            let ink = view.ink;
+            if view.glass != glass || view.ink != ink {
+                view.glass = glass;
+                view.ink = ink;
+                cx.notify();
+            }
+        });
+        #[cfg(windows)]
+        cordis_ui_gpui::PanelInk::set(menu_ink, cx);
+        self.plugins.menu.update(cx, |view, cx| {
+            if view.ink != menu_ink {
+                view.ink = menu_ink;
+                cx.notify();
+            }
+        });
     }
 }

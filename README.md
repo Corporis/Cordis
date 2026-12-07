@@ -14,7 +14,9 @@ them, the errors a consumer sees, and the stable SDK API.
 
 Two products live here: **the SDK**, which is the primary product, and **the
 app**, a standalone terminal client and the first consumer of that SDK. The
-app is the GPUI desktop: the Mac, Windows and the iPhone.
+app is the GPUI desktop on macOS, Windows and iPhone. The Mac and Windows apps use the shared terminal
+renderer and the built-in SSH client. Windows uses ConPTY for local shells
+and a DXGI swapchain for the terminal surface.
 
 ## Components
 
@@ -107,5 +109,15 @@ Another App Is Active** to keep the summoned window up until the shortcut closes
 **Keep Window on Top** applies while the window is in its ordinary place.
 Shortcut registration conflicts appear in General settings; choose another
 combination there rather than changing another app.
+
+On Windows, **Control + `** shows the same workspace at the top of the
+monitor under the pointer. The shortcut also restores the ordinary window
+frame and visibility. **Hide Cordis** keeps sessions running and leaves an
+icon in the system tray. Right-click it for **Show Main Window** and **Quit
+Cordis**. **Ctrl+Shift+C/V** copies and pastes in the terminal.
+
+Windows stores saved credentials in the current user's local app data,
+encrypted with Windows DPAPI. The Files inspector browses local drives
+directly and uses SFTP for files on SSH hosts.
 
 MIT licensed.

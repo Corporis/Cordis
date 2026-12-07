@@ -369,7 +369,7 @@ impl Desktop {
                 ((*name).into(), confirmation_choice(current.as_deref()) == choice)
             })
             .collect();
-        self.pick_from_menu(entries, cx, |this, chosen, cx| {
+        self.pick_from_menu("confirmation", entries, cx, |this, chosen, cx| {
             if let Some(draft) = this.draft_mut() {
                 draft.edit.confirmation = Some(CONFIRMATIONS[chosen].0.into());
             }
@@ -391,7 +391,7 @@ impl Desktop {
         let entries = std::iter::once(("None".to_owned(), current.is_empty()))
             .chain(choices.iter().map(|(id, name)| (name.clone(), current == [id.clone()])))
             .collect();
-        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+        self.pick_from_menu("jump", entries, cx, move |this, chosen, cx| {
             if let Some(draft) = this.draft_mut() {
                 draft.edit.jumps = Some(match chosen.checked_sub(1) {
                     Some(index) => {

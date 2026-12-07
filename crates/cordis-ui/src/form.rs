@@ -70,6 +70,8 @@ pub enum Row {
     /// A labelled number with a step down and a step up
     /// ([`SettingsEvent::Step`]): a size, a padding, an opacity.
     Stepper { id: String, label: String, value: String },
+    /// A percentage within inclusive bounds.
+    Percentage { id: String, label: String, value: u8, min: u8, max: u8 },
     /// Text that explains or warns: the group's footer, under its card.
     Note { text: String, tone: Tone },
     /// A switch (`Toggle`, `.switch`), a symbol before its label when one
@@ -148,6 +150,9 @@ pub enum SettingsEvent {
     Picker(String),
     /// A stepper's step: up when `true`.
     Step(String, bool),
+    SetPercentage(String, u8),
+    /// An unsaved drag value, or None when the drag was cancelled.
+    PreviewPercentage(String, Option<u8>),
     /// Return in a field: the default button.
     Submit,
     /// Escape in a field.

@@ -58,6 +58,10 @@ pub enum Icon {
     ArrowRight,
     /// Settings ▸ Files' badge.
     Files,
+    Home,
+    Eye,
+    EyeOff,
+    SplitPanes,
     /// Clear what can be fetched again.
     Trash,
     /// Open in Finder.
@@ -76,10 +80,11 @@ pub enum Icon {
     ArrowLeftRight,
     /// What is typed goes to every terminal in the tab.
     Broadcast,
+    Menu,
 }
 
 impl Icon {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 50] = [
         Self::Audio,
         Self::Video,
         Self::Archive,
@@ -116,6 +121,10 @@ impl Icon {
         Self::Safari,
         Self::ArrowRight,
         Self::Files,
+        Self::Home,
+        Self::Eye,
+        Self::EyeOff,
+        Self::SplitPanes,
         Self::Trash,
         Self::OpenOutside,
         Self::ChevronUpDown,
@@ -125,11 +134,15 @@ impl Icon {
         Self::Search,
         Self::ArrowLeftRight,
         Self::Broadcast,
+        Self::Menu,
     ];
 
     /// The mark a symbol name stands for, when one is bundled: how a host
     /// without SF Symbols draws a name a plugin gave.
     pub fn named(name: &str) -> Option<Self> {
+        if name == "folder" {
+            return Some(Self::Files);
+        }
         Self::ALL.into_iter().find(|icon| !name.is_empty() && icon.system_name() == name)
     }
 
@@ -172,6 +185,10 @@ impl Icon {
             Self::Safari => "safari",
             Self::ArrowRight => "arrow.right",
             Self::Files => "folder.fill",
+            Self::Home => "house",
+            Self::Eye => "eye",
+            Self::EyeOff => "eye.slash",
+            Self::SplitPanes => "rectangle.3.offgrid",
             Self::Trash => "trash",
             Self::OpenOutside => "arrow.up.right.square",
             Self::ChevronUpDown => "chevron.up.chevron.down",
@@ -181,6 +198,7 @@ impl Icon {
             Self::Search => "magnifyingglass",
             Self::ArrowLeftRight => "arrow.left.arrow.right",
             Self::Broadcast => "dot.radiowaves.left.and.right",
+            Self::Menu => "line.3.horizontal",
         }
     }
 
@@ -222,6 +240,10 @@ impl Icon {
             Self::Safari => "icons/safari.svg",
             Self::ArrowRight => "icons/arrow-right.svg",
             Self::Files => "icons/folder.svg",
+            Self::Home => "icons/home.svg",
+            Self::Eye => "icons/eye.svg",
+            Self::EyeOff => "icons/eye-off.svg",
+            Self::SplitPanes => "icons/split-panes.svg",
             Self::Trash => "icons/trash.svg",
             Self::OpenOutside => "icons/open-outside.svg",
             Self::ChevronUpDown => "icons/chevron-up-down.svg",
@@ -231,6 +253,7 @@ impl Icon {
             Self::Search => "icons/search.svg",
             Self::ArrowLeftRight => "icons/arrow-left-right.svg",
             Self::Broadcast => "icons/broadcast.svg",
+            Self::Menu => "icons/menu.svg",
         }
     }
 
@@ -273,6 +296,10 @@ impl Icon {
             Self::Safari => include_bytes!("../icons/safari.svg"),
             Self::ArrowRight => include_bytes!("../icons/arrow-right.svg"),
             Self::Files => include_bytes!("../icons/folder.svg"),
+            Self::Home => include_bytes!("../icons/home.svg"),
+            Self::Eye => include_bytes!("../icons/eye.svg"),
+            Self::EyeOff => include_bytes!("../icons/eye-off.svg"),
+            Self::SplitPanes => include_bytes!("../icons/split-panes.svg"),
             Self::Trash => include_bytes!("../icons/trash.svg"),
             Self::OpenOutside => include_bytes!("../icons/open-outside.svg"),
             Self::ChevronUpDown => include_bytes!("../icons/chevron-up-down.svg"),
@@ -282,6 +309,7 @@ impl Icon {
             Self::Search => include_bytes!("../icons/search.svg"),
             Self::ArrowLeftRight => include_bytes!("../icons/arrow-left-right.svg"),
             Self::Broadcast => include_bytes!("../icons/broadcast.svg"),
+            Self::Menu => include_bytes!("../icons/menu.svg"),
         }
     }
 }

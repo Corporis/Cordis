@@ -28,13 +28,26 @@ impl TerminalView {
             },
             ScrollDelta::Lines(delta) => delta.y,
         };
-        let Some(lines) = self.carry.take_lines(rows) else { return };
+        let shift = event.modifiers.shift;
+        #[cfg(windows)]
+        let (rows, shift) = match event.delta {
+            ScrollDelta::Lines(_) => {
+                crate::platform::windows_wheel::vertical(_window, self.grid.size.1)
+                    .unwrap_or((rows, shift))
+            }
+            ScrollDelta::Pixels(_) => (rows, shift),
+        };
+        let shift = shift || self.dimmed;
+        #[cfg(windows)]
+        let carry = if shift { &mut self.history_carry } else { &mut self.carry };
+        #[cfg(not(windows))]
+        let carry = &mut self.carry;
+        let Some(lines) = carry.take_lines(rows) else { return };
         let (x, y) = (
             f32::from(event.position.x - self.bounds.origin.x),
             f32::from(event.position.y - self.bounds.origin.y),
         );
         let (row, column) = self.grid.cell_at(x, y);
-        let shift = event.modifiers.shift || self.dimmed;
         let route = match (&mut self.wheel_claim, shift) {
             (Some(claim), false) => claim(Wheel { lines, row, column }, cx),
             _ => WheelRoute::Pass,

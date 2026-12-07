@@ -222,6 +222,8 @@ pub struct Preferences {
     /// Where the ordinary window was left, apart from the summoned size.
     pub frame: Option<Frame>,
     pub open_local: bool,
+    #[cfg(windows)]
+    pub local_shell: crate::windows_shell::LocalShell,
     pub history_lines: Option<u64>,
     /// Settings ▸ History: the tabs open when the app last quit are opened
     /// again at launch, each logging in. Off unless asked for: a dozen
@@ -308,6 +310,8 @@ impl Default for Preferences {
             height: None,
             frame: None,
             open_local: true,
+            #[cfg(windows)]
+            local_shell: crate::windows_shell::LocalShell::default(),
             history_lines: Some(crate::history::DEFAULT_LINES),
             reopen_tabs: false,
             key_bar: Vec::new(),
@@ -429,6 +433,10 @@ impl Preferences {
         if let Some(open_local) = value.get("openLocal").and_then(Value::as_bool) {
             prefs.open_local = open_local;
         }
+        #[cfg(windows)]
+        if let Some(shell) = value.get("windowsLocalShell").and_then(Value::as_str) {
+            prefs.local_shell = crate::windows_shell::LocalShell::parse(shell);
+        }
         if let Some(terminal) = value.get("terminal") {
             prefs.terminal.read(terminal);
             let face = |name: &str| terminal.get(name).and_then(Value::as_str);
@@ -462,7 +470,7 @@ impl Preferences {
     }
 
     pub fn to_json(&self) -> String {
-        json!({
+        let value = json!({
             "quick": {
                 "enabled": self.enabled,
                 "autoHide": self.auto_hide,
@@ -496,8 +504,14 @@ impl Preferences {
                 "font": self.fonts.primary,
                 "wideFont": self.fonts.wide,
             },
-        })
-        .to_string()
+        });
+        #[cfg(windows)]
+        let value = {
+            let mut value = value;
+            value["windowsLocalShell"] = json!(self.local_shell.stored());
+            value
+        };
+        value.to_string()
     }
 
     /// The summoned size, once a drag has remembered one.
@@ -536,6 +550,22 @@ fn read(path: &std::path::Path) -> Stored {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_shell_preference_roundtrips_and_defaults_to_automatic() {
+        use crate::windows_shell::LocalShell;
+
+        assert_eq!(Preferences::parse("{}").local_shell, LocalShell::Automatic);
+        assert_eq!(
+            Preferences::parse(r#"{"windowsLocalShell":"unknown"}"#).local_shell,
+            LocalShell::Automatic
+        );
+        for shell in LocalShell::ALL {
+            let prefs = Preferences { local_shell: shell, ..Preferences::default() };
+            assert_eq!(Preferences::parse(&prefs.to_json()).local_shell, shell);
+        }
+    }
 
     #[test]
     fn existing_preferences_keep_the_terminal_defaults_and_new_values_roundtrip() {

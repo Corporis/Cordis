@@ -54,12 +54,32 @@ impl TerminalView {
             return;
         }
         self.window = Some(handle);
-        self._visibility = Some(cx.observe_window_visibility(window, |_, _, _, cx| cx.notify()));
+        self._visibility =
+            Some(cx.observe_window_visibility(window, |_view, visibility, _, cx| {
+                #[cfg(windows)]
+                {
+                    if !visibility.is_visible() {
+                        _view.layer.hide();
+                    }
+                    _view.full_redraw = true;
+                }
+                #[cfg(not(windows))]
+                let _ = visibility;
+                cx.notify();
+            }));
     }
 
     /// The compositor took no frame: the view is laid out again shortly,
     /// which draws what is owed.
     pub(super) fn retry_skipped(&mut self, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if let Some(error) = self.lost_surface.take()
+            && self.layer.shown()
+            && !self.retry.may_recover(self.grid.pixels, self.grid.scale)
+        {
+            self.skipped = false;
+            self.surface_failed(&error, cx);
+        }
         if !std::mem::take(&mut self.skipped) || self.retrying {
             return;
         }

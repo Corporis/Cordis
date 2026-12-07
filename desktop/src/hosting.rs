@@ -12,6 +12,7 @@ use cordis_ui_gpui::{HostRow, Mark, Presence};
 use gpui::{Context, Window};
 use tokio::sync::mpsc;
 
+use crate::commands::Command;
 use crate::connect::{self, Asker, Question};
 use crate::platform;
 use crate::workspace::{Desktop, Terminals};
@@ -263,6 +264,7 @@ impl Desktop {
         let mut rows = Vec::new();
         let mut ids = Vec::new();
         let mut seen_live = false;
+        let shown = self.shown();
         for (group, members) in
             [(0, current.collect::<Vec<_>>()), (1, live.collect()), (2, idle.collect())]
         {
@@ -276,7 +278,9 @@ impl Desktop {
                     current: host.id == self.current,
                     shortcut: self
                         .bindings
-                        .menu_chord(crate::commands::Command::Host(*index), &[])
+                        .available_chord(Command::Host(*index), |chord| {
+                            self.plugin_chord(shown, chord).is_none()
+                        })
                         .map(|chord| chord.symbols()),
                     divider_above: divider,
                 });

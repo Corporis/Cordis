@@ -16,7 +16,7 @@ impl FilesView {
     }
 
     pub(super) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ink = Ink::for_appearance(window.appearance());
+        let ink = cordis_ui_gpui::panel_ink(window, cx);
         let face = self.inner.face();
         self.sync_rename(&face, ink, window, cx);
         self.sync_find(&face, ink, window, cx);
@@ -37,11 +37,21 @@ impl FilesView {
             }
             return;
         };
+        #[cfg(windows)]
+        {
+            let Some(index) = self.inner.listed_index(&path) else {
+                self.inner.end_rename();
+                return;
+            };
+            self.reveal_row(index, cx);
+        }
         let name = lock(&self.inner.state)
             .entry(&path)
             .map(|entry| text::display(&entry.name))
             .unwrap_or_default();
-        let field = cx.new(|cx| TextField::new(&name, ink.text, ink.accent, window, cx));
+        let field = cx.new(|cx| {
+            TextField::new(&name, ink.text, ink.accent, window, cx).with_contrast(ink.contrast)
+        });
         let renamed = path.clone();
         let events = cx.subscribe(&field, move |this, _, event: &FieldEvent, _| match event {
             FieldEvent::Submit(name) => this.inner.rename(renamed.clone(), name.clone()),
@@ -62,13 +72,17 @@ impl FilesView {
         };
         if self.find.is_none() {
             let style = FormStyle {
-                placeholder: String::new(),
+                placeholder: if cfg!(windows) { "Find files…".into() } else { String::new() },
                 secure: false,
                 subtle: ink.subtle,
                 subtle_alpha: ink.subtle_alpha,
                 leading: true,
             };
-            let field = cx.new(|cx| TextField::form(query, style, ink.text, ink.accent, cx));
+            let field = cx.new(|cx| {
+                TextField::form(query, style, ink.text, ink.accent, cx)
+                    .with_contrast(ink.contrast)
+                    .with_focused_placeholder(cfg!(windows))
+            });
             let events = cx.subscribe(&field, |this, _, event: &FieldEvent, _| match event {
                 FieldEvent::Changed(text) => this.inner.set_query(text),
                 FieldEvent::Submit(_) => this.inner.commit_find(),

@@ -95,10 +95,25 @@ pub fn menu_row(
     ink: Ink,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<gpui::Div> {
-    let row = hit(id, selector, false, ink, click);
-    let row =
-        if highlighted { row.bg(rgb(ink.accent).opacity(Chrome::SELECTION_OPACITY)) } else { row };
+    let selected = highlighted && (cfg!(windows) || ink.contrast.is_some());
+    let row = hit(id, selector, selected, ink, click).when(highlighted && !selected, |row| {
+        row.bg(rgb(ink.accent).opacity(Chrome::SELECTION_OPACITY))
+    });
     row_metrics(row)
+}
+
+/// Marks the keyboard's current row on glass, in addition to the selection tint.
+pub fn glass_menu_indicator(ink: Ink, active: bool) -> Option<gpui::Div> {
+    (cfg!(windows) && active && ink.contrast.is_none()).then(|| {
+        div()
+            .absolute()
+            .left(px(2.0))
+            .top(px(Chrome::SPACE_SMALL))
+            .bottom(px(Chrome::SPACE_SMALL))
+            .w(px(2.0))
+            .rounded(px(1.0))
+            .bg(paint(ink.text, ink.text_alpha))
+    })
 }
 
 /// A row nobody chooses: a section's name, a line of detail. Laid out as

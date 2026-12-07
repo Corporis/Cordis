@@ -21,7 +21,10 @@ impl Inner {
     }
 
     pub fn close_find(&self) {
-        lock(&self.state).query = None;
+        let mut state = lock(&self.state);
+        state.query = None;
+        state.find_base = None;
+        drop(state);
         self.host.refresh();
     }
 
@@ -30,14 +33,16 @@ impl Inner {
     /// match selected.
     pub fn set_query(self: &Arc<Self>, raw: &str) {
         let text = raw.replace(['\n', '\r'], "");
+        let query = self.find_query(&text);
         let previous = {
             let mut state = lock(&self.state);
             if state.query.is_none() {
                 return;
             }
+            state.find_base = query.as_ref().map(Query::base);
             state.query.replace(text.clone()).unwrap_or_default()
         };
-        match Query::classify(&text) {
+        match query {
             Some(Query::Path(_)) if raw.contains('\n') || Query::pasted(&previous, &text) => {
                 self.commit_find();
             }
@@ -60,17 +65,26 @@ impl Inner {
 
     /// Return in the field: a path is looked up, a name opens its match.
     pub fn commit_find(self: &Arc<Self>) {
-        let query = lock(&self.state).query.as_deref().and_then(Query::classify);
+        let text = lock(&self.state).query.clone();
+        let query = text.as_deref().and_then(|text| self.find_query(text));
         match query {
             Some(Query::Path(text)) => {
                 self.spawn(|this| Box::pin(async move { this.reveal_query(text).await }));
             }
             Some(Query::Name(_)) => {
-                self.open_selected();
-                self.close_find();
+                if self.open_selected() || !cfg!(windows) {
+                    self.close_find();
+                }
             }
             None => {}
         }
+    }
+
+    fn find_query(&self, text: &str) -> Option<Query> {
+        self.shelf()
+            .and_then(|shelf| shelf.browser_path(text.trim()))
+            .map(Query::Path)
+            .or_else(|| Query::classify(text))
     }
 
     pub async fn reveal_query(self: &Arc<Self>, text: String) {

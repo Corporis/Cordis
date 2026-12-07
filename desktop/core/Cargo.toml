@@ -45,9 +45,8 @@ salsa20 = "0.11"
 poly1305 = "0.9"
 getrandom = "0.4"
 
-# Web plugins run in Boa where there is no WebKit: off the Mac. The tests
-# run a page's script on every platform.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+# Web plugins run in Boa on platforms without a native page host.
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
 boa_engine = { version = "0.20.0", default-features = false }
 
 [dev-dependencies]

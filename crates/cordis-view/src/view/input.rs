@@ -27,17 +27,27 @@ impl TerminalView {
             cx.stop_propagation();
             return;
         }
+        #[cfg(windows)]
+        if route_native_text(event, prefers_native_text(event), &mut self.native_text_pending) {
+            return;
+        }
         if let Some(input) = keys::input(stroke(&event.keystroke)) {
             self.type_input(input, cx);
             cx.stop_propagation();
         }
     }
 
-    fn set_marked(&mut self, marked: &str) {
+    fn set_marked(&mut self, marked: &str, _cx: &mut Context<Self>) {
         if self.marked == marked {
             return;
         }
         self.marked = marked.to_owned();
+        #[cfg(windows)]
+        {
+            self.marked_selection = marked_selection(marked, None);
+            _cx.notify();
+        }
+        #[cfg(not(windows))]
         if let (Some(caret), Some(row)) = (self.caret(), self.grid.line_points()) {
             self.layer.preedit(&self.marked, caret, row, self.grid.scale);
         }
@@ -52,6 +62,42 @@ impl TerminalView {
     fn document(&self) -> String {
         format!("{ANCHOR}{}", self.marked)
     }
+}
+
+/// Whether the window should leave this key to the native text handler.
+/// A Windows layout can report AltGr as Ctrl+Alt, so check the right Alt
+/// key before treating such a chord as composed text.
+#[cfg(windows)]
+pub fn prefers_native_text(event: &KeyDownEvent) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_RMENU};
+
+    windows_prefers_text(event, || {
+        // SAFETY: this reads the current GUI thread's key state for this event.
+        unsafe { GetKeyState(i32::from(VK_RMENU)) < 0 }
+    })
+}
+
+#[cfg(not(windows))]
+pub fn prefers_native_text(_: &KeyDownEvent) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn windows_prefers_text(event: &KeyDownEvent, right_alt: impl FnOnce() -> bool) -> bool {
+    let m = event.keystroke.modifiers;
+    event.prefer_character_input && (!(m.control && m.alt) || right_alt())
+}
+
+#[cfg(windows)]
+fn route_native_text(event: &KeyDownEvent, preferred: bool, pending: &mut bool) -> bool {
+    let m = event.keystroke.modifiers;
+    let plain_text = !m.control && !m.alt && !m.platform && event.keystroke.key_char.is_some();
+    if preferred || (*pending && plain_text) {
+        // The layout consumes the second key when its character message is delivered.
+        *pending = true;
+        return true;
+    }
+    false
 }
 
 /// Before the composing text, on a touch screen: a character for the
@@ -136,6 +182,10 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        #[cfg(windows)]
+        if !self.marked.is_empty() {
+            return Some(UTF16Selection { range: self.marked_selection.clone(), reversed: false });
+        }
         let end = ANCHORED + self.utf16_len();
         Some(UTF16Selection { range: end..end, reversed: false })
     }
@@ -154,7 +204,7 @@ impl EntityInputHandler for TerminalView {
     /// discards, as the Mac key capture did.
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let marked = self.marked.clone();
-        self.set_marked("");
+        self.set_marked("", cx);
         if UNMARK_COMMITS && !marked.is_empty() {
             self.type_input(Input::typed(&marked, Modifiers::NONE), cx);
         }
@@ -170,8 +220,12 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        {
+            self.native_text_pending = false;
+        }
         let composing = !self.marked.is_empty();
-        self.set_marked("");
+        self.set_marked("", cx);
         match text {
             "" if !composing && takes_anchor(range) => {
                 self.type_input(Input::key(Key::Backspace), cx)
@@ -189,9 +243,17 @@ impl EntityInputHandler for TerminalView {
         text: &str,
         _selected: Option<Range<usize>>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        self.set_marked(text);
+        self.set_marked(text, cx);
+        #[cfg(windows)]
+        {
+            let selection = marked_selection(text, _selected);
+            if self.marked_selection != selection {
+                self.marked_selection = selection;
+                cx.notify();
+            }
+        }
     }
 
     /// `firstRect`: the cursor's cell.
@@ -202,12 +264,21 @@ impl EntityInputHandler for TerminalView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
+        #[cfg(windows)]
+        if !self.marked.is_empty()
+            && let Some(preedit) = self.painted_preedit
+        {
+            return Some(preedit.caret);
+        }
         let caret = self.caret()?;
         let origin = self.bounds.origin;
-        Some(Bounds::new(
+        let bounds = Bounds::new(
             point(origin.x + px(caret.x), origin.y + px(caret.y)),
             size(px(caret.width), px(caret.height)),
-        ))
+        );
+        #[cfg(windows)]
+        let bounds = super::windows_preedit::align_ime_caret(bounds, _window.scale_factor());
+        Some(bounds)
     }
 
     fn character_index_for_point(
@@ -235,7 +306,7 @@ fn stroke(keystroke: &Keystroke) -> Stroke<'_> {
 
 /// A UTF-16 offset into `text`, as a byte offset. An offset inside a
 /// character moves to that character's end, as GPUI's own text input does.
-fn byte_offset(text: &str, utf16: usize) -> usize {
+pub(super) fn byte_offset(text: &str, utf16: usize) -> usize {
     let mut counted = 0;
     for (index, character) in text.char_indices() {
         if counted >= utf16 {
@@ -248,6 +319,17 @@ fn byte_offset(text: &str, utf16: usize) -> usize {
 
 fn utf16_offset(text: &str, byte: usize) -> usize {
     text[..byte.min(text.len())].encode_utf16().count()
+}
+
+#[cfg(windows)]
+fn marked_selection(text: &str, selection: Option<Range<usize>>) -> Range<usize> {
+    let Some(selection) = selection else {
+        let end = text.encode_utf16().count();
+        return end..end;
+    };
+    let boundary = |offset| utf16_offset(text, byte_offset(text, offset));
+    let (start, end) = (boundary(selection.start), boundary(selection.end));
+    start.min(end)..start.max(end)
 }
 
 #[cfg(test)]
@@ -278,11 +360,47 @@ mod tests {
         assert_eq!(utf16_offset(text, text.len()), 4);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_ime_selection_uses_utf16_character_boundaries() {
+        let text = "你😀好";
+        assert_eq!(marked_selection(text, None), 4..4);
+        assert_eq!(marked_selection(text, Some(1..1)), 1..1);
+        assert_eq!(marked_selection(text, Some(2..2)), 3..3);
+        assert_eq!(marked_selection(text, Some(1..10)), 1..4);
+        assert_eq!(marked_selection("", Some(1..10)), 0..0);
+    }
+
     #[test]
     fn a_keystroke_maps_as_the_terminal_encodes_it() {
         let keystroke = Keystroke::parse("ctrl-c").unwrap();
         let input = keys::input(stroke(&keystroke)).unwrap();
         assert!(matches!(input, Input::Key { modifiers: Modifiers { control: true, .. }, .. }));
         assert!(keys::input(stroke(&Keystroke::parse("cmd-v").unwrap())).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_layout_text_waits_for_the_native_text_handler() {
+        let event = |key: &'static str, output: &str, preferred| {
+            let mut keystroke = Keystroke::parse(key).unwrap();
+            keystroke.key_char = Some(output.to_owned());
+            KeyDownEvent { keystroke, is_held: false, prefer_character_input: preferred }
+        };
+        let at = event("ctrl-alt-2", "@", true);
+        assert!(windows_prefers_text(&at, || true));
+        assert!(!windows_prefers_text(&at, || false));
+        assert!(windows_prefers_text(&event("ctrl-alt-7", "{", true), || true));
+        assert!(route_native_text(&at, windows_prefers_text(&at, || true), &mut false));
+
+        let dead = event("'", "´", true);
+        let composed = event("e", "é", false);
+        let mut pending = false;
+        assert!(route_native_text(&dead, windows_prefers_text(&dead, || false), &mut pending));
+        assert!(route_native_text(&composed, false, &mut pending));
+        assert!(!route_native_text(&at, windows_prefers_text(&at, || false), &mut pending));
+        // After the character arrives, an ordinary keystroke again carries its modifiers.
+        pending = false;
+        assert!(!route_native_text(&event("shift-a", "A", false), false, &mut pending));
     }
 }

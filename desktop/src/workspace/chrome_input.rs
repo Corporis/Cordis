@@ -21,6 +21,49 @@ const NOTE_BODY: usize = 240;
 const NOTE_SOURCE: usize = 80;
 
 impl Desktop {
+    #[cfg(windows)]
+    pub(super) fn open_tabs_menu(
+        &self,
+        button: cordis_ui::Rect,
+        placement: cordis_ui::Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use cordis_desktop_core::tab_menu::Entry;
+
+        let above = placement == cordis_ui::Placement::Vertical;
+        let Some(anchor) = platform::MenuAnchor::on_button(window, button, above) else {
+            return;
+        };
+        let ids = self.strip();
+        let entries: Vec<_> = self
+            .chrome
+            .read(cx)
+            .tabs
+            .iter()
+            .take(ids.len())
+            .enumerate()
+            .map(|(choice, tab)| Entry::Item {
+                title: tab.title.replace(['\r', '\n', '\t'], " "),
+                enabled: true,
+                checked: tab.selected,
+                choice,
+            })
+            .collect();
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(&id) = anchor.show(&entries).and_then(|choice| ids.get(choice)) else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.strip().contains(&id) {
+                    window.focus(&this.focus, cx);
+                    this.select(id, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The chrome's drags, edges and notes.
     pub(super) fn chrome_gesture(
         &mut self,

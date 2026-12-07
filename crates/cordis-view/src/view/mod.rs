@@ -27,13 +27,17 @@ mod element;
 mod find;
 mod handles;
 mod input;
-pub use input::composing_keyboard;
+pub use input::{composing_keyboard, prefers_native_text};
 mod link_tip;
 pub use link_tip::LINK_HINT;
 mod pacing;
 mod pointer;
 mod quick_select;
 mod wheel;
+#[cfg(windows)]
+mod windows_accessibility;
+#[cfg(windows)]
+mod windows_preedit;
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -138,6 +142,21 @@ type InputRouter = Box<dyn Fn(Input, &mut App)>;
 type WheelClaim = Box<dyn FnMut(Wheel, &mut App) -> WheelRoute>;
 type TipBuilder = Rc<dyn Fn(&str, &mut Window, &mut App) -> AnyElement>;
 
+/// A host overlay in window points, with the corner radius used to paint it.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurfaceOverlay {
+    pub bounds: Bounds<Pixels>,
+    pub radius: Pixels,
+}
+
+#[cfg(windows)]
+impl From<Bounds<Pixels>> for SurfaceOverlay {
+    fn from(bounds: Bounds<Pixels>) -> Self {
+        Self { bounds, radius: gpui::px(0.0) }
+    }
+}
+
 /// One terminal: its session, its surface, and the grid that fits it.
 pub struct TerminalView {
     session: Arc<TerminalSession>,
@@ -148,6 +167,8 @@ pub struct TerminalView {
     starting: bool,
     /// A surface that would not start, not tried again at the same size.
     retry: Retry,
+    #[cfg(windows)]
+    lost_surface: Option<cordis_render::RenderError>,
     /// The whole screen is to be drawn: the first time, after a change of
     /// size or style, and when the last frame did not reach the screen.
     full_redraw: bool,
@@ -160,7 +181,13 @@ pub struct TerminalView {
     bounds: Bounds<Pixels>,
     hitbox: Option<Hitbox>,
     /// What the host draws over the view, in window points.
-    covered: Option<Bounds<Pixels>>,
+    #[cfg(not(windows))]
+    covered: Vec<Bounds<Pixels>>,
+    #[cfg(windows)]
+    covered: Vec<SurfaceOverlay>,
+    /// A window-level tooltip, drawn outside this view's layout.
+    #[cfg(windows)]
+    tooltip_overlay: Option<SurfaceOverlay>,
     /// Which placement of the view is the current one (`element::Mount`).
     mounts: Rc<Cell<u64>>,
     /// The screen last drawn: what a selection is read from.
@@ -168,6 +195,10 @@ pub struct TerminalView {
     title: String,
     /// The program's progress, as last told to the host.
     progress: Option<Progress>,
+    #[cfg(windows)]
+    accessible_name: Option<String>,
+    #[cfg(windows)]
+    accessibility_active: bool,
     /// The highlighted cells, if any, and the press or drag in progress.
     selection: Option<Selection>,
     pointer: Pointer,
@@ -187,8 +218,17 @@ pub struct TerminalView {
     /// Whether ⌘, which opens a link, is held.
     follow: bool,
     carry: Carry,
+    #[cfg(windows)]
+    history_carry: Carry,
     /// What the input method is composing, drawn at the cursor and not sent.
     marked: String,
+    #[cfg(windows)]
+    marked_selection: std::ops::Range<usize>,
+    #[cfg(windows)]
+    painted_preedit: Option<windows_preedit::Painted>,
+    /// A native key may wait for a second key before it commits a character.
+    #[cfg(windows)]
+    native_text_pending: bool,
     /// Modifiers held for the next key: a phone's key bar has no keys to hold.
     latch: Modifiers,
     tip: link_tip::LinkTip,
@@ -223,6 +263,8 @@ impl TerminalView {
             surface: None,
             starting: false,
             retry: Retry::default(),
+            #[cfg(windows)]
+            lost_surface: None,
             full_redraw: true,
             skipped: false,
             retrying: false,
@@ -230,11 +272,17 @@ impl TerminalView {
             grid: Grid::default(),
             bounds: Bounds::default(),
             hitbox: None,
-            covered: None,
+            covered: Vec::new(),
+            #[cfg(windows)]
+            tooltip_overlay: None,
             mounts: Rc::default(),
             frame: None,
             title: String::new(),
             progress: None,
+            #[cfg(windows)]
+            accessible_name: None,
+            #[cfg(windows)]
+            accessibility_active: false,
             selection: None,
             pointer: Pointer::default(),
             dimmed: false,
@@ -246,7 +294,15 @@ impl TerminalView {
             hovered: None,
             follow: false,
             carry: Carry::default(),
+            #[cfg(windows)]
+            history_carry: Carry::default(),
             marked: String::new(),
+            #[cfg(windows)]
+            marked_selection: 0..0,
+            #[cfg(windows)]
+            painted_preedit: None,
+            #[cfg(windows)]
+            native_text_pending: false,
             latch: Modifiers::NONE,
             tip: Default::default(),
             router: None,
@@ -267,9 +323,21 @@ impl TerminalView {
             cx.emit(TerminalEvent::Clipboard(copied));
         }
         let cursor = self.cursor();
+        #[cfg(windows)]
+        let previous_caret = self.caret();
         self.draw();
+        #[cfg(windows)]
+        self.refresh_link_tip(cx);
         self.retry_skipped(cx);
         if self.cursor() != cursor {
+            cx.notify();
+        }
+        #[cfg(windows)]
+        if !self.marked.is_empty() && self.caret() != previous_caret {
+            cx.notify();
+        }
+        #[cfg(windows)]
+        if self.accessibility_active && self.layer.shown() {
             cx.notify();
         }
         let title = self.session.title();
@@ -314,6 +382,8 @@ impl TerminalView {
         self.apply_glass();
         self.full_redraw = true;
         self.draw();
+        #[cfg(windows)]
+        self.retry_skipped(cx);
         cx.notify();
     }
 
@@ -334,7 +404,34 @@ impl TerminalView {
     /// leaves a hole there, and a link under it is not hovered. Applied
     /// when the view is next laid out.
     pub fn set_covered(&mut self, covered: Option<Bounds<Pixels>>) {
-        self.covered = covered;
+        self.covered.clear();
+        #[cfg(windows)]
+        let covered = covered.map(SurfaceOverlay::from);
+        self.covered.extend(covered);
+    }
+
+    /// What the host paints above this terminal. Windows subtracts the union
+    /// of these rectangles from its native surface.
+    #[cfg(windows)]
+    pub fn set_overlays(&mut self, overlays: impl IntoIterator<Item = Bounds<Pixels>>) {
+        self.set_surface_overlays(overlays.into_iter().map(SurfaceOverlay::from));
+    }
+
+    /// What the Windows surface leaves open beneath the host's overlays.
+    #[cfg(windows)]
+    pub fn set_surface_overlays(&mut self, overlays: impl IntoIterator<Item = SurfaceOverlay>) {
+        self.covered.clear();
+        self.covered.extend(overlays);
+    }
+
+    /// Applies a tooltip's cutout after it has been placed over the window.
+    #[cfg(windows)]
+    pub fn set_tooltip_overlay(&mut self, tooltip: Option<SurfaceOverlay>) {
+        let tooltip = tooltip.filter(|tooltip| self.bounds.intersects(&tooltip.bounds));
+        if self.tooltip_overlay != tooltip {
+            self.tooltip_overlay = tooltip;
+            self.reveal();
+        }
     }
 
     /// Whether the screen is a session's that went away: shown faded, as
@@ -362,12 +459,54 @@ impl TerminalView {
         tip: impl Fn(&str, &mut Window, &mut App) -> AnyElement + 'static,
     ) {
         self.tip_builder = Some(Rc::new(tip));
+        #[cfg(windows)]
+        {
+            self.tip.radius = gpui::px(0.0);
+        }
+    }
+
+    /// Shapes the Windows child-surface opening to match a rounded hint card.
+    #[cfg(windows)]
+    pub fn set_rounded_link_tip(
+        &mut self,
+        radius: Pixels,
+        tip: impl Fn(&str, &mut Window, &mut App) -> AnyElement + 'static,
+    ) {
+        self.set_link_tip(tip);
+        self.tip.radius = radius;
     }
 
     /// ⌘C: the selection on screen.
     pub fn copy(&self) -> Option<String> {
         let text = selection::text(self.frame.as_ref()?, self.selection?);
         (!text.is_empty()).then_some(text)
+    }
+
+    /// Where a keyboard-opened menu belongs, in window points.
+    #[cfg(windows)]
+    pub fn keyboard_menu_position(&self) -> gpui::Point<Pixels> {
+        let selected = self.selection.and_then(|selection| {
+            let row = u32::try_from(selection.head.row).ok()?;
+            let column = u32::try_from(selection.head.column).ok()?;
+            self.grid.cell_area(row, column)
+        });
+        let caret = || {
+            self.frame
+                .as_ref()
+                .filter(|frame| frame.viewport_offset == 0)
+                .and_then(|_| self.caret())
+        };
+        selected.or_else(caret).map_or_else(
+            || self.bounds.center(),
+            |cell| {
+                let point = self.bounds.origin
+                    + gpui::point(gpui::px(cell.x), gpui::px(cell.y + cell.height));
+                gpui::point(
+                    point.x.clamp(self.bounds.left(), self.bounds.right()),
+                    point.y.clamp(self.bounds.top(), self.bounds.bottom()),
+                )
+            },
+        )
     }
 
     /// Pastes `text` as typed input.
@@ -462,7 +601,8 @@ impl Render for TerminalView {
                 }),
             )
         });
-        root.key_context("TerminalView")
+        let root = root
+            .key_context("TerminalView")
             .track_focus(&self.focus)
             .size_full()
             .cursor(cursor)
@@ -479,8 +619,12 @@ impl Render for TerminalView {
                 cx.emit(TerminalEvent::FilesDropped(dropped.paths().to_vec()));
             }))
             .child(SurfaceSlot::new(cx.entity()))
-            .child(long_press(cx.entity()))
-            .children(self.link_tip(window, cx))
+            .child(long_press(cx.entity()));
+        #[cfg(windows)]
+        let root = root.children(self.preedit(window, cx));
+        #[cfg(windows)]
+        let root = self.accessible_terminal(root, window);
+        root.children(self.link_tip(window, cx))
     }
 }
 

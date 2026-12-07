@@ -59,12 +59,33 @@ impl Core {
     /// Reads the list, then attaches the session a dropped connection or a
     /// restored tab left to come back to. That is tried once, on this read.
     pub(crate) async fn sync(self: &Arc<Self>, lease: Arc<dyn Lease>) -> Result<(), String> {
-        let resume = self.lock().resume.take();
-        self.reload(lease).await?;
-        match resume {
-            Some(resume) => self.resume(resume).await,
-            None => Ok(()),
+        let resume = {
+            let mut state = self.lock();
+            let resume = state.resume.take();
+            #[cfg(windows)]
+            {
+                state.resuming = resume.clone();
+            }
+            resume
+        };
+        #[cfg(windows)]
+        let attempted = resume.is_some();
+        let result = match (self.reload(lease).await, resume) {
+            (Ok(()), Some(resume)) => self.resume(resume).await,
+            #[cfg(windows)]
+            (Err(error), Some(resume)) => {
+                // A failed read could not tell us that the saved session is gone.
+                self.lock().resume.get_or_insert(resume);
+                Err(error)
+            }
+            (result, _) => result,
+        };
+        #[cfg(windows)]
+        if attempted {
+            self.lock().resuming = None;
+            self.host.refresh();
         }
+        result
     }
 
     /// Nothing when this terminal already shows a session — its shell may
@@ -728,6 +749,72 @@ mod tests {
         tab.core.finish(Ok(()));
         assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert_eq!(*surface.lines.lock().unwrap(), ["tmux attach-session -t 'ops'"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_checkpoint_keeps_the_tmux_target_while_a_restore_is_in_flight() {
+        use cordis_plugin::{BoxFuture, Forwarded, Output};
+        use std::future::{Future, poll_fn};
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        struct YieldOnList(Arc<FakeLease>);
+
+        impl Lease for YieldOnList {
+            fn id(&self) -> u64 {
+                self.0.id()
+            }
+
+            fn execute(&self, command: String) -> BoxFuture<Result<Output, String>> {
+                if command != sessions::LIST_SESSIONS {
+                    return self.0.execute(command);
+                }
+                Box::pin(async move {
+                    let mut first_poll = true;
+                    poll_fn(|cx| {
+                        if std::mem::take(&mut first_poll) {
+                            cx.waker().wake_by_ref();
+                            Poll::Pending
+                        } else {
+                            Poll::Ready(())
+                        }
+                    })
+                    .await;
+                    Err("Connection lost while listing sessions".into())
+                })
+            }
+
+            fn forward(&self, port: u16) -> BoxFuture<Result<Forwarded, String>> {
+                self.0.forward(port)
+            }
+
+            fn stop(&self, port: u16) {
+                self.0.stop(port);
+            }
+        }
+
+        let host = Arc::new(FakeHost::default());
+        let lease = redialled();
+        lease.respond(sessions::LIST_SESSIONS, "$1|0|another session\n");
+        let (_, mut tab) = opened("lab", &host, Some(lease.clone()), Blank::at_prompt());
+        tab.restore_state(br#"{"sessionID":"$2","sessionName":"ops"}"#);
+        let saved = tab.saved_state().expect("the pending attachment can be saved");
+        let mut sync = pin!(tab.core.sync(Arc::new(YieldOnList(lease.clone()))));
+        assert!(sync.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+        assert!(tab.core.lock().resume.is_none());
+        assert_eq!(
+            tab.saved_state().as_ref(),
+            Some(&saved),
+            "the checkpoint includes the in-flight target"
+        );
+        assert!(cordis_plugin::testing::block_on(sync).is_err());
+        assert_eq!(tab.saved_state(), Some(saved), "the target survives a failed read");
+        assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
+        assert!(
+            tab.saved_state().is_none(),
+            "a session that has ended is removed from the checkpoint"
+        );
     }
 
     #[test]

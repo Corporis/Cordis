@@ -25,7 +25,7 @@ struct Published {
     indicators: Indicators,
     /// The background page's calls: its list, and where its presses go.
     background: Arc<Mutex<std::sync::Weak<Bridge>>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     shared: Arc<Mutex<super::gateway::StatusPanelState>>,
 }
 
@@ -33,7 +33,7 @@ pub(crate) struct WebPlugin {
     manifest: Manifest,
     root: PathBuf,
     published: Mutex<Published>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     status_page: Mutex<Option<super::WebPage>>,
 }
 
@@ -43,7 +43,7 @@ impl WebPlugin {
             manifest,
             root,
             published: Mutex::default(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             status_page: Mutex::default(),
         }
     }
@@ -103,7 +103,7 @@ impl Plugin for WebPlugin {
     }
 
     fn status_panel(&self) -> Option<Panel> {
-        #[cfg(any(test, target_os = "macos"))]
+        #[cfg(any(test, target_os = "macos", windows))]
         if self.manifest.standalone_status_panel {
             return None;
         }
@@ -114,24 +114,24 @@ impl Plugin for WebPlugin {
         let PanelEvent::Press(id) = event else { return };
         let Some(bridge) = self.background() else { return };
         bridge.interacted();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         bridge.note(serde_json::json!({"type": "panel", "id": id}));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = (bridge, id);
     }
 
     fn notification_activated(&self, token: &str) {
         let Some(bridge) = self.background() else { return };
         bridge.interacted();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         bridge.note(serde_json::json!({"type": "notificationActivation", "token": token}));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let _ = (bridge, token);
     }
 
     fn deactivate(&self) {
         *lock(&self.published) = Published::default();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         lock(&self.status_page).take();
     }
 
@@ -182,7 +182,7 @@ impl Package for WebPlugin {
     fn attach_page(&self, tab: Tab) -> (Box<dyn Attachment>, Option<AttachedPage>) {
         let bridge = self.bridge(tab.host.clone(), Some(&tab));
         let attachment = WebAttachment::new(&self.manifest, &self.root, bridge);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let page = Some(AttachedPage::new(
             super::WebPage {
                 root: self.root.clone(),
@@ -191,12 +191,12 @@ impl Package for WebPlugin {
             },
             attachment.started.clone(),
         ));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let page = None;
         (Box::new(attachment), page)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn background_page(&self, host: Arc<dyn cordis_plugin::Host>) -> Option<super::WebPage> {
         if !self
             .manifest
@@ -221,7 +221,7 @@ impl Package for WebPlugin {
         })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn status_page(&self, host: Arc<dyn cordis_plugin::Host>) -> Option<super::WebPage> {
         if !self.manifest.standalone_status_panel {
             return None;
@@ -245,8 +245,8 @@ struct WebAttachment {
     offers: Vec<Offer>,
     /// The inspector has been on screen: the page may run.
     started: Arc<AtomicBool>,
-    /// The headless runner. A Mac shows the page instead, so it has no thread.
-    #[cfg(not(target_os = "macos"))]
+    /// The headless runner for hosts without a native web view.
+    #[cfg(not(any(target_os = "macos", windows)))]
     page_tx: Option<std::sync::mpsc::Sender<super::page::Event>>,
 }
 
@@ -264,19 +264,19 @@ impl WebAttachment {
             entry: manifest.entrypoint.clone(),
             offers,
             started: Arc::default(),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", windows)))]
             page_tx: None,
         }
     }
 
     fn shutdown(&mut self) {
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             self.page_tx.take();
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn launch(&mut self) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.page_tx = Some(tx);
@@ -315,19 +315,19 @@ impl Attachment for WebAttachment {
         if !present {
             self.bridge.fail("missing");
             // The runner below must not start when the file is missing.
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", windows)))]
             return;
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         self.launch();
     }
 
     fn event(&mut self, event: PanelEvent) {
         let PanelEvent::Press(id) = event else { return };
         self.bridge.interacted();
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.bridge.note(serde_json::json!({"type": "panel", "id": id}));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         if let Some(tx) = &self.page_tx {
             let _ = tx.send(super::page::Event::Press(id));
         }
@@ -346,7 +346,7 @@ impl Attachment for WebAttachment {
     }
 
     fn command(&mut self, id: &str) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             if !self.offers.iter().any(|offer| offer.id == id) {
                 return;
@@ -355,7 +355,7 @@ impl Attachment for WebAttachment {
             self.bridge.note(serde_json::json!({"type": "command", "id": id}));
             self.bridge.reveal();
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         if let Some(tx) = &self.page_tx {
             self.bridge.interacted();
             let _ = tx.send(super::page::Event::Command(id.to_owned()));
@@ -373,7 +373,7 @@ mod tests {
     use super::*;
     use crate::web_plugins::package::{install, sample_manifest, scratch, write_package};
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn deactivation_discards_cached_pages_and_shared_snapshots() {
         let root = scratch();
@@ -399,7 +399,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_status_contribution_hands_the_host_a_list_and_hears_its_presses() {
         let root = scratch();
@@ -484,7 +484,7 @@ mod tests {
     }
 
     /// The app names the page and does not start the headless runner.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn the_gui_names_the_page_once_the_inspector_is_shown() {
         let root = scratch();

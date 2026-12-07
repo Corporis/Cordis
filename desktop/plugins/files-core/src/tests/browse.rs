@@ -39,6 +39,39 @@ fn branches_expand_in_place_and_refresh_in_tree_order() {
 }
 
 #[test]
+fn hidden_attributes_keep_their_branch_and_selection_off_screen() {
+    let (tab, _, _, shelf) = open_on(&["visible.txt"]);
+    let here = "/home/a";
+    let folder = "/home/a/AppData";
+    let child = "/home/a/AppData/cache.txt";
+    shelf.put(
+        here,
+        cordis_plugin::FileEntry { hidden: true, ..entry(here, "AppData", FileKind::Directory, 0) },
+    );
+    shelf.put(folder, entry(folder, "cache.txt", FileKind::File, 2));
+    let hidden_file =
+        cordis_plugin::FileEntry { hidden: true, ..entry(here, "desktop.ini", FileKind::File, 8) };
+    shelf.put(here, hidden_file.clone());
+    block_on(tab.inner.reload_now());
+    assert_eq!(names(&tab), ["visible.txt"]);
+
+    tab.inner.toggle_hidden();
+    block_on(tab.inner.toggle_folder(folder.into()));
+    assert_eq!(names(&tab), ["AppData", "cache.txt", "desktop.ini", "visible.txt"]);
+    tab.inner.begin_rename(child);
+    tab.inner.toggle_hidden();
+    assert_eq!(names(&tab), ["visible.txt"]);
+    assert!(tab.inner.chosen().is_empty());
+    assert!(tab.inner.selected().is_none());
+    assert!(tab.inner.face().renaming.is_none());
+
+    block_on(tab.inner.reveal(hidden_file));
+    assert!(tab.inner.face().hidden);
+    assert_eq!(tab.inner.selected().unwrap().name, "desktop.ini");
+    assert!(rows(&tab)[0].expanded);
+}
+
+#[test]
 fn a_failure_is_shown_with_the_listing_it_had() {
     let (tab, _, _, shelf) = open_on(&["notes.txt"]);
     // A preview that cannot be read.

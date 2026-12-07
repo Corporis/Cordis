@@ -1,4 +1,4 @@
-//! What a file being edited on a Mac asks of the window.
+//! What a file being edited asks of the window.
 
 use cordis_desktop_core::dialog::Dialog;
 use gpui::{AsyncWindowContext, WeakEntity};
@@ -10,7 +10,7 @@ use crate::platform;
 use crate::workspace::Desktop;
 
 pub(crate) enum EditAction {
-    Apple(serde_json::Value),
+    Native(serde_json::Value),
     Ask(Dialog),
 }
 
@@ -41,7 +41,7 @@ pub(super) fn answer_edit(
     reply: oneshot::Sender<Option<serde_json::Value>>,
 ) -> bool {
     let result = this.update_in(cx, |_, window, _| match action {
-        EditAction::Apple(request) => Ok(platform::apple_service(&request).and_then(Result::ok)),
+        EditAction::Native(request) => Ok(platform::edit_service(&request)),
         EditAction::Ask(dialog) => {
             platform::present_for_question();
             Err(platform::ask(window, &dialog))

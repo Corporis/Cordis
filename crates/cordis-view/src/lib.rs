@@ -34,10 +34,15 @@ use gpui_platform as _;
 pub use frame::frame_of;
 pub use model::wheel::report_wheel;
 pub use platform::ChildSurface;
+#[cfg(windows)]
+pub use platform::{SurfaceClip, snap_device_bounds};
 pub use style::{Fonts, TerminalStyle};
 pub use surface::RenderSurface;
+#[cfg(windows)]
+pub use view::SurfaceOverlay;
 pub use view::{
     LINK_HINT, LinkPlace, TerminalEvent, TerminalView, Wheel, WheelRoute, composing_keyboard,
+    prefers_native_text,
 };
 
 pub use cordis_render as render;

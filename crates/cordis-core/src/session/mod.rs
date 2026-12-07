@@ -46,10 +46,7 @@ pub enum Ending {
 
 /// A live terminal session: a shell and the screen it is drawing.
 ///
-/// One type, whichever producer it reads from. A shell on the far side of the
-/// world and a shell on this machine differ in how they are *started* and in
-/// nothing else, so nothing here — and nothing above here — has a branch for
-/// which one it got (spec §8).
+/// One type and one input interface, whichever producer it reads from (spec §8).
 ///
 /// Cloneable handles would let two consumers disagree about who owns the
 /// lifetime, so this is not `Clone`. Everything on it takes `&self` — a
@@ -60,6 +57,8 @@ pub struct TerminalSession {
     connection: Option<Connection>,
     terminal_name: Option<String>,
     local_process_id: Option<u32>,
+    #[cfg(windows)]
+    pub(crate) local_program: Option<String>,
     shared: Arc<Shared>,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     /// Kept across calls rather than re-subscribed per call: a receiver
@@ -159,6 +158,8 @@ impl TerminalSession {
             connection,
             terminal_name,
             local_process_id,
+            #[cfg(windows)]
+            local_program: None,
             shared,
             commands,
             updates: tokio::sync::Mutex::new(updates),
@@ -191,6 +192,12 @@ impl TerminalSession {
     /// The local shell's live working directory when the backend can read it.
     pub fn local_process_id(&self) -> Option<u32> {
         self.local_process_id
+    }
+
+    /// The program started in the Windows local terminal.
+    #[cfg(windows)]
+    pub fn local_program(&self) -> Option<&str> {
+        self.local_program.as_deref()
     }
 
     pub fn current_directory(&self) -> Option<String> {
@@ -401,10 +408,20 @@ impl TerminalSession {
         // terminal that ignored it — so this belongs here, above the
         // engine, rather than being left for each frontend to remember.
         self.shared.request_live();
-        let bytes = {
-            let modes = *self.shared.modes.lock().expect("modes lock poisoned");
-            input.encode(modes)
+        let modes = *self.shared.modes.lock().expect("modes lock poisoned");
+        #[cfg(windows)]
+        let bytes = match input {
+            Input::Paste(text)
+                if matches!(&self.connection, Some(Connection::Local))
+                    && !modes.bracketed_paste
+                    && text.contains('\n') =>
+            {
+                conpty_paste(text)
+            }
+            _ => input.encode(modes),
         };
+        #[cfg(not(windows))]
+        let bytes = input.encode(modes);
         if bytes.is_empty() {
             // A key with no encoding is not an error — F21 exists on keyboards
             // and on no terminal.
@@ -520,6 +537,22 @@ impl TerminalSession {
             None => Ok(()),
         }
     }
+}
+
+/// A Windows console receives Return as CR. Send LF and CRLF as one Return
+/// each, preserving lone CR and the original UTF-8 bytes.
+#[cfg(windows)]
+fn conpty_paste(text: &str) -> Vec<u8> {
+    let mut source = text.bytes().peekable();
+    let mut bytes = Vec::with_capacity(text.len());
+    while let Some(byte) = source.next() {
+        match byte {
+            b'\r' if source.peek() == Some(&b'\n') => {}
+            b'\n' => bytes.push(b'\r'),
+            _ => bytes.push(byte),
+        }
+    }
+    bytes
 }
 
 /// `window`'s size made the program's again before it types, when another

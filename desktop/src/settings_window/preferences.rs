@@ -24,24 +24,54 @@ impl Desktop {
             self.settings_notice("Could Not Save Settings", &error.to_string(), cx);
         }
         platform::apply_preferences();
+        #[cfg(windows)]
+        {
+            self.quick_unregistered = self.apply_global_shortcuts();
+        }
     }
 
-    /// A menu of `entries`, each a title and whether it is ticked, at the
-    /// pointer. `chosen` is given the index of the one picked, if any is.
+    /// Present a picker's choices and return the selected entry's index.
     pub(super) fn pick_from_menu(
         &mut self,
+        #[cfg_attr(not(windows), allow(unused_variables))] picker: &str,
         entries: Vec<(String, bool)>,
         cx: &mut Context<Self>,
         chosen: impl FnOnce(&mut Self, usize, &mut Context<Self>) + 'static,
     ) {
+        #[cfg(windows)]
+        let Some((settings_window, route)) =
+            self.settings.as_ref().map(|settings| (settings.window, settings.route.clone()))
+        else {
+            return;
+        };
+        #[cfg(windows)]
+        let picker = picker.to_owned();
         let entries: Vec<Entry> = entries
             .into_iter()
             .enumerate()
             .map(|(choice, (title, checked))| Entry::Item { title, enabled: true, checked, choice })
             .collect();
         cx.spawn(async move |this, cx| {
-            let Some(index) = platform::menu(&entries) else { return };
-            let _ = this.update(cx, |this, cx| chosen(this, index, cx));
+            #[cfg(windows)]
+            let selection = settings_window
+                .update(cx, |view, window, _| {
+                    platform::MenuAnchor::below(window, view.picker_anchor(&picker)?)
+                })
+                .ok()
+                .flatten()
+                .and_then(|anchor| anchor.show(&entries));
+            #[cfg(not(windows))]
+            let selection = platform::menu(&entries);
+            let Some(index) = selection else { return };
+            let _ = this.update(cx, |this, cx| {
+                #[cfg(windows)]
+                if this.settings.as_ref().is_none_or(|settings| {
+                    settings.window != settings_window || settings.route != route
+                }) {
+                    return;
+                }
+                chosen(this, index, cx);
+            });
         })
         .detach();
     }
@@ -60,7 +90,7 @@ impl Desktop {
                 .retain(|(_, choice, _)| *choice != appearance_menu::Choice::Theme(Theme::Frosted));
         }
         let entries = choices.iter().map(|(name, _, checked)| (name.clone(), *checked)).collect();
-        self.pick_from_menu(entries, cx, move |this, index, cx| {
+        self.pick_from_menu(id, entries, cx, move |this, index, cx| {
             let Some((_, chosen, _)) = choices.get(index) else { return };
             this.change_appearance(|prefs| appearance_menu::apply(chosen.clone(), prefs), cx);
         });
@@ -101,6 +131,21 @@ impl Desktop {
         }
     }
 
+    pub(super) fn set_terminal_percentage(&mut self, id: &str, value: u8, cx: &mut Context<Self>) {
+        use cordis_desktop_core::appearance::Theme;
+        use cordis_desktop_core::appearance_menu::{self, Choice, OPACITY};
+        if id == OPACITY {
+            self.change_appearance(
+                |prefs| {
+                    if prefs.terminal.theme == Theme::Frosted {
+                        appearance_menu::apply(Choice::Opacity(value), prefs);
+                    }
+                },
+                cx,
+            );
+        }
+    }
+
     /// Saves an Appearance change and shows it: the window, every terminal,
     /// and the page.
     fn change_appearance(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
@@ -110,8 +155,7 @@ impl Desktop {
             self.settings_notice("Could Not Save Settings", &error.to_string(), cx);
         }
         platform::apply_preferences();
-        crate::pane::apply_window_look(prefs.terminal, cx);
-        self.set_terminal_appearance(prefs.terminal, cx);
+        self.apply_terminal_appearance(prefs.terminal, cx);
         self.show_settings(cx);
     }
 
@@ -134,7 +178,7 @@ impl Desktop {
             .iter()
             .map(|lines| (history_limit_label(*lines), *lines == self.history.lines))
             .collect();
-        self.pick_from_menu(entries, cx, move |this, index, cx| {
+        self.pick_from_menu("history-lines", entries, cx, move |this, index, cx| {
             let Some(lines) = choices.get(index).copied() else { return };
             let mut prefs = Preferences::load();
             prefs.history_lines = lines;
@@ -146,12 +190,32 @@ impl Desktop {
         });
     }
 
+    #[cfg(windows)]
+    pub(super) fn pick_local_shell(&mut self, cx: &mut Context<Self>) {
+        use cordis_desktop_core::windows_shell::LocalShell;
+
+        let current = Preferences::load().local_shell;
+        let choices: Vec<_> =
+            LocalShell::ALL.into_iter().filter(|shell| shell.available()).collect();
+        let entries =
+            choices.iter().map(|shell| (shell.label().into(), *shell == current)).collect();
+        self.pick_from_menu(
+            cordis_desktop_core::windows_shell::PICKER,
+            entries,
+            cx,
+            move |this, chosen, cx| {
+                this.update_window_prefs(|prefs| prefs.local_shell = choices[chosen], cx);
+                this.show_settings(cx);
+            },
+        );
+    }
+
     pub(super) fn pick_last_tab(&mut self, cx: &mut Context<Self>) {
         let current = Preferences::load().quit_after_last_tab;
         let choices = [false, true];
         let entries =
             choices.iter().map(|quit| (last_tab_label(*quit).into(), *quit == current)).collect();
-        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+        self.pick_from_menu("last-tab", entries, cx, move |this, chosen, cx| {
             this.update_window_prefs(|prefs| prefs.quit_after_last_tab = choices[chosen], cx);
             this.show_settings(cx);
         });
@@ -163,7 +227,7 @@ impl Desktop {
         let choices = [CloseWindow::Hide, CloseWindow::Quit];
         let entries =
             choices.iter().map(|close| (close_label(*close).into(), *close == current)).collect();
-        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+        self.pick_from_menu("close-window", entries, cx, move |this, chosen, cx| {
             this.update_window_prefs(|prefs| prefs.close = choices[chosen], cx);
             this.show_settings(cx);
         });
@@ -178,10 +242,14 @@ impl Desktop {
     ) -> Result<crate::commands::Overrides, String> {
         let plugins = self.plugin_shortcuts();
         if let Some(shortcut) = plugins.iter().find(|shortcut| shortcut.id == id) {
-            let slots = crate::commands::parse_slots(values)?;
+            let slots = self.bindings.parse_slots(values)?;
             let global = self.bindings.global();
             for binding in slots.iter().flatten() {
-                if global.iter().flatten().any(|existing| existing == binding) {
+                if global
+                    .iter()
+                    .flatten()
+                    .any(|existing| self.bindings.same_chord(existing, binding))
+                {
                     return Err(format!("{} already opens the Quick Terminal.", binding.symbols()));
                 }
                 if let Some(other) = plugins.iter().filter(|other| other.id != id).find(|other| {
@@ -189,7 +257,7 @@ impl Desktop {
                         .assigned(&other.id, other.defaults.clone())
                         .iter()
                         .flatten()
-                        .any(|existing| existing == binding)
+                        .any(|existing| self.bindings.same_chord(existing, binding))
                 }) {
                     return Err(format!(
                         "{} is already used for {}.",
@@ -212,7 +280,7 @@ impl Desktop {
                         .assigned(&shortcut.id, shortcut.defaults.clone())
                         .iter()
                         .flatten()
-                        .any(|existing| existing == binding)
+                        .any(|existing| self.bindings.same_chord(existing, binding))
                 }) {
                     return Err(format!(
                         "{} is already used for {}.",
@@ -240,7 +308,7 @@ impl Desktop {
                 {
                     self.settings_notice("Could Not Sync Shortcut", &error, cx);
                 }
-                self.bindings = crate::commands::Bindings::new(overrides);
+                self.bindings = crate::commands::Bindings::for_app(overrides, cx);
                 let was = self.quick_unregistered;
                 self.quick_unregistered = self.apply_global_shortcuts();
                 self.show_settings(cx);

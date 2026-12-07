@@ -1,7 +1,7 @@
 //! Metrics the shared chrome matches.
 //!
-//! The numbers are the macOS workspace's. Windows passes a zero leading
-//! reserve; its caption is the window's, outside this layout.
+//! The macOS workspace supplies the base metrics. Windows fits its menu
+//! and window buttons into the tab row.
 
 /// Shared chrome metrics: one strip, the same on every platform.
 pub struct Chrome;
@@ -9,11 +9,17 @@ pub struct Chrome;
 impl Chrome {
     /// Titlebar row on a Mac. Traffic lights are centred in it.
     pub const TAB: f32 = 32.0;
+    /// The width of each Windows window button, in logical pixels.
+    pub const CAPTION_BUTTON_WIDTH: f32 = 46.0;
+    /// The leading Windows application menu button.
+    pub const APP_MENU_WIDTH: f32 = 36.0;
+    /// Space to grab the Windows title bar when open tabs fill the strip.
+    pub const WINDOWS_DRAG_WIDTH: f32 = 32.0;
     /// A sidebar tab stacks a title and a subtitle.
     pub const TAB_SIDEBAR_ROW: f32 = 36.0;
     /// Host bar under the terminal.
     pub const STATUS: f32 = 24.0;
-    /// Width the Mac host paints as traffic lights. Windows passes 0.
+    /// Width the Mac host paints as traffic lights.
     pub const TRAFFIC_LIGHTS: f32 = 76.0;
     pub const MARGIN: f32 = 12.0;
     pub const TAB_TITLE_WIDTH: f32 = 144.0;
@@ -31,6 +37,11 @@ impl Chrome {
     pub const TITLEBAR: f32 = 32.0;
     pub const WINDOW_MIN_WIDTH: f32 = 760.0;
     pub const WINDOW_MIN_HEIGHT: f32 = 460.0;
+    /// The Windows workspace fits narrow and short Snap zones.
+    pub const WINDOWS_MIN_WIDTH: f32 = 500.0;
+    pub const WINDOWS_MIN_HEIGHT: f32 = 300.0;
+    /// The canvas keeps a readable width while the Windows columns contract.
+    pub(crate) const WINDOWS_CANVAS_MIN: f32 = 240.0;
     pub const WINDOW_WIDTH: f32 = 1100.0;
     pub const WINDOW_HEIGHT: f32 = 700.0;
 

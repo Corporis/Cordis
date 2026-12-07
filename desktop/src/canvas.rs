@@ -10,6 +10,8 @@ use cordis_plugin_draw::DraggedPaths;
 use cordis_ui::pane::{PaneState, state_frame};
 use cordis_ui::{Chrome, Kind, Rect, layout};
 use cordis_ui_gpui::Ink;
+#[cfg(windows)]
+use cordis_view::SurfaceOverlay;
 use gpui::{
     Bounds, Context, CursorStyle, IntoElement, KeyDownEvent, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, Rgba, Window, div, point,
@@ -17,6 +19,8 @@ use gpui::{
 };
 
 use crate::hosting::Stage;
+#[cfg(windows)]
+use crate::plugin_host::PopupGrip;
 use crate::workspace::{Desktop, Drag};
 
 /// The buttons a terminal not yet showing hears, as AppKit's three mouse handlers do.
@@ -24,6 +28,8 @@ const BUTTONS: [MouseButton; 3] = [MouseButton::Left, MouseButton::Right, MouseB
 
 /// The half a carried chip would take, in the accent (`TabDrag.mark`).
 const SPLIT_PREVIEW_OPACITY: f32 = 0.35;
+const PAGE_POPUP_RADIUS: f32 = 6.0;
+pub(crate) const PAGE_POPUP_HEADER: f32 = if cfg!(windows) { 24.0 } else { 16.0 };
 
 /// One terminal's share of the terminal rect.
 struct Placed {
@@ -48,35 +54,103 @@ impl Render for Desktop {
             .palette
             .as_ref()
             .map(|(view, _)| (view.clone(), crate::palette::bounds(width, height)));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let popup = frame.region(Kind::Status).and_then(|status| self.plugin_popup(status, width));
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         let popup: Option<(Rect, Rect)> = None;
         let preview = self.split_preview(&placed, cx);
-        let over = palette.as_ref().map(|(_, rect)| *rect).or(popup.map(|(_, rect)| rect));
-        let cover = over.or_else(|| self.chrome_cover(width, height, cx)).or(preview);
-        self.cover_terminals(cover, &placed, cx);
+        let chrome = self.chrome.read(cx);
+        let picker = chrome
+            .host_open
+            .then(|| cordis_ui_gpui::host_picker_frame(height, &chrome.hosts))
+            .flatten();
+        #[cfg(not(windows))]
+        let covers = [
+            palette.as_ref().map(|(_, rect)| *rect),
+            popup.map(|(_, rect)| rect),
+            picker,
+            cordis_ui_gpui::notes_frame(width, &chrome.notes),
+            chrome.phone_menu_frame(),
+            preview,
+        ];
+        #[cfg(windows)]
+        let rounded = |rect, radius| SurfaceOverlay { bounds: bounds(rect), radius: px(radius) };
+        #[cfg(windows)]
+        let palette_overlay = palette.as_ref().map(|(_, rect)| rounded(*rect, Chrome::SPACE_GROUP));
+        #[cfg(windows)]
+        let chrome_overlays: Vec<_> = picker
+            .into_iter()
+            .chain(cordis_ui_gpui::note_card_frames(width, height, &chrome.notes))
+            .map(|rect| rounded(rect, Chrome::POPOVER_RADIUS))
+            .collect();
+        #[cfg(windows)]
+        let covers: Vec<_> = {
+            [
+                palette_overlay,
+                popup.map(|(_, rect)| {
+                    let radius = if self.plugins.popup_menu().is_some() {
+                        Chrome::POPOVER_RADIUS
+                    } else {
+                        PAGE_POPUP_RADIUS
+                    };
+                    rounded(rect, radius)
+                }),
+                preview.map(|rect| SurfaceOverlay::from(bounds(rect))),
+            ]
+            .into_iter()
+            .flatten()
+            .chain(chrome_overlays.iter().copied())
+            .collect()
+        };
+        self.cover_terminals(&covers, &placed, cx);
         self.follow_focus(window, cx);
         let ink = self.ink(cx);
         let plugin_rect = frame.region(Kind::Plugin).map(shifted);
+        #[cfg(windows)]
+        let page_overlays = {
+            let mut overlays = chrome_overlays;
+            if popup.is_some() {
+                overlays.clear();
+            }
+            overlays.extend(palette_overlay);
+            overlays
+        };
         // The page, when the open plugin names one, is a child of the window
         // over this rect. The column under it stays empty.
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.place_plugin_page(
             popup.map(|(_, rect)| page_in(rect)).or(plugin_rect),
+            #[cfg(target_os = "macos")]
             palette.is_some(),
+            #[cfg(windows)]
+            palette.is_none(),
             window,
+            #[cfg(windows)]
+            &page_overlays,
+            #[cfg(windows)]
+            crate::platform::PageLook::new(
+                ink,
+                cordis_ui_gpui::is_dark(crate::pane::effective_window_appearance(
+                    window.appearance(),
+                    cx,
+                )),
+                self.chrome.read(cx).glass,
+            ),
         );
-        let inspector = plugin_rect.map(|rect| self.inspector(rect, ink, cx));
+        let inspector = plugin_rect.map(|rect| self.inspector(rect, cx));
         let areas: Vec<gpui::Div> =
             placed.iter().map(|placed| self.pane_area(placed, cx)).collect();
-        let states: Vec<gpui::AnyElement> =
-            placed.iter().filter_map(|placed| self.pane_state_over(placed, ink, cx)).collect();
+        let terminal_backdrop = self.backdrop();
+        let states: Vec<gpui::AnyElement> = placed
+            .iter()
+            .filter_map(|placed| self.pane_state_over(placed, terminal_backdrop, ink, cx))
+            .collect();
         let lines: Vec<gpui::Div> =
             dividers.iter().map(|divider| self.divider(divider, ink, cx)).collect();
-        let popup = popup.map(|(anchor, rect)| self.popup(anchor, rect, ink, cx));
+        let popup = popup
+            .map(|(anchor, rect)| self.popup(anchor, rect, self.chrome.read(cx).chrome_ink(), cx));
         let palette = palette.map(|(view, rect)| palette_over(view, rect, cx));
-        let (backdrop, under_grid) = self.fills(ink);
+        let (backdrop, under_grid) = self.fills(ink, terminal_backdrop);
         self.root(backdrop, cx)
             .children(hole.zip(under_grid).map(|(rect, fill)| at(rect).bg(fill)))
             .children(self.rules(&placed, ink))
@@ -117,27 +191,19 @@ impl Desktop {
         self.chrome.update(cx, |view, _| {
             view.workspace.width = width;
             view.workspace.height = height;
+            #[cfg(windows)]
+            {
+                view.workspace.fullscreen = window.is_fullscreen();
+            }
         });
         (width, height)
-    }
-
-    /// What the chrome draws over the terminal rect: the host picker, a
-    /// note, or a phone's open menu.
-    fn chrome_cover(&self, width: f32, height: f32, cx: &gpui::App) -> Option<Rect> {
-        let chrome = self.chrome.read(cx);
-        chrome
-            .host_open
-            .then(|| cordis_ui_gpui::host_picker_frame(height, &chrome.hosts))
-            .flatten()
-            .or_else(|| cordis_ui_gpui::notes_frame(width, &chrome.notes))
-            .or_else(|| chrome.phone_menu_frame())
     }
 
     /// The window's root: the backdrop, the keyboard ahead of the terminal
     /// in front, and a divider or a popup's grip being dragged. Every key
     /// and press is followed by a frame (`expect_frame`).
     fn root(&self, backdrop: Rgba, cx: &mut Context<Self>) -> gpui::Div {
-        div()
+        let root = div()
             .relative()
             .size_full()
             .bg(backdrop)
@@ -150,22 +216,57 @@ impl Desktop {
             }))
             .capture_key_down(cx.listener(Self::key_down))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                if !this.resize_plugin_popup(event.position, false, cx) {
-                    this.drag_to(event, cx);
+                #[cfg(not(windows))]
+                if this.resize_plugin_popup(event.position, false, cx) {
+                    return;
                 }
+                this.drag_to(event, cx);
             }))
             .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, window, cx| {
                 this.pass_modifiers(event, window, cx);
             }))
-            // Ups are heard anywhere in the window: a drag that leaves its divider still ends.
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    if !this.resize_plugin_popup(event.position, true, cx) {
-                        this.end_divider_drag();
+                cx.listener(|this, _event: &MouseUpEvent, _, _cx| {
+                    #[cfg(not(windows))]
+                    if this.resize_plugin_popup(_event.position, true, _cx) {
+                        return;
                     }
+                    this.end_divider_drag();
                 }),
+            );
+        #[cfg(windows)]
+        let root = {
+            let desktop = cx.entity().downgrade();
+            root.child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, (), window, cx| {
+                        let _ = desktop.update(cx, |this, cx| {
+                            // GPUI places the tooltip after root layout and before painting.
+                            let tooltip = this.tooltip_bounds.take().map(|bounds| SurfaceOverlay {
+                                bounds,
+                                radius: px(Chrome::POPOVER_RADIUS),
+                            });
+                            for (_, pane) in this.terminals.lives() {
+                                pane.view.update(cx, |view, _| view.set_tooltip_overlay(tooltip));
+                            }
+                            this.set_plugin_tooltip(tooltip, window);
+                        });
+                    },
+                )
+                .absolute()
+                .size(px(0.0)),
             )
+        };
+        root
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn report_tooltip(window: &Window, bounds: Bounds<Pixels>, cx: &mut gpui::App) {
+        if let Some(desktop) = window.root::<Self>().flatten() {
+            desktop.update(cx, |desktop, _| desktop.tooltip_bounds = Some(bounds));
+        }
     }
 
     /// The accent rule over the selected terminal of a split tab.
@@ -181,10 +282,13 @@ impl Desktop {
 
     /// The inspector column: the plugin's own view when it painted one,
     /// otherwise the panel the host draws.
-    fn inspector(&self, rect: Rect, ink: Ink, cx: &gpui::App) -> gpui::Div {
-        // Over glass the column leaves the backdrop showing, as the bars do.
+    fn inspector(&self, rect: Rect, cx: &gpui::App) -> gpui::Div {
+        let chrome = self.chrome.read(cx);
         let column = at(rect).overflow_hidden();
-        let column = if self.chrome.read(cx).glass { column } else { column.bg(rgb(ink.surface)) };
+        #[cfg(windows)]
+        let column = column.bg(chrome.bar_fill());
+        #[cfg(not(windows))]
+        let column = if chrome.glass { column } else { column.bg(rgb(chrome.ink.surface)) };
         if self.plugins.page_is_up() {
             column
         } else if let Some(drawn) = self.plugins.drawn.clone() {
@@ -218,16 +322,49 @@ impl Desktop {
                 .into_any_element();
         }
         // A page sits under a band that holds the grip.
-        at(rect)
+        #[cfg(windows)]
+        let grip_on_left =
+            PopupGrip::at(anchor, self.chrome.read(cx).workspace.width) == PopupGrip::Left;
+        #[cfg(not(windows))]
+        let grip_on_left = false;
+        // The transparent WebView shares the tint of the workspace's other popovers.
+        #[cfg(windows)]
+        let fill = self.chrome.read(cx).popover_fill();
+        #[cfg(not(windows))]
+        let fill = rgb(ink.surface);
+        let panel = at(rect)
             .id("status-plugin-popup")
             .occlude()
-            .bg(rgb(ink.surface))
+            .bg(fill)
             .border_1()
             .border_color(rgb(ink.separator).opacity(ink.separator_alpha))
-            .rounded(px(6.0))
-            .child(popup_grip(rect, ink, cx))
-            .on_mouse_down_out(dismiss)
-            .into_any_element()
+            .rounded(px(PAGE_POPUP_RADIUS))
+            .child(popup_grip(rect, grip_on_left, ink, cx))
+            .on_mouse_down_out(dismiss);
+        #[cfg(windows)]
+        let panel = panel.child(
+            cordis_ui_gpui::menu::menu_action(
+                "dismiss-status-plugin",
+                "dismiss-status-plugin",
+                "Close plugin panel",
+                div()
+                    .text_size(px(15.0))
+                    .text_color(rgb(ink.text).opacity(ink.text_alpha))
+                    .child("×")
+                    .into_any_element(),
+                true,
+                ink,
+                cx.listener(|this, _, window, cx| {
+                    this.dismiss_plugin_popup_and_focus(window, cx);
+                }),
+            )
+            .absolute()
+            .top_0()
+            .h(px(PAGE_POPUP_HEADER))
+            .when(grip_on_left, |close| close.right(px(2.0)))
+            .when(!grip_on_left, |close| close.left(px(2.0))),
+        );
+        panel.into_any_element()
     }
     /// The selected tab's terminals, each filling its share of the terminal rect.
     fn arrange(&self, hole: Option<Rect>) -> (Vec<Placed>, Vec<Divider>) {
@@ -257,12 +394,13 @@ impl Desktop {
     /// The root's fill, and the terminal rect's under a starting surface,
     /// from the terminal on screen. Over glass the root is that palette's
     /// background at the window's opacity and the rect stays clear.
-    fn fills(&self, ink: Ink) -> (Rgba, Option<Rgba>) {
-        let shown = self.shown().filter(|id| self.terminals.live(*id).is_some());
-        match shown.map(|_| self.backdrop()) {
+    fn fills(&self, ink: Ink, backdrop: (u32, f32)) -> (Rgba, Option<Rgba>) {
+        let shown = self.shown().is_some_and(|id| self.terminals.live(id).is_some());
+        // On Windows, keep the same material through connection transitions.
+        match (shown || cfg!(windows)).then_some(backdrop) {
             Some((color, opacity)) if opacity < 1.0 => (rgb(color).opacity(opacity), None),
-            Some((color, _)) => (rgb(ink.surface), Some(rgb(color))),
-            None => (rgb(ink.surface), Some(rgb(ink.surface))),
+            Some((color, _)) if shown => (rgb(ink.surface), Some(rgb(color))),
+            _ => (rgb(ink.surface), Some(rgb(ink.surface))),
         }
     }
 
@@ -312,11 +450,26 @@ impl Desktop {
         let path = divider.path.clone();
         let cursor =
             if divider.horizontal { CursorStyle::ResizeColumn } else { CursorStyle::ResizeRow };
+        #[cfg(windows)]
+        let line_rect = divider.line;
+        #[cfg(windows)]
+        let horizontal = divider.horizontal;
         let handle = at(divider.handle).cursor(cursor).on_mouse_down(
             MouseButton::Left,
-            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            cx.listener(move |this, _event: &MouseDownEvent, _, cx| {
                 if let Some(page) = this.workspaces.current().map(|page| page.id) {
-                    this.drag = Some(Drag { page, path: path.clone() });
+                    this.drag = Some(Drag {
+                        page,
+                        path: path.clone(),
+                        #[cfg(windows)]
+                        grip: if horizontal {
+                            f32::from(_event.position.x) - line_rect.x
+                        } else {
+                            f32::from(_event.position.y) - line_rect.y
+                        },
+                        #[cfg(windows)]
+                        moved: false,
+                    });
                 }
                 cx.stop_propagation();
             }),
@@ -328,18 +481,38 @@ impl Desktop {
     /// terminal rect, else a pane's own state over it. A link under it is
     /// not hovered either. A session that went away shows its last screen
     /// faded.
-    fn cover_terminals(&self, cover: Option<Rect>, placed: &[Placed], cx: &mut Context<Self>) {
+    fn cover_terminals(
+        &self,
+        #[cfg(windows)] covers: &[SurfaceOverlay],
+        #[cfg(not(windows))] covers: &[Option<Rect>],
+        placed: &[Placed],
+        cx: &mut Context<Self>,
+    ) {
         for (id, pane) in self.terminals.lives() {
             let terminal = placed.iter().find(|placed| placed.pane == id).map(|p| p.terminal);
             let own =
                 terminal.zip(self.pane_state(id)).map(|(rect, state)| state_frame(state, rect));
-            let covered = match terminal {
-                Some(rect) => cover.filter(|cover| cover.intersects(rect)).or(own),
-                None => cover,
-            };
-            let dimmed = matches!(self.terminals.stage(id), Some(Stage::Down(_) | Stage::Ended));
+            let stage = self.terminals.stage(id);
+            let dimmed = matches!(stage, Some(Stage::Down(_) | Stage::Ended))
+                || (cfg!(windows) && matches!(stage, Some(Stage::Connecting | Stage::Asking)));
             pane.view.update(cx, |view, _| {
-                view.set_covered(covered.map(bounds));
+                #[cfg(windows)]
+                {
+                    let terminal = terminal.map(bounds);
+                    let visible = covers.iter().copied().filter(|cover| {
+                        terminal.is_none_or(|terminal| cover.bounds.intersects(&terminal))
+                    });
+                    view.set_surface_overlays(
+                        visible.chain(own.map(|rect| SurfaceOverlay::from(bounds(rect)))),
+                    );
+                }
+                #[cfg(not(windows))]
+                {
+                    let on_terminal =
+                        |cover: &Rect| terminal.is_none_or(|rect| cover.intersects(rect));
+                    let first = covers.iter().flatten().copied().next().filter(on_terminal);
+                    view.set_covered(first.or(own).map(bounds));
+                }
                 view.set_dimmed(dimmed);
             });
         }
@@ -358,15 +531,16 @@ impl Desktop {
     fn pane_state_over(
         &self,
         placed: &Placed,
+        backdrop: (u32, f32),
         ink: Ink,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
         let state = self.pane_state(placed.pane)?;
         let symbols = self.chrome.read(cx).symbols.clone();
-        Some(cordis_ui_gpui::pane_state(
+        Some(cordis_ui_gpui::pane_state_with_fill(
             state,
             placed.terminal,
-            self.backdrop().0,
+            pane_state_fill(state, backdrop),
             ink,
             symbols.as_deref(),
         ))
@@ -387,15 +561,25 @@ impl Desktop {
 
     /// A divider let go: the split's fractions are kept.
     fn end_divider_drag(&mut self) {
-        if self.drag.take().is_some() {
-            self.persist_history();
+        let Some(_drag) = self.drag.take() else { return };
+        #[cfg(windows)]
+        if !_drag.moved {
+            return;
         }
+        self.persist_history();
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(drag) = &self.drag else { return };
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.drag = None;
+        let changed_tab =
+            cfg!(windows) && self.workspaces.current().is_none_or(|page| page.id != drag.page);
+        if event.pressed_button != Some(MouseButton::Left) || changed_tab {
+            #[cfg(windows)]
+            self.end_divider_drag();
+            #[cfg(not(windows))]
+            {
+                self.drag = None;
+            }
             return;
         }
         let chrome = self.chrome.read(cx);
@@ -404,10 +588,26 @@ impl Desktop {
         let Some(divider) = dividers.iter().find(|divider| divider.path == drag.path) else {
             return;
         };
-        let fraction =
-            divider.fraction_at(f32::from(event.position.x), f32::from(event.position.y));
+        let x = f32::from(event.position.x);
+        let y = f32::from(event.position.y);
+        #[cfg(windows)]
+        let Some(fraction) = moved_split_fraction(divider, x, y, drag.grip) else { return };
+        #[cfg(not(windows))]
+        let fraction = divider.fraction_at(x, y);
         self.resize_split(fraction, cx);
     }
+}
+
+#[cfg(windows)]
+fn moved_split_fraction(divider: &Divider, x: f32, y: f32, grip: f32) -> Option<f32> {
+    let (x, y, extent) = if divider.horizontal {
+        (x - grip, y, divider.span.width)
+    } else {
+        (x, y - grip, divider.span.height)
+    };
+    let before = divider.fraction_at(divider.line.x, divider.line.y);
+    let after = divider.fraction_at(x, y);
+    ((after - before).abs() * (extent - Chrome::HAIRLINE) >= 0.5).then_some(after)
 }
 
 impl Placed {
@@ -418,6 +618,13 @@ impl Placed {
             None => self.terminal,
         }
     }
+}
+
+fn pane_state_fill(state: PaneState, (color, opacity): (u32, f32)) -> Rgba {
+    // The Windows canvas already tints the whole window. The hole left by
+    // an ended terminal can show that same tint across the split.
+    let use_window_fill = cfg!(windows) && state == PaneState::Ended && opacity < 1.0;
+    rgb(color).opacity(if use_window_fill { 0.0 } else { 1.0 })
 }
 
 /// The half of `rect` on `side` (`TabDrag.mark`).
@@ -432,39 +639,90 @@ fn half(rect: Rect, side: Direction) -> Rect {
 }
 
 /// The grip a page popup is resized by.
-fn popup_grip(rect: Rect, ink: Ink, cx: &mut Context<Desktop>) -> impl IntoElement {
-    div()
+fn popup_grip(rect: Rect, left: bool, ink: Ink, cx: &mut Context<Desktop>) -> impl IntoElement {
+    let grip = div()
         .absolute()
-        .right(px(2.0))
+        .when(left, |grip| grip.left(px(2.0)))
+        .when(!left, |grip| grip.right(px(2.0)))
         .top_0()
         .w(px(22.0))
-        .h(px(16.0))
+        .h(px(PAGE_POPUP_HEADER))
         .id("resize-status-plugin")
         .aria_label("Resize plugin panel")
-        .cursor(CursorStyle::ResizeUpRightDownLeft)
+        .cursor(if left {
+            CursorStyle::ResizeUpLeftDownRight
+        } else {
+            CursorStyle::ResizeUpRightDownLeft
+        })
         .text_size(px(11.0))
         .text_color(rgb(ink.subtle).opacity(ink.subtle_alpha))
         .flex()
         .items_center()
         .justify_center()
-        .child("↗")
+        .child(if left { "↖" } else { "↗" })
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.begin_plugin_popup_resize(event, rect, cx);
                 cx.stop_propagation();
             }),
-        )
+        );
+    #[cfg(windows)]
+    let grip = grip.child(popup_resize_events(cx));
+    grip
+}
+
+/// A grabbed grip keeps receiving movement and release through other hitboxes.
+#[cfg(windows)]
+fn popup_resize_events(cx: &Context<Desktop>) -> impl IntoElement + use<> {
+    use gpui::DispatchPhase;
+
+    let desktop = cx.entity().downgrade();
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            let moved = desktop.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let handled = moved.update(cx, |this, cx| {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        this.cancel_plugin_popup_resize(cx);
+                        return false;
+                    }
+                    this.resize_plugin_popup(event.position, false, cx)
+                });
+                if handled.unwrap_or(false) {
+                    cx.stop_propagation();
+                }
+            });
+            let released = desktop.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    let handled = released
+                        .update(cx, |this, cx| this.resize_plugin_popup(event.position, true, cx));
+                    if handled.unwrap_or(false) {
+                        cx.stop_propagation();
+                    }
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// The page inside a popup at `rect`, under the band that holds its grip.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn page_in(rect: Rect) -> Rect {
     Rect {
         x: rect.x + 1.0,
-        y: rect.y + 16.0,
+        y: rect.y + PAGE_POPUP_HEADER,
         width: (rect.width - 2.0).max(0.0),
-        height: (rect.height - 17.0).max(0.0),
+        height: (rect.height - PAGE_POPUP_HEADER - 1.0).max(0.0),
     }
 }
 
@@ -499,6 +757,168 @@ fn at(rect: Rect) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_split_at_its_minimum_does_not_replace_the_saved_fraction() {
+        use cordis_desktop_core::split::Split;
+
+        let split = Split::Pane(PaneId(1))
+            .splitting(PaneId(1), PaneId(2), Direction::Right)
+            .with_fraction(&[], 0.65);
+        let narrow = split.layout(Rect { x: 10.0, y: 30.0, width: 240.0, height: 300.0 });
+        let line = &narrow.dividers[0];
+        assert_eq!(moved_split_fraction(line, line.line.x + 80.0, 40.0, 2.0), None);
+
+        let wide = split.layout(Rect { x: 10.0, y: 30.0, width: 500.0, height: 300.0 });
+        let line = &wide.dividers[0];
+        assert_eq!(moved_split_fraction(line, line.line.x + 2.0, 40.0, 2.0), None);
+        let fraction = moved_split_fraction(line, line.line.x + 24.0, 40.0, 2.0).unwrap();
+        assert!((fraction - (0.65 + 22.0 / 499.0)).abs() < 0.0001);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_ended_pane_keeps_the_windows_glass_while_the_spinner_keeps_its_tile() {
+        let dark = 0x202327;
+        assert_eq!(pane_state_fill(PaneState::Ended, (dark, 0.65)).a, 0.0);
+        assert_eq!(pane_state_fill(PaneState::Ended, (dark, 1.0)), rgb(dark));
+        assert_eq!(pane_state_fill(PaneState::Busy, (dark, 0.65)), rgb(dark));
+    }
+
+    #[cfg(all(windows, feature = "snapshot"))]
+    #[gpui::test]
+    fn windows_native_bounds_match_painted_edges_at_fractional_scales(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const COLOR: u32 = 0x3278A0;
+        struct Overlay(Bounds<Pixels>);
+
+        impl Render for Overlay {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let area = self.0;
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| window.paint_quad(gpui::fill(area, rgb(COLOR))),
+                )
+                .size_full()
+            }
+        }
+
+        let (view, cx) = cx.add_window_view(|_, _| Overlay(Bounds::default()));
+        for (scale, x, y) in [
+            (1.0, 10.5, 20.5),
+            (1.25, 10.0, 18.0),
+            (1.5, 11.0, 15.0),
+            (1.75, -10.0, 18.0),
+            (2.0, 10.25, 20.25),
+        ] {
+            let area = bounds(Rect { x, y, width: 100.0, height: 80.0 });
+            cx.update(|window, cx| {
+                window.set_scale_factor(scale);
+                view.update(cx, |view, cx| {
+                    view.0 = area;
+                    cx.notify();
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|window, _| {
+                let native = cordis_view::snap_device_bounds(area, scale);
+                let painted = window
+                    .painted_quads()
+                    .into_iter()
+                    .find(|quad| quad.background.as_solid() == Some(rgb(COLOR).into()))
+                    .expect("overlay was painted")
+                    .bounds
+                    .map(|scaled| gpui::DevicePixels(scaled.as_f32() as i32));
+                assert_eq!(native, painted, "scale {scale}");
+            });
+        }
+    }
+
+    #[cfg(all(windows, feature = "snapshot"))]
+    #[test]
+    #[ignore = "requires the Windows desktop and GPUI compositor"]
+    fn a_frosted_split_has_the_same_painted_backdrop_on_both_sides() {
+        use gpui::{AppContext, WindowBackgroundAppearance, WindowBounds, WindowOptions};
+
+        const CHILD: &str = "CORDIS_GLASS_PANE_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "canvas::tests::a_frosted_split_has_the_same_painted_backdrop_on_both_sides";
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([name, "--exact", "--ignored", "--test-threads=1"])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "glass test process exited with {status}");
+            return;
+        }
+
+        struct Split {
+            opacity: f32,
+        }
+
+        impl Render for Split {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let backdrop = (0x202327, self.opacity);
+                div().relative().size_full().bg(rgb(backdrop.0).opacity(backdrop.1)).child(
+                    cordis_ui_gpui::pane_state_with_fill(
+                        PaneState::Ended,
+                        Rect { x: 0.0, y: 0.0, width: 200.0, height: 240.0 },
+                        pane_state_fill(PaneState::Ended, backdrop),
+                        Ink::for_dark(true),
+                        None,
+                    ),
+                )
+            }
+        }
+
+        gpui_platform::application().run(|cx| {
+            let frame = Bounds::new(point(px(120.0), px(120.0)), size(px(400.0), px(240.0)));
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(frame)),
+                        window_background: WindowBackgroundAppearance::Blurred,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    |_, cx| cx.new(|_| Split { opacity: 0.65 }),
+                )
+                .unwrap();
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                use WindowBackgroundAppearance::{Blurred, Opaque};
+                for (background, opacity, expected_alpha) in
+                    [(Blurred, 0.65, 120..200), (Opaque, 1.0, 255..256), (Blurred, 0.65, 120..200)]
+                {
+                    window
+                        .update(cx, |view, window, cx| {
+                            window.set_background_appearance(background);
+                            view.opacity = opacity;
+                            cx.notify();
+                        })
+                        .unwrap();
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        let image = window.render_to_image().unwrap();
+                        let pixel = |points: f32| (points * window.scale_factor()).round() as u32;
+                        let ended = image.get_pixel(pixel(100.0), pixel(48.0));
+                        let adjacent = image.get_pixel(pixel(300.0), pixel(48.0));
+                        assert!(expected_alpha.contains(&u16::from(adjacent.0[3])), "{adjacent:?}");
+                        assert_eq!(ended, adjacent);
+                    })
+                    .unwrap();
+                }
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.remove_window();
+                    cx.quit();
+                })
+                .unwrap();
+            })
+            .detach();
+        });
+    }
 
     #[test]
     fn a_carried_chip_previews_the_half_it_would_take() {

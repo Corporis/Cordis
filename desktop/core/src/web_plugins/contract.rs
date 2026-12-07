@@ -56,7 +56,7 @@ pub struct AttachedPage {
 }
 
 impl AttachedPage {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn new(page: WebPage, started: Arc<AtomicBool>) -> Self {
         Self { page, started }
     }

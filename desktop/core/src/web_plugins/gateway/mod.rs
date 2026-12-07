@@ -21,7 +21,7 @@ use cordis_plugin::{Host, Status, Tab, TabIndicator, TerminalTarget};
 use cordis_ui::Tone;
 use cordis_ui::panel::{Item, Panel, TextStyle};
 use serde_json::Value;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use serde_json::json;
 
 use self::validate::{err, ok};
@@ -41,7 +41,7 @@ const INTERACTION_WINDOW: Duration = Duration::from_secs(2);
 type Marks = std::collections::HashMap<TerminalTarget, TabIndicator>;
 pub(crate) type Indicators = Arc<Mutex<std::collections::BTreeMap<uuid::Uuid, Marks>>>;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[derive(Default)]
 pub(super) struct StatusPanelState {
     snapshot: Option<Value>,
@@ -105,19 +105,19 @@ impl WebState {
 }
 
 pub(crate) struct Bridge {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     status_panel: Option<(Arc<Mutex<StatusPanelState>>, bool)>,
     host: Arc<dyn Host>,
     web: WebState,
     /// JSON values the Mac page should hear, oldest first.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     events: Arc<Mutex<Vec<String>>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     network: super::network::Network,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     network_urls: Vec<String>,
     /// The manifest declared `network.write`: POST and PUT to `network_urls`.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     network_writes: bool,
     /// What the page last sent with `panel.set`, or the host's word on why it failed.
     panel: Mutex<Option<Panel>>,
@@ -132,23 +132,23 @@ impl Bridge {
         indicators: Indicators,
     ) -> Arc<Self> {
         Arc::new(Self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             status_panel: None,
             host,
             web: WebState::new(manifest, tab, status, indicators),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             events: Default::default(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             network: Default::default(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             network_urls: manifest.network_urls.clone(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             network_writes: manifest.network_writes,
             panel: Mutex::new(None),
         })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn share_status_panel(
         mut self: Arc<Self>,
         state: Arc<Mutex<StatusPanelState>>,
@@ -177,7 +177,7 @@ impl Bridge {
         lock(&self.panel).clone()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn reveal(&self) {
         if let Some(surface) = &self.web.surface {
             surface.focus();
@@ -207,7 +207,7 @@ impl Bridge {
     }
 
     /// One event for the page. The host draws again so the page can hear it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn note(&self, message: Value) {
         queue_event(&self.events, &*self.host, message, false);
     }
@@ -227,18 +227,18 @@ impl super::PageCall for Bridge {
         self.host.refresh();
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn take_events(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.events))
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn activate(&self, token: &str) {
         self.interacted();
         self.note(json!({"type":"notificationActivation","token":token}));
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn reply_queued(&self) {
         let policy = self.host.clone();
         let host = self.host.clone();
@@ -249,7 +249,7 @@ impl super::PageCall for Bridge {
         );
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn page_closed(&self) {
         self.web.shown.store(false, Ordering::SeqCst);
         self.network.close(None);
@@ -272,7 +272,7 @@ impl Drop for Bridge {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn queue_event(
     events: &Mutex<Vec<String>>,
     host: &dyn Host,
@@ -332,14 +332,14 @@ impl Bridge {
             "storage.plugin.set" => self.storage_set(payload),
             "host.notice" => self.notice(payload),
             "host.notify" => self.notify(payload),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             "host.panelState" => self.panel_state(payload),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             "host.retryPanel" => self.retry_panel(),
             "host.notificationPermission" => self.notification_permission(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             "host.requestNotifications" => self.request_notifications(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             "host.ensureCompanion" => self.ensure_companion(),
             "host.settingsSnapshot" => self.settings_snapshot(),
             "host.copyText" => self.copy_text(payload),

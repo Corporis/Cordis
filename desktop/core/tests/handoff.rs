@@ -24,8 +24,14 @@ impl HostVerifier for Trusting {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn another_device_types_into_the_shell_open_here() {
-    let session = Local::running(Command::new("/bin/sh")).open().await.expect("a shell here");
-    session.write(b"PS1='$ '; echo here-$((20+1))\r".to_vec()).unwrap();
+    #[cfg(windows)]
+    let (command, here, there) =
+        (Command::new("cmd.exe").arg("/D").arg("/Q"), "echo here-2^1\r", "echo there-4^2\r");
+    #[cfg(not(windows))]
+    let (command, here, there) =
+        (Command::new("/bin/sh"), "PS1='$ '; echo here-$((20+1))\r", "echo there-$((40+2))\r");
+    let session = Local::running(command).open().await.expect("a shell here");
+    session.write(here.as_bytes().to_vec()).unwrap();
 
     // The key the Mac made when it started serving, which the phone has
     // from the offer.
@@ -56,7 +62,7 @@ async fn another_device_types_into_the_shell_open_here() {
     };
     let mut shell =
         remote.shell("xterm-256color", &[], WindowSize::new(60, 20), None).await.unwrap();
-    shell.write(b"echo there-$((40+2))\r".to_vec()).await.unwrap();
+    shell.write(there.as_bytes().to_vec()).await.unwrap();
 
     let mut seen = Vec::new();
     let heard = tokio::time::timeout(Duration::from_secs(10), async {

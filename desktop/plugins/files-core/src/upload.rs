@@ -52,7 +52,7 @@ impl Inner {
         };
         let arrived = self.upload_into(sources, directory).await;
         if !arrived.is_empty() {
-            self.surface.paste(&text::shell_words(&arrived));
+            self.surface.paste_paths(&arrived);
         }
     }
 

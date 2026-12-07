@@ -35,12 +35,12 @@ use tokio::sync::{oneshot, watch};
 use crate::platform;
 use crate::workspace::Desktop;
 
-#[cfg(target_os = "macos")]
-mod edit;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) mod edit;
 mod host;
 mod inspector;
 mod lifecycle;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod pages;
 mod popup;
 mod requests;
@@ -48,9 +48,11 @@ mod routing;
 mod shell_tty;
 mod surface;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) use edit::{EditAction, EditUi};
 pub(crate) use lifecycle::MAX_PLUGIN_STATE;
+#[cfg(windows)]
+pub(crate) use popup::PopupGrip;
 pub(crate) use routing::{FileLink, PluginShortcut};
 
 use host::{DesktopHost, PluginTasks};
@@ -63,7 +65,7 @@ pub(crate) struct Plugins {
     attachments: Attachments,
     sessions: HashMap<PaneId, watch::Sender<Option<Arc<TerminalSession>>>>,
     files: HashMap<PaneId, Arc<crate::files_shelf::SessionFiles>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     editors: HashMap<cordis_desktop_core::history::Target, Arc<crate::file_edit::Editor>>,
     reconnects: HashMap<PaneId, Vec<oneshot::Sender<bool>>>,
     /// The panel the host draws, when the open plugin did not paint its own.
@@ -79,12 +81,15 @@ pub(crate) struct Plugins {
     popup_anchor: Option<cordis_ui::Rect>,
     /// The popup shows the list the open plugin's status contribution
     /// handed the host, this tall unless it was dragged to a size.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     status_panel: Option<f32>,
     popup_sizes: HashMap<String, (f32, f32)>,
+    #[cfg(not(windows))]
     popup_drag: Option<(gpui::Point<gpui::Pixels>, cordis_ui::Rect)>,
+    #[cfg(windows)]
+    popup_drag: Option<popup::PopupDrag>,
     /// The pages covering the inspector and running behind it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pages: pages::PageState,
     /// The attachment whose panel is on screen, told when it leaves.
     shown: Option<(PaneId, String)>,
@@ -115,7 +120,7 @@ impl Plugins {
         if let Some(tasks) = lock(&self.tasks).remove(id) {
             lock(&tasks).stop();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.drop_plugin_pages(id);
         self.registry.retire(id, &mut self.attachments);
         if self.shown.as_ref().is_some_and(|(_, plugin)| plugin == id) {
@@ -143,7 +148,7 @@ impl Plugins {
         for tasks in lock(&self.tasks).drain().map(|(_, tasks)| tasks) {
             lock(&tasks).stop();
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.pages.close_all();
         self.clear_drawn();
         self.sessions.clear();
@@ -174,18 +179,9 @@ impl Plugins {
         cx: &mut Context<Desktop>,
     ) -> Self {
         let store = open_store(&registry);
-        let panel = cx.new(|_| {
-            PanelView::new(
-                cordis_ui_gpui::Ink::for_appearance(window.appearance()),
-                platform::symbols(),
-            )
-        });
-        let menu = cx.new(|_| {
-            MenuView::new(
-                cordis_ui_gpui::Ink::for_appearance(window.appearance()),
-                platform::symbols(),
-            )
-        });
+        let ink = cordis_ui_gpui::panel_ink(window, cx);
+        let panel = cx.new(|_| PanelView::new(ink, platform::symbols()));
+        let menu = cx.new(|_| MenuView::new(ink, platform::symbols()));
         let events = cx.subscribe(&panel, |this, _, event: &PanelEvent, cx| {
             this.panel_event(event.clone(), cx);
         });
@@ -202,7 +198,7 @@ impl Plugins {
             attachments: Attachments::default(),
             sessions: HashMap::new(),
             files: HashMap::new(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             editors: HashMap::new(),
             reconnects: HashMap::new(),
             panel,
@@ -212,11 +208,11 @@ impl Plugins {
             drawn_for: None,
             inspector: None,
             popup_anchor: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             status_panel: None,
             popup_sizes: HashMap::new(),
             popup_drag: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             pages: pages::PageState::new(),
             shown: None,
             runtime,
@@ -284,23 +280,23 @@ impl Plugins {
     }
 
     /// The web view is on screen, so the column under it stays empty.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn page_is_up(&self) -> bool {
         self.pages.web_view.is_some()
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     pub(crate) fn page_is_up(&self) -> bool {
         false
     }
 
     /// The status popup's menu, when it holds a list the host draws rather than a page.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn popup_menu(&self) -> Option<Entity<MenuView>> {
         self.status_panel.is_some().then(|| self.menu.clone())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     pub(crate) fn popup_menu(&self) -> Option<Entity<MenuView>> {
         None
     }

@@ -23,8 +23,7 @@ use gpui::{ClipboardEntry, ClipboardItem, Context, Image, ImageFormat, Keystroke
 use super::Desktop;
 use crate::cache;
 
-/// What a paste carries, in the order the clipboard is read: files a
-/// Finder copy names come with their paths as text, which is not the paste.
+/// What a paste carries. A file copy can also carry a text or image representation.
 #[derive(Debug, PartialEq)]
 enum Pasted {
     Files(Vec<PathBuf>),
@@ -34,16 +33,31 @@ enum Pasted {
 
 fn pasted(item: ClipboardItem) -> Option<Pasted> {
     let mut text = None;
+    #[cfg(windows)]
+    let mut image = None;
     for entry in item.into_entries() {
         match entry {
             ClipboardEntry::ExternalPaths(paths) => {
+                #[cfg(windows)]
+                if paths.paths().is_empty() {
+                    continue;
+                }
                 return Some(Pasted::Files(paths.paths().to_vec()));
             }
-            ClipboardEntry::Image(image) => return Some(Pasted::Image(image)),
+            ClipboardEntry::Image(picture) => {
+                #[cfg(windows)]
+                image.get_or_insert(picture);
+                #[cfg(not(windows))]
+                return Some(Pasted::Image(picture));
+            }
             ClipboardEntry::String(string) => {
                 text.get_or_insert_with(|| string.text().clone());
             }
         }
+    }
+    #[cfg(windows)]
+    if let Some(image) = image {
+        return Some(Pasted::Image(image));
     }
     text.map(Pasted::Text)
 }
@@ -208,6 +222,24 @@ mod tests {
         );
         let picture = Image { format: ImageFormat::Png, bytes: vec![1, 2, 3], id: 7 };
         assert_eq!(pasted(ClipboardItem::from(picture.clone())), Some(Pasted::Image(picture)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_prefers_copied_files_regardless_of_clipboard_format_order() {
+        let file = PathBuf::from("C:/Users/example/photo.png");
+        let image = Image { format: ImageFormat::Png, bytes: vec![1, 2, 3], id: 8 };
+        let mut entries: Vec<_> =
+            ClipboardItem::new_string(file.display().to_string()).into_entries().collect();
+        entries.push(ClipboardEntry::Image(image.clone()));
+        entries.push(ClipboardEntry::ExternalPaths(ExternalPaths(vec![file.clone()].into())));
+        assert_eq!(pasted(ClipboardItem { entries }), Some(Pasted::Files(vec![file])));
+
+        let entries = vec![
+            ClipboardEntry::ExternalPaths(ExternalPaths(Vec::new().into())),
+            ClipboardEntry::Image(image.clone()),
+        ];
+        assert_eq!(pasted(ClipboardItem { entries }), Some(Pasted::Image(image)));
     }
 
     #[test]

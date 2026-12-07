@@ -18,6 +18,7 @@ use glyphon::{
 };
 
 use crate::draw::{DrawList, Rgba, TextRun};
+use crate::fonts::{covers, face_id};
 use crate::metrics::FontMetrics;
 
 /// What a surface must tell us before the first frame.
@@ -35,6 +36,9 @@ pub enum RenderError {
     NoDevice(String),
     #[error("surface configuration failed: {0}")]
     Surface(String),
+    #[cfg(windows)]
+    #[error("the terminal drawing surface was lost: {0}")]
+    SurfaceLost(String),
     #[error("font: {0}")]
     Font(String),
 }
@@ -75,30 +79,21 @@ fn wide_face(fonts: &FontSystem, primary: &str, wide: &str) -> String {
     if !wide.is_empty() {
         return wide.to_owned();
     }
+    default_wide_face(fonts, primary).unwrap_or(primary).to_owned()
+}
+
+fn default_wide_face<'a>(fonts: &FontSystem, primary: &'a str) -> Option<&'a str> {
     if !primary.is_empty() && covers(fonts.db(), primary, WIDE_SAMPLE) {
-        return primary.to_owned();
+        return Some(primary);
     }
     crate::fallback::WIDE_FAMILIES
         .iter()
+        .copied()
         .find(|family| covers(fonts.db(), family, WIDE_SAMPLE))
-        .map_or_else(|| primary.to_owned(), |family| (*family).to_owned())
 }
 
 /// What a double-width cell is measured from.
 const WIDE_SAMPLE: char = '中';
-
-/// Whether `family` is installed and has `character`.
-fn covers(db: &fontdb::Database, family: &str, character: char) -> bool {
-    let query = fontdb::Query { families: &[Family::Name(family)], ..Default::default() };
-    db.query(&query)
-        .and_then(|id| {
-            db.with_face_data(id, |data, index| {
-                ttf_parser::Face::parse(data, index)
-                    .is_ok_and(|face| face.glyph_index(character).is_some())
-            })
-        })
-        .unwrap_or(false)
-}
 
 fn variable_covers(db: &fontdb::Database, id: fontdb::ID, weight: u16) -> bool {
     db.with_face_data(id, |data, index| {
@@ -127,12 +122,7 @@ pub(crate) fn measure_font(
     let metrics = Metrics::new(size, size * 1.2);
 
     let measure = |fonts: &mut FontSystem, text: &str, name: &str| -> Result<f32, RenderError> {
-        if !name.is_empty()
-            && !fonts
-                .db()
-                .faces()
-                .any(|face| face.families.iter().any(|(family, _)| family == name))
-        {
+        if !name.is_empty() && face_id(fonts.db(), name).is_none() {
             return Err(RenderError::Font(format!("font '{name}' is not installed")));
         }
         let mut buffer = Buffer::new(fonts, metrics);
@@ -152,8 +142,21 @@ pub(crate) fn measure_font(
     };
 
     let narrow = measure(fonts, "M", primary)?;
-    let wide_name = wide_face(fonts, primary, wide_family);
-    let wide = measure(fonts, &WIDE_SAMPLE.to_string(), &wide_name)?;
+    // The chosen face can be emoji-only. Use an installed CJK face for this
+    // measurement and keep the chosen face for shaping the actual text.
+    let wide_name = if wide_family.is_empty() {
+        default_wide_face(fonts, primary)
+    } else if face_id(fonts.db(), wide_family).is_none() {
+        return Err(RenderError::Font(format!("font '{wide_family}' is not installed")));
+    } else if covers(fonts.db(), wide_family, WIDE_SAMPLE) {
+        Some(wide_family)
+    } else {
+        default_wide_face(fonts, primary)
+    };
+    let wide = match wide_name {
+        Some(name) => measure(fonts, &WIDE_SAMPLE.to_string(), name)?,
+        None => narrow * 2.0,
+    };
     Ok(FontMetrics::from_advances(size, narrow, wide, size * 1.2))
 }
 
@@ -168,6 +171,8 @@ fn glyph_color(color: Rgba) -> Color {
 /// its glyphs. Anything richer would be the layer §22 forbids.
 struct QuadPipeline {
     pipeline: wgpu::RenderPipeline,
+    #[cfg(windows)]
+    fade_pipeline: wgpu::RenderPipeline,
     vertices: wgpu::Buffer,
     capacity: usize,
     instances: Vec<QuadVertex>,
@@ -230,35 +235,52 @@ impl QuadPipeline {
             bind_group_layouts: &[],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("cordis-render quads"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<QuadVertex>() as wgpu::BufferAddress,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let create_pipeline = |label, blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<QuadVertex>() as wgpu::BufferAddress,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = create_pipeline("cordis-render quads", wgpu::BlendState::ALPHA_BLENDING);
+        #[cfg(windows)]
+        let fade_pipeline = {
+            // The target holds premultiplied pixels. Scale color and alpha
+            // together to fade the contents over the host's glass backdrop.
+            let fade = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            };
+            create_pipeline(
+                "cordis-render glass fade",
+                wgpu::BlendState { color: fade, alpha: fade },
+            )
+        };
 
         let capacity = 64 * 6;
         let vertices = device.create_buffer(&wgpu::BufferDescriptor {
@@ -268,7 +290,15 @@ impl QuadPipeline {
             mapped_at_creation: false,
         });
 
-        Self { pipeline, vertices, capacity, instances: Vec::new(), srgb: format.is_srgb() }
+        Self {
+            pipeline,
+            #[cfg(windows)]
+            fade_pipeline,
+            vertices,
+            capacity,
+            instances: Vec::new(),
+            srgb: format.is_srgb(),
+        }
     }
 
     fn push_rect(
@@ -319,10 +349,19 @@ impl QuadPipeline {
         pass: &mut wgpu::RenderPass<'pass>,
         range: std::ops::Range<u32>,
     ) {
-        if self.instances.is_empty() {
+        self.draw_with(pass, range, &self.pipeline);
+    }
+
+    fn draw_with<'pass>(
+        &'pass self,
+        pass: &mut wgpu::RenderPass<'pass>,
+        range: std::ops::Range<u32>,
+        pipeline: &'pass wgpu::RenderPipeline,
+    ) {
+        if range.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(0, self.vertices.slice(..));
         pass.draw(range, 0..1);
     }
@@ -344,6 +383,8 @@ pub struct TerminalRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface: Option<wgpu::Surface<'static>>,
+    #[cfg(windows)]
+    reconfigured_after_outdated: bool,
     offscreen: Option<wgpu::Texture>,
     readback: Option<wgpu::Buffer>,
     layout: crate::layout::LayoutCache,
@@ -489,6 +530,13 @@ impl TerminalRenderer {
             alpha_mode: capabilities
                 .as_ref()
                 .and_then(|c| {
+                    // DXGI composition accepts premultiplied pixels, which
+                    // is what the draw pass produces.
+                    if adapter.get_info().backend == wgpu::Backend::Dx12
+                        && c.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+                    {
+                        return Some(wgpu::CompositeAlphaMode::PreMultiplied);
+                    }
                     // Allow the native compositor to honor background alpha;
                     // opaque mode discards the window's transparent pixels.
                     c.alpha_modes
@@ -502,7 +550,14 @@ impl TerminalRenderer {
             view_formats: vec![],
         };
         if let Some(surface) = &surface {
+            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
             surface.configure(&device, &config);
+            if let Some(error) = validation.pop().await {
+                return Err(RenderError::Surface(error.to_string()));
+            }
+            if let Some(error) = device_error.lock().expect("device error").as_ref() {
+                return Err(RenderError::Surface(error.clone()));
+            }
         }
 
         let cache = Cache::new(&device);
@@ -527,6 +582,8 @@ impl TerminalRenderer {
             device,
             queue,
             surface,
+            #[cfg(windows)]
+            reconfigured_after_outdated: false,
             config,
             fonts,
             font_generation,
@@ -557,8 +614,15 @@ impl TerminalRenderer {
         self.size
     }
 
-    /// Explicit GPU completion for tests/evaluation. Native frame submission
-    /// never calls this and does not wait for presentation or readback.
+    fn presentation_error(&self, error: String) -> RenderError {
+        #[cfg(windows)]
+        if self.surface.is_some() {
+            return RenderError::SurfaceLost(error);
+        }
+        RenderError::Surface(error)
+    }
+
+    /// Explicit GPU completion for tests and opt-in frame capture.
     pub fn wait_idle(&self) -> Result<(), RenderError> {
         self.device
             .poll(wgpu::PollType::Wait {
@@ -569,8 +633,7 @@ impl TerminalRenderer {
             .map_err(|error| RenderError::Surface(error.to_string()))
     }
 
-    /// Read the last offscreen frame as tightly packed RGBA8. Window drawing
-    /// never waits for readback; this explicit operation is for pixel tests.
+    /// Read the last offscreen frame as tightly packed RGBA8 for pixel tests.
     pub fn read_pixels(&mut self) -> Result<Vec<u8>, RenderError> {
         let texture = self
             .offscreen
@@ -626,10 +689,18 @@ impl TerminalRenderer {
     }
 
     pub fn resize(&mut self, size: SurfaceSize) {
-        self.size = SurfaceSize { width: size.width.max(1), height: size.height.max(1) };
-        self.config.width = self.size.width;
-        self.config.height = self.size.height;
+        let size = SurfaceSize { width: size.width.max(1), height: size.height.max(1) };
+        self.size = size;
+        if self.config.width == size.width && self.config.height == size.height {
+            return;
+        }
+        self.config.width = size.width;
+        self.config.height = size.height;
         self.layout.invalidate();
+        #[cfg(windows)]
+        {
+            self.reconfigured_after_outdated = false;
+        }
         if let Some(surface) = &self.surface {
             surface.configure(&self.device, &self.config);
         }
@@ -665,6 +736,19 @@ impl TerminalRenderer {
     ) -> Result<bool, RenderError> {
         #[cfg(feature = "diagnostics")]
         let layout_started = std::time::Instant::now();
+        let opaque;
+        let palette = if self.surface.is_some()
+            && self.config.alpha_mode == wgpu::CompositeAlphaMode::Opaque
+        {
+            opaque = crate::Palette {
+                background: palette.background.with_alpha(1.0),
+                cell_background_opacity: 1.0,
+                ..*palette
+            };
+            &opaque
+        } else {
+            palette
+        };
         let metrics = self.measure(font_size)?;
         let placement = self.padding.map(|inset| crate::Placement {
             inset,
@@ -690,7 +774,7 @@ impl TerminalRenderer {
     /// frame. An offscreen target has no swapchain and returns `Ok(true)`.
     pub fn render(&mut self, list: &DrawList) -> Result<bool, RenderError> {
         if let Some(error) = self.device_error.lock().expect("device error").as_ref() {
-            return Err(RenderError::Surface(error.clone()));
+            return Err(self.presentation_error(error.clone()));
         }
         // Release the previous frame's atlas pins, including when presentation
         // was skipped while hidden. glyphon can then evict unused glyphs.
@@ -808,7 +892,11 @@ impl TerminalRenderer {
                 screen,
             );
         }
-        // Over everything, the caret included: the page, partly.
+        // A Windows glass page already lives behind the entire terminal.
+        // Fade the completed contents so empty cells keep that same backdrop.
+        let fade_on_glass = cfg!(windows) && list.background.alpha == 0.0 && list.veil > 0.0;
+        let veil_start = self.quads.instances.len() as u32;
+        // Over everything, the caret included: the page, partly, or a fade.
         if list.veil > 0.0 {
             let veil = list.background.with_alpha(list.veil.min(1.0));
             self.quads.push_rect(0.0, 0.0, screen.0, screen.1, veil, screen);
@@ -825,7 +913,13 @@ impl TerminalRenderer {
         let frame = if let Some(surface) = &self.surface {
             Some(match surface.get_current_texture() {
                 wgpu::CurrentSurfaceTexture::Success(frame)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    #[cfg(windows)]
+                    {
+                        self.reconfigured_after_outdated = false;
+                    }
+                    frame
+                }
                 // The compositor is not asking for a frame. The layout cache
                 // already holds this draw. Tell the caller it was not
                 // presented, so damage stays unacknowledged.
@@ -834,10 +928,30 @@ impl TerminalRenderer {
                     crate::diagnostics::record("skipped_surface", 1.0);
                     return Ok(false);
                 }
-                wgpu::CurrentSurfaceTexture::Outdated
-                | wgpu::CurrentSurfaceTexture::Lost
-                | wgpu::CurrentSurfaceTexture::Validation => {
-                    return Err(RenderError::Surface("surface outdated or lost".into()));
+                #[cfg(windows)]
+                wgpu::CurrentSurfaceTexture::Outdated if !self.reconfigured_after_outdated => {
+                    // This surface can still be used. Retry on the next draw,
+                    // with a new swapchain but the same device and glyph atlas.
+                    self.reconfigured_after_outdated = true;
+                    surface.configure(&self.device, &self.config);
+                    return Ok(false);
+                }
+                #[cfg(windows)]
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    let error = self
+                        .device_error
+                        .lock()
+                        .expect("device error")
+                        .clone()
+                        .unwrap_or_else(|| "could not acquire a frame".into());
+                    return Err(self.presentation_error(error));
+                }
+                wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                    return Err(self.presentation_error("surface outdated or lost".into()));
+                }
+                #[cfg(not(windows))]
+                wgpu::CurrentSurfaceTexture::Validation => {
+                    return Err(self.presentation_error("surface outdated or lost".into()));
                 }
             })
         } else {
@@ -876,7 +990,7 @@ impl TerminalRenderer {
             if self.config.format.is_srgb() { linear(list.background) } else { list.background };
         // Blending produces premultiplied pixels. The clear must follow the
         // same contract: nonzero RGB at alpha zero adds a grey/color wash
-        // when Core Animation composites the transparent terminal layer.
+        // when the platform composites the transparent terminal layer.
         clear.red *= clear.alpha;
         clear.green *= clear.alpha;
         clear.blue *= clear.alpha;
@@ -928,24 +1042,31 @@ impl TerminalRenderer {
             if let Some(images) = &self.images {
                 images.draw(&mut pass, 0..=i32::MAX);
             }
-            self.quads.draw_range(&mut pass, caret_start..self.quads.instances.len() as u32);
+            let end = self.quads.instances.len() as u32;
+            let paint_end = if fade_on_glass { veil_start } else { end };
+            self.quads.draw_range(&mut pass, caret_start..paint_end);
+            #[cfg(windows)]
+            if fade_on_glass {
+                self.quads.draw_with(&mut pass, veil_start..end, &self.quads.fade_pipeline);
+            }
         }
 
         #[cfg(feature = "diagnostics")]
-        {
+        let capture_pending = {
             if let Some(timer) = gpu_timer {
                 timer.resolve(&mut encoder, self.queue.get_timestamp_period());
             } else {
                 crate::diagnostics::record("gpu_sample_missing", 1.0);
             }
-            if std::env::var_os("CORDIS_RENDER_CAPTURE").is_some() {
-                if self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
-                    crate::diagnostics::capture(&self.device, &mut encoder, texture, &self.config);
-                } else {
+            if self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+                crate::diagnostics::capture(&self.device, &mut encoder, texture, &self.config)
+            } else {
+                if std::env::var_os("CORDIS_RENDER_CAPTURE").is_some() {
                     crate::diagnostics::record("capture_unsupported_surface", 1.0);
                 }
+                false
             }
-        }
+        };
         self.queue.submit(Some(encoder.finish()));
         #[cfg(feature = "diagnostics")]
         let present_started = std::time::Instant::now();
@@ -960,6 +1081,10 @@ impl TerminalRenderer {
                 "render_cpu_work_ms",
                 render_started.elapsed().as_secs_f64() * 1000.0 - acquire_ms - present_ms,
             );
+            // An idle terminal may submit no further frame to poll the readback.
+            if capture_pending && self.wait_idle().is_err() {
+                crate::diagnostics::record("capture_wait_error", 1.0);
+            }
         }
         Ok(true)
     }
@@ -1198,6 +1323,54 @@ fn a_missing_face_is_not_sized_from_a_fallback() {
     let (mut fonts, _) = crate::fonts::snapshot();
     let error = measure_font(&mut fonts, 13.0, "Cordis Missing Face", "").unwrap_err();
     assert!(matches!(error, RenderError::Font(_)), "{error}");
+    let error = measure_font(&mut fonts, 13.0, "", "Cordis Missing Face").unwrap_err();
+    assert!(matches!(error, RenderError::Font(_)), "{error}");
+}
+
+#[test]
+#[cfg(windows)]
+fn a_windows_emoji_face_keeps_the_grid_measurable_and_draws_color_emoji() {
+    use glyphon::cosmic_text::SwashContent;
+
+    let (mut fonts, _) = crate::fonts::snapshot();
+    let emoji = "Segoe UI Emoji";
+    assert!(!covers(fonts.db(), emoji, WIDE_SAMPLE));
+    let defaults = measure_font(&mut fonts, 19.5, "", "").unwrap();
+    let metrics = measure_font(&mut fonts, 19.5, "", emoji).unwrap();
+    assert_eq!(defaults, metrics);
+    assert_eq!(wide_face(&fonts, "", emoji), emoji);
+
+    let run = TextRun {
+        font_size: metrics.size,
+        cell_width: metrics.cell_width,
+        x: 0.0,
+        y: 0.0,
+        width: metrics.cells_width(2),
+        height: metrics.line_height,
+        text: "😀".into(),
+        color: Rgba::new(1.0, 1.0, 1.0, 1.0),
+        bold: false,
+        italic: false,
+        underline: false,
+        underline_color: None,
+        strikethrough: false,
+    };
+    let mut swash = SwashCache::new();
+    let buffer = build_buffer(&mut fonts, &run, "", emoji);
+    let glyph = &buffer.layout_runs().next().unwrap().glyphs[0];
+    assert!(face_matches(&fonts, glyph.font_id, emoji));
+    assert_ne!(glyph.glyph_id, 0);
+    let image = swash.get_image(&mut fonts, glyph.physical((0.0, 0.0), 1.0).cache_key);
+    assert!(matches!(image, Some(image) if image.content == SwashContent::Color));
+
+    if default_wide_face(&fonts, "").is_some() {
+        let run = TextRun { text: "中文".into(), width: metrics.cells_width(4), ..run };
+        let buffer = build_buffer(&mut fonts, &run, "", emoji);
+        let glyphs = buffer.layout_runs().next().unwrap().glyphs;
+        assert_eq!(glyphs.len(), 2);
+        assert!(glyphs.iter().all(|glyph| glyph.glyph_id != 0));
+        assert!((glyphs[1].x - metrics.cells_width(2)).abs() < 0.51);
+    }
 }
 
 #[test]

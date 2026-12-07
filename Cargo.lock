@@ -1339,6 +1339,7 @@ dependencies = [
  "core-foundation",
  "dirs",
  "dispatch2",
+ "embed-resource",
  "gpui",
  "gpui_ios",
  "gpui_platform",
@@ -1362,7 +1363,13 @@ dependencies = [
  "tokio",
  "url",
  "uuid",
+ "webview2-com",
+ "windows 0.62.2",
+ "windows-core 0.61.2",
+ "windows-registry",
+ "windows-sys 0.61.2",
  "wry",
+ "zeroize",
 ]
 
 [[package]]
@@ -1546,6 +1553,7 @@ version = "0.1.0"
 name = "cordis-ui-gpui"
 version = "0.1.0"
 dependencies = [
+ "accesskit",
  "cordis-ui",
  "gpui",
  "tracing",
@@ -1568,6 +1576,7 @@ dependencies = [
  "objc2-ui-kit",
  "raw-window-handle",
  "tokio",
+ "unicode-segmentation",
  "url",
  "windows-sys 0.61.2",
 ]

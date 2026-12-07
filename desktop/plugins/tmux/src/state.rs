@@ -44,6 +44,9 @@ pub(crate) struct State {
     /// The session this terminal showed when its connection went, attached
     /// again by the first list read on the next one.
     pub(crate) resume: Option<Resume>,
+    /// The saved target while the reconnect attempt owns it.
+    #[cfg(windows)]
+    pub(crate) resuming: Option<Resume>,
     pub(crate) shell_checked: Instant,
     pub(crate) lookup: bool,
     pub(crate) scroll: ScrollState,
@@ -109,10 +112,22 @@ impl State {
             creation: sessions::Creation::default(),
             expanded: std::collections::BTreeSet::new(),
             resume: None,
+            #[cfg(windows)]
+            resuming: None,
             shell_checked: earlier(),
             lookup: false,
             scroll: ScrollState::new(),
         }
+    }
+
+    pub(crate) fn attached(&self) -> Option<Resume> {
+        let id = self.shell_session.clone()?;
+        let name = if self.shell_name.is_empty() {
+            self.sessions.iter().find(|session| session.id == id)?.name.clone()
+        } else {
+            self.shell_name.clone()
+        };
+        Some(Resume { id, name })
     }
 }
 
@@ -181,14 +196,7 @@ impl Core {
 
     /// The session this terminal shows, by id and name.
     pub(crate) fn attached(&self) -> Option<Resume> {
-        let state = self.lock();
-        let id = state.shell_session.clone()?;
-        let name = if state.shell_name.is_empty() {
-            state.sessions.iter().find(|session| session.id == id)?.name.clone()
-        } else {
-            state.shell_name.clone()
-        };
-        Some(Resume { id, name })
+        self.lock().attached()
     }
 
     pub(crate) fn shell_is(&self, id: &str) -> bool {
@@ -290,7 +298,7 @@ impl Core {
     }
 
     pub(crate) fn note_shell(&self, tty: Option<String>, session: Option<String>) {
-        {
+        let changed = {
             let mut state = self.lock();
             let changed = session != state.shell_session;
             if changed {
@@ -311,7 +319,11 @@ impl Core {
             state.shell_tty = tty;
             state.shell_session = session;
             state.shell_checked = Instant::now();
+            changed
         };
+        if cfg!(windows) && changed {
+            self.host.refresh();
+        }
     }
 
     pub(crate) fn forget_shell(self: &Arc<Self>) {

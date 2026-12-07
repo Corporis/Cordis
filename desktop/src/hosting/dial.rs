@@ -392,7 +392,7 @@ async fn prepare_login(
     let configured = runtime
         .spawn(async move {
             connect::can_log_in(&probe, &refused)
-                || connect::openssh::logs_in(&probe)
+                || connect::uses_openssh(&probe)
                 || probe.on_tailnet()
         })
         .await

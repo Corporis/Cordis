@@ -163,6 +163,15 @@ impl Surface for SessionSurface {
         }
     }
 
+    fn paste_paths(&self, paths: &[String]) {
+        use cordis_desktop_core::dropped;
+        let text = self.session.borrow().as_ref().map_or_else(
+            || dropped::words(paths, false),
+            |session| dropped::words_for_session(paths, session),
+        );
+        self.paste(&text);
+    }
+
     fn new_shell(&self) {
         self.request(Request::NewShell(self.pane));
     }

@@ -1,17 +1,17 @@
 //! The network calls a page makes, to the URLs its manifest declared.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use serde_json::{Value, json};
 
 use super::Bridge;
 use super::validate::err;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use super::validate::{object, ok};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use crate::web_plugins::{manifest, network::Network};
 
 impl Bridge {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn network_call(&self, method: &str, payload: &str) -> String {
         let Ok(map) = object(payload) else { return err("malformed") };
         if method == "network.closeStream" {
@@ -62,7 +62,7 @@ impl Bridge {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     pub(super) fn network_call(&self, _method: &str, _payload: &str) -> String {
         err("unavailable")
     }

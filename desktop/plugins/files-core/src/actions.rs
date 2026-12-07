@@ -18,6 +18,14 @@ pub struct Click {
     pub double: bool,
 }
 
+/// Where keyboard navigation moves the selection in the filtered listing.
+#[derive(Clone, Copy)]
+pub enum SelectionMove {
+    Relative(isize),
+    First,
+    Last,
+}
+
 /// One command of a row's menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAction {
@@ -142,14 +150,19 @@ impl Inner {
     /// The row the keys move from.
     pub fn selected(&self) -> Option<FileEntry> {
         let state = lock(&self.state);
-        state.entry(state.selection.lead()?)
+        let lead = state.selection.lead()?;
+        state.listed().find(|entry| entry.path == lead).cloned()
+    }
+
+    pub fn listed_index(&self, path: &str) -> Option<usize> {
+        lock(&self.state).listed().position(|entry| entry.path == path)
     }
 
     /// ⌘C: the chosen rows' paths. `false` when none is chosen.
     pub fn copy_chosen(&self) -> bool {
         let chosen = self.chosen();
         if !chosen.is_empty() {
-            self.host.copy_text(copied_paths(&chosen));
+            self.copy_paths(&chosen);
         }
         !chosen.is_empty()
     }
@@ -157,36 +170,45 @@ impl Inner {
     /// Every chosen row, in listing order.
     pub fn chosen(&self) -> Vec<FileEntry> {
         let state = lock(&self.state);
-        state
-            .entries
-            .iter()
-            .filter(|entry| state.selection.contains(&entry.path))
-            .cloned()
-            .collect()
+        state.listed().filter(|entry| state.selection.contains(&entry.path)).cloned().collect()
     }
 
     /// Moves the selection `delta` rows through what is on screen: one row.
     pub fn move_selection(&self, delta: isize) {
+        self.navigate_selection(SelectionMove::Relative(delta), false);
+    }
+
+    /// Returns the visible row index so the browser can keep it on screen.
+    pub fn navigate_selection(&self, movement: SelectionMove, extend: bool) -> Option<usize> {
         let mut state = lock(&self.state);
         let paths: Vec<String> = state.listed().map(|entry| entry.path.clone()).collect();
-        let Some(last) = paths.len().checked_sub(1) else { return };
+        let last = paths.len().checked_sub(1)?;
         let lead = state.selection.lead();
         let here = lead.and_then(|lead| paths.iter().position(|path| path == lead));
-        let next = match here {
-            Some(index) => index.saturating_add_signed(delta).min(last),
-            None if delta < 0 => last,
-            None => 0,
+        let next = match movement {
+            SelectionMove::First => 0,
+            SelectionMove::Last => last,
+            SelectionMove::Relative(delta) => match here {
+                Some(index) => index.saturating_add_signed(delta).min(last),
+                None if delta < 0 => last,
+                None => 0,
+            },
         };
-        state.selection = Selection::only(&paths[next]);
+        state.selection = if extend {
+            state.selection.extended(&paths[next], &paths)
+        } else {
+            Selection::only(&paths[next])
+        };
         drop(state);
         self.host.refresh();
+        Some(next)
     }
 
     /// ⌘↓, Return on a match: the selection opens.
-    pub fn open_selected(self: &Arc<Self>) {
-        if let Some(entry) = self.selected() {
-            self.open_row(entry.path, true);
-        }
+    pub fn open_selected(self: &Arc<Self>) -> bool {
+        let Some(entry) = self.selected() else { return false };
+        self.open_row(entry.path, true);
+        true
     }
 
     /// → on a folder goes into it.
@@ -205,7 +227,18 @@ impl Inner {
         if !lock(&self.state).selection.contains(&path) {
             self.select(&path);
         }
+        self.show_row_menu(self.chosen(), None);
+    }
+
+    /// Opens the same actions for the current selection from the keyboard.
+    pub fn selection_menu(self: &Arc<Self>, x: f32, y: f32) {
         let entries = self.chosen();
+        if !entries.is_empty() {
+            self.show_row_menu(entries, Some((x, y)));
+        }
+    }
+
+    fn show_row_menu(self: &Arc<Self>, entries: Vec<FileEntry>, position: Option<(f32, f32)>) {
         let actions = row_actions(&entries, self.reach());
         let items = actions
             .iter()
@@ -213,7 +246,10 @@ impl Inner {
                 action.map_or(MenuItem::Separator, |action| MenuItem::item(action.title()))
             })
             .collect();
-        let chosen = self.host.menu(items);
+        let chosen = match position {
+            Some((x, y)) => self.host.menu_at(x, y, items),
+            None => self.host.menu(items),
+        };
         self.spawn(|this| {
             Box::pin(async move {
                 if let Some(Some(action)) = chosen.await.and_then(|index| actions.get(index)) {
@@ -230,7 +266,7 @@ impl Inner {
             (RowAction::Download, _) => self.download(entries).await,
             (RowAction::ShowLocally, [entry]) => self.show_locally(entry).await,
             (RowAction::Rename, [entry]) => self.begin_rename(&entry.path),
-            (RowAction::CopyPath, _) => self.host.copy_text(copied_paths(&entries)),
+            (RowAction::CopyPath, _) => self.copy_paths(&entries),
             (RowAction::InsertPath, _) => self.insert_paths(&entries),
             (RowAction::Delete, _) => self.delete(entries).await,
             (RowAction::Open | RowAction::ShowLocally | RowAction::Rename, _) => {}
@@ -239,8 +275,8 @@ impl Inner {
 
     /// The paths typed at the shell's prompt, each one word, a space after.
     pub fn insert_paths(&self, entries: &[FileEntry]) {
-        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
-        self.surface.paste(&text::shell_words(&paths));
+        let paths: Vec<_> = entries.iter().map(|entry| entry.path.clone()).collect();
+        self.surface.paste_paths(&paths);
         self.surface.focus();
     }
 
@@ -272,6 +308,9 @@ impl Inner {
             return;
         }
         let Some(files) = self.shelf_or_fail() else { return };
+        if cfg!(windows) && files.on_this_machine() && name.contains('\\') {
+            return;
+        }
         let directory = parent(&path);
         let target = join(&directory, name);
         if let Err(error) = files.rename(path, target.clone()).await {
@@ -341,9 +380,17 @@ impl Inner {
             })
         });
     }
-}
-
-/// What Copy Path copies: the paths, one a line (`Names.copiedPaths`).
-fn copied_paths(entries: &[FileEntry]) -> String {
-    entries.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>().join("\n")
+    /// What Copy Path copies: one native path per line.
+    fn copy_paths(&self, entries: &[FileEntry]) {
+        let files = self.shelf();
+        let paths: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                files
+                    .as_ref()
+                    .map_or_else(|| entry.path.clone(), |files| files.clipboard_path(&entry.path))
+            })
+            .collect();
+        self.host.copy_text(paths.join("\n"));
+    }
 }

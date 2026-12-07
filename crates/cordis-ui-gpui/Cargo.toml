@@ -15,5 +15,6 @@ cordis-ui = { path = "../cordis-ui" }
 # No platform crate: that one opens the native window, and the window
 # belongs to the host.
 gpui = { workspace = true }
+accesskit = "0.24"
 # A shape the painter cannot tessellate is said, not dropped in silence.
 tracing = { workspace = true }

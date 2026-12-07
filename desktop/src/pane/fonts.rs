@@ -16,6 +16,7 @@ use cordis_view::render;
 pub(super) fn chosen() -> Fonts {
     prepare();
     let (primary, wide) = Preferences::load().fonts.render_names();
+    let (primary, wide) = render::resolve_fonts(primary, wide);
     Fonts { primary, wide }
 }
 

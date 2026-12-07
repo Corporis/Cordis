@@ -249,6 +249,7 @@ mod tests {
             text_alpha: 0.85,
             subtle_alpha: 0.55,
             separator_alpha: 0.10,
+            contrast: None,
         }
     }
 

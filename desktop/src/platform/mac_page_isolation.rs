@@ -24,27 +24,6 @@ style-src plugin: 'unsafe-inline'; img-src plugin:; font-src plugin:; \
 connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; \
 form-action 'none'";
 
-/// The policy governs what a page fetches. A peer connection is not a fetch,
-/// so its constructors are taken away before any page script runs, in every
-/// frame WebKit injects user scripts into: the main frame and `about:blank`
-/// and `srcdoc` frames. Not the empty window of a frame whose URL the policy
-/// refused, nor a worker (`docs/plugins.md`).
-pub(super) const ISOLATE: &str = r#"
-(function () {
-  var names = [
-    "RTCPeerConnection", "webkitRTCPeerConnection", "RTCDataChannel", "RTCSessionDescription",
-    "RTCIceCandidate", "RTCRtpSender", "RTCRtpReceiver", "RTCRtpTransceiver", "WebTransport"
-  ];
-  for (var i = 0; i < names.length; i++) {
-    try {
-      Object.defineProperty(window, names[i], {
-        value: undefined, writable: false, configurable: false
-      });
-    } catch (error) {}
-  }
-})();
-"#;
-
 /// The content rule list a plugin page runs under. It names the network
 /// schemes; `plugin:`, `about:`, `data:` and `blob:` match none.
 const RULES: &str = r#"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#;

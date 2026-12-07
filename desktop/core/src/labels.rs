@@ -77,6 +77,10 @@ pub fn seed(row: &Label) -> String {
 /// `~` for the home directory, the last component otherwise, nothing for `/`.
 pub fn directory_name(path: Option<&str>, home: Option<&str>) -> Option<String> {
     let path = path?;
+    #[cfg(windows)]
+    if std::path::Path::new(path).is_absolute() {
+        return windows_directory_name(path, home);
+    }
     if !path.starts_with('/') {
         return None;
     }
@@ -90,6 +94,29 @@ pub fn directory_name(path: Option<&str>, home: Option<&str>) -> Option<String> 
         return None;
     }
     cleaned(path.rsplit('/').next())
+}
+
+#[cfg(windows)]
+fn windows_directory_name(path: &str, home: Option<&str>) -> Option<String> {
+    use std::path::{Component, Path, Prefix};
+
+    let home_key =
+        |path: &str| path.trim_end_matches(['/', '\\']).replace('/', "\\").to_lowercase();
+    if home.is_some_and(|home| home_key(home) == home_key(path)) {
+        return Some("~".to_owned());
+    }
+    let path = Path::new(path);
+    if let Some(name) = path.file_name() {
+        return cleaned(name.to_str());
+    }
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return None };
+    match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => {
+            Some(format!("{}:", char::from(letter)))
+        }
+        Prefix::UNC(_, share) | Prefix::VerbatimUNC(_, share) => cleaned(share.to_str()),
+        _ => None,
+    }
 }
 
 pub fn is_serial(name: &str) -> bool {
@@ -170,6 +197,25 @@ mod tests {
         assert_eq!(directory_name(Some("/"), None), None);
         assert_eq!(directory_name(Some("relative"), None), None);
         assert_eq!(directory_name(Some("/srv/app//"), None), Some("app".into()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_directory_chips_show_local_home_folders_and_roots() {
+        let home = Some(r"C:\Users\测试");
+        for (path, label) in [
+            ("c:/users/测试/", "~"),
+            (r"C:\Users\测试\My Work\", "My Work"),
+            (r"D:\", "D:"),
+            (r"\\?\E:\", "E:"),
+            (r"\\server\my share", "my share"),
+            (r"\\server\my share\项目", "项目"),
+        ] {
+            assert_eq!(directory_name(Some(path), home).as_deref(), Some(label));
+        }
+        assert_eq!(directory_name(Some(r"C:relative"), home), None);
+        assert_eq!(directory_name(Some(r"\rooted"), home), None);
+        assert_eq!(directory_name(Some("/srv/方面"), home).as_deref(), Some("方面"));
     }
 
     /// Every host's terminals are named, each host's twins numbered

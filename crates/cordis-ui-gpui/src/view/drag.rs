@@ -6,7 +6,10 @@
 //! its width. The view reports each as a [`ChromeEvent`]; the host moves
 //! its model and keeps the width.
 
-use gpui::{Context, CursorStyle, DragMoveEvent, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{
+    Context, CursorStyle, DragMoveEvent, IntoElement, MouseButton, MouseDownEvent, Render, Window,
+    div, prelude::*, px,
+};
 
 use super::{ChromeEvent, ChromeView};
 use crate::paint::{at, paint};
@@ -49,6 +52,7 @@ impl Render for ColumnEdge {
 pub struct Dragging {
     over: Option<(usize, bool)>,
     canvas: Option<CarriedChip>,
+    column_grip: f32,
 }
 
 /// A chip carried over the terminal: its index in the strip, and where the
@@ -169,7 +173,11 @@ pub(super) fn canvas_target(frame: &Frame, cx: &mut Context<ChromeView>) -> Opti
 }
 
 /// The grab strips on the columns' edges (`Chrome::COLUMN_HANDLE`).
-pub(super) fn column_handles(frame: &Frame) -> Vec<gpui::Stateful<gpui::Div>> {
+pub(super) fn column_handles(
+    windows: bool,
+    frame: &Frame,
+    cx: &mut Context<ChromeView>,
+) -> Vec<gpui::Stateful<gpui::Div>> {
     frame
         .hits
         .iter()
@@ -177,11 +185,16 @@ pub(super) fn column_handles(frame: &Frame) -> Vec<gpui::Stateful<gpui::Div>> {
             Hit::Column(side) => Some((*side, *rect)),
             _ => None,
         })
-        .map(|(side, rect)| column_handle(side, rect))
+        .map(|(side, rect)| column_handle(side, rect, windows, cx))
         .collect()
 }
 
-fn column_handle(side: Side, rect: Rect) -> gpui::Stateful<gpui::Div> {
+fn column_handle(
+    side: Side,
+    rect: Rect,
+    windows: bool,
+    cx: &mut Context<ChromeView>,
+) -> gpui::Stateful<gpui::Div> {
     let name = match side {
         Side::Leading => "column-leading",
         Side::Trailing => "column-trailing",
@@ -190,6 +203,15 @@ fn column_handle(side: Side, rect: Rect) -> gpui::Stateful<gpui::Div> {
         .id(name)
         .debug_selector(move || name.to_owned())
         .cursor(CursorStyle::ResizeColumn)
+        .when(windows, |handle| {
+            handle.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, _, _| {
+                    view.dragging.column_grip =
+                        f32::from(event.position.x) - rect.x - rect.width / 2.0;
+                }),
+            )
+        })
         .on_drag(ColumnEdge(side), |edge, _, _, cx| cx.new(|_| *edge))
 }
 
@@ -198,6 +220,21 @@ pub(super) fn follow_columns(root: gpui::Div, cx: &mut Context<ChromeView>) -> g
     root.on_drag_move(cx.listener(|this, event: &DragMoveEvent<ColumnEdge>, _, cx| {
         let ColumnEdge(side) = *event.drag(cx);
         let x = f32::from(event.event.position.x);
+        if this.workspace.caption_buttons {
+            let edge = x - this.dragging.column_grip;
+            let x = if side == Side::Leading { edge - Chrome::HAIRLINE / 2.0 } else { edge };
+            let width = column_width(side, x, this.workspace.width);
+            let mut desired = this.workspace.clone();
+            match side {
+                Side::Leading => desired.tab_sidebar_width = width,
+                Side::Trailing => desired.inspector_width = width,
+            }
+            let shown = desired.column_width(side);
+            if (shown - this.workspace.column_width(side)).abs() >= 0.5 {
+                cx.emit(ChromeEvent::ColumnWidth { side, width: shown });
+            }
+            return;
+        }
         let width = column_width(side, x, this.workspace.width);
         let current = match side {
             Side::Leading => this.workspace.tab_sidebar_width,

@@ -44,6 +44,7 @@ pub fn phone_ink(dark: bool, elevated: bool) -> (Ink, PhoneColors) {
         text_alpha,
         subtle_alpha,
         separator_alpha,
+        contrast: None,
     };
     let colors = PhoneColors {
         cell: resolve(UIColor::secondarySystemGroupedBackgroundColor()).0,

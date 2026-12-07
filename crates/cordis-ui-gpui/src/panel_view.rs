@@ -40,6 +40,44 @@ pub struct PanelSymbols(pub Option<Arc<dyn Symbols>>);
 
 impl Global for PanelSymbols {}
 
+/// A native contrast theme for independently painted plugin panels.
+pub struct PanelContrast(pub Option<Ink>);
+
+impl Global for PanelContrast {}
+
+/// The workspace's resolved Windows colours, including its glass foreground,
+/// for an inspector that paints its own canvas.
+#[cfg(windows)]
+pub struct PanelInk(pub Ink);
+
+#[cfg(windows)]
+impl Global for PanelInk {}
+
+#[cfg(windows)]
+impl PanelInk {
+    pub fn set(ink: Ink, cx: &mut App) {
+        if cx.try_global::<Self>().map(|panel| panel.0) != Some(ink) {
+            cx.set_global(Self(ink));
+        }
+    }
+}
+
+pub fn panel_ink(window: &Window, cx: &App) -> Ink {
+    panel_ink_for_appearance(window.appearance(), cx)
+}
+
+/// Resolves colours when the observer has the app's appearance instead of a window.
+pub fn panel_ink_for_appearance(appearance: gpui::WindowAppearance, cx: &App) -> Ink {
+    if let Some(ink) = cx.try_global::<PanelContrast>().and_then(|contrast| contrast.0) {
+        return ink;
+    }
+    #[cfg(windows)]
+    if let Some(ink) = cx.try_global::<PanelInk>() {
+        return ink.0;
+    }
+    Ink::for_appearance(appearance)
+}
+
 /// What the host registered as [`PanelSymbols`]; none before it did.
 pub fn panel_symbols(cx: &App) -> Option<Arc<dyn Symbols>> {
     cx.try_global::<PanelSymbols>().and_then(|symbols| symbols.0.clone())
@@ -119,7 +157,8 @@ pub(crate) fn panel_editor<V: EventEmitter<PanelEvent> + 'static>(
     let id = id.to_owned();
     let field = window.use_keyed_state(gpui::SharedString::from(id.clone()), cx, |window, cx| {
         let previous_focus = window.focused(cx);
-        let field = crate::TextField::new(initial, ink.text, ink.accent, window, cx);
+        let field = crate::TextField::new(initial, ink.text, ink.accent, window, cx)
+            .with_contrast(ink.contrast);
         cx.subscribe_in(
             &cx.entity(),
             window,
@@ -140,6 +179,7 @@ pub(crate) fn panel_editor<V: EventEmitter<PanelEvent> + 'static>(
         .detach();
         field
     });
+    field.update(cx, |field, cx| field.set_ink(ink, cx));
     div().flex_1().min_w(px(0.0)).child(field).into_any_element()
 }
 
@@ -421,6 +461,7 @@ mod clicks {
             text_alpha: 0.85,
             subtle_alpha: 0.55,
             separator_alpha: 0.10,
+            contrast: None,
         }
     }
 

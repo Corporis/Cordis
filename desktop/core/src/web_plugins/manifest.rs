@@ -37,7 +37,7 @@ pub(crate) struct Manifest {
     /// `companion`: the page may start the app that opens `settings_url`
     /// and read the settings it publishes. Requires `settings_url`.
     pub companion: bool,
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     pub standalone_status_panel: bool,
     pub contributions: Vec<Contribution>,
 }
@@ -73,7 +73,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, &'static str> {
     let asked = permissions(raw)?;
     let contributions = contributions(raw)?;
     let network_urls = network_urls(raw, asked.network)?;
-    #[cfg(any(test, target_os = "macos"))]
+    #[cfg(any(test, target_os = "macos", windows))]
     let standalone_status_panel = standalone_status_panel(raw, &contributions);
     let settings_url = settings_url(raw)?;
     if asked.companion && settings_url.is_none() {
@@ -99,7 +99,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, &'static str> {
         network_writes: asked.network_write,
         settings_url,
         companion: asked.companion,
-        #[cfg(any(test, target_os = "macos"))]
+        #[cfg(any(test, target_os = "macos", windows))]
         standalone_status_panel,
         contributions,
     })
@@ -220,7 +220,7 @@ fn network_urls(raw: &Map<String, Value>, network: bool) -> Result<Vec<String>, 
     Ok(network_urls)
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(any(test, target_os = "macos", windows))]
 fn standalone_status_panel(raw: &Map<String, Value>, contributions: &[Contribution]) -> bool {
     raw.get("standaloneStatusPanel").and_then(Value::as_bool).unwrap_or(false)
         && [Kind::StatusBar, Kind::Panel]
@@ -279,13 +279,18 @@ const SYSTEM_SCHEMES: &[&str] = &[
 
 /// An address with a custom scheme and an authority: `scheme://…`, no
 /// userinfo, nothing a system scheme or a URL parser would take otherwise.
-pub(crate) fn custom_url(text: &str) -> Option<url::Url> {
+pub fn custom_url(text: &str) -> Option<url::Url> {
     if text.len() > MAX_URL || text.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;
     }
     let url = url::Url::parse(text).ok()?;
     let scheme = url.scheme();
-    let custom = !SYSTEM_SCHEMES.contains(&scheme) && !scheme.starts_with("x-apple");
+    let windows_scheme = cfg!(windows)
+        && (matches!(scheme, "search" | "search-ms" | "windows")
+            || scheme.starts_with("ms-")
+            || scheme.starts_with("x-ms-"));
+    let custom =
+        !SYSTEM_SCHEMES.contains(&scheme) && !scheme.starts_with("x-apple") && !windows_scheme;
     let plain = url.username().is_empty() && url.password().is_none();
     (custom && plain && url.host_str().is_some_and(|host| !host.is_empty())).then_some(url)
 }

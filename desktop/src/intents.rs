@@ -162,7 +162,8 @@ fn send(id: &str, outcome: Result<Answer, String>) {
     }
 }
 
-#[cfg(test)]
+// These Shortcuts integration tests use a Unix login shell and local SFTP.
+#[cfg(all(test, any(target_os = "macos", target_os = "ios")))]
 mod tests {
     use super::*;
 

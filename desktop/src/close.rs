@@ -16,6 +16,7 @@ use cordis_desktop_core::split::PaneId;
 use cordis_desktop_core::workspaces::WorkspaceId;
 use gpui::{Context, Window};
 
+use crate::commands::Command;
 use crate::platform;
 use crate::workspace::Desktop;
 
@@ -61,7 +62,7 @@ impl Desktop {
                     Role::Destructive,
                     vec![Shortcut::Command('w')],
                 );
-                this.confirm(dialog, window, cx, move |this, cx| {
+                this.confirm(Command::CloseTerminal, dialog, window, cx, move |this, cx| {
                     this.close_terminal(id);
                     this.sync(cx);
                     this.quit_if_emptied(cx);
@@ -138,19 +139,20 @@ impl Desktop {
             Role::Destructive,
             vec![Shortcut::CommandOption('w')],
         );
-        self.confirm(dialog, window, cx, close);
+        self.confirm(Command::CloseTab, dialog, window, cx, close);
     }
 
     /// Asks, and runs `close` only on the destructive verb.
     fn confirm(
         &mut self,
+        command: Command,
         dialog: Dialog,
         window: &mut Window,
         cx: &mut Context<Self>,
         close: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
         let verb = dialog.actions.iter().position(|action| action.role == Role::Destructive);
-        let answer = platform::ask(window, &dialog);
+        let answer = self.ask_close(command, window, &dialog);
         cx.spawn(async move |this, cx| {
             let chosen = answer.await.ok().flatten().map(|reply| reply.action);
             let _ = this.update(cx, |this, cx| {
@@ -187,7 +189,7 @@ impl Desktop {
             Role::Destructive,
             vec![Shortcut::Command('q')],
         );
-        let answer = platform::ask(window, &dialog);
+        let answer = self.ask_close(Command::Quit, window, &dialog);
         cx.spawn(async move |this, cx| {
             let reply = answer.await.ok().flatten();
             let asked = this.update(cx, |this, cx| {
@@ -203,6 +205,23 @@ impl Desktop {
             }
         })
         .detach();
+    }
+
+    fn ask_close(
+        &self,
+        command: Command,
+        window: &Window,
+        dialog: &Dialog,
+    ) -> tokio::sync::oneshot::Receiver<Option<cordis_desktop_core::dialog::Reply>> {
+        #[cfg(windows)]
+        {
+            platform::ask_with_confirmation(window, dialog, self.bindings.active_slots(command))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = command;
+            platform::ask(window, dialog)
+        }
     }
 
     /// When the Last Tab Closes ▸ Quit, once nothing is open on any host.

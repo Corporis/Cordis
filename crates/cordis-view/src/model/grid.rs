@@ -18,6 +18,17 @@ pub(crate) struct Area {
     pub height: f32,
 }
 
+impl From<gpui::Bounds<gpui::Pixels>> for Area {
+    fn from(bounds: gpui::Bounds<gpui::Pixels>) -> Self {
+        Self {
+            x: bounds.origin.x.into(),
+            y: bounds.origin.y.into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+        }
+    }
+}
+
 /// The surface the grid is laid out on, and the grid laid out.
 #[derive(Clone, Debug)]
 pub(crate) struct Grid {

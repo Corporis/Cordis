@@ -4,16 +4,17 @@
 //! rest of the strip is washed a shade off it, and its bottom line opens
 //! where the tab stands.
 //!
-//! The tab paints its own fill and outline. The titlebar paints the wash and
-//! the bottom line, leaving the tab's shape out: over glass the tab's fill is
-//! translucent, and nothing of the strip may show through it. The tab says
-//! where it was laid out through [`Opening`], which prepaint fills before
-//! anything paints.
+//! The tab paints its outline and any fill needed over the workspace.
+//! The titlebar leaves the tab's shape out of its wash and bottom line.
+//! The tab records its shape through [`Opening`] during prepaint.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{Bounds, PathBuilder, Pixels, Rgba, Window, canvas, point, prelude::*, px, size};
+use gpui::{
+    Background, Bounds, ContentMask, PathBuilder, Pixels, Rgba, Window, canvas, linear_color_stop,
+    linear_gradient, point, prelude::*, px, size,
+};
 
 use cordis_ui::Chrome;
 
@@ -121,26 +122,40 @@ impl From<Point> for gpui::Point<Pixels> {
     }
 }
 
-/// Where the selected tab stands this frame, when the whole of it is in view.
+/// Where the selected tab stands this frame.
 #[derive(Clone, Default)]
 pub(super) struct Opening {
-    strip: Rc<Cell<Option<Shape>>>,
-    tab: Rc<Cell<Option<Shape>>>,
+    strip: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The shape and whether it shares the workspace backdrop.
+    tab: Rc<Cell<Option<(Shape, bool)>>>,
+}
+
+struct Cutout {
+    shape: Shape,
+    clip: Option<Bounds<Pixels>>,
 }
 
 impl Opening {
-    /// The tab, unless the strip has scrolled part of it out of sight: then
-    /// the strip is drawn whole and the tab, clipped, over it.
-    fn shape(&self) -> Option<Shape> {
-        let (strip, tab) = (self.strip.get()?, self.tab.get()?);
-        (tab.left >= strip.left - 0.5 && tab.right <= strip.right + 0.5).then_some(tab)
+    fn cutout(&self) -> Option<Cutout> {
+        let strip = self.strip.get()?;
+        let (shape, shares_backdrop) = self.tab.get()?;
+        let tolerance = if shares_backdrop { px(0.0) } else { px(0.5) };
+        if px(shape.left) >= strip.left() - tolerance
+            && px(shape.right) <= strip.right() + tolerance
+        {
+            return Some(Cutout { shape, clip: None });
+        }
+        // A glass tab needs the wash removed through its visible portion.
+        let left = px(shape.left).max(strip.left());
+        let right = px(shape.right).min(strip.right());
+        (shares_backdrop && left < right).then_some(Cutout { shape, clip: Some(strip) })
     }
 
     /// Records the scrolling strip's own box. It sits in the strip's
     /// unscrolled wrapper, so scrolling does not move it.
     pub(super) fn strip_probe(&self) -> impl IntoElement {
         let strip = self.strip.clone();
-        canvas(move |bounds, _, _| strip.set(Some(Shape::of(bounds))), |_, (), _, _| {})
+        canvas(move |bounds, _, _| strip.set(Some(bounds)), |_, (), _, _| {})
             .absolute()
             .top_0()
             .left_0()
@@ -148,20 +163,54 @@ impl Opening {
     }
 }
 
+pub(super) enum SelectedTabFill {
+    Surface(Rgba),
+    Backdrop(Rgba),
+}
+
 /// The selected tab's own fill and outline, wider than its chip by a fillet
 /// on each side.
-pub(super) fn selected_tab(opening: &Opening, fill: Rgba, line: Rgba) -> impl IntoElement {
+pub(super) fn selected_tab(
+    opening: &Opening,
+    fill: SelectedTabFill,
+    line: Rgba,
+) -> impl IntoElement {
     let tab = opening.tab.clone();
+    let (fill, shares_backdrop) = match fill {
+        SelectedTabFill::Surface(color) => (Some(color.into()), false),
+        SelectedTabFill::Backdrop(tint) => {
+            // Hold the tint behind the glyphs and fade it to clear before the
+            // tab reaches the terminal. The strip's wash still has a cutout.
+            let fill = (tint.a > 0.0).then(|| {
+                linear_gradient(
+                    180.0,
+                    linear_color_stop(tint, 0.70),
+                    linear_color_stop(tint.alpha(0.0), 0.94),
+                )
+            });
+            (fill, true)
+        }
+    };
     canvas(
         move |bounds, _, _| {
             let shape = Shape::of(bounds);
-            tab.set(Some(shape));
+            tab.set(Some((shape, shares_backdrop)));
             shape
         },
-        move |_, shape, window, _| {
-            let mut inside = PathBuilder::fill();
-            shape.close_inside(&mut inside);
-            paint_path(window, inside, fill);
+        move |bounds, shape, window, _| {
+            if let Some(fill) = fill {
+                let mut inside = PathBuilder::fill();
+                shape.close_inside(&mut inside);
+                // Leave the foot out of the gradient to keep its dither off
+                // the row that joins the terminal.
+                let clip = shares_backdrop.then(|| ContentMask {
+                    bounds: Bounds::new(
+                        bounds.origin,
+                        size(bounds.size.width, bounds.size.height - px(1.5)),
+                    ),
+                });
+                window.with_content_mask(clip, |window| paint_path(window, inside, fill));
+            }
             paint_path(window, shape.outline(), line);
         },
     )
@@ -178,7 +227,14 @@ pub(super) fn strip_ground(opening: &Opening, wash: Rgba, line: Rgba) -> impl In
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            let shape = opening.shape();
+            let cutout = opening.cutout();
+            let clip = cutout
+                .as_ref()
+                .and_then(|cutout| cutout.clip)
+                .map(|strip| bounds.intersect(&strip));
+            if let Some(clip) = clip {
+                paint_sides(window, bounds, clip.left(), clip.right(), wash);
+            }
             let mut washed = PathBuilder::fill();
             let (left, right) = (bounds.left(), bounds.right());
             let (top, bottom) = (bounds.top(), bounds.bottom());
@@ -187,20 +243,24 @@ pub(super) fn strip_ground(opening: &Opening, wash: Rgba, line: Rgba) -> impl In
                 true,
             );
             // Even-odd: the tab's inside, traced again, is a hole in the wash.
-            if let Some(shape) = shape {
-                shape.close_inside(&mut washed);
+            if let Some(cutout) = &cutout {
+                cutout.shape.close_inside(&mut washed);
             }
-            paint_path(window, washed, wash);
+            window.with_content_mask(clip.map(|bounds| ContentMask { bounds }), |window| {
+                paint_path(window, washed, wash);
+            });
             let rule_top = bottom - px(Chrome::HAIRLINE);
-            let gap = shape.map(|shape| (px(shape.left), px(shape.right)));
+            let visible = clip.unwrap_or(bounds);
+            let gap = cutout.map(|cutout| {
+                (
+                    px(cutout.shape.left).max(visible.left()),
+                    px(cutout.shape.right).min(visible.right()),
+                )
+            });
             let (gap_left, gap_right) = gap.unwrap_or((right, right));
-            for (from, to) in [(left, gap_left), (gap_right, right)] {
-                if to > from {
-                    let rule =
-                        Bounds::new(point(from, rule_top), size(to - from, px(Chrome::HAIRLINE)));
-                    window.paint_quad(gpui::fill(rule, line));
-                }
-            }
+            let rule =
+                Bounds::new(point(left, rule_top), size(bounds.size.width, px(Chrome::HAIRLINE)));
+            paint_sides(window, rule, gap_left, gap_right, line);
         },
     )
     .absolute()
@@ -209,7 +269,22 @@ pub(super) fn strip_ground(opening: &Opening, wash: Rgba, line: Rgba) -> impl In
     .size_full()
 }
 
-fn paint_path(window: &mut Window, path: PathBuilder, color: Rgba) {
+fn paint_sides(
+    window: &mut Window,
+    band: Bounds<Pixels>,
+    left: Pixels,
+    right: Pixels,
+    color: Rgba,
+) {
+    for (from, to) in [(band.left(), left), (right, band.right())] {
+        if to > from {
+            let side = Bounds::new(point(from, band.top()), size(to - from, band.size.height));
+            window.paint_quad(gpui::fill(side, color));
+        }
+    }
+}
+
+fn paint_path(window: &mut Window, path: PathBuilder, color: impl Into<Background>) {
     match path.build() {
         Ok(path) => window.paint_path(path, color),
         Err(error) => tracing::warn!(?error, "the tab strip's shape could not be drawn"),
@@ -263,10 +338,28 @@ mod tests {
     #[test]
     fn a_tab_partly_scrolled_away_leaves_the_strip_whole() {
         let opening = Opening::default();
-        opening.strip.set(Some(shape(300.0, 32.0)));
-        opening.tab.set(Some(shape(120.0, 27.0)));
-        assert!(opening.shape().is_some());
-        opening.tab.set(Some(Shape { left: 0.0, ..shape(120.0, 27.0) }));
-        assert_eq!(opening.shape(), None);
+        let strip = Bounds::new(point(px(10.0), px(0.0)), size(px(300.0), px(32.0)));
+        opening.strip.set(Some(strip));
+        opening.tab.set(Some((shape(120.0, 27.0), false)));
+        assert!(opening.cutout().unwrap().clip.is_none());
+        opening.tab.set(Some((Shape { left: 0.0, ..shape(120.0, 27.0) }, false)));
+        assert!(opening.cutout().is_none());
+    }
+
+    #[test]
+    fn a_scrolled_glass_tab_cuts_out_only_within_the_strip() {
+        let opening = Opening::default();
+        let strip = Bounds::new(point(px(10.0), px(0.0)), size(px(300.0), px(32.0)));
+        opening.strip.set(Some(strip));
+        for (left, right) in [(0.0, 80.0), (260.0, 340.0)] {
+            let shape = Shape { left, right, top: 5.0, bottom: 32.0 };
+            opening.tab.set(Some((shape, true)));
+            let cutout = opening.cutout().unwrap();
+            assert_eq!(cutout.shape, shape);
+            assert_eq!(cutout.clip, Some(strip));
+        }
+        let hidden = Shape { left: -80.0, right: 10.0, top: 5.0, bottom: 32.0 };
+        opening.tab.set(Some((hidden, true)));
+        assert!(opening.cutout().is_none());
     }
 }

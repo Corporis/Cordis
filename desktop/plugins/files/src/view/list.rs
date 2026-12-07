@@ -1,23 +1,26 @@
 //! The rows of the directory, and under them the copies in flight.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cordis_plugin_draw::DraggedPaths;
 use cordis_ui::{Chrome, Icon};
 use cordis_ui_gpui::{Ink, TextField, tip};
 use gpui::{
-    Context, Entity, ExternalDragPayload, ExternalPaths, FileDragPaths, FocusHandle, IntoElement,
-    MouseButton, ParentElement, Render, Role, SharedString, Styled, Window, div, prelude::*, px,
-    svg, uniform_list,
+    Context, Entity, ExternalPaths, FocusHandle, IntoElement, MouseButton, ParentElement, Render,
+    Role, SharedString, Styled, Window, div, prelude::*, px, svg, uniform_list,
 };
+#[cfg(not(windows))]
+use gpui::{ExternalDragPayload, FileDragPaths};
 
 use super::{color, hairline};
 use cordis_plugin_files_core::actions::Click;
 use cordis_plugin_files_core::model::{Face, Inner, Row};
 use cordis_plugin_files_core::transfers::{Direction, TransferRow};
 
-const ROW_HEIGHT: f32 = 22.0;
+pub(super) const ROW_HEIGHT: f32 = 22.0;
 
 /// Rows are one height, so only the ones in view are asked for and built.
 pub(super) fn body(
@@ -26,10 +29,11 @@ pub(super) fn body(
     renaming: Option<(String, Entity<TextField>)>,
     focus: &FocusHandle,
     ink: Ink,
+    #[cfg(windows)] scroll: &gpui::UniformListScrollHandle,
 ) -> gpui::UniformList {
     let inner = Arc::clone(inner);
     let focus = focus.clone();
-    uniform_list("files-list", face.count, move |range, _, cx| {
+    let list = uniform_list("files-list", face.count, move |range, _, cx| {
         let symbols = cordis_ui_gpui::panel_symbols(cx);
         let first = range.start;
         inner
@@ -45,7 +49,10 @@ pub(super) fn body(
             })
             .collect()
     })
-    .flex_1()
+    .flex_1();
+    #[cfg(windows)]
+    let list = list.track_scroll(scroll).min_h(px(ROW_HEIGHT));
+    list
 }
 
 fn row_view(
@@ -98,23 +105,39 @@ fn row_view(
     };
     let name: gpui::AnyElement = match field {
         Some(field) => div().flex_1().min_w(px(0.0)).child(field).into_any_element(),
-        None => div().min_w(px(0.0)).overflow_hidden().child(row.name.clone()).into_any_element(),
+        None => div()
+            .id(("files-name", index))
+            .debug_selector(move || format!("files-name-{index}"))
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .when(cfg!(windows), |name| {
+                name.flex_1().truncate().text_ellipsis_middle().tooltip(tip(row.name.clone(), ink))
+            })
+            .when(cfg!(windows) && row.hidden && !row.selected, |name| {
+                name.text_color(color(ink.subtle, ink.text_alpha))
+            })
+            .child(row.name.clone())
+            .into_any_element(),
     };
     let row_element = div()
         .id(SharedString::from(format!("files-row-{index}")))
+        .debug_selector(move || format!("files-row-{index}"))
         .role(Role::Button)
         .aria_label(row.name.clone())
         .aria_selected(row.selected)
         .h(px(ROW_HEIGHT))
-        .pl(px(Chrome::SPACE_INLINE + row.depth as f32 * Chrome::ICON))
+        .pl(px(Chrome::SPACE_INLINE))
         .pr(px(Chrome::SPACE_INLINE))
         .flex()
         .items_center()
-        .gap(px(Chrome::SPACE_INLINE))
         .cursor_pointer()
-        .when(row.selected, |row| row.bg(color(ink.accent, Chrome::SELECTION_OPACITY)))
-        .child(icon)
-        .child(name)
+        .when(row.selected, |row| {
+            if let Some(outline) = cordis_ui_gpui::selection_outline(ink) {
+                row.relative().child(outline)
+            } else {
+                row.bg(color(ink.accent, Chrome::SELECTION_OPACITY))
+            }
+        })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             menu.row_menu(menu_path.clone());
@@ -123,12 +146,39 @@ fn row_view(
         .on_click(move |event, _, _| {
             let modifiers = event.modifiers();
             let click = Click {
-                toggle: modifiers.platform,
+                toggle: super::primary_modifier(modifiers),
                 extend: modifiers.shift,
                 double: event.click_count() >= 2,
             };
-            open.click_row(path.clone(), click);
+            if cfg!(windows) && !click.toggle && !click.extend && !click.double {
+                open.select(&path);
+            } else {
+                open.click_row(path.clone(), click);
+            }
         });
+    let indent = px(row.depth as f32 * Chrome::ICON);
+    let row_element = if cfg!(windows) {
+        row_element
+            .w_full()
+            .min_w(px(0.0))
+            .child(div().w(indent).max_w(gpui::relative(1.0 / 3.0)).flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(Chrome::SPACE_INLINE))
+                    .child(icon)
+                    .child(name),
+            )
+    } else {
+        row_element
+            .pl(px(Chrome::SPACE_INLINE) + indent)
+            .gap(px(Chrome::SPACE_INLINE))
+            .child(icon)
+            .child(name)
+    };
     let row_element = folder_drop(row_element, inner, row, ink);
     draggable(row_element, inner, row, ink)
 }
@@ -228,26 +278,29 @@ fn draggable(
     row: &Row,
     ink: Ink,
 ) -> gpui::Stateful<gpui::Div> {
-    let (started, leaving) = (Arc::clone(inner), Arc::clone(inner));
+    let started = Arc::clone(inner);
     let carried = inner.dragged_paths(&row.path);
     let name = match carried.len() {
         1 => row.name.clone(),
         count => format!("{count}"),
     };
-    // One file can leave the window, once its copy is here; several stay inside.
-    element
-        .on_drag(DraggedPaths(carried), move |paths, _, _, cx| {
-            started.owns_drag();
-            if let [path] = paths.0.as_slice() {
-                started.drag_started(path);
-            }
-            cx.new(|_| Ghost { name: name.clone().into(), ink })
-        })
-        .external_drag_payload(move |paths: &DraggedPaths, _, _| {
+    let element = element.on_drag(DraggedPaths(carried), move |paths, _, _, cx| {
+        started.owns_drag();
+        if let [path] = paths.0.as_slice() {
+            started.drag_started(path);
+        }
+        cx.new(|_| Ghost { name: name.clone().into(), ink })
+    });
+    #[cfg(not(windows))]
+    let element = {
+        let leaving = Arc::clone(inner);
+        element.external_drag_payload(move |paths: &DraggedPaths, _, _| {
             let [path] = paths.0.as_slice() else { return None };
             let local = leaving.dragged_copy(path)?;
             Some(ExternalDragPayload::Files(FileDragPaths::new([(PathBuf::from(local), false)])))
         })
+    };
+    element
 }
 
 /// What follows the pointer while a row is dragged: its name.
@@ -274,8 +327,22 @@ impl Render for Ghost {
 pub(super) fn transfers(inner: &Arc<Inner>, ink: Ink) -> gpui::Div {
     let rows = inner.transfers.rows();
     div().flex().flex_col().when(!rows.is_empty(), |list| {
-        list.child(hairline(ink))
-            .children(rows.into_iter().map(|row| transfer_row(inner, row, ink)))
+        let items = rows.into_iter().map(|row| transfer_row(inner, row, ink));
+        let list = list.child(hairline(ink));
+        if cfg!(windows) {
+            list.flex_none().max_h(gpui::relative(0.35)).child(
+                div()
+                    .id("files-transfers")
+                    .debug_selector(|| "files-transfers".to_owned())
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .children(items),
+            )
+        } else {
+            list.children(items)
+        }
     })
 }
 
@@ -289,8 +356,14 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
     let stop = Arc::clone(inner);
     let (id, verb) = (row.id, if failed { "Dismiss" } else { "Stop" });
     let tint = if failed { ink.warning } else { ink.subtle };
+    let help = match (cfg!(windows), row.failure) {
+        (true, Some(reason)) => format!("{}\n{reason}", row.name),
+        (_, Some(reason)) => reason,
+        (_, None) => row.name.clone(),
+    };
     div()
         .h(px(ROW_HEIGHT))
+        .when(cfg!(windows), |line| line.flex_none())
         .px(px(Chrome::SPACE_INLINE))
         .flex()
         .items_center()
@@ -302,14 +375,22 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
                 .flex_1()
                 .min_w(px(0.0))
                 .overflow_hidden()
+                .when(cfg!(windows), |name| name.truncate().text_ellipsis_middle())
                 .child(row.name.clone())
-                .tooltip(tip(row.failure.clone().unwrap_or(row.name), ink)),
+                .tooltip(tip(help, ink)),
         )
         .when(!failed, |line| line.child(progress(row.fraction, ink)))
         .child(
             div()
                 .id(SharedString::from(format!("files-transfer-{id}")))
                 .size(px(Chrome::ICON))
+                .when(cfg!(windows), |action| {
+                    action
+                        .flex_none()
+                        .role(Role::Button)
+                        .aria_label(format!("{verb} transfer for {}", row.name))
+                        .debug_selector(move || format!("files-transfer-{id}"))
+                })
                 .flex()
                 .items_center()
                 .justify_center()

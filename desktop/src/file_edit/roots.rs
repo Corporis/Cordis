@@ -22,8 +22,15 @@ fn editing(support: &Path) -> PathBuf {
 }
 
 /// Where the edit copies are: what Settings ▸ Files shows.
+pub(super) fn support() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return dirs::data_local_dir().map(|path| path.join("Cordis"));
+    #[cfg(not(windows))]
+    cordis_desktop_core::storage::support_dir()
+}
+
 pub(crate) fn editing_location() -> Option<PathBuf> {
-    cordis_desktop_core::storage::support_dir().map(|support| editing(&support))
+    support().map(|support| editing(&support))
 }
 
 /// What the edit copies take on disk. Shown, never cleared by hand: a copy
@@ -130,7 +137,7 @@ fn remove_stranded(root: &Path) {
 /// nothing unsent are removed. `targets` are the hosts' profiles as they
 /// are now. Walks the directory: not for the window's thread.
 pub(crate) fn stranded_edits(targets: &[Target]) -> Option<(usize, PathBuf)> {
-    let support = cordis_desktop_core::storage::support_dir()?;
+    let support = support()?;
     let current = targets.iter().filter_map(|target| roots(&support, target)).map(|(_, root)| root);
     sweep_stranded(&editing(&support), &current.collect())
 }

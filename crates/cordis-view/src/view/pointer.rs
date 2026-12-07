@@ -39,6 +39,8 @@ pub(super) enum Cursor {
 pub(super) struct Pointer {
     /// A press began here and has not been released.
     pressing: bool,
+    #[cfg(windows)]
+    mouse_button: Option<MouseButton>,
     /// The button a program heard pressed. `None` while a drag selects instead.
     held: Option<PointerButton>,
     /// The last cell a move was reported at, so a pointer in one cell is quiet.
@@ -107,11 +109,19 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (x, y) = self.local(event.position);
+        let keys = event.modifiers;
+        let press = Press::of(keys, event.click_count);
+        #[cfg(windows)]
+        if let Some(owner) = self.pointer.mouse_button {
+            if owner != button {
+                return;
+            }
+            self.cancel_mouse_press(x, y, press);
+        }
         window.focus(&self.focus, cx);
         cx.emit(TerminalEvent::Pressed);
         self.pressed_at(event.position);
-        let (x, y) = self.local(event.position);
-        let keys = event.modifiers;
         if button == MouseButton::Left
             && keys.secondary(cx)
             && let Some(link) = self.link_at(x, y).filter(links::can_open)
@@ -125,7 +135,12 @@ impl TerminalView {
             cx.emit(TerminalEvent::ContextMenu(self.link_at(x, y)));
             return;
         }
-        self.press(pointer_button(button), x, y, Press::of(keys, event.click_count));
+        self.press(pointer_button(button), x, y, press);
+        #[cfg(windows)]
+        {
+            self.pointer.mouse_button = Some(button);
+            self.retry_skipped(cx);
+        }
     }
 
     /// A finger pressed and held on the terminal: its menu, over the link
@@ -170,13 +185,20 @@ impl TerminalView {
     ) {
         let (x, y) = self.local(event.position);
         let free = event.pressed_button.is_none();
+        let press = Press::of(event.modifiers, 0);
+        #[cfg(windows)]
+        if free {
+            self.cancel_mouse_press(x, y, press);
+        }
         if self.pointer.pressing {
-            self.moved(x, y, !free, Press::of(event.modifiers, 0));
+            self.moved(x, y, !free, press);
         } else if hovered && free {
-            self.moved(x, y, false, Press::of(event.modifiers, 0));
+            self.moved(x, y, false, press);
         }
         let active = hovered && free && !self.pointer.pressing && !self.is_covered(event.position);
         self.hover(event.position, active, event.modifiers.secondary(cx), cx);
+        #[cfg(windows)]
+        self.retry_skipped(cx);
     }
 
     /// The press ends wherever the pointer is; a drag that selected copies.
@@ -184,10 +206,34 @@ impl TerminalView {
         if !self.pointer.pressing {
             return;
         }
+        if let Some(text) = self.finish_mouse_press(event) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        #[cfg(windows)]
+        self.retry_skipped(cx);
+    }
+
+    pub(super) fn finish_mouse_press(&mut self, event: &MouseUpEvent) -> Option<String> {
+        #[cfg(windows)]
+        if self.pointer.mouse_button != Some(event.button) {
+            return None;
+        }
         let (x, y) = self.local(event.position);
         let press = Press::of(event.modifiers, event.click_count);
-        if let Some(text) = self.release(pointer_button(event.button), x, y, press) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        #[cfg(windows)]
+        if self.pointer.kind.is_some() {
+            self.moved(x, y, true, press);
+        }
+        self.release(pointer_button(event.button), x, y, press)
+    }
+
+    #[cfg(windows)]
+    fn cancel_mouse_press(&mut self, x: f32, y: f32, press: Press) {
+        if self.pointer.mouse_button.is_some()
+            && let Some(held) = std::mem::take(&mut self.pointer).held
+        {
+            let (row, column) = self.grid.cell_at(x, y);
+            self.report(held, PointerPhase::Release, row, column, press.modifiers());
         }
     }
 
@@ -199,6 +245,8 @@ impl TerminalView {
         let hovered = self.hitbox.as_ref().is_some_and(|hitbox| hitbox.is_hovered(window));
         let active = hovered && !self.pointer.pressing && !self.is_covered(position);
         self.hover(position, active, keys.secondary(cx), cx);
+        #[cfg(windows)]
+        self.retry_skipped(cx);
     }
 
     /// The link under the pointer, underlined whatever is held: every kind
@@ -297,7 +345,11 @@ impl TerminalView {
     }
 
     fn is_covered(&self, at: WindowPoint<Pixels>) -> bool {
-        self.covered.is_some_and(|covered| covered.contains(&at))
+        self.covered.iter().any(|covered| {
+            #[cfg(windows)]
+            let covered = &covered.bounds;
+            covered.contains(&at)
+        })
     }
 
     /// The link at a point of this view, if the text there names one.

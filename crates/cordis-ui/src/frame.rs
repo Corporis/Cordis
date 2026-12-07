@@ -2,8 +2,8 @@
 //!
 //! Origin is the top-left of the client area. Y grows downward. Units are
 //! points, the same points `Chrome` uses. A rect that would not be visible
-//! is omitted. Sizes that do not fit floor at zero; side columns keep the
-//! width they were given, and the canvas absorbs the rest.
+//! is omitted. The macOS columns keep their chosen width. In a narrow
+//! Windows window the columns fit around a minimum canvas.
 
 use crate::Chrome;
 
@@ -53,6 +53,7 @@ pub enum Role {
 /// Which band a region is. [`Kind::role`] is the layer that owns it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    AppMenu,
     TabStrip,
     DragStrip,
     TabSidebar,
@@ -72,7 +73,8 @@ pub enum Kind {
 impl Kind {
     pub fn role(self) -> Role {
         match self {
-            Self::TabStrip
+            Self::AppMenu
+            | Self::TabStrip
             | Self::DragStrip
             | Self::TabSidebar
             | Self::Divider
@@ -123,6 +125,7 @@ pub enum Side {
 /// few points and are not painted, matching the clear grab overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    AppMenu,
     Tab(usize),
     Close(usize),
     NewTab,
@@ -212,9 +215,12 @@ pub struct Workspace {
     pub inspector: bool,
     pub inspector_width: f32,
     pub tab_sidebar_width: f32,
-    /// Width of host-painted window chrome inside the client area.
-    /// macOS passes [`Chrome::TRAFFIC_LIGHTS`]. Windows passes 0.
+    /// Width of the native traffic lights or app menu on the leading side.
     pub leading_reserve: f32,
+    /// The window buttons share the trailing end of the tab strip.
+    pub caption_buttons: bool,
+    /// Fullscreen windows leave the title strip to the app menu and tabs.
+    pub fullscreen: bool,
     pub canvas: Canvas,
     /// The gear on the status bar. It opens the host's settings window.
     pub settings: bool,
@@ -234,16 +240,52 @@ impl Workspace {
             inspector_width: Chrome::INSPECTOR_IDEAL,
             tab_sidebar_width: Chrome::TAB_SIDEBAR_IDEAL,
             leading_reserve: Chrome::TRAFFIC_LIGHTS,
+            caption_buttons: false,
+            fullscreen: false,
             canvas: Canvas::Terminal,
             settings: true,
             form: Form::Desk,
         }
     }
 
-    /// The same chrome in a Windows client area. The caption is outside, so
-    /// the leading reserve is zero.
+    /// The Windows window buttons sit beside the tabs.
     pub fn windows(width: f32, height: f32) -> Self {
-        Self { leading_reserve: 0.0, ..Self::mac(width, height) }
+        Self {
+            leading_reserve: Chrome::APP_MENU_WIDTH,
+            caption_buttons: true,
+            ..Self::mac(width, height)
+        }
+    }
+
+    pub fn shows_caption_controls(&self) -> bool {
+        self.caption_buttons && !self.fullscreen
+    }
+
+    /// The displayed width of a desktop column after fitting the window.
+    pub fn column_width(&self, side: Side) -> f32 {
+        let (sidebar, inspector) = self.columns();
+        match side {
+            Side::Leading => sidebar,
+            Side::Trailing => inspector,
+        }
+    }
+
+    fn columns(&self) -> (f32, f32) {
+        let sidebar = if self.tab_bar && !self.zen && self.placement == Placement::Vertical {
+            clamp_range(self.tab_sidebar_width, Chrome::TAB_SIDEBAR_MIN, Chrome::TAB_SIDEBAR_MAX)
+        } else {
+            0.0
+        };
+        let inspector = if self.inspector && !self.zen {
+            clamp_range(self.inspector_width, Chrome::INSPECTOR_MIN, Chrome::INSPECTOR_MAX)
+        } else {
+            0.0
+        };
+        if self.caption_buttons {
+            fit_windows_columns(finite_nonneg(self.width), sidebar, inspector)
+        } else {
+            (sidebar, inspector)
+        }
     }
 }
 
@@ -272,7 +314,7 @@ impl Frame {
     }
 }
 
-/// Lay out one workspace. Columns keep their clamped width. The canvas floors at zero.
+/// Lay out one workspace and its visible controls.
 pub fn layout(workspace: &Workspace, tabs: &[Tab]) -> Frame {
     let width = finite_nonneg(workspace.width);
     let height = finite_nonneg(workspace.height);
@@ -289,21 +331,36 @@ pub fn layout(workspace: &Workspace, tabs: &[Tab]) -> Frame {
     let reserve = finite_nonneg(workspace.leading_reserve).min(width);
 
     let show_tabs = workspace.tab_bar && !workspace.zen;
-    let horizontal = show_tabs && workspace.placement == Placement::Horizontal;
-    let sidebar = if show_tabs && workspace.placement == Placement::Vertical {
-        clamp_range(workspace.tab_sidebar_width, Chrome::TAB_SIDEBAR_MIN, Chrome::TAB_SIDEBAR_MAX)
-    } else {
-        0.0
-    };
-    let inspector = if workspace.inspector && !workspace.zen {
-        clamp_range(workspace.inspector_width, Chrome::INSPECTOR_MIN, Chrome::INSPECTOR_MAX)
-    } else {
-        0.0
-    };
+    let (sidebar, inspector) = workspace.columns();
+    let horizontal = show_tabs && sidebar == 0.0;
 
-    push(&mut frame, Kind::Platform, Rect::new(0.0, 0.0, reserve, top));
-    let strip = Rect::new(reserve, 0.0, (width - reserve).max(0.0), top);
+    let leading = Rect::new(0.0, 0.0, reserve, top);
+    if workspace.caption_buttons {
+        push(&mut frame, Kind::AppMenu, leading);
+        if leading.area() > 0.0 {
+            frame.hits.push((Hit::AppMenu, leading));
+        }
+    } else {
+        push(&mut frame, Kind::Platform, leading);
+    }
+    let caption_controls = workspace.shows_caption_controls();
+    let buttons = if caption_controls {
+        (3.0 * Chrome::CAPTION_BUTTON_WIDTH).min(width - reserve)
+    } else {
+        0.0
+    };
+    let remaining = width - reserve - buttons;
+    let drag = if horizontal && caption_controls {
+        Chrome::WINDOWS_DRAG_WIDTH.min(remaining)
+    } else {
+        0.0
+    };
+    let strip = Rect::new(reserve, 0.0, remaining - drag, top);
     push(&mut frame, if horizontal { Kind::TabStrip } else { Kind::DragStrip }, strip);
+    if drag > 0.0 {
+        push(&mut frame, Kind::DragStrip, Rect::new(strip.x + strip.width, 0.0, drag, top));
+    }
+    push(&mut frame, Kind::Platform, Rect::new(width - buttons, 0.0, buttons, top));
 
     let mut x = 0.0;
     if sidebar > 0.0 {
@@ -316,10 +373,7 @@ pub fn layout(workspace: &Workspace, tabs: &[Tab]) -> Frame {
         x += Chrome::HAIRLINE;
     }
 
-    let span = |column: f32| {
-        if column > 0.0 { column + Chrome::HAIRLINE } else { 0.0 }
-    };
-    let canvas_w = (width - span(sidebar) - span(inspector)).max(0.0);
+    let canvas_w = (width - column_span(sidebar) - column_span(inspector)).max(0.0);
     let canvas = Rect::new(x, body_y, canvas_w, body_h);
     let canvas_kind = match workspace.canvas {
         Canvas::Terminal => Kind::Terminal,
@@ -369,6 +423,25 @@ pub fn layout(workspace: &Workspace, tabs: &[Tab]) -> Frame {
     }
 
     frame
+}
+
+fn column_span(width: f32) -> f32 {
+    if width > 0.0 { width + Chrome::HAIRLINE } else { 0.0 }
+}
+
+fn fit_windows_columns(width: f32, sidebar: f32, inspector: f32) -> (f32, f32) {
+    let available = (width - Chrome::WINDOWS_CANVAS_MIN).max(0.0);
+    let inspector_min = column_span(Chrome::INSPECTOR_MIN.min(inspector));
+    let sidebar_min = column_span(Chrome::TAB_SIDEBAR_MIN.min(sidebar));
+    // At the narrowest widths the tabs move into the title bar and the
+    // inspector stays next to the terminal.
+    let sidebar = if available >= sidebar_min + inspector_min {
+        sidebar.min((available - inspector_min - Chrome::HAIRLINE).max(0.0))
+    } else {
+        0.0
+    };
+    let inspector = inspector.min((available - column_span(sidebar) - Chrome::HAIRLINE).max(0.0));
+    (sidebar, inspector)
 }
 
 fn place_row(
@@ -560,11 +633,64 @@ mod tests {
     }
 
     #[test]
-    fn windows_has_no_traffic_light_reserve() {
+    fn windows_caption_buttons_share_the_tab_strip() {
         let frame = layout(&Workspace::windows(1100.0, 700.0), &[]);
-        assert!(frame.region(Kind::Platform).is_none());
-        assert_eq!(kind(&frame, Kind::TabStrip), Rect::new(0.0, 0.0, 1100.0, 32.0));
+        let buttons = 3.0 * Chrome::CAPTION_BUTTON_WIDTH;
+        let menu = Chrome::APP_MENU_WIDTH;
+        assert_eq!(kind(&frame, Kind::Platform), Rect::new(1100.0 - buttons, 0.0, buttons, 32.0));
+        assert_eq!(
+            kind(&frame, Kind::TabStrip),
+            Rect::new(menu, 0.0, 1100.0 - menu - buttons - Chrome::WINDOWS_DRAG_WIDTH, 32.0)
+        );
+        assert_eq!(kind(&frame, Kind::DragStrip).width, Chrome::WINDOWS_DRAG_WIDTH);
+        assert_eq!(frame.hit_test(menu / 2.0, 16.0), Some(Hit::AppMenu));
         assert_eq!(kind(&frame, Kind::Terminal).width, 1100.0);
+    }
+
+    #[test]
+    fn windows_fullscreen_gives_the_caption_space_to_the_tabs() {
+        let mut workspace = Workspace::windows(1100.0, 700.0);
+        workspace.fullscreen = true;
+        let frame = layout(&workspace, &[]);
+        let menu = Chrome::APP_MENU_WIDTH;
+        assert_eq!(kind(&frame, Kind::TabStrip), Rect::new(menu, 0.0, 1100.0 - menu, 32.0));
+        assert!(frame.region(Kind::Platform).is_none());
+        assert!(frame.region(Kind::DragStrip).is_none());
+        assert_eq!(frame.hit_test(menu / 2.0, 16.0), Some(Hit::AppMenu));
+    }
+
+    #[test]
+    fn narrow_windows_preserve_the_canvas_and_keep_tabs_and_inspector_available() {
+        let mut workspace =
+            Workspace::windows(Chrome::WINDOWS_MIN_WIDTH, Chrome::WINDOWS_MIN_HEIGHT);
+        workspace.placement = Placement::Vertical;
+        workspace.inspector = true;
+        workspace.tab_sidebar_width = Chrome::TAB_SIDEBAR_MAX;
+        workspace.inspector_width = Chrome::INSPECTOR_MAX;
+
+        let narrow = layout(&workspace, &[Tab::new("shell").selected()]);
+        assert!(narrow.region(Kind::TabSidebar).is_none());
+        assert!(narrow.region(Kind::TabStrip).is_some());
+        assert_eq!(kind(&narrow, Kind::Terminal).width, Chrome::WINDOWS_CANVAS_MIN);
+        let inspector = kind(&narrow, Kind::Plugin);
+        assert!(inspector.width >= Chrome::INSPECTOR_MIN);
+        assert_eq!(inspector.x + inspector.width, workspace.width);
+        assert!(narrow.hits.iter().any(|(hit, _)| *hit == Hit::NewTab));
+
+        workspace.inspector = false;
+        let narrow_without_inspector = layout(&workspace, &[]);
+        assert!(narrow_without_inspector.region(Kind::TabSidebar).is_some());
+        assert_eq!(
+            kind(&narrow_without_inspector, Kind::Terminal).width,
+            Chrome::WINDOWS_CANVAS_MIN
+        );
+
+        workspace.inspector = true;
+        workspace.width = Chrome::WINDOW_WIDTH;
+        let wide = layout(&workspace, &[]);
+        assert_eq!(kind(&wide, Kind::TabSidebar).width, Chrome::TAB_SIDEBAR_MAX);
+        assert_eq!(kind(&wide, Kind::Plugin).width, Chrome::INSPECTOR_MAX);
+        assert!(wide.region(Kind::TabStrip).is_none());
     }
 
     #[test]

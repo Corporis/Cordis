@@ -1,4 +1,4 @@
-//! On a Mac, plugins' web pages: the one covering the inspector or its
+//! Plugins' native web pages: the one covering the inspector or its
 //! popup, and those running unseen behind it.
 
 use std::collections::HashMap;
@@ -9,9 +9,13 @@ use cordis_desktop_core::plugins::POPUP_SIZE_KEY;
 use cordis_desktop_core::split::PaneId;
 use cordis_desktop_core::sync::lock;
 use cordis_desktop_core::web_plugins::{PageCall, WebPage};
+#[cfg(windows)]
+use cordis_view::SurfaceOverlay;
 use gpui::{Context, Window};
 
 use super::Plugins;
+#[cfg(windows)]
+use super::popup::PopupLayout;
 use super::popup::{POPUP_HEIGHTS, POPUP_WIDTHS, popup_height};
 use crate::platform::{self, PageView};
 use crate::workspace::Desktop;
@@ -91,6 +95,12 @@ impl PageState {
         }
     }
 
+    #[cfg(windows)]
+    pub(super) fn take_popup_escape(&self) -> bool {
+        self.web_view.as_ref().is_some_and(PageView::take_popup_escape)
+            && self.web_page.as_ref().is_some_and(|page| self.showing(page, true))
+    }
+
     /// The allocation behind `call`. A trait-object pointer is fat, so the
     /// data address is what distinguishes one attachment from the next.
     fn call_key(call: &Arc<dyn PageCall>) -> usize {
@@ -115,9 +125,27 @@ impl PageState {
     }
 
     /// Opens `page` over `rect`; one that will not open is not tried again.
-    fn open(&mut self, window: &Window, page: WebPage, rect: cordis_ui::Rect, popup: bool) {
+    fn open(
+        &mut self,
+        window: &Window,
+        page: WebPage,
+        rect: cordis_ui::Rect,
+        popup: bool,
+        #[cfg(windows)] overlays: &[SurfaceOverlay],
+        #[cfg(windows)] look: platform::PageLook,
+    ) {
         self.hide();
-        match PageView::open(window, &page, rect, false, popup) {
+        match PageView::open(
+            window,
+            &page,
+            rect,
+            false,
+            popup,
+            #[cfg(windows)]
+            overlays,
+            #[cfg(windows)]
+            Some(look),
+        ) {
             Ok(view) => {
                 self.web_view_for = Some((page, popup));
                 self.web_view = Some(view);
@@ -131,13 +159,26 @@ impl PageState {
     }
 
     /// Moves the open view to `rect`.
-    fn place(&mut self, rect: cordis_ui::Rect) {
+    fn place(
+        &mut self,
+        rect: cordis_ui::Rect,
+        window: &Window,
+        #[cfg(windows)] overlays: &[SurfaceOverlay],
+        #[cfg(windows)] look: platform::PageLook,
+    ) {
         let Some(view) = self.web_view.as_mut() else { return };
-        view.place(rect);
+        #[cfg(windows)]
+        view.set_look(look);
+        view.place(
+            rect,
+            window,
+            #[cfg(windows)]
+            overlays,
+        );
         // It waited for the network rules and they never came: it is a
         // page that failed to open, like any other.
         if view.refused() {
-            eprintln!("cordis-desktop: plugin page: content rule list did not compile");
+            eprintln!("cordis-desktop: plugin page could not apply its isolation rules");
             if let Some(page) = self.web_page.clone() {
                 self.web_failed = Some((page.root, page.entry, Self::call_key(&page.call)));
             }
@@ -252,8 +293,35 @@ impl Desktop {
                 .map(|height| (anchor, menu_rect(anchor, status, width, height)));
         };
         let plugin = self.plugins.inspector.as_ref()?;
-        let (preferred_width, preferred_height) = self
-            .plugins
+        #[cfg(windows)]
+        let rect = {
+            let size = self
+                .plugins
+                .popup_drag
+                .as_ref()
+                .map(super::popup::PopupDrag::size)
+                .unwrap_or_else(|| self.preferred_popup_size(plugin, page));
+            PopupLayout::new(anchor, width).rect(size)
+        };
+        #[cfg(not(windows))]
+        let rect = {
+            let (preferred_width, preferred_height) = self.preferred_popup_size(plugin, page);
+            let panel_width = preferred_width.min((width - 16.0).max(0.0));
+            let panel_height = preferred_height.min((status.y - 12.0).max(0.0));
+            let x = (anchor.x + anchor.width * 0.5 - panel_width * 0.5)
+                .clamp(8.0, (width - panel_width - 8.0).max(8.0));
+            cordis_ui::Rect {
+                x,
+                y: status.y - panel_height - 4.0,
+                width: panel_width,
+                height: panel_height,
+            }
+        };
+        Some((anchor, rect))
+    }
+
+    pub(super) fn preferred_popup_size(&self, plugin: &str, page: &WebPage) -> (f32, f32) {
+        self.plugins
             .popup_sizes
             .get(plugin)
             .copied()
@@ -266,27 +334,19 @@ impl Desktop {
             })
             .unwrap_or_else(|| {
                 let content = page.call.panel_height().unwrap_or(POPUP_CONTENT_HEIGHT);
-                (POPUP_WIDTH, popup_height(content + 16.0))
-            });
-        let panel_width = preferred_width.min((width - 16.0).max(0.0));
-        let panel_height = preferred_height.min((status.y - 12.0).max(0.0));
-        let x = (anchor.x + anchor.width * 0.5 - panel_width * 0.5)
-            .clamp(8.0, (width - panel_width - 8.0).max(8.0));
-        let rect = cordis_ui::Rect {
-            x,
-            y: status.y - panel_height - 4.0,
-            width: panel_width,
-            height: panel_height,
-        };
-        Some((anchor, rect))
+                (POPUP_WIDTH, popup_height(content + crate::canvas::PAGE_POPUP_HEADER))
+            })
     }
 
     /// Lays the open page over `rect`. No rect, or no page, removes the view.
     pub(crate) fn place_plugin_page(
         &mut self,
         rect: Option<cordis_ui::Rect>,
-        obscured: bool,
+        #[cfg(target_os = "macos")] obscured: bool,
+        #[cfg(windows)] interactive: bool,
         window: &Window,
+        #[cfg(windows)] overlays: &[SurfaceOverlay],
+        #[cfg(windows)] look: platform::PageLook,
     ) {
         self.place_background_pages(window);
         let pages = &mut self.plugins.pages;
@@ -300,19 +360,47 @@ impl Desktop {
         }
         let popup = self.plugins.popup_anchor.is_some();
         let same = pages.showing(page, popup);
+        #[cfg(target_os = "macos")]
         if obscured {
             if same && let Some(view) = pages.web_view.as_mut() {
-                view.place(cordis_ui::Rect { width: 0.0, ..rect });
+                view.place(cordis_ui::Rect { width: 0.0, ..rect }, window);
             } else {
                 pages.hide();
             }
             return;
         }
         if same {
-            pages.place(rect);
+            pages.place(
+                rect,
+                window,
+                #[cfg(windows)]
+                overlays,
+                #[cfg(windows)]
+                look,
+            );
         } else {
             let page = page.clone();
-            pages.open(window, page, rect, popup);
+            pages.open(
+                window,
+                page,
+                rect,
+                popup,
+                #[cfg(windows)]
+                overlays,
+                #[cfg(windows)]
+                look,
+            );
+        }
+        #[cfg(windows)]
+        if let Some(view) = &pages.web_view {
+            view.set_interactive(interactive);
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_plugin_tooltip(&mut self, tooltip: Option<SurfaceOverlay>, window: &Window) {
+        if let Some(view) = &mut self.plugins.pages.web_view {
+            view.set_tooltip_overlay(tooltip, window);
         }
     }
 
@@ -333,17 +421,30 @@ impl Desktop {
                 let page =
                     package.and_then(|package| package.background_page(self.plugins.host(&id)));
                 let view = page.and_then(|page| {
-                    PageView::open(window, &page, rect, true, false)
-                        .map_err(|error| {
-                            eprintln!("cordis-desktop: plugin background page: {error}")
-                        })
-                        .ok()
+                    PageView::open(
+                        window,
+                        &page,
+                        rect,
+                        true,
+                        false,
+                        #[cfg(windows)]
+                        &[],
+                        #[cfg(windows)]
+                        None,
+                    )
+                    .map_err(|error| eprintln!("cordis-desktop: plugin background page: {error}"))
+                    .ok()
                 });
                 self.plugins.pages.background_pages.insert(id, view);
             }
         }
         for view in self.plugins.pages.background_pages.values_mut().flatten() {
-            view.place(rect);
+            view.place(
+                rect,
+                window,
+                #[cfg(windows)]
+                &[],
+            );
         }
     }
 }

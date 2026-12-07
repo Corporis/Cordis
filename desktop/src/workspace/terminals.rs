@@ -42,12 +42,16 @@ impl Desktop {
                     wheeled.update(cx, |this, _| this.plugins.claim_wheel(id, plugin_wheel(wheel)));
                 claimed.map_or(WheelRoute::Pass, route)
             });
-            view.set_link_tip(move |hint, _, cx| {
+            let link_tip = move |hint: &str, _: &mut Window, cx: &mut App| {
                 let ink = desktop
                     .upgrade()
                     .map_or_else(|| Ink::for_dark(true), |this| this.read(cx).ink(cx));
                 cordis_ui_gpui::tip_card(ink, hint).into_any_element()
-            });
+            };
+            #[cfg(windows)]
+            view.set_rounded_link_tip(gpui::px(cordis_ui::Chrome::POPOVER_RADIUS), link_tip);
+            #[cfg(not(windows))]
+            view.set_link_tip(link_tip);
         });
         let ended = session.clone();
         let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
@@ -77,7 +81,13 @@ impl Desktop {
                 self.found_changed(id, cx);
                 self.guard_changed(id, cx);
             }
-            TerminalEvent::Ended(_) => self.stopped(id, session, window, cx),
+            TerminalEvent::Ended(_) => {
+                self.stopped(id, session, window, cx);
+                #[cfg(windows)]
+                if self.terminals.live(id).is_some_and(|pane| Arc::ptr_eq(&pane.session, session)) {
+                    self.terminal_progress(id, None, cx);
+                }
+            }
             TerminalEvent::LinkActivated(link) => self.open_link(id, link, cx),
             TerminalEvent::ContextMenu(link) => {
                 self.select(id, cx);
@@ -95,7 +105,18 @@ impl Desktop {
             // (`refreshLabels`), not from the title a program sets.
             TerminalEvent::TitleChanged(_) => {}
             TerminalEvent::Notice(notice) => self.terminal_notice(id, notice, cx),
-            TerminalEvent::Progress(progress) => self.terminal_progress(id, *progress, cx),
+            TerminalEvent::Progress(progress) => {
+                #[cfg(windows)]
+                if !self.is_live(id)
+                    || !self
+                        .terminals
+                        .live(id)
+                        .is_some_and(|pane| Arc::ptr_eq(&pane.session, session))
+                {
+                    return;
+                }
+                self.terminal_progress(id, *progress, cx);
+            }
             TerminalEvent::Zoom(step) => self.step_text_size(Some(*step), cx),
             TerminalEvent::Picked(text) => {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
@@ -136,13 +157,13 @@ impl Desktop {
     /// Paths on the shell's machine, typed at its prompt as words, with no
     /// Return, behind any key still waiting for it.
     pub(crate) fn paste_paths(&self, pane: PaneId, paths: &[String]) {
-        let text = cordis_plugin::text::shell_words(paths);
-        if text.is_empty() {
-            return;
-        }
         let Some(session) = self.terminals.live(pane).map(|target| target.session.clone()) else {
             return;
         };
+        let text = cordis_desktop_core::dropped::words_for_session(paths, &session);
+        if text.is_empty() {
+            return;
+        }
         let waits = self.plugins.input_waits(pane);
         self.plugins.dispatch_key(pane, Input::Paste(text), waits, move |input| {
             if let Err(error) = session.send(&input) {
@@ -200,7 +221,7 @@ impl Desktop {
 
     /// How every terminal is drawn now.
     pub(crate) fn terminal_style(&self, cx: &App) -> TerminalStyle {
-        crate::pane::style(self.appearance, self.window_dark, self.ink(cx).accent)
+        crate::pane::style(self.terminal_appearance(), self.window_dark, self.ink(cx).accent)
     }
 
     /// Settings, the window's light or dark, or the chrome's accent changed.
@@ -213,7 +234,7 @@ impl Desktop {
 
     /// The palette's background under the terminals, and how opaque.
     pub(crate) fn backdrop(&self) -> (u32, f32) {
-        crate::pane::backdrop(self.appearance, self.window_dark)
+        crate::pane::backdrop(self.terminal_appearance(), self.window_dark)
     }
 
     /// Whether the keyboard is the workspace's: the window's own focus or a
@@ -226,6 +247,15 @@ impl Desktop {
     /// The keyboard follows the terminal on screen: while the workspace has
     /// it, the shown terminal's view does, wherever the selection moved.
     pub(crate) fn follow_focus(&self, window: &mut Window, cx: &mut App) {
+        #[cfg(windows)]
+        {
+            let chrome = self.chrome.read(cx);
+            if chrome.tabs_have_focus(window)
+                && (chrome.tabs.is_empty() || chrome.workspace.zen || !chrome.workspace.tab_bar)
+            {
+                window.focus(&self.focus, cx);
+            }
+        }
         let Some(shown) = self.shown().and_then(|id| self.terminals.live(id)) else { return };
         let target = shown.view.focus_handle(cx);
         if !target.is_focused(window) && self.has_keyboard(window, cx) {

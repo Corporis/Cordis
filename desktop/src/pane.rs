@@ -17,7 +17,12 @@ use gpui::{Entity, Subscription};
 pub(crate) use self::fonts::{faces as font_faces, import as import_font};
 #[cfg(feature = "snapshot")]
 pub(crate) use self::look::style_in;
-pub(crate) use self::look::{apply_window_look, backdrop, glass, style, window_background};
+#[cfg(windows)]
+pub(crate) use self::look::{WindowScheme, track_native_frame};
+pub(crate) use self::look::{
+    apply_window_look, backdrop, effective_window_appearance, glass, style,
+    system_window_appearance, window_background,
+};
 
 pub struct Pane {
     pub session: Arc<TerminalSession>,
@@ -51,7 +56,11 @@ impl Pane {
 
     /// Files dropped on a shell on this machine: their paths, typed.
     pub fn type_paths(&self, paths: &[&Path]) {
-        let Some(text) = cordis_desktop_core::dropped::typed(paths) else { return };
+        let paths: Vec<_> = paths.iter().map(|path| path.to_string_lossy().into_owned()).collect();
+        let text = cordis_desktop_core::dropped::words_for_session(&paths, &self.session);
+        if text.is_empty() {
+            return;
+        }
         if let Err(error) = self.session.send(&Input::Paste(text)) {
             eprintln!("cordis-desktop: drop: {error}");
         }

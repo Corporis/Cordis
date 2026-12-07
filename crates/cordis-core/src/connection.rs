@@ -232,7 +232,7 @@ impl Connection {
                 // At home, as `sshd` starts it. Left alone it would start
                 // wherever this process is, which for an application the
                 // Finder launched is `/` — and `.` would be the whole disk.
-                let mut command = Command::new(server);
+                let mut command = Command::new(server.to_string_lossy());
                 if let Some(home) = std::env::home_dir() {
                     command = command.directory(home);
                 }
@@ -336,6 +336,7 @@ fn shell_command(command: &str) -> Command {
 
 /// Where OpenSSH installs its SFTP server: macOS first, then the Linux
 /// distributions' layouts.
+#[cfg(not(windows))]
 const LOCAL_SFTP_SERVERS: &[&str] = &[
     "/usr/libexec/sftp-server",
     "/usr/lib/openssh/sftp-server",
@@ -346,8 +347,21 @@ const LOCAL_SFTP_SERVERS: &[&str] = &[
 /// This machine's SFTP server, if it has one. Found by path rather than by
 /// `PATH`, because it is not a program anyone runs by name — `sshd` starts
 /// it from a fixed location, and so do we.
-fn local_sftp_server() -> Option<&'static str> {
-    LOCAL_SFTP_SERVERS.iter().copied().find(|path| std::path::Path::new(path).is_file())
+fn local_sftp_server() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    #[cfg(not(windows))]
+    let candidates = LOCAL_SFTP_SERVERS.iter().copied().map(PathBuf::from);
+    #[cfg(windows)]
+    let candidates = [
+        ("SystemRoot", r"System32\OpenSSH\sftp-server.exe"),
+        ("ProgramFiles", r"OpenSSH\sftp-server.exe"),
+    ]
+    .into_iter()
+    .filter_map(|(directory, relative)| {
+        let directory = PathBuf::from(std::env::var_os(directory)?);
+        directory.is_absolute().then(|| directory.join(relative))
+    });
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 /// A command's input and output, held open.
@@ -413,7 +427,7 @@ fn ended(shell: &mut Option<Shell>) -> Result<&mut Shell, ConnectionError> {
     shell.as_mut().ok_or_else(|| ConnectionError::new("the channel has been closed"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::forward::Forwards;
@@ -434,7 +448,8 @@ mod tests {
     #[tokio::test]
     async fn a_command_that_runs_too_long_times_out() {
         let lease = local_lease().await;
-        let result = lease.execute_within("sleep 5", Duration::from_millis(50)).await;
+        let command = if cfg!(windows) { "ping -n 6 127.0.0.1" } else { "sleep 5" };
+        let result = lease.execute_within(command, Duration::from_millis(50)).await;
         assert!(matches!(result, Err(CordisError::TimedOut { millis: 50 })), "{result:?}");
     }
 

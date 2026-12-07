@@ -39,7 +39,7 @@ impl Desktop {
         if record.attention.progress != progress {
             record.attention.progress = progress;
             self.sync_tab_chips(cx);
-            self.show_dock_progress();
+            self.show_system_progress();
             self.publish_living(cx);
         }
     }
@@ -103,12 +103,15 @@ impl Desktop {
             .is_some_and(|page| self.broadcasting.contains(&page.id))
     }
 
-    /// The Dock's badge brought up to date with every terminal's work.
-    pub(crate) fn show_dock_progress(&self) {
+    /// Show terminal progress on the Dock or taskbar.
+    pub(super) fn show_system_progress(&self) {
         let all = self
             .terminals
             .ids()
             .filter_map(|id| self.terminals.get(id).and_then(|record| record.attention.progress));
+        #[cfg(windows)]
+        crate::platform::show_taskbar_progress(all);
+        #[cfg(not(windows))]
         crate::platform::dock_badge(dock_label(all).as_deref());
     }
 
@@ -154,7 +157,7 @@ impl Desktop {
     }
 
     /// A terminal's notification, clicked.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     pub(crate) fn activate_terminal_notification(
         &mut self,
         key: u64,
@@ -165,7 +168,7 @@ impl Desktop {
         if self.terminals.get(id).is_none() {
             return;
         }
-        // After Hide the window is ordered out and off the Dock: bring both back.
+        // Bring back the workspace even when it has been hidden.
         crate::platform::reveal();
         window.activate_window();
         self.show_pane(id, cx);
@@ -179,8 +182,8 @@ impl Desktop {
 
     /// The system's notification, once it allows them: the terminal and its
     /// host for a title, the program's words for the body.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn notify_terminal(&self, id: PaneId, notice: &Notice, cx: &mut Context<Self>) {
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
+    fn notify_terminal(&self, id: PaneId, notice: &Notice, _cx: &mut Context<Self>) {
         let terminal = self.title_of(id).unwrap_or_default();
         let host = self.host_name(id);
         let title = if terminal.is_empty() { host } else { format!("{terminal} — {host}") };
@@ -191,18 +194,23 @@ impl Desktop {
             Notice::Message { title, body } => format!("{title}: {body}"),
             Notice::Finished(took) => format!("Done in {}", took_text(*took)),
         };
-        let (allowed, answer) = tokio::sync::oneshot::channel();
-        crate::platform::notifications::permission(true, allowed);
-        cx.spawn(async move |_, _| {
-            if answer.await == Ok(true) {
-                crate::platform::notifications::deliver_terminal(id.0, &title, &body);
-            }
-        })
-        .detach();
+        #[cfg(windows)]
+        crate::platform::notifications::deliver_terminal(id.0, &title, &body);
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            let (allowed, answer) = tokio::sync::oneshot::channel();
+            crate::platform::notifications::permission(true, allowed);
+            _cx.spawn(async move |_, _| {
+                if answer.await == Ok(true) {
+                    crate::platform::notifications::deliver_terminal(id.0, &title, &body);
+                }
+            })
+            .detach();
+        }
     }
 
     /// No system notifications here yet: the chip's dot is what is said.
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     fn notify_terminal(&self, _: PaneId, _: &Notice, _: &mut Context<Self>) {}
 }
 
@@ -217,7 +225,7 @@ const LONG_COMMAND: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a command ran, as a notification says it: `42s`, `3m 05s`,
 /// `1h 02m`.
-#[cfg_attr(not(any(target_os = "macos", target_os = "ios")), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "ios", windows)), allow(dead_code))]
 fn took_text(took: std::time::Duration) -> String {
     let seconds = took.as_secs();
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
@@ -230,6 +238,7 @@ fn took_text(took: std::time::Duration) -> String {
 /// The Dock's badge for the work under way in every terminal: `!` when
 /// any failed, else the least done, as a percent. Work that does not say
 /// how far it is shows nothing; the chips already do.
+#[cfg(any(not(windows), test))]
 pub(super) fn dock_label(all: impl Iterator<Item = Progress>) -> Option<String> {
     let mut least: Option<u8> = None;
     for progress in all {

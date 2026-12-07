@@ -97,3 +97,102 @@ async fn a_veil_fades_everything_toward_the_page() {
     assert_eq!((red, blue, alpha), (0, 0, 255));
     assert!((100..220).contains(&green), "green, faded toward black: {green}");
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn fading_over_glass_leaves_blank_pixels_clear_and_fades_the_caret() {
+    use cordis_render::{Caret, CursorQuad};
+
+    let mut renderer = match TerminalRenderer::offscreen(SIZE).await {
+        Ok(renderer) => renderer,
+        Err(RenderError::NoAdapter) => {
+            eprintln!("readback: skipped, no GPU adapter on this machine");
+            return;
+        }
+        Err(error) => panic!("offscreen renderer: {error}"),
+    };
+    let mut list = DrawList {
+        background: Rgba::new(0.13, 0.21, 0.39, 0.0),
+        rects: vec![BgRect { x: 16.0, y: 0.0, width: 16.0, height: 16.0, color: GREEN }],
+        cursor: Some(CursorQuad {
+            x: 16.0,
+            y: 0.0,
+            width: 2.0,
+            height: 16.0,
+            color: RED,
+            shape: Caret::Beam,
+        }),
+        ..DrawList::default()
+    };
+    for (veil, alpha) in [(0.0, 255), (0.4, 153), (0.0, 255)] {
+        list.veil = veil;
+        assert!(renderer.render(&list).unwrap());
+        let rgba = renderer.read_pixels().unwrap();
+        assert_eq!(pixel(&rgba, 4, 8), [0; 4], "blank pixels at veil {veil}");
+        assert_eq!(pixel(&rgba, 24, 8), [0, alpha, 0, alpha], "cell at veil {veil}");
+        assert_eq!(pixel(&rgba, 17, 8), [alpha, 0, 0, alpha], "caret at veil {veil}");
+    }
+}
+
+#[tokio::test]
+#[cfg(windows)]
+async fn the_emoji_preference_paints_latin_chinese_and_color_emoji_on_the_same_row() {
+    use cordis_render::TextRun;
+
+    let size = SurfaceSize { width: 256, height: 48 };
+    let mut renderer = match TerminalRenderer::offscreen(size).await {
+        Ok(renderer) => renderer,
+        Err(RenderError::NoAdapter) => {
+            eprintln!("readback: skipped, no GPU adapter on this machine");
+            return;
+        }
+        Err(error) => panic!("offscreen renderer: {error}"),
+    };
+    renderer.set_fonts(String::new(), "Segoe UI Emoji".into());
+    let metrics = renderer.measure(20.0).expect("measure with an emoji-only face");
+    let white = Rgba::new(1.0, 1.0, 1.0, 1.0);
+    let black = Rgba::new(0.0, 0.0, 0.0, 1.0);
+    let fragments = [("PS", 0, 2), ("中文", 2, 4), ("😀", 6, 2)];
+    let list = DrawList {
+        background: black,
+        texts: fragments
+            .iter()
+            .map(|(text, start, columns)| TextRun {
+                font_size: metrics.size,
+                cell_width: metrics.cell_width,
+                x: 8.0 + metrics.cell_x(*start),
+                y: 8.0,
+                width: metrics.cells_width(*columns),
+                height: metrics.line_height,
+                text: (*text).into(),
+                color: white,
+                bold: false,
+                italic: false,
+                underline: false,
+                underline_color: None,
+                strikethrough: false,
+            })
+            .collect(),
+        ..DrawList::default()
+    };
+    assert!(renderer.render(&list).unwrap());
+    let rgba = renderer.read_pixels().unwrap();
+    for (text, start, columns) in fragments {
+        let left = 8 + metrics.cell_x(start) as usize;
+        let right = left + metrics.cells_width(columns) as usize;
+        let area = rgba
+            .chunks_exact(size.width as usize * 4)
+            .flat_map(|row| row[left * 4..right * 4].chunks_exact(4));
+        let colored = text == "😀";
+        assert!(
+            area.into_iter().any(|pixel| {
+                if colored {
+                    pixel[0] != pixel[1] || pixel[1] != pixel[2]
+                } else {
+                    pixel[0] > 64 && pixel[0] == pixel[1] && pixel[1] == pixel[2]
+                }
+            }),
+            "no painted glyphs for {text}"
+        );
+    }
+}

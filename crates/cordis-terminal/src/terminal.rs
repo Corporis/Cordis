@@ -356,9 +356,9 @@ impl Terminal {
         self.display.take_captured()
     }
 
-    /// The directory the far side's shell last reported, by `OSC 7` or
-    /// iTerm's `OSC 1337 ; CurrentDir`. `None` until one does: a shell
-    /// without integration says nothing, and nothing is guessed.
+    /// The directory the far side's shell last reported through `OSC 7`,
+    /// ConEmu's `OSC 9 ; 9` on Windows, or iTerm's `OSC 1337 ; CurrentDir`.
+    /// `None` until the shell reports a path.
     ///
     /// It is the *shell's* directory. A program started from it — an agent,
     /// an editor — may have moved since, and says nothing unless it too

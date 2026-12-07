@@ -34,7 +34,7 @@ pub mod diagnostics;
 pub use draw::{
     BgRect, Cell, CellSpan, CursorQuad, DrawList, ImageQuad, Overlay, Rgba, TextRun, handle_knobs,
 };
-pub use fonts::{FontFace, font_faces, register_font};
+pub use fonts::{FontFace, font_faces, register_font, resolve_fonts};
 pub use frame::{Caret, Frame, Image, Name, Paint, Row, Run, RunStyle, Underline};
 pub use layout::{prepare, prepare_with_overlay};
 pub use metrics::FontMetrics;

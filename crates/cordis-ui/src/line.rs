@@ -189,11 +189,40 @@ impl Line {
         self.text.len()
     }
 
-    fn move_to(&mut self, to: usize, extend: bool) {
+    /// Moves to a byte offset, preserving the anchor when extending a selection.
+    pub fn move_to(&mut self, to: usize, extend: bool) {
+        let to = self.text.floor_char_boundary(to);
         self.head = to;
         if !extend {
             self.anchor = to;
         }
+    }
+
+    /// Selects the word under a pointer. Whitespace and punctuation have
+    /// their own spans.
+    pub fn select_word_at(&mut self, at: usize) {
+        let mut at = self.text.floor_char_boundary(at);
+        if at == self.text.len() {
+            at = self.previous(at);
+        }
+        let Some(character) = self.text[at..].chars().next() else { return };
+        let same_kind = |candidate: char| {
+            (is_word(character) && is_word(candidate))
+                || (character.is_whitespace() && candidate.is_whitespace())
+        };
+        let start = self.text[..at]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| same_kind(*c))
+            .last()
+            .map_or(at, |(offset, _)| offset);
+        let end = at + character.len_utf8();
+        let end = self.text[end..]
+            .chars()
+            .take_while(|c| same_kind(*c))
+            .fold(end, |offset, c| offset + c.len_utf8());
+        self.anchor = start;
+        self.head = end;
     }
 
     fn replace(&mut self, range: Range<usize>, text: &str) {

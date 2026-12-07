@@ -1,8 +1,8 @@
 //! Fixtures the file-edit tests share, and the tests that run a copy
 //! through a real file connection to this machine.
 
-use std::fs::DirBuilder;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use cordis_core::{Local, TerminalSession};
 use sha2::{Digest, Sha256};
@@ -15,7 +15,7 @@ pub(super) struct TestDirectory(pub(super) PathBuf);
 impl TestDirectory {
     pub(super) fn new() -> Self {
         let path = std::env::temp_dir().join(format!("cordis-edit-test-{}", Uuid::new_v4()));
-        DirBuilder::new().mode(0o700).create(&path).unwrap();
+        private_dir(&path).unwrap();
         Self(path.canonicalize().unwrap())
     }
 }
@@ -120,6 +120,7 @@ pub(super) fn keep_stamp(path: &Path, bytes: &[u8]) -> LocalVersion {
     stamp
 }
 
+#[cfg(unix)]
 fn allow(directory: &Path, mode: u32) {
     fs::set_permissions(directory, fs::Permissions::from_mode(mode)).unwrap();
 }
@@ -334,6 +335,7 @@ async fn a_copy_with_nothing_unsent_goes_when_the_last_terminal_does() {
     assert!(!done.exists());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_failing_save_is_waited_out_and_tried_at_once_when_the_copy_changes() {
     let root = TestDirectory::new();
@@ -366,6 +368,7 @@ async fn a_failing_save_is_waited_out_and_tried_at_once_when_the_copy_changes() 
     session.close_in_place();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn only_later_puts_a_conflict_off() {
     let root = TestDirectory::new();

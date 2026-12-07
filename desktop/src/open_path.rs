@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use cordis_desktop_core::dialog::{Action, Dialog, Field, FieldKind};
-use gpui::{Context, Window};
+use gpui::{ClipboardItem, Context, Window};
 
 use crate::platform;
 use crate::workspace::Desktop;
@@ -18,23 +18,49 @@ pub(crate) fn file_path(
     home: Option<&Path>,
 ) -> Option<PathBuf> {
     let text = raw.trim();
-    if text.is_empty() || text.contains(['\n', '\r']) {
+    #[cfg(windows)]
+    let text = {
+        // Explorer's Copy as path puts quotes around a single path.
+        let path = text.strip_prefix('"').and_then(|path| path.strip_suffix('"')).unwrap_or(text);
+        if path.contains('"') {
+            return None;
+        }
+        path
+    };
+    if text.is_empty() || text.contains(['\0', '\n', '\r']) {
         return None;
     }
     if text.starts_with("file:") {
         let url = url::Url::parse(text).ok()?;
-        return url
-            .to_file_path()
-            .ok()
-            .filter(|path| path.as_os_str().len() > 1 || path.is_absolute());
+        return url.to_file_path().ok().filter(|path| path.is_absolute());
     }
-    let path = if text == "~" || text.starts_with("~/") {
-        home?.join(text.trim_start_matches('~').trim_start_matches('/'))
-    } else if text.starts_with('/') {
-        PathBuf::from(text)
+    if text == "~" {
+        return home.map(Path::to_owned);
+    }
+    let tail = text.strip_prefix("~/");
+    #[cfg(windows)]
+    let tail = tail.or_else(|| text.strip_prefix("~\\"));
+    let path = if let Some(tail) = tail {
+        let relative = Path::new(tail.trim_start_matches(std::path::is_separator));
+        if relative.has_root()
+            || matches!(relative.components().next(), Some(std::path::Component::Prefix(_)))
+        {
+            return None;
+        }
+        home?.join(relative)
     } else {
-        let directory = directory.filter(|directory| directory.starts_with('/'))?;
-        Path::new(directory).join(text)
+        let path = Path::new(text);
+        if path.is_absolute() {
+            path.to_owned()
+        } else {
+            if path.has_root()
+                || matches!(path.components().next(), Some(std::path::Component::Prefix(_)))
+            {
+                return None;
+            }
+            let directory = directory.map(Path::new).filter(|directory| directory.is_absolute())?;
+            directory.join(path)
+        }
     };
     Some(standardized(&path))
 }
@@ -61,7 +87,10 @@ pub(crate) fn suggestion(
     home: Option<&Path>,
 ) -> String {
     let Some(text) = pasted.map(str::trim) else { return String::new() };
-    let looks = text.starts_with(['/', '~']) || text.starts_with("file:") || text.contains('/');
+    let looks = text.starts_with('~')
+        || text.starts_with("file:")
+        || text.contains(std::path::is_separator)
+        || Path::new(text).is_absolute();
     if looks && file_path(text, directory, home).is_some() {
         text.to_owned()
     } else {
@@ -69,17 +98,50 @@ pub(crate) fn suggestion(
     }
 }
 
+fn clipboard_suggestion(
+    clipboard: Option<ClipboardItem>,
+    directory: Option<&str>,
+    home: Option<&Path>,
+) -> String {
+    let Some(clipboard) = clipboard else { return String::new() };
+    #[cfg(windows)]
+    {
+        let mut files = clipboard
+            .entries()
+            .iter()
+            .filter_map(|entry| match entry {
+                gpui::ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+                _ => None,
+            })
+            .flatten();
+        match (files.next(), files.next()) {
+            (Some(path), None) => {
+                return path.to_str().filter(|_| path.is_absolute()).unwrap_or_default().to_owned();
+            }
+            (_, Some(_)) => return String::new(),
+            _ => {}
+        }
+    }
+    suggestion(clipboard.text().as_deref(), directory, home)
+}
+
 impl Desktop {
     /// Asks for a path and opens it. A missing one is said here.
     pub(crate) fn ask_open_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let directory = self
-            .shown()
-            .and_then(|id| self.terminals.live(id))
-            .and_then(|pane| pane.directory.clone());
+        let pane = self.shown();
+        // A Windows path reported by an SSH shell belongs to the remote host.
+        #[cfg(windows)]
+        let pane = pane
+            .filter(|&id| self.terminals.host(id) == Some(cordis_desktop_core::hosts::LOCAL_ID));
+        let directory =
+            pane.and_then(|id| self.terminals.live(id)).and_then(|pane| pane.directory.clone());
         let home = dirs::home_dir();
-        let pasted = cx.read_from_clipboard().and_then(|item| item.text());
         let field = Field {
-            initial: suggestion(pasted.as_deref(), directory.as_deref(), home.as_deref()),
+            initial: clipboard_suggestion(
+                cx.read_from_clipboard(),
+                directory.as_deref(),
+                home.as_deref(),
+            ),
             ..Field::new("Path", FieldKind::Text)
         };
         let dialog = Dialog::new(
@@ -96,11 +158,20 @@ impl Desktop {
             }
             let typed = reply.values.first().cloned().unwrap_or_default();
             let path = file_path(&typed, directory.as_deref(), home.as_deref());
-            let _ =
-                this.update_in(cx, |this, window, cx| match path.filter(|path| path.exists()) {
+            // A Windows path may be on an unavailable mapped or UNC drive.
+            #[cfg(windows)]
+            let path = cx
+                .background_executor()
+                .spawn(async move { path.filter(|path| path.exists()) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                #[cfg(not(windows))]
+                let path = path.filter(|path| path.exists());
+                match path {
                     Some(path) => cx.open_with_system(&path),
                     None => this.notice("Not Found", "", window),
-                });
+                }
+            });
         })
         .detach();
     }
@@ -111,6 +182,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(windows))]
     fn a_path_is_absolute_home_relative_to_the_terminal_or_a_file_url() {
         let home = Some(Path::new("/Users/me"));
         let here = Some("/srv/app");
@@ -127,10 +199,60 @@ mod tests {
 
     #[test]
     fn only_pasted_text_that_reads_as_a_path_is_offered() {
-        let home = Some(Path::new("/Users/me"));
+        let home = Some(Path::new(if cfg!(windows) { r"C:\Users\me" } else { "/Users/me" }));
+        let location = if cfg!(windows) { r"C:\src" } else { "/srv" };
         assert_eq!(suggestion(Some(" ~/a "), None, home), "~/a");
-        assert_eq!(suggestion(Some("src/main.rs"), Some("/srv"), home), "src/main.rs");
-        assert_eq!(suggestion(Some("hello"), Some("/srv"), home), "");
+        assert_eq!(suggestion(Some("src/main.rs"), Some(location), home), "src/main.rs");
+        assert_eq!(suggestion(Some("hello"), Some(location), home), "");
         assert_eq!(suggestion(None, None, home), "");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_opens_drive_unc_file_url_and_relative_paths() {
+        let home = Some(Path::new(r"C:\Users\me"));
+        let here = Some(r"D:\src\app");
+        for (input, expected) in [
+            (r"~\notes.md", r"C:\Users\me\notes.md"),
+            (r"C:\logs\a.txt", r"C:\logs\a.txt"),
+            (r"\\server\share\notes.md", r"\\server\share\notes.md"),
+            ("file:///D:/a%20b", r"D:\a b"),
+            (r"..\report.csv", r"D:\src\report.csv"),
+        ] {
+            assert_eq!(file_path(input, here, home), Some(expected.into()));
+        }
+        assert_eq!(file_path(r"C:relative.txt", here, home), None);
+        assert_eq!(file_path(r"/etc/hosts", here, home), None);
+        assert_eq!(suggestion(Some(r"C:\logs\a.txt"), here, home), r"C:\logs\a.txt");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_accepts_a_quoted_explorer_path() {
+        for path in [r"C:\My Notes\学习.txt", r"\\server\share\my report.csv"] {
+            let quoted = format!("\"{path}\"");
+            assert_eq!(file_path(&quoted, None, None), Some(path.into()));
+            assert_eq!(suggestion(Some(&quoted), None, None), quoted);
+        }
+        assert_eq!(file_path(r#""C:\one.txt" "D:\two.txt""#, None, None), None);
+        assert_eq!(file_path(r#""C:\incomplete.txt"#, None, None), None);
+        assert_eq!(file_path("\"\"", None, None), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_prefills_a_single_copied_file_from_its_native_path() {
+        use gpui::{ClipboardEntry, ExternalPaths};
+
+        let text = r"C:\different.txt";
+        let file = r"C:\My Notes\学习.txt";
+        let item = |paths: Vec<PathBuf>| {
+            let mut item = ClipboardItem::new_string(text.into());
+            item.entries.push(ClipboardEntry::ExternalPaths(ExternalPaths(paths.into())));
+            Some(item)
+        };
+        assert_eq!(clipboard_suggestion(item(vec![file.into()]), None, None), file);
+        assert_eq!(clipboard_suggestion(item(vec![file.into(), text.into()]), None, None), "");
+        assert_eq!(clipboard_suggestion(item(Vec::new()), None, None), text);
     }
 }

@@ -1,5 +1,5 @@
-//! Opt-in evaluation telemetry. CSV writes are buffered; GPU reads never wait
-//! in the draw path. A timestamp measures the render pass, not presentation.
+//! Opt-in evaluation telemetry. CSV writes are buffered. GPU timing uses
+//! asynchronous readback. A timestamp measures the render pass, not presentation.
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -76,8 +76,8 @@ pub(crate) fn capture(
     encoder: &mut wgpu::CommandEncoder,
     texture: &wgpu::Texture,
     config: &wgpu::SurfaceConfiguration,
-) {
-    let Some(path) = std::env::var_os("CORDIS_RENDER_CAPTURE") else { return };
+) -> bool {
+    let Some(path) = std::env::var_os("CORDIS_RENDER_CAPTURE") else { return false };
     if !matches!(
         config.format,
         wgpu::TextureFormat::Bgra8UnormSrgb
@@ -86,7 +86,7 @@ pub(crate) fn capture(
             | wgpu::TextureFormat::Rgba8Unorm
     ) {
         record("capture_unsupported_format", 1.0);
-        return;
+        return false;
     }
     let width = config.width;
     let height = config.height;
@@ -136,6 +136,7 @@ pub(crate) fn capture(
             record("capture_read_error", 1.0);
         }
     });
+    true
 }
 
 pub(crate) struct GpuTimer {

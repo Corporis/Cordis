@@ -83,6 +83,9 @@ impl Inner {
             return;
         }
         let Some(files) = self.shelf() else { return };
+        if cfg!(windows) && files.on_this_machine() {
+            return;
+        }
         let path = path.to_owned();
         self.spawn(|this| {
             Box::pin(async move {
@@ -112,5 +115,25 @@ impl Inner {
     pub fn dragged_copy(&self, path: &str) -> Option<String> {
         let state = lock(&self.state);
         state.dragged.as_ref().filter(|dragged| dragged.path == path)?.local.clone()
+    }
+
+    /// What Windows can export as real files. Local items already have
+    /// native paths. A remote drag still needs its one prepared copy.
+    #[cfg(windows)]
+    pub fn external_drag_paths(&self, paths: &[String]) -> Option<Vec<std::path::PathBuf>> {
+        let files = self.shelf()?;
+        if files.on_this_machine() {
+            return paths
+                .iter()
+                .map(|path| {
+                    let native = std::path::PathBuf::from(files.clipboard_path(path));
+                    native.is_absolute().then_some(native)
+                })
+                .collect::<Option<Vec<_>>>()
+                .filter(|paths| !paths.is_empty());
+        }
+        let [path] = paths else { return None };
+        let copy = std::path::PathBuf::from(self.dragged_copy(path)?);
+        copy.is_absolute().then(|| vec![copy])
     }
 }

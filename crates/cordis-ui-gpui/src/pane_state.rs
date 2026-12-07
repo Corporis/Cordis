@@ -4,7 +4,7 @@
 
 use cordis_ui::pane::{PaneState, state_frame};
 use cordis_ui::{Icon, Rect};
-use gpui::{AnyElement, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, IntoElement, Rgba, div, prelude::*, px};
 
 use crate::icons::{Style, Symbols, icon, spinner};
 use crate::paint::{at, paint};
@@ -22,16 +22,28 @@ pub fn pane_state(
     ink: Ink,
     symbols: Option<&dyn Symbols>,
 ) -> AnyElement {
+    pane_state_with_fill(state, pane, paint(backdrop, 1.0), ink, symbols)
+}
+
+/// Paints a pane's state over an explicit fill. A clear fill lets the
+/// window's backdrop show through the hole left by the terminal surface.
+pub fn pane_state_with_fill(
+    state: PaneState,
+    pane: Rect,
+    fill: Rgba,
+    ink: Ink,
+    symbols: Option<&dyn Symbols>,
+) -> AnyElement {
     let frame = at(state_frame(state, pane)).flex().items_center().justify_center();
     match state {
         PaneState::Busy => frame
             .rounded(px(12.0))
-            .bg(paint(backdrop, 1.0))
+            .bg(fill)
             .shadow_md()
             .child(spinner(ink.subtle, ink.subtle_alpha))
             .into_any_element(),
         PaneState::Ended => frame
-            .bg(paint(backdrop, 1.0))
+            .bg(fill)
             .flex_col()
             .gap(px(8.0))
             .child(icon(symbols, Icon::Ended, Style::Tile, ink.subtle, ink.subtle_alpha))

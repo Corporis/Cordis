@@ -44,6 +44,7 @@ pub struct FakeHost {
     pub choice: Mutex<Option<usize>>,
     /// Menus shown, and what [`Host::menu`] answers.
     pub menus: Mutex<Vec<Vec<MenuItem>>>,
+    pub menu_positions: Mutex<Vec<(f32, f32)>>,
     pub menu_choice: Mutex<Option<usize>>,
     /// What [`Host::choose_folder`] is answered with.
     pub folder: Mutex<Option<String>>,
@@ -131,6 +132,11 @@ impl Host for FakeHost {
         self.menus.lock().unwrap().push(items);
         let chosen = *self.menu_choice.lock().unwrap();
         Box::pin(async move { chosen })
+    }
+
+    fn menu_at(&self, x: f32, y: f32, items: Vec<MenuItem>) -> BoxFuture<Option<usize>> {
+        self.menu_positions.lock().unwrap().push((x, y));
+        self.menu(items)
     }
 
     fn choose_folder(&self, key: &str) {

@@ -7,6 +7,9 @@ license.workspace = true
 description = "Files: browse, preview and move files where the shell is, painted with GPUI."
 publish = false
 
+[features]
+test-support = ["gpui/test-support"]
+
 [dependencies]
 cordis-plugin = { path = "../../plugin-api" }
 cordis-plugin-draw = { path = "../../plugin-draw" }
@@ -14,3 +17,6 @@ cordis-plugin-files-core = { path = "../files-core" }
 gpui = { workspace = true }
 cordis-ui = { path = "../../../crates/cordis-ui" }
 cordis-ui-gpui = { path = "../../../crates/cordis-ui-gpui" }
+
+[dev-dependencies]
+cordis-plugin = { path = "../../plugin-api", features = ["testing"] }

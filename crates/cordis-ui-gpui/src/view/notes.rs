@@ -26,6 +26,7 @@ const KEPT: usize = 4;
 const STAYS: Duration = Duration::from_secs(6);
 /// A menu's width.
 const WIDTH: f32 = 340.0;
+const TOP: f32 = Chrome::TAB + Chrome::SPACE_GROUP;
 /// The body wraps to this many lines before it is cut short.
 const BODY_LINES: usize = 2;
 /// What a plugin said, and which plugin a click opens.
@@ -88,17 +89,42 @@ impl Notes {
 
 /// Where the stack paints in a window `width` wide, or `None` when there is none.
 pub fn notes_frame(width: f32, notes: &Notes) -> Option<Rect> {
-    if notes.shown.is_empty() {
+    note_layout(width, f32::INFINITY, notes).map(|(frame, _)| frame)
+}
+
+/// Fit whole cards, newest first, above the bottom edge of the usable area.
+fn note_layout(width: f32, bottom: f32, notes: &Notes) -> Option<(Rect, usize)> {
+    let mut height = 0.0;
+    let mut count = 0;
+    for (_, note) in &notes.shown {
+        let gap = if count == 0 { 0.0 } else { Chrome::SPACE_SMALL };
+        let next = height + gap + note.height();
+        if TOP + next > bottom {
+            break;
+        }
+        height = next;
+        count += 1;
+    }
+    if count == 0 {
         return None;
     }
-    let cards: f32 = notes.shown.iter().map(|(_, note)| note.height()).sum();
-    let gaps = (notes.shown.len() - 1) as f32 * Chrome::SPACE_SMALL;
     let card = WIDTH.min((width - 2.0 * Chrome::SPACE_GROUP).max(0.0));
-    Some(Rect {
-        x: width - Chrome::SPACE_GROUP - card,
-        y: Chrome::TAB + Chrome::SPACE_GROUP,
-        width: card,
-        height: cards + gaps,
+    Some((Rect { x: width - Chrome::SPACE_GROUP - card, y: TOP, width: card, height }, count))
+}
+
+fn note_bottom(height: f32) -> f32 {
+    if cfg!(windows) { height - Chrome::STATUS - Chrome::SPACE_GROUP } else { f32::INFINITY }
+}
+
+/// Each painted card's bounds in window points.
+#[cfg(windows)]
+pub fn note_card_frames(width: f32, height: f32, notes: &Notes) -> impl Iterator<Item = Rect> + '_ {
+    note_layout(width, note_bottom(height), notes).into_iter().flat_map(|(frame, count)| {
+        notes.shown[..count].iter().scan(frame.y, move |top, (_, note)| {
+            let card = Rect { y: *top, height: note.height(), ..frame };
+            *top += card.height + Chrome::SPACE_SMALL;
+            Some(card)
+        })
     })
 }
 
@@ -122,10 +148,9 @@ impl ChromeView {
 }
 
 pub(super) fn note_stack(view: &ChromeView, cx: &mut Context<ChromeView>) -> Option<gpui::Div> {
-    let frame = notes_frame(view.workspace.width, &view.notes)?;
-    let cards: Vec<_> = view
-        .notes
-        .shown
+    let (frame, count) =
+        note_layout(view.workspace.width, note_bottom(view.workspace.height), &view.notes)?;
+    let cards: Vec<_> = view.notes.shown[..count]
         .iter()
         .enumerate()
         .map(|(row, (id, note))| card(view, row, *id, note, frame.width, cx))
@@ -134,7 +159,7 @@ pub(super) fn note_stack(view: &ChromeView, cx: &mut Context<ChromeView>) -> Opt
         div()
             .debug_selector(|| "notes".to_owned())
             .absolute()
-            .occlude()
+            .when(!cfg!(windows), |stack| stack.occlude())
             .left(px(frame.x))
             .top(px(frame.y))
             .w(px(frame.width))
@@ -155,7 +180,7 @@ fn card(
     width: f32,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     let plugin = note.plugin.clone();
     let activation = note.activation.clone();
     let opens = !plugin.is_empty();
@@ -207,7 +232,7 @@ fn dismiss(
     id: u64,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     menu_action(
         ("dismiss-note", id as usize),
         "dismiss-note",
@@ -248,5 +273,15 @@ mod tests {
         assert_eq!(frame.x, 1100.0 - 8.0 - 340.0);
         assert_eq!(frame.height, 4.0 * note("x").height() + 3.0 * Chrome::SPACE_SMALL);
         assert!(notes_frame(1100.0, &Notes::default()).is_none());
+        #[cfg(windows)]
+        {
+            let cards: Vec<_> = note_card_frames(1100.0, 700.0, &notes).collect();
+            assert_eq!(cards.len(), 4);
+            assert_eq!(cards[0].y, frame.y);
+            assert_eq!(cards[3].y + cards[3].height, frame.y + frame.height);
+            for pair in cards.windows(2) {
+                assert_eq!(pair[0].y + pair[0].height + Chrome::SPACE_SMALL, pair[1].y);
+            }
+        }
     }
 }

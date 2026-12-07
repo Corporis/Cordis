@@ -2,9 +2,36 @@
 
 use cordis_desktop_core::sync::lock;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(not(windows))]
+pub(crate) use open_external as open_plugin_settings;
+#[cfg(windows)]
+pub(crate) use windows::LocalShelf;
+#[cfg(windows)]
+pub(crate) use windows::ask_with_confirmation;
+#[cfg(windows)]
+pub(crate) use windows::instance::{Launch, claim_instance};
+#[cfg(windows)]
+pub(crate) use windows::notifications;
+#[cfg(windows)]
+pub(crate) use windows::start_file_drag;
+#[cfg(windows)]
+pub(crate) use windows::web_page::PageLook;
+#[cfg(windows)]
+pub use windows::{ask, choose_directory, choose_file, dismiss, menu, secrets};
+#[cfg(windows)]
+pub(crate) use windows::{companion_service, companion_settings, open_plugin_settings};
+#[cfg(windows)]
+pub(crate) use windows::{open_external, open_folder, reveal_file};
+#[cfg(windows)]
+pub(crate) use windows::{open_ssh_link_settings, ssh_link_argument};
+#[cfg(windows)]
+pub(crate) use windows::{refresh_appearance, set_frame_appearance, system_dark};
+
 // A phone has no Apple services to ask a paired device through: only the
 // stand-in that says so is reached there.
-#[cfg_attr(target_os = "ios", allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod device_code;
 pub use device_code::{CodeProblem, DeviceCode, device_code};
 
@@ -25,21 +52,27 @@ mod mac_menu;
 #[cfg(target_os = "macos")]
 mod mac_open;
 #[cfg(target_os = "macos")]
-mod mac_page;
-#[cfg(target_os = "macos")]
 mod mac_page_isolation;
 #[cfg(target_os = "macos")]
 mod mac_quick;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod notifications;
+#[cfg(any(target_os = "macos", windows))]
+mod plugin_page;
 #[cfg(target_os = "macos")]
 pub(crate) use mac_quick::keep_frame;
 #[cfg(target_os = "macos")]
 mod mac_quicklook;
 #[cfg(target_os = "macos")]
 pub(crate) use mac_quicklook::quick_look;
+#[cfg(windows)]
+pub(crate) use windows::{quick_look, replace_quick_look, set_quick_look_scheme};
+#[cfg(not(windows))]
+pub(crate) fn replace_quick_look(_expected: &[String], paths: &[String]) -> bool {
+    quick_look(paths)
+}
 /// No previewer here: nothing is shown, and none was open.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn quick_look(_paths: &[String]) -> bool {
     false
 }
@@ -55,6 +88,12 @@ mod mac_titlebar;
 pub use apple_services::{apple_service, load_apple_services};
 #[cfg(target_os = "macos")]
 pub(crate) use mac_services::coordinate_file_write;
+#[cfg(target_os = "macos")]
+pub(crate) fn edit_service(request: &serde_json::Value) -> Option<serde_json::Value> {
+    apple_service(request).and_then(Result::ok)
+}
+#[cfg(windows)]
+pub(crate) use windows::{coordinate_file_write, edit_service, file_stamp, open_no_follow};
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn apple_service(_request: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
     None
@@ -71,7 +110,7 @@ pub(crate) use mac::{
     companion_service, companion_settings, open_external, open_folder, open_no_follow, reveal_file,
 };
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn open_external(_url: &str) -> bool {
     false
 }
@@ -79,33 +118,19 @@ pub(crate) fn open_external(_url: &str) -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) use mac::dock_badge;
 
-/// Only a Mac has a Dock.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub(crate) use windows::quick::show_taskbar_progress;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn dock_badge(_label: Option<&str>) {}
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) fn open_folder(_path: &std::path::Path) -> bool {
     false
 }
 
 /// Whether [`reveal_file`] has a file manager to show a file in.
 pub(crate) const REVEALS_FILES: bool = cfg!(any(target_os = "macos", windows));
-
-/// Shows `path`, a file or a folder, selected in File Explorer. Explorer
-/// exits 1 even when it shows it, so a started Explorer is the answer.
-#[cfg(windows)]
-pub(crate) fn reveal_file(path: &str) -> bool {
-    use std::os::windows::process::CommandExt;
-    let path = windows_path(path);
-    if !std::path::Path::new(&path).exists() {
-        return false;
-    }
-    // `/select,` takes the rest of the line as one path, quoted as written.
-    std::process::Command::new("explorer.exe")
-        .raw_arg(format!("/select,\"{path}\""))
-        .spawn()
-        .is_ok()
-}
 
 /// No file manager here: nothing is shown.
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -134,7 +159,7 @@ pub fn exclude_from_backup(_path: &std::path::Path) -> Result<(), String> {
 }
 
 /// Nothing here asks for an opaque window yet.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn opaque_required() -> bool {
     false
 }
@@ -147,12 +172,22 @@ pub(crate) use mac_menu::{about, add_character_palette, hide_app};
 #[cfg(target_os = "macos")]
 pub use mac_titlebar::titlebar_double_click;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub(crate) use windows::{MenuAnchor, contrast_ink, restore_workspace, track_workspace};
+#[cfg(windows)]
+pub use windows::{column_width, keep_column_width, opaque_required};
+
+#[cfg(not(windows))]
+pub(crate) fn contrast_ink() -> Option<cordis_ui_gpui::Ink> {
+    None
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn column_width(_side: cordis_ui::Side) -> Option<f32> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn keep_column_width(_side: cordis_ui::Side, _width: f32) {}
 
 /// The caption is the system's elsewhere; a double click on the strip zooms.
@@ -164,8 +199,8 @@ pub fn titlebar_double_click(window: &gpui::Window) {
 pub use mac_menu::menu;
 #[cfg(target_os = "macos")]
 pub use mac_open::{choose_directory, choose_file};
-#[cfg(target_os = "macos")]
-pub(crate) use mac_page::PageView;
+#[cfg(any(target_os = "macos", windows))]
+pub(crate) use plugin_page::PageView;
 
 /// The chrome's marks as this platform draws them, or `None` for the bundled ones.
 #[cfg(target_os = "macos")]
@@ -179,7 +214,12 @@ pub fn app_icon(points: f32) -> Option<std::sync::Arc<gpui::Image>> {
     mac_symbols::app_icon(f64::from(points))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub(crate) use windows::{
+    caption_action, caption_bounds, set_window_icon, settings_icon, show_window_menu,
+};
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn app_icon(_points: f32) -> Option<std::sync::Arc<gpui::Image>> {
     None
 }
@@ -250,11 +290,16 @@ pub fn symbols() -> Option<std::sync::Arc<dyn cordis_ui_gpui::Symbols>> {
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
-    answer_terminate, choose_directory, choose_file, foreground_command, install_quit_guard, menu,
-    place_window, repair_window, restart_frames, shell_waits,
+    answer_terminate, install_quit_guard, place_window, repair_window, restart_frames,
 };
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 pub use unsupported::{ask, dismiss};
+#[cfg(not(any(target_os = "macos", windows)))]
+pub use unsupported::{choose_directory, choose_file, menu};
+#[cfg(not(any(target_os = "macos", windows)))]
+pub use unsupported::{foreground_command, shell_waits};
+#[cfg(windows)]
+pub use windows::{foreground_command, shell_waits};
 
 /// This device's own key, in its Secure Enclave (Decisions/0035).
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -265,7 +310,7 @@ pub use unsupported::device_key;
 /// This device's secret store: its keychain items, on a Mac and an iPhone.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple_keychain as secrets;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 pub use unsupported::secrets;
 
 /// What the close button does once the preference is known.
@@ -341,13 +386,15 @@ pub enum Command {
     #[cfg(target_os = "macos")]
     Reopen(Option<String>),
     Quit,
-    #[cfg(target_os = "macos")]
+    #[cfg(windows)]
+    AppearanceChanged,
+    #[cfg(any(target_os = "macos", windows))]
     PluginNotification {
         plugin: String,
         token: String,
     },
     /// A terminal's notification, clicked: that terminal, by its pane key.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     TerminalNotification(u64),
     /// `cordis://plugin/<id>`: a plugin's Live Activity or notification,
     /// tapped. Its page opens.
@@ -362,6 +409,8 @@ pub enum Command {
     /// `cordis://run?…`, a Shortcut's Run Command: the host it names and
     /// the command, asked about before it runs.
     RunOnHost(cordis_desktop_core::destination::Destination, String),
+    #[cfg(windows)]
+    OpenNamedHost(String),
     /// A Mac's terminal, offered through Handoff and tapped: its activity's
     /// `userInfo`, asked about before anything connects. An iPhone's.
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -425,14 +474,25 @@ pub fn close_allowed() -> bool {
 pub fn attach_window(title: &str) {
     mac_quick::attach(title);
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub fn attach_window(window: &gpui::Window, cx: &gpui::App) {
+    windows::quick::attach(window, cx);
+}
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn attach_window(_title: &str) {}
 
 #[cfg(target_os = "macos")]
 pub fn reveal() {
     mac_quick::reveal();
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+pub(crate) use windows::quick::toggle_workspace_fullscreen;
+#[cfg(windows)]
+pub use windows::quick::{
+    apply_preferences, close_decision, hide_for_close, present_for_question,
+    reset_size as reset_quick_size, reveal,
+};
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn reveal() {}
 
 /// Secure keyboard entry, as Terminal's: while on, no other process reads
@@ -460,7 +520,7 @@ pub fn guard_keyboard(_on: bool) {}
 pub fn apply_preferences() {
     mac_quick::apply();
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn apply_preferences() {}
 
 /// Registers the quick terminal's chords. `true` for a slot that is set
@@ -468,7 +528,9 @@ pub fn apply_preferences() {}
 pub fn quick_shortcuts(bindings: [Option<cordis_desktop_core::keys::KeyBinding>; 2]) -> [bool; 2] {
     #[cfg(target_os = "macos")]
     return mac_quick::shortcuts(bindings);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return windows::quick::shortcuts(bindings);
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = bindings;
         [false, false]
@@ -478,12 +540,16 @@ pub fn quick_shortcuts(bindings: [Option<cordis_desktop_core::keys::KeyBinding>;
 pub fn toggle_quick_terminal() {
     #[cfg(target_os = "macos")]
     mac_quick::toggle();
+    #[cfg(windows)]
+    windows::quick::toggle();
 }
 
 pub fn quick_key_supported(binding: &cordis_desktop_core::keys::KeyBinding) -> bool {
     #[cfg(target_os = "macos")]
     return mac_quick::key_code(binding).is_some();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return windows::quick::hotkey(binding).is_some();
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = binding;
         false
@@ -494,21 +560,21 @@ pub fn quick_key_supported(binding: &cordis_desktop_core::keys::KeyBinding) -> b
 pub fn reset_quick_size() {
     mac_quick::reset_size();
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn reset_quick_size() {}
 
 #[cfg(target_os = "macos")]
 pub fn present_for_question() {
     mac_quick::present_for_question();
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn present_for_question() {}
 
 #[cfg(target_os = "macos")]
 pub fn close_decision() -> CloseDecision {
     mac_quick::close_decision()
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn close_decision() -> CloseDecision {
     CloseDecision::Allow
 }
@@ -517,7 +583,7 @@ pub fn close_decision() -> CloseDecision {
 pub fn hide_for_close() {
     mac_quick::hide_for_close();
 }
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn hide_for_close() {}
 
 /// The library's view of this device's secret store.

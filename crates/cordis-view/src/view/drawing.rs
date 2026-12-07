@@ -22,15 +22,17 @@ impl TerminalView {
     pub(super) fn place(
         &mut self,
         bounds: Bounds<Pixels>,
+        pixels: (u32, u32),
         hitbox: Hitbox,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.follow_window(window, cx);
         let scale = window.scale_factor();
-        let area = area(bounds);
-        let pixels = ((area.width * scale).round() as u32, (area.height * scale).round() as u32);
+        let area = Area::from(bounds);
         let visible = window.is_visible() && pixels.0 > 0 && pixels.1 > 0;
+        #[cfg(windows)]
+        let visible = visible && self.layer.parent_visible();
         let reappeared = visible && !self.layer.shown();
         self.layer.place(area, scale, visible);
         self.bounds = bounds;
@@ -42,6 +44,11 @@ impl TerminalView {
         if reappeared {
             self.hover_cell = None;
             self.hovered = None;
+            // The compositor may be available again even at the same size.
+            #[cfg(windows)]
+            if self.surface.is_none() {
+                self.retry.reset();
+            }
         }
         let metrics_changed = self.grid.scale != scale || self.remeasure;
         self.grid.scale = scale;
@@ -52,7 +59,16 @@ impl TerminalView {
                 self.refit(&surface, resized, metrics_changed, reappeared);
                 self.retry_skipped(cx);
             }
-            None => self.start(cx),
+            None => {
+                #[cfg(windows)]
+                {
+                    self.retry_skipped(cx);
+                    if self.retrying {
+                        return;
+                    }
+                }
+                self.start(cx);
+            }
         }
     }
 
@@ -92,20 +108,32 @@ impl TerminalView {
             Err(error) => return self.surface_failed(&error, cx),
         };
         self.starting = true;
+        #[cfg(windows)]
+        let requested = (self.grid.pixels, self.grid.scale);
         cx.spawn(async move |this, cx| {
             let started = surface.initialize(width, height).await;
             let kept = surface.clone();
-            if this.update(cx, |view, cx| view.started(kept, started, cx)).is_err() {
+            let delivered = this.update(cx, |view, cx| {
+                view.started(
+                    kept,
+                    started,
+                    #[cfg(windows)]
+                    requested,
+                    cx,
+                )
+            });
+            if delivered.is_err() {
                 surface.close();
             }
         })
         .detach();
     }
 
-    fn started(
+    pub(super) fn started(
         &mut self,
         surface: Arc<RenderSurface>,
         started: Result<(), RenderError>,
+        #[cfg(windows)] requested: ((u32, u32), f32),
         cx: &mut Context<Self>,
     ) {
         self.starting = false;
@@ -117,16 +145,32 @@ impl TerminalView {
             }
             Err(error) => {
                 surface.close();
+                #[cfg(windows)]
+                if requested != (self.grid.pixels, self.grid.scale) || !self.layer.shown() {
+                    // This attempt no longer describes the surface we need.
+                    cx.notify();
+                    return;
+                }
                 self.surface_failed(&error, cx);
             }
         }
     }
 
-    /// Said once, and not tried again at this size.
-    fn surface_failed(&mut self, error: &RenderError, cx: &mut Context<Self>) {
+    /// Report a failure once until the surface can be tried again.
+    pub(super) fn surface_failed(&mut self, error: &RenderError, cx: &mut Context<Self>) {
         eprintln!("cordis-view: surface: {error}");
         self.retry.failed(self.grid.pixels, self.grid.scale);
         cx.emit(TerminalEvent::SurfaceFailed(error.to_string()));
+    }
+
+    #[cfg(windows)]
+    pub(super) fn surface_lost(&mut self, error: RenderError) {
+        if let Some(surface) = self.surface.take() {
+            surface.close();
+            self.full_redraw = true;
+            self.lost_surface = Some(error);
+            self.skipped = true;
+        }
     }
 
     /// The surface finished initializing.
@@ -238,7 +282,13 @@ impl TerminalView {
             Ok(presented) => {
                 self.full_redraw = !presented;
                 self.skipped = !presented;
+                #[cfg(windows)]
+                if presented {
+                    self.retry.reset();
+                }
             }
+            #[cfg(windows)]
+            Err(error @ RenderError::SurfaceLost(_)) => self.surface_lost(error),
             Err(error) => {
                 self.full_redraw = true;
                 eprintln!("cordis-view: draw: {error}");
@@ -300,14 +350,4 @@ impl TerminalView {
 
 pub(super) fn apply_fonts(surface: &RenderSurface, fonts: &Fonts) {
     surface.set_fonts(fonts.primary.clone(), fonts.wide.clone());
-}
-
-/// `bounds`, as the plain rectangle the surface and the grid take.
-pub(super) fn area(bounds: Bounds<Pixels>) -> Area {
-    Area {
-        x: f32::from(bounds.origin.x),
-        y: f32::from(bounds.origin.y),
-        width: f32::from(bounds.size.width),
-        height: f32::from(bounds.size.height),
-    }
 }

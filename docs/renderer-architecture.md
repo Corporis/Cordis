@@ -2,7 +2,7 @@
 
 The GPUI desktop draws every terminal with `cordis-render`: wgpu + cosmic-text
 + glyphon. On a Mac it presents through wgpu's Metal backend. On Windows it
-presents through DX12 and DirectComposition into a child HWND that takes no
+presents through a DX12 swapchain bound to a child HWND that takes no
 input (`RenderSurface::from_hwnd`), so keys and the pointer still reach GPUI,
 as they do over the Mac's layer. This is one
 implementation of terminal drawing, not a renderer per platform sharing a GPU

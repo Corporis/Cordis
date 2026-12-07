@@ -9,6 +9,8 @@ use crate::RenderError;
 pub struct NativeAttachment {
     pub(crate) instance: wgpu::Instance,
     pub(crate) surface: wgpu::Surface<'static>,
+    #[cfg(windows)]
+    fallback_hwnd: Option<isize>,
 }
 
 impl NativeAttachment {
@@ -47,9 +49,7 @@ impl NativeAttachment {
         }
     }
 
-    /// A Win32 window, presented through DirectComposition: a swapchain on a
-    /// visual over the whole window, so the window needs no redirection
-    /// bitmap of its own and the rendered alpha reaches the compositor.
+    /// A Win32 window with a DirectComposition swapchain that carries alpha.
     ///
     /// # Safety
     /// Called on the thread that owns the live `hwnd`. The host keeps the
@@ -57,14 +57,8 @@ impl NativeAttachment {
     pub unsafe fn hwnd(hwnd: isize) -> Result<Self, RenderError> {
         #[cfg(windows)]
         {
-            let mut descriptor = descriptor();
-            descriptor.backends = wgpu::Backends::DX12;
-            descriptor.backend_options.dx12.presentation_system =
-                wgpu::Dx12SwapchainKind::DxgiFromVisual;
-            let instance = wgpu::Instance::new(descriptor);
-            // SAFETY: forwarded unchanged from this method's lifetime contract.
-            let surface = unsafe { surface_from_hwnd(&instance, hwnd) }?;
-            Ok(Self { instance, surface })
+            // SAFETY: this method requires a live HWND.
+            unsafe { Self::window(hwnd, wgpu::Dx12SwapchainKind::DxgiFromVisual) }
         }
         #[cfg(not(windows))]
         {
@@ -77,7 +71,33 @@ impl NativeAttachment {
         self,
         size: crate::SurfaceSize,
     ) -> Result<crate::TerminalRenderer, RenderError> {
-        crate::TerminalRenderer::with_surface(&self.instance, self.surface, size).await
+        let result =
+            crate::TerminalRenderer::with_surface(&self.instance, self.surface, size).await;
+        #[cfg(windows)]
+        if let (Err(RenderError::Surface(error)), Some(hwnd)) = (&result, self.fallback_hwnd) {
+            tracing::warn!(%error, "DirectComposition unavailable, using an opaque terminal surface");
+            // SAFETY: the attachment's caller retains the HWND through initialization.
+            let fallback = unsafe { Self::window(hwnd, wgpu::Dx12SwapchainKind::DxgiFromHwnd) }?;
+            return crate::TerminalRenderer::with_surface(
+                &fallback.instance,
+                fallback.surface,
+                size,
+            )
+            .await;
+        }
+        result
+    }
+
+    #[cfg(windows)]
+    unsafe fn window(hwnd: isize, kind: wgpu::Dx12SwapchainKind) -> Result<Self, RenderError> {
+        let mut descriptor = descriptor();
+        descriptor.backends = wgpu::Backends::DX12;
+        descriptor.backend_options.dx12.presentation_system = kind;
+        let instance = wgpu::Instance::new(descriptor);
+        // SAFETY: the caller keeps the window alive for the lifetime of the surface.
+        let surface = unsafe { surface_from_hwnd(&instance, hwnd) }?;
+        let fallback_hwnd = matches!(kind, wgpu::Dx12SwapchainKind::DxgiFromVisual).then_some(hwnd);
+        Ok(Self { instance, surface, fallback_hwnd })
     }
 }
 

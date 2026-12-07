@@ -48,6 +48,52 @@ pub(super) fn answer_show(
 }
 
 impl Desktop {
+    /// Use the native menu for status contributions hidden by the window width.
+    #[cfg(windows)]
+    pub(crate) fn open_status_menu(
+        &self,
+        indices: &[usize],
+        button: cordis_ui::Rect,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        use cordis_desktop_core::tab_menu::Entry;
+
+        let Some(anchor) = crate::platform::MenuAnchor::on_button(window, button, true) else {
+            return;
+        };
+        let accessories = self.plugins.accessories();
+        let choices: Vec<_> = indices.iter().filter_map(|&index| accessories.get(index)).collect();
+        let entries: Vec<_> = choices
+            .iter()
+            .enumerate()
+            .map(|(choice, (_, accessory))| Entry::Item {
+                title: accessory.name.replace(['\r', '\n', '\t'], " "),
+                enabled: true,
+                checked: accessory.showing,
+                choice,
+            })
+            .collect();
+        let ids: Vec<_> = choices.into_iter().map(|(id, _)| id.clone()).collect();
+        // The native menu has its own message loop. Wait until GPUI's event ends.
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(id) = anchor.show(&entries).and_then(|choice| ids.get(choice)) else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let accessories = this.plugins.accessories();
+                if let Some((index, (_, accessory))) =
+                    accessories.iter().enumerate().find(|(_, (candidate, _))| candidate == id)
+                {
+                    this.toggle_inspector(index, accessory.status_meter.then_some(button), cx);
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// No plugin is shown in the inspector, and the chrome closes it.
     pub(crate) fn close_inspector(&mut self, cx: &mut Context<Self>) {
         self.plugins.inspector = None;
@@ -75,7 +121,7 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let Some((id, _)) = self.plugins.accessories().into_iter().nth(index) else { return };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let anchor = anchor.or_else(|| {
             (self.status_page(&id).is_some() || self.status_panel(&id).is_some()).then(|| {
                 self.chrome.read(cx).status_anchor(index).unwrap_or(cordis_ui::Rect {
@@ -92,7 +138,7 @@ impl Desktop {
         let open = self.chrome.read(cx).workspace.inspector || self.plugins.popup_anchor.is_some();
         let showing = open && self.plugins.inspector.as_deref() == Some(id.as_str());
         self.plugins.popup_anchor =
-            if cfg!(target_os = "macos") && !showing { anchor } else { None };
+            if cfg!(any(target_os = "macos", windows)) && !showing { anchor } else { None };
         self.plugins.popup_drag = None;
         self.plugins.inspector = (!showing).then_some(id);
         let docked = !showing && self.plugins.popup_anchor.is_none();
@@ -113,7 +159,9 @@ impl Desktop {
             return;
         }
         self.settle_reconnects();
-        #[cfg(target_os = "macos")]
+        #[cfg(windows)]
+        self.persist_history();
+        #[cfg(any(target_os = "macos", windows))]
         {
             self.plugins.pages.background_dirty = true;
         }
@@ -131,7 +179,7 @@ impl Desktop {
         };
         self.mark_shown(&wanted);
         self.present(wanted.as_ref(), open, cx);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if wanted.is_some()
             && self.plugins.pages.web_page.is_none()
             && self.plugins.status_panel.is_none()
@@ -196,10 +244,10 @@ impl Desktop {
     fn present(
         &mut self,
         wanted: Option<&(PaneId, String)>,
-        #[cfg_attr(not(target_os = "macos"), expect(unused_variables))] open: bool,
+        #[cfg_attr(not(any(target_os = "macos", windows)), expect(unused_variables))] open: bool,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if self.present_status_panel(open, cx) || self.present_page(wanted, open, cx) {
             return;
         }

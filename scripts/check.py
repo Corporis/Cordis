@@ -163,14 +163,13 @@ def ui_boundaries(root=ROOT):
                     f"Plugin boundary violation: {path}:{number}")
     web_host_names_no_plugin(root)
     # Outside `desktop/src/platform/` the host names no AppKit or Win32 API:
-    # none of the words below, and only these are checked. `std::os::unix`
-    # still appears outside it: Unix file modes behind `cfg(unix)`, and
-    # `file_edit.rs`, which is compiled on a Mac alone.
+    # none of the words below, and only these are checked. Platform-specific
+    # standard library extensions remain available under their target cfg.
     platform = root / "desktop/src/platform"
     for path in host:
         if platform in path.parents:
             continue
-        source = path.read_text(encoding="utf-8")
+        source = path.read_text(encoding="utf-8").replace("os::windows::", "")
         for word in ("objc2", "NSView", "NSWindow", "CAMetalLayer", "HWND", "windows::"):
             require(word not in source, f"platform API outside desktop/src/platform: {path}: {word}")
 

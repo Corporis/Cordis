@@ -18,7 +18,10 @@ const LOCALHOST: &str = "localhost";
 
 /// Opens the workspace window. `open` names a saved host to connect to
 /// (`--open NAME`) in place of this machine.
-pub fn run(open: Option<String>) -> Result<(), String> {
+pub fn run(
+    open: Option<String>,
+    #[cfg(windows)] ssh_destination: Option<cordis_desktop_core::destination::Destination>,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("cordis-session")
@@ -49,6 +52,14 @@ pub fn run(open: Option<String>) -> Result<(), String> {
         }
     });
     app.run(move |cx: &mut App| {
+        #[cfg(windows)]
+        {
+            cx.set_app_identity(platform::notifications::APP_ID, TITLE);
+            cx.set_global(cordis_ui_gpui::CaptionActions(platform::caption_action));
+            cx.set_global(cordis_ui_gpui::CaptionHitTest(platform::caption_bounds));
+            cx.set_global(cordis_ui_gpui::TooltipLayout(Desktop::report_tooltip));
+            cx.set_global(cordis_plugin_draw::WindowsFileDrag(platform::start_file_drag));
+        }
         // Before the window exists, so Dock Quit during launch still lands here.
         platform::install_quit_guard(TITLE);
         // The scene delegate exists by now: an export to the running app.
@@ -56,15 +67,27 @@ pub fn run(open: Option<String>) -> Result<(), String> {
         let _ = platform::apple_service(&serde_json::json!({"action":"state"}));
         crate::pane::apply_window_look(
             cordis_desktop_core::quick::Preferences::load().terminal,
+            None,
             cx,
         );
         // A plugin that paints its own inspector draws the panels' symbols.
         cx.set_global(cordis_ui_gpui::PanelSymbols(platform::symbols()));
+        cx.set_global(cordis_ui_gpui::PanelContrast(platform::contrast_ink()));
         // A field keeps a composing keyboard's candidates, as the terminal does.
         cx.set_global(cordis_ui_gpui::Keyboard { composes: cordis_view::composing_keyboard });
         let opened = cx.open_window(options(cx), |window, cx| {
             let chrome = cx.new(|_| chrome_view(window));
-            cx.new(|cx| Desktop::new(chrome, runtime.clone(), open.clone(), window, cx))
+            cx.new(|cx| {
+                Desktop::new(
+                    chrome,
+                    runtime.clone(),
+                    open.clone(),
+                    #[cfg(windows)]
+                    ssh_destination.is_some(),
+                    window,
+                    cx,
+                )
+            })
         });
         let handle = match opened {
             Ok(handle) => handle,
@@ -75,19 +98,26 @@ pub fn run(open: Option<String>) -> Result<(), String> {
             }
         };
         opened_window(handle, cx);
+        #[cfg(windows)]
+        if let Some(destination) = ssh_destination {
+            platform::push_command(platform::Command::OpenDestination(destination));
+        }
     });
     Ok(())
 }
 
 /// The chrome as a new window first draws it.
 fn chrome_view(window: &Window) -> ChromeView {
-    let ink = Ink::for_appearance(window.appearance());
+    let ink = platform::contrast_ink().unwrap_or_else(|| {
+        Ink::for_appearance(crate::pane::system_window_appearance(window.appearance()))
+    });
     let glass = crate::pane::glass(cordis_desktop_core::quick::Preferences::load().terminal);
+    let workspace = if cfg!(windows) { Workspace::windows } else { Workspace::mac };
     ChromeView {
         status_ribbons: Default::default(),
         workspace: Workspace {
             form: platform::form(),
-            ..Workspace::mac(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT)
+            ..workspace(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT)
         },
         tabs: Vec::new(),
         tab_scroll: Default::default(),
@@ -115,7 +145,18 @@ fn chrome_view(window: &Window) -> ChromeView {
 /// The window exists: commands, the platform's hold on it, and quitting with it.
 fn opened_window(handle: WindowHandle<Desktop>, cx: &mut App) {
     crate::commands::install(handle, cx);
-    handle.update(cx, |_, window, cx| watch_window(window, cx)).ok();
+    handle
+        .update(cx, |_, window, cx| {
+            watch_window(window, cx);
+            #[cfg(windows)]
+            {
+                platform::set_window_icon(window);
+                platform::attach_window(window, cx);
+                window.activate_window();
+            }
+        })
+        .ok();
+    #[cfg(not(windows))]
     platform::attach_window(TITLE);
     let _ = handle.update(cx, |this, _, _| {
         this.quick_unregistered = this.apply_global_shortcuts();
@@ -142,7 +183,21 @@ fn opened_window(handle: WindowHandle<Desktop>, cx: &mut App) {
 /// The red button and a terminate both ask here. Hide orders the window out,
 /// so closing it does not quit the process. Quit asks before `cx.quit()`.
 fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        platform::track_workspace(window, cx);
+        crate::pane::track_native_frame(window, cx);
+        let desktop = cx.entity().downgrade();
+        cx.on_keyboard_layout_change(move |cx| {
+            let _ = desktop.update(cx, |this, cx| {
+                let overrides = this.bindings.overrides().clone();
+                this.bindings = crate::commands::Bindings::for_app(overrides, cx);
+                this.sync(cx);
+            });
+        })
+        .detach();
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         // Keep the restore bounds even if the platform removes the window before quit.
         let bounds = std::rc::Rc::new(std::cell::Cell::new(window.window_bounds().get_bounds()));
@@ -180,7 +235,13 @@ fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
     window.on_window_should_close(cx, move |window, cx| keep_open(desktop.clone(), window, cx));
     cx.observe_window_visibility(window, |_, _, _, cx| cx.notify()).detach();
     cx.observe_window_appearance(window, |this, window, cx| {
-        this.window_dark = cordis_ui_gpui::is_dark(window.appearance());
+        let appearance = crate::pane::system_window_appearance(window.appearance());
+        let dark = cordis_ui_gpui::is_dark(appearance);
+        #[cfg(windows)]
+        if this.window_dark == dark {
+            return;
+        }
+        this.window_dark = dark;
         this.apply_ink(cx);
         this.sync_plugins(cx);
     })
@@ -206,6 +267,31 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                     }
                 }
                 platform::Command::Quit => this.request_quit(window, cx),
+                #[cfg(windows)]
+                platform::Command::AppearanceChanged => {
+                    let opaque_before = platform::opaque_required();
+                    let contrast_before = platform::contrast_ink();
+                    if !platform::refresh_appearance() {
+                        return;
+                    }
+                    let contrast = platform::contrast_ink();
+                    if contrast != contrast_before {
+                        cx.set_global(cordis_ui_gpui::PanelContrast(contrast));
+                    }
+                    let appearance = crate::pane::system_window_appearance(window.appearance());
+                    this.window_dark = cordis_ui_gpui::is_dark(appearance);
+                    let opaque_changed = opaque_before != platform::opaque_required();
+                    if opaque_changed {
+                        window.set_background_appearance(crate::pane::window_background(
+                            this.terminal_appearance(),
+                        ));
+                        this.set_terminal_appearance(this.appearance, cx);
+                    } else {
+                        this.apply_ink(cx);
+                    }
+                    this.refresh_settings_appearance(opaque_changed, cx);
+                    this.sync_plugins(cx);
+                }
                 platform::Command::OpenPlugin(plugin) => this.open_plugin(&plugin, window, cx),
                 platform::Command::OpenUrl(url) => cx.open_url(&url),
                 platform::Command::TextStep(step) => this.pinched(step, cx),
@@ -215,12 +301,17 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                 platform::Command::RunOnHost(destination, command) => {
                     this.run_on_host(destination, command, window, cx)
                 }
+                #[cfg(windows)]
+                platform::Command::OpenNamedHost(host) => {
+                    this.open_at_launch = Some((host, std::time::Instant::now()));
+                    this.open_named_host(window, cx);
+                }
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)
                 }
-                #[cfg(any(target_os = "macos", target_os = "ios"))]
+                #[cfg(any(target_os = "macos", target_os = "ios", windows))]
                 platform::Command::TerminalNotification(key) => {
                     this.activate_terminal_notification(key, window, cx)
                 }
@@ -293,7 +384,7 @@ fn options(cx: &App) -> WindowOptions {
             Bounds::centered_at(visible.center(), fitted)
         })
         .unwrap_or_else(|| Bounds::new(point(px(80.0), px(80.0)), wanted));
-    WindowOptions {
+    let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(TITLE.into()),
@@ -313,5 +404,397 @@ fn options(cx: &App) -> WindowOptions {
         focus: true,
         show: true,
         ..Default::default()
+    };
+    #[cfg(windows)]
+    let options = windows_options(options, prefs.frame, cx);
+    options
+}
+
+#[cfg(windows)]
+fn windows_options(
+    mut options: WindowOptions,
+    legacy: Option<cordis_desktop_core::quick::Frame>,
+    cx: &App,
+) -> WindowOptions {
+    // Install the taskbar message handler before Explorer sees the window.
+    options.show = false;
+    let placement = platform::restore_workspace(cx).or_else(|| {
+        let frame = legacy?;
+        let position = point(px(frame.x as f32), px(frame.y as f32));
+        let anchor = position + point(px(40.0), px(12.0));
+        let display =
+            cx.displays().into_iter().find(|display| display.visible_bounds().contains(&anchor))?;
+        let work = display.visible_bounds();
+        let extent = size(
+            px(frame.width as f32).min(work.size.width),
+            px(frame.height as f32).min(work.size.height),
+        );
+        let origin = point(
+            position.x.max(work.left()).min(work.right() - extent.width),
+            position.y.max(work.top()).min(work.bottom() - extent.height),
+        );
+        Some((display, WindowBounds::Windowed(Bounds::new(origin, extent))))
+    });
+    let display = if let Some((display, bounds)) = placement {
+        options.window_bounds = Some(bounds);
+        Some(display)
+    } else {
+        cx.primary_display()
+    };
+    let minimum = size(px(Chrome::WINDOWS_MIN_WIDTH), px(Chrome::WINDOWS_MIN_HEIGHT));
+    options.window_min_size = Some(minimum);
+    if let Some(display) = display {
+        let work = display.visible_bounds().size;
+        options.display_id = Some(display.id());
+        options.window_min_size =
+            Some(size(minimum.width.min(work.width), minimum.height.min(work.height)));
+    }
+    options
+}
+
+#[cfg(all(test, windows, feature = "snapshot"))]
+mod tests {
+    use super::*;
+    use gpui::{Entity, WindowBackgroundAppearance, div, rgb};
+
+    #[test]
+    #[ignore = "requires the Windows desktop and GPUI compositor"]
+    fn a_frosted_tab_continues_the_terminal_backdrop() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use std::{cell::RefCell, rc::Rc};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageW, WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE,
+        };
+
+        const CHILD: &str = "CORDIS_GLASS_TAB_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "workspace::window::tests::a_frosted_tab_continues_the_terminal_backdrop",
+                    "--exact",
+                    "--ignored",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success(), "glass tab test process exited with {status}");
+            return;
+        }
+
+        struct WorkspaceBackdrop {
+            chrome: Entity<ChromeView>,
+            fixed_opacity: Option<f32>,
+        }
+
+        impl gpui::Render for WorkspaceBackdrop {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let chrome = self.chrome.read(cx);
+                div()
+                    .relative()
+                    .size_full()
+                    .bg(rgb(chrome.ink.surface)
+                        .opacity(self.fixed_opacity.unwrap_or(chrome.glass_opacity)))
+                    .child(self.chrome.clone())
+            }
+        }
+
+        let captured = Rc::new(RefCell::new(Vec::new()));
+        let samples = captured.clone();
+        let captured_edges = Rc::new(RefCell::new(Vec::new()));
+        let edges = captured_edges.clone();
+        let captured_captions = Rc::new(RefCell::new(Vec::new()));
+        let captions = captured_captions.clone();
+        let captured_foregrounds = Rc::new(RefCell::new(Vec::new()));
+        let foregrounds = captured_foregrounds.clone();
+        application().with_assets(Assets).run(move |cx| {
+            let frame = Bounds::new(point(px(120.0), px(120.0)), size(px(620.0), px(340.0)));
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(frame)),
+                        window_background: WindowBackgroundAppearance::Blurred,
+                        focus: false,
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        let chrome = cx.new(|_| {
+                            let mut view = chrome_view(window);
+                            view.workspace = Workspace::windows(620.0, 340.0);
+                            view.tabs = vec![cordis_ui::Tab::new("Terminal").selected()];
+                            view
+                        });
+                        cx.new(|_| WorkspaceBackdrop { chrome, fixed_opacity: None })
+                    },
+                )
+                .unwrap();
+            cx.spawn(async move |cx| {
+                use WindowBackgroundAppearance::{Blurred, Opaque};
+                for (dark, background, opacity) in [
+                    (true, Blurred, 0.5),
+                    (true, Blurred, 0.6),
+                    (true, Blurred, 0.8),
+                    (true, Opaque, 1.0),
+                    (false, Blurred, 0.5),
+                    (false, Blurred, 0.8),
+                    (false, Opaque, 1.0),
+                ] {
+                    window
+                        .update(cx, |page, window, cx| {
+                            page.chrome.update(cx, |chrome, cx| {
+                                use cordis_desktop_core::appearance::{Theme, colors};
+                                chrome.ink =
+                                    Ink::for_dark(dark).on(colors(Theme::Frosted, dark).background);
+                                chrome.tabs = vec![
+                                    cordis_ui::Tab::new("Terminal 1").selected(),
+                                    cordis_ui::Tab::new("Build logs"),
+                                ];
+                                chrome.glass = opacity < 1.0;
+                                chrome.glass_opacity = opacity;
+                                cx.notify();
+                            });
+                            window.set_background_appearance(background);
+                            cx.notify();
+                        })
+                        .unwrap();
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        let image = window.render_to_image().unwrap();
+                        let physical =
+                            |points: f32| (points * window.scale_factor()).round() as u32;
+                        let pixel = |x, y| image.get_pixel(physical(x), physical(y)).0;
+                        let inside = Chrome::APP_MENU_WIDTH + Chrome::TAB_FILLET + 35.0;
+                        let tab = pixel(inside, Chrome::TAB_LIFT + 4.0);
+                        let tab_foot = pixel(inside, Chrome::TAB - 0.8);
+                        let terminal = pixel(inside, Chrome::TAB + 20.0);
+                        let strip = pixel(320.0, 10.0);
+                        let status = pixel(320.0, 340.0 - Chrome::STATUS / 2.0);
+                        samples
+                            .borrow_mut()
+                            .push((opacity, tab, tab_foot, terminal, strip, status));
+                    })
+                    .unwrap();
+                }
+                for (selected, delta) in [(0, -70.0), (5, 70.0)] {
+                    window
+                        .update(cx, |page, window, cx| {
+                            page.chrome.update(cx, |chrome, cx| {
+                                chrome.ink = Ink::for_dark(true);
+                                chrome.glass = true;
+                                chrome.glass_opacity = 0.5;
+                                chrome.tabs = (0..6)
+                                    .map(|index| {
+                                        let mut tab = cordis_ui::Tab::new(format!(
+                                            "Terminal {index} with a long title"
+                                        ));
+                                        tab.selected = index == selected;
+                                        tab
+                                    })
+                                    .collect();
+                                cx.notify();
+                            });
+                            window.set_background_appearance(Blurred);
+                            cx.notify();
+                        })
+                        .unwrap();
+                    // Let the overflow button take its place before scrolling the strip.
+                    cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_event(
+                            gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                                position: point(px(140.0), px(18.0)),
+                                delta: gpui::ScrollDelta::Pixels(point(px(delta), px(0.0))),
+                                modifiers: gpui::Modifiers::default(),
+                                touch_phase: gpui::TouchPhase::Moved,
+                                source: gpui::ScrollSource::Pointer,
+                            }),
+                            cx,
+                        );
+                        window.draw(cx).clear(cx);
+                        let image = window.render_to_image().unwrap();
+                        let scale = window.scale_factor();
+                        let pixel = |x: f32, y: f32| {
+                            image
+                                .get_pixel((x * scale).round() as u32, (y * scale).floor() as u32)
+                                .0
+                        };
+                        let end = 620.0
+                            - 3.0 * Chrome::CAPTION_BUTTON_WIDTH
+                            - Chrome::WINDOWS_DRAG_WIDTH
+                            - 2.0 * Chrome::TAB;
+                        let (inside, outside) = if selected == 0 {
+                            (Chrome::APP_MENU_WIDTH + 4.0, Chrome::APP_MENU_WIDTH - 4.0)
+                        } else {
+                            (end - 4.0, end + 4.0)
+                        };
+                        let y = Chrome::TAB_LIFT + 4.0;
+                        let terminal = pixel(inside, Chrome::TAB + 20.0);
+                        let tab = pixel(inside, y);
+                        let strip = pixel(outside, y);
+                        let line = pixel(inside, Chrome::TAB - 0.5);
+                        edges.borrow_mut().push((selected, terminal, tab, strip, line));
+                    })
+                    .unwrap();
+                }
+                let hwnd = window
+                    .update(cx, |_, window, _| {
+                        let RawWindowHandle::Win32(handle) =
+                            window.window_handle().unwrap().as_raw()
+                        else {
+                            unreachable!("Windows test window")
+                        };
+                        handle.hwnd.get()
+                    })
+                    .unwrap();
+                for active in [true, false, true] {
+                    // This test owns the window. Exercise the activation callback
+                    // without changing which application has the real foreground.
+                    let state = if active { WA_ACTIVE } else { WA_INACTIVE };
+                    unsafe { SendMessageW(hwnd as _, WM_ACTIVATE, state as usize, 0) };
+                    for _ in 0..50 {
+                        if window.update(cx, |_, window, _| window.is_window_active()).unwrap()
+                            == active
+                        {
+                            break;
+                        }
+                        cx.background_executor().timer(std::time::Duration::from_millis(10)).await;
+                    }
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                position: point(px(200.0), px(120.0)),
+                                modifiers: gpui::Modifiers::default(),
+                                pressed_button: None,
+                            }),
+                            cx,
+                        );
+                        window.draw(cx).clear(cx);
+                        let image = window.render_to_image().unwrap();
+                        let physical = |value: f32| (value * window.scale_factor()).round() as u32;
+                        let center = 620.0 - 2.5 * Chrome::CAPTION_BUTTON_WIDTH;
+                        let image = &image;
+                        let foreground = (physical(6.0)..physical(26.0))
+                            .flat_map(|y| {
+                                (physical(center - 10.0)..physical(center + 10.0)).map(move |x| {
+                                    let [red, _, _, alpha] = image.get_pixel(x, y).0;
+                                    red.saturating_add(255 - alpha)
+                                })
+                            })
+                            .max()
+                            .unwrap();
+                        captions.borrow_mut().push((window.is_window_active(), foreground));
+                    })
+                    .unwrap();
+                }
+                // Render the chrome over identical glass for both samples, varying only the
+                // opacity reported to the foreground paint.
+                for dark in [true, false] {
+                    let mut samples = Vec::new();
+                    for opacity in [1.0, 0.5] {
+                        window
+                            .update(cx, |page, _, cx| {
+                                page.fixed_opacity = Some(0.5);
+                                page.chrome.update(cx, |chrome, cx| {
+                                    chrome.ink = Ink::for_dark(dark);
+                                    chrome.glass_opacity = opacity;
+                                    chrome.tabs = vec![
+                                        cordis_ui::Tab::new("A").selected(),
+                                        cordis_ui::Tab::new("Review"),
+                                    ];
+                                    cx.notify();
+                                });
+                                cx.notify();
+                            })
+                            .unwrap();
+                        cx.update_window(window.into(), |_, window, cx| {
+                            window.draw(cx).clear(cx);
+                            let image = window.render_to_image().unwrap();
+                            let physical =
+                                |value: f32| (value * window.scale_factor()).round() as u32;
+                            let minimize = 620.0 - 2.5 * Chrome::CAPTION_BUTTON_WIDTH;
+                            let settings = 620.0 - Chrome::SPACE_INSET - Chrome::STATUS / 2.0;
+                            let status_center = 340.0 - Chrome::STATUS / 2.0;
+                            let backdrop = if dark { 245u16 } else { 10u16 };
+                            let separation = |left, top, right, bottom| {
+                                let (low, high) = (physical(top)..physical(bottom))
+                                    .flat_map(|y| {
+                                        let image = &image;
+                                        (physical(left)..physical(right)).map(move |x| {
+                                            let [red, _, _, alpha] = image.get_pixel(x, y).0;
+                                            u16::from(red) + backdrop * u16::from(255 - alpha) / 255
+                                        })
+                                    })
+                                    .fold((255, 0), |(low, high), value| {
+                                        (low.min(value), high.max(value))
+                                    });
+                                high - low
+                            };
+                            samples.push([
+                                separation(minimize - 10.0, 6.0, minimize + 10.0, 26.0),
+                                separation(102.0, 10.0, 142.0, 27.0),
+                                separation(
+                                    settings - 8.0,
+                                    status_center - 8.0,
+                                    settings + 8.0,
+                                    status_center + 8.0,
+                                ),
+                            ]);
+                        })
+                        .unwrap();
+                    }
+                    foregrounds.borrow_mut().push((dark, samples));
+                }
+                cx.update_window(window.into(), |_, window, cx| {
+                    window.remove_window();
+                    cx.quit();
+                })
+                .unwrap();
+            })
+            .detach();
+        });
+        let samples = captured.borrow();
+        assert_eq!(samples.len(), 7);
+        for &(opacity, tab, tab_foot, terminal, strip, status) in samples.iter() {
+            let alpha = (255.0 * opacity).round() as u8;
+            assert!(terminal[3].abs_diff(alpha) <= 1, "terminal at {opacity}: {terminal:?}");
+            assert_eq!(tab_foot, terminal, "tab meets the terminal at {opacity}");
+            assert_ne!(strip, tab, "the surrounding tab strip keeps its shade");
+            if opacity <= 0.6 {
+                assert!(
+                    tab[3] >= 165 && tab[3] < strip[3],
+                    "selected tab tint at {opacity}: {tab:?}"
+                );
+                assert!(strip[3] >= 195, "tab strip tint over low-opacity glass: {strip:?}");
+                assert!(status[3] >= 195, "status bar tint over low-opacity glass: {status:?}");
+            } else {
+                assert_eq!(tab, terminal, "the tab shares the terminal tint at {opacity}");
+                assert_eq!(status, terminal, "unmodified status bar tint at {opacity}");
+            }
+        }
+        let edges = captured_edges.borrow();
+        assert_eq!(edges.len(), 2);
+        for &(selected, terminal, tab, strip, line) in edges.iter() {
+            assert!(tab[3] > terminal[3], "title tint on partly visible tab {selected}");
+            assert_ne!(strip, terminal, "shade outside the scroll viewport for tab {selected}");
+            assert_eq!(line, terminal, "bottom edge below partly visible tab {selected}");
+        }
+        let captions = captured_captions.borrow();
+        let [(true, active), (false, inactive), (true, restored)] = captions.as_slice() else {
+            panic!("expected active, inactive and restored captions, got {captions:?}");
+        };
+        assert!(active.saturating_sub(*inactive) > 10, "{captions:?}");
+        assert_eq!(active, restored);
+        for (dark, samples) in captured_foregrounds.borrow().iter() {
+            let [normal, boosted] = samples.as_slice() else {
+                panic!("expected two foreground samples, got {samples:?}");
+            };
+            for (index, label) in ["caption", "unselected tab", "settings"].iter().enumerate() {
+                assert!(
+                    boosted[index].saturating_sub(normal[index]) > 5,
+                    "{label} (dark = {dark}): normal {normal:?}, boosted {boosted:?}",
+                );
+            }
+        }
     }
 }

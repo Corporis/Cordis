@@ -4,7 +4,7 @@
 //! Listing waits until the inspector is shown. The shell's directory is
 //! followed when it changes; a directory the person opened stays until then.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -13,7 +13,7 @@ use std::time::Duration;
 use cordis_plugin::text;
 use cordis_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Host, Pointed, Surface};
 
-use crate::paths::Query;
+use crate::paths::Base;
 use crate::paths::{candidates, free_name, join, parent};
 use crate::selection::Selection;
 use crate::transfers::Transfers;
@@ -52,6 +52,7 @@ pub struct Row {
     pub path: String,
     pub name: String,
     pub directory: bool,
+    pub hidden: bool,
     pub selected: bool,
     pub depth: usize,
     pub expanded: bool,
@@ -63,6 +64,8 @@ pub struct Face {
     pub directory: Option<String>,
     /// How many rows there are. The view asks for the ones it draws.
     pub count: usize,
+    /// There are entries before applying the hidden and name filters.
+    pub has_entries: bool,
     pub loading: bool,
     pub problem: Option<String>,
     pub hidden: bool,
@@ -73,6 +76,7 @@ pub struct Face {
     pub renaming: Option<String>,
     /// The find field's text while it is open.
     pub query: Option<String>,
+    pub find_base: Option<Base>,
     pub find_ticket: u64,
     pub asking: bool,
 }
@@ -80,7 +84,7 @@ pub struct Face {
 #[derive(Default)]
 pub struct State {
     pub directory: Option<String>,
-    /// Visible branches in preorder, including hidden names for the filter.
+    /// Open branches in preorder, including hidden entries for the filter.
     pub entries: Vec<FileEntry>,
     expanded: BTreeMap<String, u64>,
     next_branch: u64,
@@ -98,6 +102,7 @@ pub struct State {
     /// The row whose name is being edited.
     pub renaming: Option<String>,
     pub query: Option<String>,
+    pub(crate) find_base: Option<Base>,
     /// Bumped when find opens, so the view puts the keyboard in the field.
     pub find_ticket: u64,
     pub ask: Option<Ask>,
@@ -108,16 +113,36 @@ impl State {
     /// The entries on screen: hidden ones only when asked, and while
     /// finding by name, only the names that hold what was typed.
     pub fn listed(&self) -> impl Iterator<Item = &FileEntry> {
-        let needle = match self.query.as_deref().and_then(Query::classify) {
-            Some(Query::Name(needle)) => Some(needle.to_lowercase()),
-            _ => None,
-        };
-        let hidden = self.hidden || needle.as_deref().is_some_and(|needle| needle.starts_with('.'));
+        let needle = self
+            .query
+            .as_deref()
+            .filter(|_| self.find_base == Some(Base::Here))
+            .map(|query| query.trim().to_lowercase());
+        let show_hidden =
+            self.hidden || needle.as_deref().is_some_and(|needle| needle.starts_with('.'));
+        // Descendants follow their parent in the listing. Skip the entire
+        // branch of a Windows hidden folder, including its ordinary files.
+        let mut hidden_branch: Option<&str> = None;
         self.entries.iter().filter(move |entry| {
-            (hidden || !self.relative_path(entry).split('/').any(|part| part.starts_with('.')))
-                && needle
-                    .as_deref()
-                    .is_none_or(|needle| text::display(&entry.name).to_lowercase().contains(needle))
+            if !show_hidden {
+                if hidden_branch.is_some_and(|parent| {
+                    entry.path.strip_prefix(parent).is_some_and(|tail| tail.starts_with('/'))
+                }) {
+                    return false;
+                }
+                hidden_branch = None;
+                if entry.hidden
+                    || self.relative_path(entry).split('/').any(|part| part.starts_with('.'))
+                {
+                    if entry.kind == FileKind::Directory {
+                        hidden_branch = Some(&entry.path);
+                    }
+                    return false;
+                }
+            }
+            needle
+                .as_deref()
+                .is_none_or(|needle| text::display(&entry.name).to_lowercase().contains(needle))
         })
     }
 
@@ -137,6 +162,7 @@ impl State {
                 path: entry.path.clone(),
                 name: text::display(&entry.name),
                 directory: entry.kind == FileKind::Directory,
+                hidden: entry.hidden || entry.name.starts_with('.'),
                 depth: self.relative_path(entry).bytes().filter(|byte| *byte == b'/').count(),
                 expanded: self.expanded.contains_key(&entry.path),
                 selected: self.selection.contains(&entry.path),
@@ -148,6 +174,7 @@ impl State {
         Face {
             directory: self.directory.clone(),
             count: self.listed().count(),
+            has_entries: !self.entries.is_empty(),
             loading: self.loading,
             problem: self.problem.clone(),
             hidden: self.hidden,
@@ -156,6 +183,7 @@ impl State {
             editing_problem: None,
             renaming: self.renaming.clone(),
             query: self.query.clone(),
+            find_base: self.find_base,
             find_ticket: self.find_ticket,
             asking: self.ask.is_some(),
         }
@@ -219,6 +247,10 @@ impl Inner {
     pub fn face(&self) -> Face {
         let mut face = lock(&self.state).face();
         face.editing_problem = self.shelf().and_then(|files| files.editing_problem());
+        #[cfg(windows)]
+        if face.directory.is_none() && face.problem.is_none() {
+            face.loading |= self.showing.load(Ordering::SeqCst);
+        }
         face
     }
 
@@ -318,6 +350,21 @@ impl Inner {
     pub fn toggle_hidden(&self) {
         let mut state = lock(&self.state);
         state.hidden = !state.hidden;
+        if !state.hidden {
+            let visible: HashSet<_> = state.listed().map(|entry| entry.path.as_str()).collect();
+            let selection = state.selection.retained(|path| visible.contains(path));
+            let clear_preview = state.selection.lead().is_some_and(|path| !visible.contains(path));
+            let stop_renaming =
+                state.renaming.as_deref().is_some_and(|path| !visible.contains(path));
+            state.selection = selection;
+            if clear_preview {
+                state.preview = None;
+                state.preview_generation += 1;
+            }
+            if stop_renaming {
+                state.renaming = None;
+            }
+        }
         drop(state);
         self.host.refresh();
     }
@@ -325,7 +372,14 @@ impl Inner {
     pub fn go_up(self: &Arc<Self>) {
         let Some(directory) = lock(&self.state).directory.clone() else { return };
         if directory != "/" {
-            self.go(parent(&directory));
+            let enclosing = parent(&directory);
+            // The Windows drive list sits above both drives and UNC shares.
+            let share_root = enclosing.strip_prefix("//").is_some_and(|path| !path.contains('/'));
+            self.go(if cfg!(windows) && share_root && self.reach().on_this_machine {
+                "/".to_owned()
+            } else {
+                enclosing
+            });
         }
     }
 
@@ -403,6 +457,7 @@ impl Inner {
     /// Back stack, unless `remember` is off: going back.
     pub async fn list_at(self: &Arc<Self>, directory: String, remember: bool) {
         let Some(files) = self.shelf_or_fail() else { return };
+        let directory = files.browser_path(&directory).unwrap_or(directory);
         let generation = self.begin_listing(&directory);
         self.host.refresh();
         let mut listed = files.list(directory.clone()).await.map(sort_entries);
@@ -645,14 +700,20 @@ impl Inner {
             return;
         }
         self.list(parent(&entry.path)).await;
-        lock(&self.state).selection = Selection::only(&entry.path);
+        let mut state = lock(&self.state);
+        if let Some(row) = state.entries.iter().find(|row| row.path == entry.path) {
+            state.hidden |= row.hidden || row.name.starts_with('.');
+            state.selection = Selection::only(&entry.path);
+        }
+        drop(state);
         self.host.refresh();
     }
 
     pub async fn resolve(&self, pointed: &Pointed) -> Option<FileEntry> {
         let files = self.shelf()?;
         let browser = lock(&self.state).directory.clone();
-        let path = &pointed.path;
+        let native = files.browser_path(&pointed.path);
+        let path = native.as_deref().unwrap_or(&pointed.path);
         let near = candidates(path, pointed.directory.as_deref(), browser.as_deref(), None);
         for candidate in &near {
             if let Ok(entry) = files.stat(candidate.clone()).await {

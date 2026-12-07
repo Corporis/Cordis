@@ -4,7 +4,7 @@
 use gpui::{AnyElement, Context, IntoElement, Role, Toggled, div, prelude::*, px};
 
 use super::controls::{
-    field_frame, focusable, icon_button, pop_up, push_button, segmented, stepper, switch, well,
+    field_frame, form_focusable, icon_button, pop_up, push_button, segmented, stepper, switch, well,
 };
 use super::{RING, SettingsView, line};
 use crate::icons::{Icon, Style, named_symbol as named};
@@ -53,14 +53,14 @@ pub(super) fn row(
         Row::Field { id, label, value, placeholder, secure } => {
             let leading = view.phone.is_none();
             let field = view.field(id, value, placeholder, *secure, leading, cx);
-            let frame = field_frame(view, id, field, false);
+            let frame = field_frame(view, id, field, false, cx);
             labelled(view, label).child(frame).into_any_element()
         }
         Row::Search { id, value, placeholder } => {
             let field = view.field(id, value, placeholder, false, true, cx);
             line(view.metrics())
                 .py(px(Chrome::SPACE_INLINE))
-                .child(field_frame(view, id, field, true))
+                .child(field_frame(view, id, field, true, cx))
                 .into_any_element()
         }
         // On a phone the choice is the row, across it: its segments say
@@ -80,6 +80,10 @@ pub(super) fn row(
         }
         Row::Stepper { id, label, value } => {
             let control = stepper(view, id, label, value, cx);
+            labelled(view, label).child(control).into_any_element()
+        }
+        Row::Percentage { id, label, value, min, max } => {
+            let control = super::slider::percentage(view, id, label, *value, *min..=*max, cx);
             labelled(view, label).child(control).into_any_element()
         }
         Row::Toggle { id, label, symbol, on, help } => {
@@ -133,7 +137,7 @@ fn link(
     if let Some(help) = help {
         link = link.tooltip(tip(help.to_owned(), ink.chrome));
     }
-    focusable(link, &focus, event, ink, cx).into_any_element()
+    form_focusable(link, &focus, event, view, cx)
 }
 
 fn actions_row(
@@ -200,7 +204,7 @@ fn toggle(
     let event = SettingsEvent::Toggled(id.to_owned(), !on);
     let click = event.clone();
     // The whole row flips the switch; the switch is where the keyboard is.
-    let control = focusable(
+    let control = form_focusable(
         div()
             .id(gpui::ElementId::Name(format!("{key}-switch").into()))
             .flex_none()
@@ -208,7 +212,7 @@ fn toggle(
             .child(switch(ink, view.metrics(), on)),
         &focus,
         event,
-        ink,
+        view,
         cx,
     );
     let mut row =

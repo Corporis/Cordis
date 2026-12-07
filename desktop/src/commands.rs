@@ -1,11 +1,15 @@
 //! Workspace commands shared by the menu bar, keyboard, and command palette.
 
 use std::collections::HashMap;
+#[cfg(windows)]
+use std::rc::Rc;
 
 use cordis_desktop_core::keys::KeyBinding;
 use cordis_desktop_core::split::Direction;
 use cordis_ui_gpui::edit;
 use gpui::{App, Keystroke, WindowHandle};
+#[cfg(windows)]
+use gpui::{Modifiers, PlatformKeyboardMapper};
 
 use crate::workspace::Desktop;
 
@@ -24,6 +28,16 @@ pub(crate) struct PluginItem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = cordis, no_json)]
 pub(crate) enum Command {
+    #[cfg(windows)]
+    AppMenu,
+    #[cfg(windows)]
+    FocusStatus,
+    #[cfg(windows)]
+    FocusTabs,
+    #[cfg(windows)]
+    TerminalContextMenu,
+    #[cfg(windows)]
+    WindowMenu,
     Settings,
     Quit,
     OpenPath,
@@ -74,7 +88,7 @@ pub(crate) enum Command {
     QuickSelect,
 }
 
-type Slots = [Option<KeyBinding>; 2];
+pub(crate) type Slots = [Option<KeyBinding>; 2];
 pub(crate) use cordis_desktop_core::keys::KeyBindings as Overrides;
 
 struct Definition {
@@ -82,6 +96,52 @@ struct Definition {
     id: &'static str,
     command: Command,
     defaults: [&'static str; 2],
+}
+
+impl Definition {
+    fn default_slots(&self) -> Slots {
+        self.defaults.map(|text| {
+            let binding = KeyBinding::parse(text)?;
+            #[cfg(windows)]
+            let binding = windows_default(self.command, binding);
+            Some(binding)
+        })
+    }
+}
+
+/// Windows reserves many Win chords. Use a second modifier so the
+/// terminal still receives single-Control keys, including Ctrl+C and Ctrl+V.
+#[cfg(windows)]
+fn windows_default(command: Command, mut key: KeyBinding) -> KeyBinding {
+    use KeyBinding as Key;
+    if key.modifiers & Key::COMMAND == 0 {
+        return key;
+    }
+    key.modifiers &= !Key::COMMAND;
+    key.modifiers |= match command {
+        Host(_) | Settings | OpenPath | ReopenTab | Split(Direction::Down) => {
+            key.modifiers &= !Key::SHIFT;
+            Key::CONTROL | Key::ALT
+        }
+        Tab(_) | Split(Direction::Right) => Key::ALT,
+        FindNext | FindPrevious => Key::CONTROL | Key::ALT,
+        PreviousTab | NextTab if key.modifiers & Key::SHIFT != 0 => {
+            key.key = if command == PreviousTab { "pageup" } else { "pagedown" }.to_owned();
+            key.modifiers &= !Key::SHIFT;
+            Key::CONTROL
+        }
+        CloseWindow => {
+            key.key = "f4".to_owned();
+            Key::CONTROL | Key::SHIFT
+        }
+        TextBigger => {
+            key.key = "plus".to_owned();
+            Key::CONTROL
+        }
+        _ if key.modifiers & Key::ALT != 0 => Key::CONTROL,
+        _ => Key::CONTROL | Key::SHIFT,
+    };
+    key
 }
 
 const fn command(
@@ -99,6 +159,8 @@ const GROUPS: &[(&str, &[Definition])] = &[
     (
         "Cordis",
         &[
+            #[cfg(windows)]
+            command("Application Menu", "appMenu", AppMenu, "Alt+F10"),
             command("Settings…", "settings", Settings, "Cmd+,"),
             command("Quit Cordis", "quit", Quit, "Cmd+q"),
         ],
@@ -155,6 +217,13 @@ const GROUPS: &[(&str, &[Definition])] = &[
             command("New Terminal", "newTerminal", NewTerminal, "Cmd+n"),
             command("Rename Terminal", "renameTerminal", Rename, "Cmd+r"),
             command("Reconnect", "reconnect", Reconnect, ""),
+            #[cfg(windows)]
+            command(
+                "Terminal Context Menu",
+                "terminalContextMenu",
+                TerminalContextMenu,
+                "Shift+F10",
+            ),
             command("Previous Terminal", "previousTerminal", PreviousTerminal, "Cmd+Alt+up"),
             command("Next Terminal", "nextTerminal", NextTerminal, "Cmd+Alt+down"),
             command("Previous Prompt", "previousPrompt", PreviousPrompt, "Cmd+up"),
@@ -179,6 +248,12 @@ const GROUPS: &[(&str, &[Definition])] = &[
                 ..command("Next Tab", "nextTab", NextTab, "")
             },
             command("Minimize", "minimize", Minimize, ""),
+            #[cfg(windows)]
+            command("Open Window Menu", "windowMenu", WindowMenu, "Alt+space"),
+            #[cfg(windows)]
+            command("Focus Status Bar", "focusStatusBar", FocusStatus, "F6"),
+            #[cfg(windows)]
+            command("Focus Tab Bar", "focusTabBar", FocusTabs, "Shift+F6"),
             command("Toggle Full Screen", "fullScreen", FullScreen, ""),
             command("Toggle Quick Terminal", "quickTerminal", QuickTerminal, "Ctrl+`"),
             command("Keep Window on Top", "alwaysOnTop", KeepOnTop, ""),
@@ -247,6 +322,8 @@ pub(crate) fn group_of(id: &str) -> &'static str {
 pub(crate) struct Bindings {
     overrides: Overrides,
     active: HashMap<KeyBinding, Command>,
+    #[cfg(windows)]
+    keyboard: Option<Rc<dyn PlatformKeyboardMapper>>,
 }
 
 impl Bindings {
@@ -254,7 +331,33 @@ impl Bindings {
         &self.overrides
     }
     pub(crate) fn new(overrides: Overrides) -> Self {
-        let mut bindings = Self { overrides, ..Self::default() };
+        Self::build(
+            overrides,
+            #[cfg(windows)]
+            None,
+        )
+    }
+
+    pub(crate) fn for_app(
+        overrides: Overrides,
+        #[cfg_attr(not(windows), allow(unused_variables))] cx: &App,
+    ) -> Self {
+        #[cfg(windows)]
+        return Self::build(overrides, Some(cx.keyboard_mapper().clone()));
+        #[cfg(not(windows))]
+        Self::new(overrides)
+    }
+
+    fn build(
+        overrides: Overrides,
+        #[cfg(windows)] keyboard: Option<Rc<dyn PlatformKeyboardMapper>>,
+    ) -> Self {
+        let mut bindings = Self {
+            overrides,
+            active: HashMap::new(),
+            #[cfg(windows)]
+            keyboard,
+        };
         for item in definitions()
             .filter(|item| bindings.overrides.contains_key(item.id))
             .chain(definitions().filter(|item| !bindings.overrides.contains_key(item.id)))
@@ -263,6 +366,7 @@ impl Bindings {
                 continue;
             }
             for chord in bindings.slots(item).into_iter().flatten() {
+                let chord = bindings.effective_chord(&chord);
                 bindings.active.entry(chord).or_insert(item.command);
             }
         }
@@ -270,11 +374,52 @@ impl Bindings {
     }
 
     fn slots(&self, item: &Definition) -> Slots {
-        self.overrides.get(item.id).cloned().unwrap_or_else(|| item.defaults.map(KeyBinding::parse))
+        self.overrides.get(item.id).cloned().unwrap_or_else(|| item.default_slots())
     }
 
     pub(crate) fn lookup(&self, key: &Keystroke) -> Option<Command> {
         self.active.get(&key_binding(key)).copied()
+    }
+
+    /// GPUI reports shifted punctuation and digits as the resulting character
+    /// on Windows. Use its mapper to compare stored chords with that event.
+    fn effective_chord(&self, chord: &KeyBinding) -> KeyBinding {
+        #[cfg(windows)]
+        if let Some(keyboard) = &self.keyboard {
+            let key = if chord.key == "plus" { "+" } else { &chord.key };
+            let flags = chord.modifiers;
+            let keystroke = Keystroke {
+                key: key.to_owned(),
+                key_char: None,
+                modifiers: Modifiers {
+                    control: flags & KeyBinding::CONTROL != 0,
+                    alt: flags & KeyBinding::ALT != 0,
+                    shift: flags & KeyBinding::SHIFT != 0,
+                    platform: flags & KeyBinding::COMMAND != 0,
+                    ..Default::default()
+                },
+            };
+            return key_binding(keyboard.map_key_equivalent(keystroke, false).inner());
+        }
+        chord.clone()
+    }
+
+    pub(crate) fn same_chord(&self, first: &KeyBinding, second: &KeyBinding) -> bool {
+        first == second || self.effective_chord(first) == self.effective_chord(second)
+    }
+
+    fn receives(&self, command: Command, chord: &KeyBinding) -> bool {
+        command == QuickTerminal || self.active.get(&self.effective_chord(chord)) == Some(&command)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn active_slots(&self, command: Command) -> Slots {
+        let Some(item) = definitions().find(|item| item.command == command) else {
+            return Slots::default();
+        };
+        self.slots(item).map(|slot| {
+            slot.filter(|key| self.active.get(&self.effective_chord(key)) == Some(&command))
+        })
     }
 
     pub(crate) fn global(&self) -> Slots {
@@ -305,12 +450,20 @@ impl Bindings {
     /// The chord the menu bar shows for `command`: its first that reaches
     /// it and that no offered plugin command holds (`menuShortcut`).
     pub(crate) fn menu_chord(&self, command: Command, taken: &[KeyBinding]) -> Option<KeyBinding> {
+        self.available_chord(command, |chord| !taken.iter().any(|key| self.same_chord(key, chord)))
+    }
+
+    pub(crate) fn available_chord(
+        &self,
+        command: Command,
+        available: impl Fn(&KeyBinding) -> bool,
+    ) -> Option<KeyBinding> {
         let item = definitions().find(|item| item.command == command)?;
         self.slots(item)
             .into_iter()
             .flatten()
-            .filter(|chord| command == QuickTerminal || self.active.get(chord) == Some(&command))
-            .find(|chord| !taken.contains(chord))
+            .filter(|chord| self.receives(command, chord))
+            .find(available)
     }
 
     pub(crate) fn label(&self, command: Command) -> String {
@@ -318,7 +471,7 @@ impl Bindings {
             .find(|item| item.command == command)
             .into_iter()
             .flat_map(|item| self.slots(item).into_iter().flatten())
-            .filter(|chord| command == QuickTerminal || self.active.get(chord) == Some(&command))
+            .filter(|chord| self.receives(command, chord))
             .map(|chord| chord.symbols())
             .collect::<Vec<_>>()
             .join("  ·  ")
@@ -326,16 +479,40 @@ impl Bindings {
 
     pub(crate) fn editing(&self, id: &str, values: &[String]) -> Result<Overrides, String> {
         let item = definitions().find(|item| item.id == id).ok_or("Unknown command.")?;
-        let slots = parse_slots(values)?;
+        let slots = self.parse_slots(values)?;
         for chord in slots.iter().flatten() {
             if let Some(other) = definitions().find(|other| {
                 other.command != item.command
-                    && self.slots(other).iter().flatten().any(|binding| binding == chord)
+                    && self
+                        .slots(other)
+                        .iter()
+                        .flatten()
+                        .any(|binding| self.same_chord(binding, chord))
             }) {
                 return Err(format!("{} is already used for {}.", chord.symbols(), other.title));
             }
         }
-        Ok(self.replace(id, slots, item.defaults.map(KeyBinding::parse)))
+        Ok(self.replace(id, slots, item.default_slots()))
+    }
+
+    pub(crate) fn parse_slots(&self, values: &[String]) -> Result<Slots, String> {
+        let mut slots: Slots = [None, None];
+        for (slot, value) in slots.iter_mut().zip(values) {
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            let example = if cfg!(windows) { "Ctrl+Shift+k" } else { "Cmd+Shift+k" };
+            let chord = KeyBinding::parse(value)
+                .ok_or_else(|| format!("Use a shortcut such as {example} or F8."))?;
+            *slot = Some(chord);
+        }
+        if let [Some(first), Some(second)] = &slots
+            && self.same_chord(first, second)
+        {
+            return Err("The two shortcuts must be different.".into());
+        }
+        Ok(slots)
     }
 }
 
@@ -348,22 +525,6 @@ pub(crate) fn key_binding(key: &Keystroke) -> KeyBinding {
     ];
     let mods = flags.into_iter().filter_map(|(on, bit)| on.then_some(bit)).sum();
     KeyBinding::new(&key.key, mods)
-}
-
-pub(crate) fn parse_slots(values: &[String]) -> Result<Slots, String> {
-    let mut slots: Slots = [None, None];
-    for (slot, value) in slots.iter_mut().zip(values) {
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        let chord = KeyBinding::parse(value).ok_or("Use a shortcut such as Cmd+Shift+k or F8.")?;
-        *slot = Some(chord);
-    }
-    if slots[0].is_some() && slots[0] == slots[1] {
-        return Err("The two shortcuts must be different.".into());
-    }
-    Ok(slots)
 }
 
 /// The app's actions, answered for the workspace window. The menu bar
@@ -396,6 +557,14 @@ pub(crate) fn install(workspace: WindowHandle<Desktop>, cx: &mut App) {
 fn install_app_verbs(workspace: WindowHandle<Desktop>, cx: &mut App) {
     #[cfg(target_os = "macos")]
     cx.on_action(|_: &About, _| crate::platform::about());
+    #[cfg(windows)]
+    cx.on_action(move |_: &About, cx| {
+        use cordis_desktop_core::dialog::Dialog;
+        let _ = workspace.update(cx, |this, _, cx| {
+            let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+            this.tell(Dialog::notice("About Cordis", version), cx);
+        });
+    });
     cx.on_action(move |_: &KeyboardShortcuts, cx| {
         use cordis_desktop_core::settings::{Route, Section};
         let _ = workspace.update(cx, |this, _, cx| {
@@ -429,15 +598,95 @@ fn install_edit(workspace: WindowHandle<Desktop>, cx: &mut App) {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_matches_shifted_keys_and_checks_conflicts_in_the_current_layout() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            MAPVK_VK_TO_VSC, MapVirtualKeyW, ToUnicode, VK_SHIFT, VkKeyScanW,
+        };
+
+        // Read the chord Windows produces for this layout, independently of GPUI's
+        // mapping of a stored shortcut.
+        let mut state = [0; 256];
+        state[usize::from(VK_SHIFT)] = 0x80;
+        let mut text = [0; 8];
+        // SAFETY: the call reads and writes only the local keyboard and text buffers.
+        // Bit 2 keeps the layout's dead-key state untouched.
+        let count = unsafe {
+            let code = u16::try_from(VkKeyScanW(u16::from(b'0'))).unwrap();
+            let key = u32::from(code & 0xFF);
+            ToUnicode(
+                key,
+                MapVirtualKeyW(key, MAPVK_VK_TO_VSC),
+                state.as_ptr(),
+                text.as_mut_ptr(),
+                text.len() as i32,
+                4,
+            )
+        };
+        assert_eq!(count, 1, "Shift and the zero key should produce one character");
+        let typed = Keystroke {
+            key: String::from_utf16(&text[..1]).unwrap(),
+            modifiers: Modifiers::control(),
+            key_char: None,
+        };
+        let recorded = key_binding(&typed);
+        let platform = gpui_platform::current_platform(true);
+        let keyboard = platform.keyboard_mapper();
+        let defaults = Bindings::build(Overrides::new(), Some(keyboard.clone()));
+        assert_eq!(defaults.lookup(&typed), Some(TextActualSize));
+        assert_eq!(defaults.lookup(&Keystroke::parse("ctrl-+").unwrap()), Some(TextBigger));
+
+        let extra = KeyBinding::parse("Ctrl+Shift+0");
+        let overrides = Overrides::from([("restoreTab".into(), [extra.clone(), None])]);
+        let bindings = Bindings::build(overrides, Some(keyboard));
+        assert_eq!(bindings.lookup(&typed), Some(ReopenTab));
+        assert_eq!(bindings.menu_chord(ReopenTab, &[]), extra);
+        assert_eq!(bindings.menu_chord(TextActualSize, &[]), None);
+        let duplicate = bindings.editing("newTab", &[recorded.label()]).unwrap_err();
+        assert!(duplicate.contains("Reopen Closed Tab"), "{duplicate}");
+        assert!(bindings.parse_slots(&["Ctrl+Shift+0".into(), recorded.label()]).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_binds_f6_and_shift_f6_to_the_chrome() {
+        let bindings = Bindings::new(Overrides::new());
+        assert_eq!(bindings.lookup(&Keystroke::parse("f6").unwrap()), Some(FocusStatus));
+        assert_eq!(bindings.menu_chord(FocusStatus, &[]).unwrap().symbols(), "F6");
+        assert_eq!(bindings.lookup(&Keystroke::parse("shift-f6").unwrap()), Some(FocusTabs));
+        assert_eq!(bindings.menu_chord(FocusTabs, &[]).unwrap().symbols(), "Shift+F6");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_binds_shift_f10_to_the_terminal_context_menu() {
+        let bindings = Bindings::new(Overrides::new());
+        assert_eq!(
+            bindings.lookup(&Keystroke::parse("shift-f10").unwrap()),
+            Some(TerminalContextMenu)
+        );
+        assert_eq!(bindings.menu_chord(TerminalContextMenu, &[]).unwrap().symbols(), "Shift+F10");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_binds_alt_space_to_the_window_menu() {
+        let bindings = Bindings::new(Overrides::new());
+        assert_eq!(bindings.lookup(&Keystroke::parse("alt-space").unwrap()), Some(WindowMenu));
+    }
+
     #[test]
     fn shortcuts_keep_two_slots_and_do_not_dispatch_a_cleared_default() {
         let bindings = Bindings::new(Overrides::new());
-        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-shift-t").unwrap()), Some(ReopenTab));
-        assert!(bindings.editing("restoreTab", &["Cmd+w".into(), "".into()]).is_err());
+        let reopen = if cfg!(windows) { "ctrl-alt-t" } else { "cmd-shift-t" };
+        let close = if cfg!(windows) { "Ctrl+Shift+w" } else { "Cmd+w" };
+        assert_eq!(bindings.lookup(&Keystroke::parse(reopen).unwrap()), Some(ReopenTab));
+        assert!(bindings.editing("restoreTab", &[close.into(), "".into()]).is_err());
         let overrides =
             bindings.editing("restoreTab", &["Ctrl+Alt+r".into(), "F8".into()]).unwrap();
         let bindings = Bindings::new(overrides);
-        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-shift-t").unwrap()), None);
+        assert_eq!(bindings.lookup(&Keystroke::parse(reopen).unwrap()), None);
         assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-alt-r").unwrap()), Some(ReopenTab));
         assert_eq!(bindings.lookup(&Keystroke::parse("f8").unwrap()), Some(ReopenTab));
     }
@@ -447,11 +696,21 @@ mod tests {
     #[test]
     fn command_digits_pick_a_tab_and_control_command_digits_a_host() {
         let bindings = Bindings::new(Overrides::new());
-        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-1").unwrap()), Some(Tab(0)));
-        assert_eq!(bindings.lookup(&Keystroke::parse("cmd-9").unwrap()), Some(Tab(8)));
-        assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-cmd-1").unwrap()), Some(Host(0)));
-        assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-cmd-9").unwrap()), Some(Host(8)));
-        assert_eq!(bindings.lookup(&Keystroke::parse("alt-1").unwrap()), None);
+        let keys = if cfg!(windows) {
+            [("alt-1", "ctrl-alt-1", 0), ("alt-9", "ctrl-alt-9", 8)]
+        } else {
+            [("cmd-1", "ctrl-cmd-1", 0), ("cmd-9", "ctrl-cmd-9", 8)]
+        };
+        for (tab, host, slot) in keys {
+            assert_eq!(bindings.lookup(&Keystroke::parse(tab).unwrap()), Some(Tab(slot)));
+            assert_eq!(bindings.lookup(&Keystroke::parse(host).unwrap()), Some(Host(slot)));
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            bindings.menu_chord(Host(0), &[]).map(|chord| chord.symbols()).as_deref(),
+            Some("Ctrl+Alt+1")
+        );
+        assert_eq!(bindings.lookup(&Keystroke::parse("ctrl-1").unwrap()), None);
         assert_eq!(group_of("switchTab3"), "Window");
         assert_eq!(group_of("switchHost3"), "Host");
         let mut chords: Vec<_> =
@@ -460,5 +719,19 @@ mod tests {
         chords.sort_by_key(|chord| chord.symbols());
         chords.dedup();
         assert_eq!(chords.len(), count, "two commands share a default chord");
+    }
+
+    #[test]
+    fn host_hints_use_the_first_available_override_and_omit_disabled_shortcuts() {
+        let first = KeyBinding::parse("F8").unwrap();
+        let second = KeyBinding::parse("F9").unwrap();
+        let bindings = Bindings::new(Overrides::from([
+            ("switchHost1".into(), [Some(first.clone()), Some(second.clone())]),
+            ("switchHost2".into(), [None, None]),
+        ]));
+        assert_eq!(bindings.available_chord(Host(0), |_| true), Some(first.clone()));
+        assert_eq!(bindings.available_chord(Host(0), |chord| chord != &first), Some(second));
+        assert_eq!(bindings.available_chord(Host(1), |_| true), None);
+        assert_eq!(bindings.available_chord(Host(9), |_| true), None);
     }
 }

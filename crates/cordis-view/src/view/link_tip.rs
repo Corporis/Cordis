@@ -12,13 +12,19 @@
 use std::time::Duration;
 
 use cordis_core::terminal::{Link, Rgb};
+#[cfg(not(windows))]
+use gpui::anchored;
 use gpui::{
-    AnyElement, Bounds, Context, IntoElement, Pixels, Point, SharedString, Window, anchored,
-    canvas, deferred, div, point, prelude::*, px, rgb,
+    AnyElement, Bounds, Context, IntoElement, Pixels, Point, SharedString, Window, canvas,
+    deferred, div, point, prelude::*, px, rgb,
 };
+#[cfg(windows)]
+use gpui::{AvailableSpace, ContentMask, Size, size};
 
+#[cfg(windows)]
+use super::SurfaceOverlay;
 use super::TerminalView;
-use super::drawing::area;
+#[cfg(any(not(windows), test))]
 use crate::model::grid::Area;
 
 /// What ⌘-click does with any link: the hint a hovered link shows.
@@ -39,6 +45,7 @@ const BELOW_POINTER: f32 = 18.0;
 
 /// How far the hint keeps from the window's edges.
 const EDGE_MARGIN: f32 = 4.0;
+const PLAIN_RADIUS: f32 = 4.0;
 
 /// The link the pointer rests on, and whether it has rested long enough.
 #[derive(Default)]
@@ -55,6 +62,8 @@ pub(super) struct LinkTip {
     note_generation: u64,
     /// Where the card was last drawn, in window points.
     drawn: Option<Bounds<Pixels>>,
+    #[cfg(windows)]
+    pub(super) radius: Pixels,
 }
 
 impl TerminalView {
@@ -111,6 +120,17 @@ impl TerminalView {
         .detach();
     }
 
+    /// The screen can replace a link while the pointer stays in its cell.
+    #[cfg(windows)]
+    pub(super) fn refresh_link_tip(&mut self, cx: &mut Context<Self>) {
+        if self.tip.note.is_none()
+            && let Some((link, at)) = &self.tip.resting
+            && self.hovered.as_ref() != Some(link)
+        {
+            self.rest_on_link(*at, cx);
+        }
+    }
+
     /// The note, or the hint once the pointer has rested on a link that is
     /// still there. When there is neither, the surface closes the card's hole.
     pub(super) fn link_tip(
@@ -128,24 +148,91 @@ impl TerminalView {
             Some(builder) => builder(&text, window, cx),
             None => self.plain_tip(text),
         };
+        #[cfg(windows)]
+        return Some(self.pane_link_tip(card, at, cx));
+        #[cfg(not(windows))]
+        {
+            let view = cx.entity().downgrade();
+            let measured = canvas(
+                move |bounds, _, cx| {
+                    let _ = view.update(cx, |this, _| this.tip_drawn(Some(bounds)));
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full();
+            let at = point(at.x, at.y + px(BELOW_POINTER));
+            Some(deferred(
+                anchored()
+                    .position(at)
+                    .snap_to_window_with_margin(px(EDGE_MARGIN))
+                    .child(div().relative().child(card).child(measured)),
+            ))
+        }
+    }
+
+    #[cfg(windows)]
+    fn pane_link_tip(
+        &self,
+        card: AnyElement,
+        at: Point<Pixels>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let view = cx.entity().downgrade();
-        let measured = canvas(
-            move |bounds, _, cx| {
-                let _ = view.update(cx, |this, _| this.tip_drawn(bounds));
-            },
-            |_, _, _, _| {},
+        deferred(
+            canvas(
+                move |pane, window, cx| {
+                    // This runs after the surface slot has placed the current pane.
+                    let room = pane.inset(px(EDGE_MARGIN));
+                    let mut card = div()
+                        .flex()
+                        .flex_col()
+                        .max_w(room.size.width.max(px(0.0)))
+                        .max_h(room.size.height.max(px(0.0)))
+                        .child(card)
+                        .into_any_element();
+                    let measured = card.layout_as_root(
+                        size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                        window,
+                        cx,
+                    );
+                    let position = tip_bounds(room, measured, at);
+                    let shown = view
+                        .update(cx, |this, _| {
+                            let hovering = this.tip.note.is_none();
+                            let shown = position.filter(|bounds| {
+                                (!hovering || pane.contains(&at))
+                                    && this.tip_text().is_some_and(|(_, position)| position == at)
+                                    && !this.covered.iter().any(|overlay| {
+                                        overlay.bounds.intersects(bounds)
+                                            || (hovering && overlay.bounds.contains(&at))
+                                    })
+                            });
+                            this.tip_drawn(shown);
+                            shown
+                        })
+                        .ok()
+                        .flatten()?;
+                    window.with_content_mask(Some(ContentMask { bounds: shown }), |window| {
+                        card.prepaint_at(shown.origin, window, cx);
+                    });
+                    Some((card, shown))
+                },
+                |_, card: Option<(AnyElement, Bounds<Pixels>)>, window, cx| {
+                    if let Some((mut card, bounds)) = card {
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            card.paint(window, cx);
+                        });
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
         )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
-        let at = point(at.x, at.y + px(BELOW_POINTER));
-        Some(deferred(
-            anchored()
-                .position(at)
-                .snap_to_window_with_margin(px(EDGE_MARGIN))
-                .child(div().relative().child(card).child(measured)),
-        ))
     }
 
     fn tip_text(&self) -> Option<(SharedString, Point<Pixels>)> {
@@ -157,20 +244,31 @@ impl TerminalView {
         (self.hovered.as_ref() == Some(link)).then(|| (LINK_HINT.into(), *at))
     }
 
-    fn tip_drawn(&mut self, bounds: Bounds<Pixels>) {
-        if self.tip.drawn != Some(bounds) {
-            self.tip.drawn = Some(bounds);
+    fn tip_drawn(&mut self, bounds: Option<Bounds<Pixels>>) {
+        if self.tip.drawn != bounds {
+            self.tip.drawn = bounds;
             self.reveal();
         }
     }
 
     /// The surface's holes now: what the host covers, and the card.
-    pub(super) fn holes(&self) -> Vec<Area> {
-        holes(self.covered.map(area), self.tip.drawn.map(area))
+    #[cfg(windows)]
+    pub(super) fn holes(&self) -> Vec<SurfaceOverlay> {
+        let tip = self.tip.drawn.map(|bounds| SurfaceOverlay {
+            bounds,
+            radius: if self.tip_builder.is_some() { self.tip.radius } else { px(PLAIN_RADIUS) },
+        });
+        let preedit = self.painted_preedit.map(|ime| SurfaceOverlay::from(ime.bounds));
+        self.covered.iter().copied().chain(tip).chain(preedit).chain(self.tooltip_overlay).collect()
     }
 
-    fn reveal(&self) {
-        self.layer.reveal(area(self.bounds), &self.holes());
+    #[cfg(not(windows))]
+    pub(super) fn holes(&self) -> Vec<Area> {
+        holes(self.covered.first().copied().map(Area::from), self.tip.drawn.map(Area::from))
+    }
+
+    pub(super) fn reveal(&self) {
+        self.layer.reveal(self.bounds.into(), &self.holes());
     }
 
     /// The card in the terminal's own colours, for a host that drew none.
@@ -179,7 +277,7 @@ impl TerminalView {
         div()
             .px(px(8.0))
             .py(px(4.0))
-            .rounded(px(4.0))
+            .rounded(px(PLAIN_RADIUS))
             .text_size(px(12.0))
             .bg(rgb(hex(colors.foreground)))
             .text_color(rgb(hex(colors.background)))
@@ -188,9 +286,32 @@ impl TerminalView {
     }
 }
 
+#[cfg(windows)]
+fn tip_bounds(
+    room: Bounds<Pixels>,
+    card: Size<Pixels>,
+    at: Point<Pixels>,
+) -> Option<Bounds<Pixels>> {
+    let card = size(card.width.min(room.size.width), card.height.min(room.size.height));
+    if card.width <= px(0.0) || card.height <= px(0.0) {
+        return None;
+    }
+    let below = at.y + px(BELOW_POINTER);
+    let above = at.y - px(EDGE_MARGIN) - card.height;
+    let y = if below + card.height > room.bottom() && above >= room.top() { above } else { below };
+    Some(Bounds::new(
+        point(
+            at.x.clamp(room.left(), room.right() - card.width),
+            y.clamp(room.top(), room.bottom() - card.height),
+        ),
+        card,
+    ))
+}
+
 /// What the host covers and the card, as holes that do not overlap: the
 /// surface's even-odd mask would close an overlap again, so two that meet
 /// are one hole round both.
+#[cfg(any(not(windows), test))]
 fn holes(covered: Option<Area>, card: Option<Area>) -> Vec<Area> {
     match (covered, card) {
         (Some(a), Some(b)) if meet(a, b) => {
@@ -203,17 +324,32 @@ fn holes(covered: Option<Area>, card: Option<Area>) -> Vec<Area> {
     }
 }
 
+#[cfg(any(not(windows), test))]
 fn meet(a: Area, b: Area) -> bool {
     a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
-fn hex(color: Rgb) -> u32 {
+pub(super) fn hex(color: Rgb) -> u32 {
     u32::from(color.red) << 16 | u32::from(color.green) << 8 | u32::from(color.blue)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tip_uses_the_room_under_its_pointer_then_flips_above_at_the_bottom() {
+        let room = Bounds::new(point(px(104.0), px(52.0)), size(px(180.0), px(110.0)));
+        let card = size(px(100.0), px(30.0));
+        let near_top = tip_bounds(room, card, point(px(140.0), px(65.0))).unwrap();
+        assert_eq!(near_top.origin, point(px(140.0), px(83.0)));
+        let corner = tip_bounds(room, card, point(px(283.5), px(161.5))).unwrap();
+        assert_eq!(corner.right(), room.right());
+        assert_eq!(corner.bottom(), px(157.5));
+        let wide = tip_bounds(room, size(px(181.0), px(30.0)), corner.origin).unwrap();
+        assert_eq!((wide.left(), wide.right()), (room.left(), room.right()));
+    }
 
     #[test]
     fn the_card_and_the_cover_are_holes_apart_and_one_where_they_meet() {

@@ -163,7 +163,7 @@ impl Bridge {
         ok(Value::Null)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn retry_panel(&self) -> String {
         let Some((shared, true)) = &self.status_panel else {
             return err("permissionDenied");
@@ -174,7 +174,7 @@ impl Bridge {
         ok(Value::Null)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn panel_state(&self, payload: &str) -> String {
         let Some((shared, visible)) = &self.status_panel else { return err("permissionDenied") };
         let mut state = lock(shared);

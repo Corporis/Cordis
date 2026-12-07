@@ -2,8 +2,7 @@
 //! it open keeps it, with what was written over set aside first.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, Write};
-use std::os::unix::fs::FileExt;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::record::{Content, Hashing, LocalVersion, create_private};
@@ -61,7 +60,7 @@ fn overwrite_if_current(
     let mut source = super::record::read_no_follow(source)?;
     let mut document = open_no_follow(OpenOptions::new().read(true).write(true), local)?;
     // A save that moved the stamp is no business of the hash's.
-    if LocalVersion::of(&document.metadata()?)? != expected {
+    if LocalVersion::of(&document)? != expected {
         return Ok(Installed::Moved);
     }
     let held = Content::of(&mut document)?;
@@ -73,15 +72,15 @@ fn overwrite_if_current(
     let mut set_aside = Hashing::new(create_private(aside)?);
     // Nothing between this check and the first write but the read of what
     // that write goes over.
-    if LocalVersion::of(&document.metadata()?)? != expected {
+    if LocalVersion::of(&document)? != expected {
         drop(set_aside);
         fs::remove_file(aside)?;
         return Ok(Installed::Moved);
     }
-    let written = write_over(&mut source, &document, &mut set_aside)?;
+    let written = write_over(&mut source, &mut document, &mut set_aside)?;
     set_aside.inner.sync_all()?;
     document.sync_all()?;
-    let installed = LocalVersion::of(&document.metadata()?)?;
+    let installed = LocalVersion::of(&document)?;
     let clean = same_bytes(&mut source, &mut document)? && LocalVersion::read(local)? == installed;
     if set_aside.content() != held || !clean {
         return Ok(Installed::Overwritten { clean: clean.then_some((installed, written)) });
@@ -94,7 +93,7 @@ fn overwrite_if_current(
 /// end of `source`, before it is cut off. What was written is returned.
 fn write_over(
     source: &mut File,
-    document: &File,
+    document: &mut File,
     aside: &mut Hashing<File>,
 ) -> io::Result<Content> {
     let mut written = Hashing::new(io::sink());
@@ -102,21 +101,21 @@ fn write_over(
     let mut outgoing = vec![0; CHUNK];
     let mut offset = 0;
     loop {
-        let read = read_full(|bytes, _| source.read(bytes), &mut incoming)?;
+        let read = read_full(source, &mut incoming)?;
         if read == 0 {
             break;
         }
-        let old = read_full(
-            |bytes, filled| document.read_at(bytes, offset + filled as u64),
-            &mut outgoing[..read],
-        )?;
+        document.seek(SeekFrom::Start(offset))?;
+        let old = read_full(document, &mut outgoing[..read])?;
         aside.write_all(&outgoing[..old])?;
-        document.write_all_at(&incoming[..read], offset)?;
+        document.seek(SeekFrom::Start(offset))?;
+        document.write_all(&incoming[..read])?;
         written.write_all(&incoming[..read])?;
         offset += read as u64;
     }
     loop {
-        let old = document.read_at(&mut outgoing, offset)?;
+        document.seek(SeekFrom::Start(offset))?;
+        let old = document.read(&mut outgoing)?;
         if old == 0 {
             break;
         }
@@ -127,15 +126,11 @@ fn write_over(
     Ok(written.content())
 }
 
-/// Fills `buffer` from `read`, short only at the end. `read` is told how
-/// much is already in, for a read at an offset.
-fn read_full(
-    mut read: impl FnMut(&mut [u8], usize) -> io::Result<usize>,
-    buffer: &mut [u8],
-) -> io::Result<usize> {
+/// Fills `buffer`, short only at the end of the file.
+fn read_full(read: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
-        match read(&mut buffer[filled..], filled) {
+        match read.read(&mut buffer[filled..]) {
             Ok(0) => break,
             Ok(count) => filled += count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -167,6 +162,7 @@ mod tests {
 
     /// Opening a document makes the Mac record when it was last used, as an
     /// extended attribute. That moves the change time and nothing else.
+    #[cfg(unix)]
     #[test]
     fn a_change_to_the_copys_metadata_alone_is_not_a_save() {
         use std::os::unix::fs::PermissionsExt;
@@ -223,7 +219,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires macOS access to the file coordination service"]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "requires macOS access to the file coordination service"
+    )]
     fn coordinated_install_updates_the_open_document() {
         let root = TestDirectory::new();
         let local = root.0.join("document.txt");

@@ -62,7 +62,10 @@ pub(in crate::settings_window) struct Known<'a> {
 /// machine has one that can share a connection.
 pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&str>) -> Group {
     use cordis_desktop_core::openssh::Engine;
-    let engine = Engine::chosen(network.ssh, openssh.is_some());
+    let engine = Engine::chosen(
+        network.ssh.filter(|_| !cfg!(windows) || openssh.is_some()),
+        openssh.is_some(),
+    );
     let mut rows = vec![Row::Picker {
         id: "ssh-client".into(),
         label: "SSH Client".into(),

@@ -10,7 +10,21 @@ pub(crate) fn absolute(value: &str) -> Option<String> {
     } else {
         value.to_owned()
     };
-    (path.starts_with('/') && !path.chars().any(char::is_control)).then_some(path)
+    if path.chars().any(char::is_control) {
+        return None;
+    }
+    if path.starts_with('/') {
+        return Some(path);
+    }
+    #[cfg(windows)]
+    {
+        let native =
+            path.strip_prefix('"').and_then(|path| path.strip_suffix('"')).unwrap_or(&path);
+        if !native.contains('"') && std::path::Path::new(native).is_absolute() {
+            return Some(native.to_owned());
+        }
+    }
+    None
 }
 
 /// Percent-decoding, refusing anything malformed rather than guessing.

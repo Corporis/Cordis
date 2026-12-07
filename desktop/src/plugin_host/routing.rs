@@ -291,7 +291,8 @@ impl Desktop {
         for plugin in self.plugins.enabled() {
             let plugin_id = plugin.metadata().id;
             let attachment = pane.and_then(|pane| self.plugins.attachments.get(pane, &plugin_id));
-            let status_panel = cfg!(target_os = "macos") && plugin.contributes_status_bar();
+            let status_panel =
+                cfg!(any(target_os = "macos", windows)) && plugin.contributes_status_bar();
             if attachment.is_none() && !status_panel {
                 continue;
             }
@@ -302,7 +303,7 @@ impl Desktop {
                     .assigned(&shortcut.id, shortcut.defaults)
                     .iter()
                     .flatten()
-                    .any(|binding| binding == chord)
+                    .any(|binding| self.bindings.same_chord(binding, chord))
                     && shortcut
                         .command
                         .as_ref()

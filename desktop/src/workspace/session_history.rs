@@ -100,17 +100,21 @@ impl Desktop {
         Some(launch)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn edit_target(&self, id: PaneId) -> Option<&Target> {
         self.history_of(id).map(|history| &history.target)
     }
 
     pub(crate) fn persist_history(&mut self) {
-        self.save_history(false);
+        #[cfg(windows)]
+        if self.plugins.shutting_down {
+            return;
+        }
+        self.save_history(cfg!(windows));
     }
 
     /// The open tabs, written for the next launch; with each plugin's
-    /// state when `with_plugins`, which only a quit asks for.
+    /// state when `with_plugins`. Windows also keeps it in its live checkpoints.
     fn save_history(&mut self, with_plugins: bool) {
         if self.history.store.is_none() {
             return;

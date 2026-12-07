@@ -15,10 +15,9 @@ use cordis_plugin::{FileEntry, FileKind, FileShelf, Tab};
 
 use super::{Files, FilesTab};
 use crate::model::Row;
-use crate::paths::join;
 
 pub(super) fn entry(directory: &str, name: &str, kind: FileKind, size: u64) -> FileEntry {
-    FileEntry { name: name.into(), path: join(directory, name), kind, size }
+    FakeShelf::entry(directory, name, kind, size)
 }
 
 /// The plugin, painted by nothing: these tests are about the browser.

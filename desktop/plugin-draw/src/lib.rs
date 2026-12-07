@@ -9,6 +9,13 @@ use std::sync::Mutex;
 
 use gpui::{AnyView, App};
 
+/// Starts a Windows Shell file drag after the pointer leaves the app.
+#[cfg(windows)]
+pub struct WindowsFileDrag(pub fn(&gpui::Window, &App, Vec<std::path::PathBuf>));
+
+#[cfg(windows)]
+impl gpui::Global for WindowsFileDrag {}
+
 /// Asks the mounted view to draw again.
 type Redraw = Box<dyn Fn(&mut App) + Send>;
 

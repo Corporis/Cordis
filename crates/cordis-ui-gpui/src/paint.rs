@@ -5,9 +5,8 @@ use gpui::{
     Window, div, prelude::*, px, rgb,
 };
 
-use crate::icons::{Icon, Style, icon};
 use crate::menu::{MenuText, menu_fill, menu_surface, menu_text};
-use crate::view::{ChromeEvent, ChromeView, Ink};
+use crate::view::Ink;
 use cordis_ui::{Chrome, Rect};
 
 pub(crate) fn rule(horizontal: bool, ink: Ink) -> gpui::Div {
@@ -28,13 +27,37 @@ struct Tip {
     ink: Ink,
 }
 
+/// Reports a tooltip's painted bounds to a host with native child surfaces.
+#[cfg(windows)]
+pub struct TooltipLayout(pub fn(&Window, gpui::Bounds<gpui::Pixels>, &mut App));
+
+#[cfg(windows)]
+impl gpui::Global for TooltipLayout {}
+
 /// A tooltip wraps rather than running across the window, and stops here.
 const TIP_WIDTH: f32 = 320.0;
 const TIP_LINES: usize = 4;
 
 impl Render for Tip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        tip_card(self.ink, &self.text)
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let card = tip_card(self.ink, &self.text);
+        #[cfg(windows)]
+        let card = card.when_some(
+            _cx.try_global::<TooltipLayout>().map(|layout| layout.0),
+            |card, report| {
+                div().relative().child(card).child(
+                    gpui::canvas(
+                        move |bounds, window, cx| report(window, bounds, cx),
+                        |_, (), _, _| {},
+                    )
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .size_full(),
+                )
+            },
+        );
+        card
     }
 }
 
@@ -61,39 +84,7 @@ pub fn tip(
     move |_, cx| cx.new(|_| Tip { text: text.clone(), ink }).into()
 }
 
-/// An icon button on the status bar. It sends `event`; the host acts.
-pub(crate) fn control(
-    view: &ChromeView,
-    id: &'static str,
-    symbol: Icon,
-    selected: bool,
-    event: ChromeEvent,
-    height: f32,
-    cx: &mut Context<ChromeView>,
-) -> Stateful<gpui::Div> {
-    let ink = view.ink;
-    hit(
-        id,
-        id,
-        selected,
-        ink,
-        cx.listener(move |this, _: &ClickEvent, _, cx| {
-            cx.stop_propagation();
-            this.send(event.clone(), cx);
-        }),
-    )
-    .aria_label("Settings")
-    .flex()
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .w(px(Chrome::ICON))
-    .h(px(height))
-    .child(icon(view.symbols.as_deref(), symbol, Style::Symbol, ink.subtle, ink.subtle_alpha))
-}
-
-/// A chrome control. Selected uses the accent wash. Otherwise the pointer
-/// washes the label colour, matching `ChromeButtonStyle`.
+/// A chrome control. Contrast themes use an edge for selection and hover.
 pub(crate) fn hit(
     id: impl Into<gpui::ElementId>,
     selector: &'static str,
@@ -107,12 +98,36 @@ pub(crate) fn hit(
         .debug_selector(move || selector.to_owned())
         .on_click(click)
         .rounded(px(Chrome::ROW_RADIUS));
-    if selected {
+    if ink.contrast.is_some() {
+        el = el.border_1().border_color(gpui::transparent_black());
+        el = if selected {
+            el.relative().children(selection_outline(ink))
+        } else {
+            el.hover(move |style| style.border_color(rgb(ink.text)))
+        };
+    } else if selected {
         el = el.bg(rgb(ink.accent).opacity(Chrome::SELECTION_OPACITY));
     } else {
-        el = el.hover(|style| style.bg(rgb(ink.text).opacity(HOVER_OPACITY)));
+        el = el.hover(move |style| style.bg(rgb(ink.text).opacity(HOVER_OPACITY)));
     }
     el
+}
+
+/// A selection edge that stays legible alongside the system's window colours.
+pub fn selection_outline(ink: Ink) -> Option<Stateful<gpui::Div>> {
+    ink.contrast.map(|_| {
+        div()
+            .id("contrast-selection-outline")
+            .debug_selector(|| "contrast-selection-outline".to_owned())
+            .absolute()
+            .left_0()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .border_1()
+            .border_color(rgb(ink.accent))
+            .rounded(px(Chrome::ROW_RADIUS))
+    })
 }
 
 /// Empty titlebar, to the right of the chips. The window moves from here;
@@ -152,6 +167,25 @@ pub(crate) fn paint(color: u32, alpha: f32) -> gpui::Rgba {
     rgb(color).opacity(alpha)
 }
 
+pub(crate) fn detail_width(text: &str, window: &Window) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: gpui::font(SYSTEM_FONT),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let width = window
+        .text_system()
+        .shape_line(text.to_owned().into(), px(Chrome::DETAIL), &[run], None)
+        .width;
+    f32::from(width).ceil()
+}
+
 pub(crate) const TITLE_LINE: f32 = 16.0;
 pub(crate) const DETAIL_LINE: f32 = 14.0;
 /// How much a hovered control is washed.
@@ -160,7 +194,85 @@ pub(crate) const HOVER_OPACITY: f32 = 0.06;
 pub(crate) const UI_ROW: f32 = 22.0;
 /// GPUI's portable name for the platform UI font: SF on a Mac, Segoe on Windows.
 pub(crate) const SYSTEM_FONT: &str = ".SystemUIFont";
-/// A monospaced face: a port, a path, a fingerprint. The system's own
-/// (`.monospaced()`) is not reachable by family name, and `SF Mono` is
-/// Terminal's private copy; Menlo ships with every Mac.
-pub(crate) const MONO_FONT: &str = "Menlo";
+/// A monospaced face for paths, ports, fingerprints, and previews.
+#[cfg(windows)]
+pub const MONO_FONT: &str = "Consolas";
+#[cfg(not(windows))]
+pub const MONO_FONT: &str = "Menlo";
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::time::Duration;
+
+    use gpui::{Bounds, Modifiers, Pixels, TestAppContext, canvas, point, size};
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_status_tooltip_reports_its_flipped_bounds_during_the_frame(cx: &mut TestAppContext) {
+        #[derive(Default)]
+        struct Workspace {
+            measured: Option<Bounds<Pixels>>,
+            painted: Option<Bounds<Pixels>>,
+        }
+
+        impl Render for Workspace {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let workspace = cx.entity().downgrade();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("test-status-control")
+                            .absolute()
+                            .bottom_0()
+                            .right_0()
+                            .size(px(30.0))
+                            .tooltip(tip("Settings", Ink::for_dark(true))),
+                    )
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |_, (), _, cx| {
+                                workspace
+                                    .update(cx, |workspace, _| {
+                                        workspace.painted = workspace.measured.take();
+                                    })
+                                    .unwrap();
+                            },
+                        )
+                        .absolute()
+                        .size(px(0.0)),
+                    )
+            }
+        }
+
+        cx.update(|cx| {
+            cx.set_global(TooltipLayout(|window, bounds, cx| {
+                window.root::<Workspace>().flatten().unwrap().update(cx, |workspace, _| {
+                    workspace.measured = Some(bounds);
+                });
+            }));
+        });
+        let (workspace, cx) = cx.add_window_view(|_, _| Workspace::default());
+        cx.simulate_resize(size(px(500.0), px(300.0)));
+        cx.run_until_parked();
+
+        let at = point(px(485.0), px(292.0));
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        let bounds = cx
+            .update(|_, cx| workspace.read(cx).painted)
+            .expect("tooltips are measured before the root paints");
+        assert!(bounds.right() <= at.x && bounds.bottom() <= at.y);
+        assert!(bounds.size.width > px(1.0) && bounds.size.height > px(1.0));
+
+        cx.simulate_mouse_move(point(px(200.0), px(140.0)), None, Modifiers::default());
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| workspace.read(cx).painted.is_none()));
+    }
+}

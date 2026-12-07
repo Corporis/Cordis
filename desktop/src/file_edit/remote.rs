@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -85,6 +86,7 @@ pub(super) async fn download(
         .download(path, &local.to_string_lossy(), |_| {}, &CancellationToken::new())
         .await
         .map_err(describe)?;
+    #[cfg(unix)]
     fs::set_permissions(local, fs::Permissions::from_mode(0o600)).map_err(describe)?;
     if version(files, path).await? != Some(expected)
         || LocalVersion::read(local).map_err(describe)?.size != expected.size
@@ -150,7 +152,7 @@ async fn snapshot(
     let temporary = Temporary::new(directory);
     tokio::task::spawn_blocking(move || {
         let mut source = read_no_follow(&local)?;
-        if LocalVersion::of(&source.metadata()?)? != stamp {
+        if LocalVersion::of(&source)? != stamp {
             return Ok(None);
         }
         let mut target = Hashing::new(create_private(&temporary.0)?);

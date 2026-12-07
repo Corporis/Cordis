@@ -22,11 +22,38 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A field in the chrome has the keyboard: a chip being renamed.
-        if !self.has_keyboard(window, cx) {
+        // The layout can use the same modifiers as a workspace or plugin shortcut.
+        if cordis_view::prefers_native_text(event) {
+            return;
+        }
+        #[cfg(windows)]
+        if self.change_chrome_focus(&event.keystroke, window, cx) {
+            cx.stop_propagation();
             return;
         }
         let keystroke = &event.keystroke;
+        // The host picker can invoke its displayed shortcuts while its search has focus.
+        if !self.has_keyboard(window, cx) {
+            let command = self.bindings.lookup(keystroke);
+            #[cfg(windows)]
+            if command == Some(Command::WindowMenu) {
+                if !event.is_held {
+                    platform::show_window_menu(window);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            if self.chrome.read(cx).host_picker_has_focus(window, cx)
+                && let Some(command @ Command::Host(_)) = command
+                && self
+                    .plugin_chord(self.shown(), &crate::commands::key_binding(&event.keystroke))
+                    .is_none()
+            {
+                self.perform(command, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if keystroke.key == "escape" && self.escape(cx) {
             cx.stop_propagation();
             return;
@@ -36,14 +63,58 @@ impl Desktop {
             self.sync(cx);
             return;
         }
+        #[cfg(windows)]
+        if keystroke.key == "menu" && !keystroke.modifiers.modified() {
+            self.perform(Command::TerminalContextMenu, window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.paste_on_control_v(keystroke, window, cx) {
             cx.stop_propagation();
             return;
         }
         if let Some(command) = self.bindings.lookup(keystroke) {
+            #[cfg(windows)]
+            if event.is_held && command == Command::WindowMenu {
+                cx.stop_propagation();
+                return;
+            }
             self.perform(command, window, cx);
             cx.stop_propagation();
         }
+    }
+
+    #[cfg(windows)]
+    fn change_chrome_focus(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let chrome = self.chrome.read(cx);
+        let status = chrome.status_has_focus(window);
+        let tabs = chrome.tabs_have_focus(window);
+        if !status && !tabs {
+            return false;
+        }
+        let command = self.bindings.lookup(keystroke);
+        let escape = keystroke.key == "escape" && !keystroke.modifiers.modified();
+        let leave = escape
+            || (tabs && keystroke.key == "tab" && !keystroke.modifiers.modified())
+            || (status && command == Some(Command::FocusStatus))
+            || (tabs && command == Some(Command::FocusTabs));
+        if leave {
+            if escape {
+                self.dismiss_plugin_popup(cx);
+            }
+            window.focus(&self.focus, cx);
+            cx.notify();
+        } else if let Some(command @ (Command::FocusTabs | Command::FocusStatus)) = command {
+            self.perform(command, window, cx);
+        } else {
+            return false;
+        }
+        true
     }
 
     /// Escape closes the plugin's popup, or else the host picker. `false`
@@ -94,6 +165,16 @@ impl Desktop {
             self.close_palette(window, cx);
         }
         match command {
+            #[cfg(windows)]
+            AppMenu => self.open_application_menu(window, cx),
+            #[cfg(windows)]
+            FocusStatus => self.chrome.update(cx, |view, cx| view.focus_status(window, cx)),
+            #[cfg(windows)]
+            FocusTabs => self.chrome.update(cx, |view, cx| view.focus_tabs(window, cx)),
+            #[cfg(windows)]
+            TerminalContextMenu => self.open_keyboard_terminal_menu(window, cx),
+            #[cfg(windows)]
+            WindowMenu => platform::show_window_menu(window),
             NewTab | ReopenTab | NewTerminal | CloseTerminal | CloseTab | Split(_) | JoinSplits
             | Rename | RenameTab | Reconnect => self.perform_terminal(command, window, cx),
             PreviousTerminal | NextTerminal | PreviousTab | NextTab | Tab(_) => {
@@ -272,15 +353,23 @@ impl Desktop {
     fn perform_window(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         use Command::*;
         match command {
-            Zen | ToggleTabs => self.chrome.update(cx, |view, cx| {
-                if command == Zen {
-                    view.workspace.zen = !view.workspace.zen;
-                } else {
-                    view.workspace.tab_bar = !view.workspace.tab_bar;
+            Zen | ToggleTabs => {
+                #[cfg(windows)]
+                if self.chrome.read(cx).tabs_have_focus(window)
+                    || (command == Zen && self.chrome.read(cx).status_has_focus(window))
+                {
+                    window.focus(&self.focus, cx);
                 }
-                view.host_open = false;
-                cx.notify();
-            }),
+                self.chrome.update(cx, |view, cx| {
+                    if command == Zen {
+                        view.workspace.zen = !view.workspace.zen;
+                    } else {
+                        view.workspace.tab_bar = !view.workspace.tab_bar;
+                    }
+                    view.host_open = false;
+                    cx.notify();
+                });
+            }
             CloseWindow => {
                 let desktop = cx.entity().downgrade();
                 if keep_open(desktop, window, cx) {
@@ -289,7 +378,13 @@ impl Desktop {
             }
             Quit => self.request_quit(window, cx),
             Minimize => window.minimize_window(),
-            FullScreen => window.toggle_fullscreen(),
+            FullScreen => {
+                #[cfg(windows)]
+                if platform::toggle_workspace_fullscreen() {
+                    return;
+                }
+                window.toggle_fullscreen();
+            }
             Inspector => self.toggle_docked_inspector(cx),
             KeepOnTop => self.toggle_on_top(window),
             _ => {}
@@ -337,7 +432,9 @@ impl Desktop {
             _ => (self.command_entries(cx), "Find a command…"),
         };
         let ink = self.ink(cx);
-        let palette = cx.new(|cx| Palette::new(entries, placeholder, ink, window, cx));
+        let chrome = self.chrome.read(cx);
+        let glass = (cfg!(windows) && chrome.glass).then_some(chrome.glass_opacity);
+        let palette = cx.new(|cx| Palette::new(entries, placeholder, ink, glass, window, cx));
         let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             this.palette_event(event, window, cx);
         });

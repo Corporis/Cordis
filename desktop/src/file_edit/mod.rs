@@ -1,4 +1,4 @@
-//! Durable working copies for a Mac editor, over the same file connection as
+//! Durable working copies for a local editor, over the same file connection as
 //! the browser. A host owns one writer, regardless of how many tabs it has.
 
 mod conflict;
@@ -146,7 +146,7 @@ impl Editor {
         ui: EditUi,
         runtime: Handle,
     ) -> Option<Arc<Self>> {
-        let support = cordis_desktop_core::storage::support_dir()?;
+        let support = roots::support()?;
         let (root, older) = roots(&support, target)?;
         let mut editors = lock(&EDITORS);
         editors.retain(|_, editor| editor.strong_count() > 0);
@@ -208,7 +208,7 @@ impl Editor {
         let name = download_name(&entry.path);
         if self
             .ui
-            .request(EditAction::Apple(json!({"action": "canEditDocument", "name": name})))
+            .request(EditAction::Native(json!({"action": "canEditDocument", "name": name})))
             .await
             .and_then(|value| value.as_bool())
             != Some(true)
@@ -331,7 +331,7 @@ impl Editor {
     async fn open(&self, path: &Path) -> Result<Option<String>, String> {
         let response = self
             .ui
-            .request(EditAction::Apple(json!({"action": "openEditDocument", "path": path})))
+            .request(EditAction::Native(json!({"action": "openEditDocument", "path": path})))
             .await
             .filter(|value| value["opened"] == true)
             .ok_or("The default editor could not open the document.")?;
@@ -435,9 +435,15 @@ impl Editor {
             self.set_problem(None);
             return false;
         }
-        let applications = if records.iter().any(|(_, record)| record.editor.is_some()) {
+        let tracked: Vec<_> = records
+            .iter()
+            .filter_map(|(_, record)| record.editor.as_ref().map(|editor| editor.bundle.as_str()))
+            .collect();
+        let applications = if !tracked.is_empty() {
             self.ui
-                .request(EditAction::Apple(json!({"action": "editApplications"})))
+                .request(EditAction::Native(
+                    json!({"action": "editApplications", "tracked": tracked}),
+                ))
                 .await
                 .and_then(|value| serde_json::from_value::<Vec<String>>(value).ok())
         } else {

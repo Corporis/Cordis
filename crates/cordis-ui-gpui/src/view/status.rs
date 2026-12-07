@@ -1,23 +1,197 @@
 //! The status bar: the host cluster, plugins' meters and toggles, Settings.
 
 use gpui::{
-    ClickEvent, Context, IntoElement, Stateful, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, px, rgb,
+    ClickEvent, Context, FocusHandle, IntoElement, KeyDownEvent, Role, Stateful, Window, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb,
 };
 
 use super::{AccessoryButton, ChromeEvent, ChromeView, Mark, Presence, RibbonWidth};
-use crate::icons::{Icon, Style, icon, named_symbol, spinner};
-use crate::paint::{bar, control, hairline, hit, named, paint, tip};
+use crate::icons::{Icon, Style, icon, spinner, symbol_or};
+use crate::paint::{bar, detail_width, hairline, hit, named, paint, tip};
 use cordis_ui::{Chrome, Rect};
 
-pub(super) fn status(
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Control {
+    Host,
+    Reconnect,
+    Accessory(usize),
+    More,
+    Settings,
+}
+
+#[derive(Default)]
+pub(super) struct StatusKeyboard {
+    handles: std::collections::BTreeMap<Control, FocusHandle>,
+    order: Vec<Control>,
+}
+
+impl StatusKeyboard {
+    fn focused(&self, window: &Window) -> Option<Control> {
+        self.handles.iter().find(|(_, handle)| handle.is_focused(window)).map(|(&key, _)| key)
+    }
+
+    fn prepare(&mut self, order: Vec<Control>, window: &mut Window, cx: &mut Context<ChromeView>) {
+        if self.order == order {
+            return;
+        }
+        let previous = self.focused(window);
+        for key in &order {
+            self.handles.entry(*key).or_insert_with(|| cx.focus_handle());
+        }
+        if let Some(key) = previous.filter(|key| !order.contains(key)) {
+            let next = match key {
+                Control::Accessory(_) if order.contains(&Control::More) => Control::More,
+                Control::More if order.contains(&Control::Settings) => Control::Settings,
+                _ => Control::Host,
+            };
+            if let Some(next) = order.iter().find(|&&control| control == next).or(order.first()) {
+                window.focus(&self.handles[next], cx);
+            }
+        }
+        self.handles.retain(|key, _| order.contains(key));
+        self.order = order;
+    }
+}
+
+impl ChromeView {
+    /// Give the Windows status bar the keyboard, including when leaving Zen.
+    pub fn focus_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.caption_buttons {
+            self.workspace.zen = false;
+            if let Some(finding) = &self.finding {
+                finding.focus(window, cx);
+                cx.notify();
+                return;
+            }
+            let handle = self
+                .status_ribbons
+                .keyboard
+                .handles
+                .entry(Control::Host)
+                .or_insert_with(|| cx.focus_handle());
+            window.focus(handle, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn status_has_focus(&self, window: &Window) -> bool {
+        self.workspace.caption_buttons && self.status_ribbons.keyboard.focused(window).is_some()
+    }
+
+    fn navigate_status(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keyboard = &self.status_ribbons.keyboard;
+        let Some(current) = keyboard.focused(window) else { return };
+        let Some(index) = keyboard.order.iter().position(|key| *key == current) else { return };
+        let mods = event.keystroke.modifiers;
+        let count = keyboard.order.len();
+        let next = match event.keystroke.key.as_str() {
+            "home" if !mods.modified() => 0,
+            "end" if !mods.modified() => count - 1,
+            "left" if !mods.modified() => (index + count - 1) % count,
+            "right" if !mods.modified() => (index + 1) % count,
+            "tab" if !mods.control && !mods.platform && !mods.alt && !mods.function => {
+                if mods.shift { (index + count - 1) % count } else { (index + 1) % count }
+            }
+            _ => return,
+        };
+        window.focus(&keyboard.handles[&keyboard.order[next]], cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
+fn keyboard_button(
     view: &ChromeView,
+    control: Control,
+    button: Stateful<gpui::Div>,
+) -> Stateful<gpui::Div> {
+    let ink = view.ink;
+    button.when_some(view.status_ribbons.keyboard.handles.get(&control), |button, handle| {
+        button
+            .track_focus(handle)
+            .border_1()
+            .focus(move |style| style.border_color(paint(ink.accent, 1.0)))
+    })
+}
+
+pub(super) fn status(
+    view: &mut ChromeView,
     rect: Rect,
     window: &mut Window,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     let ink = view.ink;
+    let windows = view.workspace.caption_buttons;
+    let buttons: Vec<_> = view
+        .accessories
+        .iter()
+        .enumerate()
+        .filter(|(_, accessory)| shown(accessory))
+        .map(|(index, accessory)| StatusButton::new(view, index, accessory, rect.height))
+        .collect();
+    let budget = windows.then(|| {
+        let fixed_buttons = usize::from(view.mark.is_some()) + usize::from(view.workspace.settings);
+        rect.width
+            - 2.0 * Chrome::SPACE_INSET
+            - fixed_buttons as f32 * rect.height
+            - (fixed_buttons + 1) as f32 * Chrome::SPACE_GROUP
+    });
+    let primary_budget = budget.map(|budget| {
+        let more = if buttons.is_empty() { 0.0 } else { rect.height + Chrome::SPACE_GROUP };
+        budget - more
+    });
+    let find_layout = primary_budget
+        .zip(view.finding.as_ref())
+        .map(|(budget, finding)| finding.windows_layout(budget, rect.height, window));
+    let name_width = primary_budget.map(|budget| {
+        host_name_width(view, window).min((budget - host_button_width(view, 0.0)).max(0.0))
+    });
+    let (visible, overflow) = if let Some(budget) = budget {
+        let primary = find_layout
+            .map_or_else(|| host_button_width(view, name_width.unwrap_or(0.0)), |f| f.width);
+        fit_buttons(buttons, budget - primary, rect.height)
+    } else {
+        (buttons, Vec::new())
+    };
+    if windows {
+        let group = |leading| {
+            visible
+                .iter()
+                .filter(move |button| button.accessory.leading == leading)
+                .map(|button| Control::Accessory(button.index))
+        };
+        let order = view
+            .finding
+            .is_none()
+            .then_some(Control::Host)
+            .into_iter()
+            .chain(group(true))
+            .chain(
+                matches!(view.mark, Some(Mark::Reconnect | Mark::Disconnected))
+                    .then_some(Control::Reconnect),
+            )
+            .chain(group(false))
+            .chain((!overflow.is_empty()).then_some(Control::More))
+            .chain(view.workspace.settings.then_some(Control::Settings))
+            .collect();
+        view.status_ribbons.keyboard.prepare(order, window, cx);
+    }
+    let (leading, trailing): (Vec<_>, Vec<_>) = visible
+        .into_iter()
+        .map(|button| {
+            if button.animate {
+                window.request_animation_frame();
+            }
+            (button.accessory.leading, button.render(view, rect.height, cx))
+        })
+        .partition(|(leading, _)| *leading);
     let mut row = div()
+        .id("workspace-status")
         .absolute()
         .left(px(0.0))
         .top(px(0.0))
@@ -28,46 +202,148 @@ pub(super) fn status(
         .items_center()
         .px(px(Chrome::SPACE_INSET))
         .map(|row| match &view.finding {
-            Some(finding) => row.child(super::find::find_bar(view, finding, rect.height, cx)),
-            None => row.child(host_button(view, rect.height, cx)),
+            Some(finding) => {
+                row.child(super::find::find_bar(view, finding, rect.height, find_layout, cx))
+            }
+            None => row.child(host_button(view, rect.height, name_width, cx)),
         })
-        .children(
-            view.accessories
-                .iter()
-                .enumerate()
-                .filter(|(_, accessory)| accessory.leading && shown(accessory))
-                .map(|(index, accessory)| {
-                    accessory_button(view, index, accessory, rect.height, window, cx)
-                }),
-        )
-        .children(view.mark.map(|mark| status_mark(view, mark, rect.height, cx)))
+        .when(!leading.is_empty(), |row| row.child(accessory_group(leading, Chrome::SPACE_GROUP)))
+        .when_some(view.mark, |row, mark| {
+            let mark = status_mark(view, mark, rect.height, cx);
+            row.child(if windows {
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(rect.height))
+                    .child(mark)
+                    .into_any_element()
+            } else {
+                mark
+            })
+        })
         .child(div().h(px(rect.height)).flex_1())
-        .gap(px(Chrome::SPACE_GROUP));
-    // Trailing: the other plugins' buttons, then Settings (`HostStatusBar`).
-    let toggles: Vec<Stateful<gpui::Div>> = view
-        .accessories
-        .iter()
-        .enumerate()
-        .filter(|(_, accessory)| !accessory.leading && shown(accessory))
-        .map(|(index, accessory)| accessory_button(view, index, accessory, rect.height, window, cx))
-        .collect();
-    row = row.child(div().flex().flex_row().gap(px(Chrome::SPACE_TIGHT)).children(toggles));
-    if view.workspace.settings {
-        let open = view.settings_open;
-        row = row.child(control(
+        .gap(px(Chrome::SPACE_GROUP))
+        .when(windows, |row| {
+            row.role(Role::Toolbar)
+                .aria_label("Status bar")
+                .on_key_down(cx.listener(ChromeView::navigate_status))
+        });
+    if !trailing.is_empty() {
+        row = row.child(accessory_group(trailing, Chrome::SPACE_TIGHT));
+    }
+    if !overflow.is_empty() {
+        let selected = overflow.iter().any(|&index| view.accessories[index].showing);
+        let indices: std::rc::Rc<[usize]> = overflow.into();
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(None));
+        let probe = anchor_probe(view, indices.clone(), anchor.clone(), None);
+        let more = action(
             view,
-            "settings",
-            Icon::Settings,
-            open,
-            ChromeEvent::Settings,
+            "status-more",
+            "More status actions",
+            Icon::ChevronUp,
+            selected,
+            move || {
+                anchor
+                    .get()
+                    .map(|anchor| ChromeEvent::StatusOverflow { indices: indices.to_vec(), anchor })
+            },
             rect.height,
             cx,
-        ));
+        );
+        row = row.child(
+            div()
+                .relative()
+                .flex_none()
+                .child(keyboard_button(view, Control::More, more))
+                .child(probe),
+        );
+    }
+    if view.workspace.settings {
+        let settings = action(
+            view,
+            "settings",
+            "Settings",
+            Icon::Settings,
+            view.settings_open,
+            || Some(ChromeEvent::Settings),
+            rect.height,
+            cx,
+        );
+        row = row.child(keyboard_button(view, Control::Settings, settings));
     }
     bar(rect.y, rect.width, rect.height)
         .bg(view.bar_fill())
         .child(hairline(rect.width, true, paint(ink.separator, ink.separator_alpha)))
         .child(row)
+        .when(windows, |bar| bar.child(follow_open_anchor(view, cx)))
+}
+
+/// Report a move after the button probes have measured this frame's layout.
+fn follow_open_anchor(view: &ChromeView, cx: &Context<ChromeView>) -> impl IntoElement {
+    let active = view.accessories.iter().position(|button| button.showing);
+    let anchors = view.status_ribbons.anchors.clone();
+    let last = view.status_ribbons.open_anchor.clone();
+    let view = cx.entity().downgrade();
+    gpui::canvas(
+        move |_, _, cx| {
+            let current =
+                active.and_then(|index| anchors.borrow().get(&index).map(|&rect| (index, rect)));
+            let changed = last.replace(current) != current;
+            if let Some((index, anchor)) = current.filter(|_| changed) {
+                cx.defer(move |cx| {
+                    if last.get() == current {
+                        let _ = view.update(cx, |_, cx| {
+                            cx.emit(ChromeEvent::StatusAnchorMoved { index, anchor })
+                        });
+                    }
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size(px(0.0))
+}
+
+fn accessory_group(buttons: Vec<(bool, Stateful<gpui::Div>)>, gap: f32) -> gpui::Div {
+    div().flex().flex_none().gap(px(gap)).children(buttons.into_iter().map(|(_, button)| button))
+}
+
+fn action(
+    view: &ChromeView,
+    id: &'static str,
+    label: &'static str,
+    symbol: Icon,
+    selected: bool,
+    event: impl Fn() -> Option<ChromeEvent> + 'static,
+    height: f32,
+    cx: &mut Context<ChromeView>,
+) -> Stateful<gpui::Div> {
+    let ink = view.chrome_ink();
+    let width = if view.workspace.caption_buttons { height } else { Chrome::ICON };
+    hit(
+        id,
+        id,
+        selected,
+        ink,
+        cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            if let Some(event) = event() {
+                this.send(event, cx);
+            }
+        }),
+    )
+    .aria_label(label)
+    .tooltip(tip(label, ink))
+    .flex()
+    .flex_none()
+    .items_center()
+    .justify_center()
+    .w(px(width))
+    .h(px(height))
+    .child(icon(view.symbols.as_deref(), symbol, Style::Symbol, ink.subtle, ink.subtle_alpha))
 }
 
 /// A state the terminal in front is in, lit in the accent, named on hover.
@@ -103,7 +379,7 @@ fn status_mark(
     height: f32,
     cx: &mut Context<ChromeView>,
 ) -> gpui::AnyElement {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     let symbols = view.symbols.as_deref();
     match mark {
         Mark::Connecting => spinner(ink.subtle, ink.subtle_alpha),
@@ -113,29 +389,33 @@ fn status_mark(
         Mark::Broadcasting => {
             lit_mark("broadcasting", "Broadcasting Input", Icon::Broadcast, view, height)
         }
-        Mark::Reconnect | Mark::Disconnected => hit(
-            "reconnect",
-            "reconnect",
-            false,
-            ink,
-            cx.listener(|this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.send(ChromeEvent::Reconnect, cx);
+        Mark::Reconnect | Mark::Disconnected => keyboard_button(
+            view,
+            Control::Reconnect,
+            hit(
+                "reconnect",
+                "reconnect",
+                false,
+                ink,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.send(ChromeEvent::Reconnect, cx);
+                }),
+            )
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(if view.workspace.caption_buttons { height } else { Chrome::ICON }))
+            .h(px(height))
+            .aria_label("Reconnect")
+            .tooltip(tip("Reconnect", ink))
+            .child(if mark == Mark::Disconnected {
+                icon(symbols, Icon::Disconnected, Style::Symbol, ink.danger, 1.0)
+            } else {
+                icon(symbols, Icon::Reconnect, Style::Symbol, ink.warning, 1.0)
             }),
         )
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .w(px(Chrome::ICON))
-        .h(px(height))
-        .aria_label("Reconnect")
-        .tooltip(tip("Reconnect", ink))
-        .child(if mark == Mark::Disconnected {
-            icon(symbols, Icon::Disconnected, Style::Symbol, ink.danger, 1.0)
-        } else {
-            icon(symbols, Icon::Reconnect, Style::Symbol, ink.warning, 1.0)
-        })
         .into_any_element(),
     }
 }
@@ -143,9 +423,10 @@ fn status_mark(
 fn host_button(
     view: &ChromeView,
     height: f32,
+    name_width: Option<f32>,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     let cluster = hit(
         "host",
         "host",
@@ -176,6 +457,9 @@ fn host_button(
         cluster
     } else {
         cluster
+            .when(view.workspace.caption_buttons, |cluster| {
+                cluster.tooltip(tip(view.host.clone(), ink))
+            })
             .child(
                 div()
                     .flex_none()
@@ -188,46 +472,76 @@ fn host_button(
                         Presence::Idle => paint(ink.subtle, ink.subtle_alpha),
                     }),
             )
-            .child(host_label(view))
+            .child(
+                named(
+                    &ink,
+                    if name_width.is_some() { host_name(view) } else { &view.host },
+                    Chrome::DETAIL,
+                    false,
+                    true,
+                )
+                .when_some(name_width, |label, width| label.w(px(width)).truncate()),
+            )
             .children(view.route.as_ref().map(|route| route_mark(view, route)))
     };
     let painted = view.picker.cluster.clone();
-    cluster
-        .child(icon(
-            view.symbols.as_deref(),
-            Icon::ChevronDown,
-            Style::Accessory,
-            ink.subtle,
-            ink.subtle_alpha,
-        ))
-        .child(
-            gpui::canvas(
-                move |bounds, _, _| {
-                    painted.set(Some(Rect {
-                        x: f32::from(bounds.origin.x),
-                        y: f32::from(bounds.origin.y),
-                        width: f32::from(bounds.size.width),
-                        height: f32::from(bounds.size.height),
-                    }));
-                },
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
+    keyboard_button(
+        view,
+        Control::Host,
+        cluster
+            .child(icon(
+                view.symbols.as_deref(),
+                Icon::ChevronDown,
+                Style::Accessory,
+                ink.subtle,
+                ink.subtle_alpha,
+            ))
+            .child(
+                gpui::canvas(
+                    move |bounds, _, _| {
+                        painted.set(Some(Rect {
+                            x: f32::from(bounds.origin.x),
+                            y: f32::from(bounds.origin.y),
+                            width: f32::from(bounds.size.width),
+                            height: f32::from(bounds.size.height),
+                        }));
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            ),
+    )
 }
 
-fn host_label(view: &ChromeView) -> gpui::Div {
-    named(&view.ink, &view.host, Chrome::DETAIL, false, true)
+fn host_name(view: &ChromeView) -> &str {
+    view.host.lines().next().unwrap_or_default()
+}
+
+fn host_name_width(view: &ChromeView, window: &Window) -> f32 {
+    detail_width(host_name(view), window).min((view.workspace.width * 0.4).min(220.0))
+}
+
+fn host_button_width(view: &ChromeView, name_width: f32) -> f32 {
+    let symbol = Style::Accessory.svg_points();
+    // The Windows toolbar reserves a one-pixel focus border on each side.
+    let mut width = 2.0 * Chrome::SPACE_SMALL + symbol + 2.0;
+    if !view.host.is_empty() {
+        width += Chrome::PRESENCE + name_width + 2.0 * Chrome::SPACE_INLINE;
+        if view.route.is_some() {
+            width += symbol + Chrome::SPACE_INLINE;
+        }
+    }
+    width
 }
 
 /// The way there, when it was not the address: a mark, and the route in
 /// its tooltip. Quiet, like the chevron beside it — information, not a
 /// warning; the connection is up.
 fn route_mark(view: &ChromeView, route: &str) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.chrome_ink();
     div()
         .id("host-route")
         .debug_selector(|| "host-route".to_owned())
@@ -242,51 +556,114 @@ fn route_mark(view: &ChromeView, route: &str) -> Stateful<gpui::Div> {
         .tooltip(tip(route.to_owned(), ink))
 }
 
-/// A plugin's inspector toggle: its symbol, in the accent while showing.
-fn accessory_button(
-    view: &ChromeView,
+struct StatusButton<'a> {
     index: usize,
-    accessory: &AccessoryButton,
-    height: f32,
-    window: &mut Window,
-    cx: &mut Context<ChromeView>,
-) -> Stateful<gpui::Div> {
-    let ink = view.ink;
-    let weight: f32 = accessory.segments.iter().map(|(_, weight)| *weight).sum();
-    let (ribbon_width, thickness) =
-        accessory.ribbon_size.unwrap_or((Chrome::STATUS_LAMP_WIDTH, Chrome::STATUS_LAMP_HEIGHT));
-    let time = view.status_ribbons.clock.elapsed().as_secs_f32();
-    let ribbon_width = if accessory.status_meter {
-        ribbon_position(view, index, accessory, ribbon_width, time, window)
-    } else {
-        ribbon_width
-    };
-    let width = if accessory.status_meter {
-        ribbon_width + 4.0
-    } else if weight > 0.0 {
-        Chrome::STATUS_LAMP_WIDTH
-    } else {
-        Chrome::ICON
-    };
-    let anchor = std::rc::Rc::new(std::cell::Cell::new(None));
-    let button = accessory_hit(view, index, accessory, anchor.clone(), width, height, cx);
-    if accessory.status_meter {
-        button
-            .child(status_meter(accessory, weight, ribbon_width, thickness, time))
-            .child(anchor_probe(view, index, anchor, width, height))
-    } else if weight > 0.0 {
-        button.child(lamp(accessory, weight))
-    } else {
-        let (rgb, alpha) =
-            if accessory.showing { (ink.accent, 1.0) } else { (ink.subtle, ink.subtle_alpha) };
-        button.child(named_symbol(
-            view.symbols.as_deref(),
-            &accessory.symbol,
-            Style::Symbol,
-            rgb,
-            alpha,
-        ))
+    accessory: &'a AccessoryButton,
+    width: f32,
+    ribbon_width: f32,
+    thickness: f32,
+    weight: f32,
+    time: f32,
+    animate: bool,
+}
+
+impl<'a> StatusButton<'a> {
+    fn new(view: &ChromeView, index: usize, accessory: &'a AccessoryButton, height: f32) -> Self {
+        let weight = accessory.segments.iter().map(|(_, weight)| *weight).sum();
+        let (ribbon_width, thickness) = accessory
+            .ribbon_size
+            .unwrap_or((Chrome::STATUS_LAMP_WIDTH, Chrome::STATUS_LAMP_HEIGHT));
+        let time = view.status_ribbons.clock.elapsed().as_secs_f32();
+        let (ribbon_width, animate) = if accessory.status_meter {
+            ribbon_position(view, index, accessory, ribbon_width, time)
+        } else {
+            (ribbon_width, false)
+        };
+        let width = if accessory.status_meter {
+            ribbon_width + 4.0
+        } else if weight > 0.0 {
+            Chrome::STATUS_LAMP_WIDTH
+        } else {
+            Chrome::ICON
+        };
+        let width = if view.workspace.caption_buttons { width.max(height) } else { width };
+        Self { index, accessory, width, weight, ribbon_width, thickness, time, animate }
     }
+
+    fn render(
+        self,
+        view: &ChromeView,
+        height: f32,
+        cx: &mut Context<ChromeView>,
+    ) -> Stateful<gpui::Div> {
+        let ink = view.chrome_ink();
+        let Self { index, accessory, width, ribbon_width, thickness, weight, time, .. } = self;
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(None));
+        let button = accessory_hit(view, index, accessory, anchor.clone(), width, height, cx)
+            .when(accessory.status_meter || view.workspace.caption_buttons, |button| {
+                button.child(anchor_probe(view, [index], anchor, Some((width, height))))
+            });
+        if accessory.status_meter {
+            button.child(status_meter(accessory, weight, ribbon_width, thickness, time))
+        } else if weight > 0.0 {
+            button.child(lamp(accessory, weight))
+        } else {
+            let (rgb, alpha) =
+                if accessory.showing { (ink.accent, 1.0) } else { (ink.subtle, ink.subtle_alpha) };
+            let fallback = Icon::named(&accessory.symbol)
+                .or(view.workspace.caption_buttons.then_some(Icon::Extensions));
+            button.child(symbol_or(
+                view.symbols.as_deref(),
+                &accessory.symbol,
+                fallback,
+                Style::Symbol,
+                rgb,
+                alpha,
+            ))
+        }
+    }
+}
+
+/// Measure the two groups with their own gaps. If a button needs the menu,
+/// budget for its launcher as well. Wide meters can yield to smaller buttons.
+fn fit_buttons(
+    buttons: Vec<StatusButton<'_>>,
+    budget: f32,
+    height: f32,
+) -> (Vec<StatusButton<'_>>, Vec<usize>) {
+    let cost = |button: &StatusButton<'_>, preceding: &[bool; 2]| {
+        let lead = button.accessory.leading;
+        let gap = if lead || !preceding[usize::from(lead)] {
+            Chrome::SPACE_GROUP
+        } else {
+            Chrome::SPACE_TIGHT
+        };
+        button.width + gap
+    };
+    let mut preceding = [false; 2];
+    let mut total = 0.0;
+    for button in &buttons {
+        total += cost(button, &preceding);
+        preceding[usize::from(button.accessory.leading)] = true;
+    }
+    if total <= budget {
+        return (buttons, Vec::new());
+    }
+    preceding = [false; 2];
+    let mut remaining = budget - height - Chrome::SPACE_GROUP;
+    let mut visible = Vec::new();
+    let mut overflow = Vec::new();
+    for button in buttons {
+        let needed = cost(&button, &preceding);
+        if needed <= remaining {
+            preceding[usize::from(button.accessory.leading)] = true;
+            remaining -= needed;
+            visible.push(button);
+        } else {
+            overflow.push(button.index);
+        }
+    }
+    (visible, overflow)
 }
 
 /// A status meter's width this frame, easing toward the width it was given.
@@ -296,8 +673,7 @@ fn ribbon_position(
     accessory: &AccessoryButton,
     target: f32,
     time: f32,
-    window: &mut Window,
-) -> f32 {
+) -> (f32, bool) {
     let mut widths = view.status_ribbons.widths.borrow_mut();
     let state =
         widths.entry(index).or_insert(RibbonWidth { from: target, to: target, changed_at: time });
@@ -309,12 +685,9 @@ fn ribbon_position(
         };
     }
     let width = state.position(time);
-    if (width - state.to).abs() > 0.01
-        || accessory.ribbon_pulses.iter().any(|(_, amplitude)| *amplitude > 0.0)
-    {
-        window.request_animation_frame();
-    }
-    width
+    let animate = (width - state.to).abs() > 0.01
+        || accessory.ribbon_pulses.iter().any(|(_, amplitude)| *amplitude > 0.0);
+    (width, animate)
 }
 
 /// The toggle's button. A status meter's click names where it was painted.
@@ -329,42 +702,49 @@ fn accessory_hit(
 ) -> Stateful<gpui::Div> {
     let ink = view.ink;
     let status_meter_button = accessory.status_meter;
-    hit(
-        ("accessory", index),
-        "accessory",
-        accessory.showing,
-        ink,
-        cx.listener(move |this, _: &ClickEvent, _, cx| {
-            cx.stop_propagation();
-            let event = match anchor.get() {
-                Some(anchor) if status_meter_button => ChromeEvent::StatusAccessory(index, anchor),
-                _ => ChromeEvent::Accessory(index),
-            };
-            this.send(event, cx);
-        }),
+    keyboard_button(
+        view,
+        Control::Accessory(index),
+        hit(
+            ("accessory", index),
+            "accessory",
+            accessory.showing,
+            ink,
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                let event = match anchor.get() {
+                    Some(anchor) if status_meter_button => {
+                        ChromeEvent::StatusAccessory(index, anchor)
+                    }
+                    _ => ChromeEvent::Accessory(index),
+                };
+                this.send(event, cx);
+            }),
+        )
+        .aria_label(accessory.name.clone())
+        .aria_expanded(accessory.showing)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(width))
+        .h(px(height))
+        .tooltip(tip(accessory.name.clone(), ink)),
     )
-    .aria_label(accessory.name.clone())
-    .aria_expanded(accessory.showing)
-    .flex()
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .w(px(width))
-    .h(px(height))
-    .tooltip(tip(accessory.name.clone(), ink))
 }
 
-/// Records where the meter painted, for its click and for the host.
+/// Record the button's laid-out position for clicks and for any open popup.
 fn anchor_probe(
     view: &ChromeView,
-    index: usize,
+    indices: impl AsRef<[usize]> + 'static,
     anchor: std::rc::Rc<std::cell::Cell<Option<Rect>>>,
-    width: f32,
-    height: f32,
+    size: Option<(f32, f32)>,
 ) -> impl IntoElement {
     let status_anchors = view.status_ribbons.anchors.clone();
     gpui::canvas(
         move |bounds, _, _| {
+            let (width, height) = size
+                .unwrap_or_else(|| (f32::from(bounds.size.width), f32::from(bounds.size.height)));
             let rect = Rect {
                 x: f32::from(bounds.origin.x),
                 y: f32::from(bounds.origin.y),
@@ -372,7 +752,7 @@ fn anchor_probe(
                 height,
             };
             anchor.set(Some(rect));
-            status_anchors.borrow_mut().insert(index, rect);
+            status_anchors.borrow_mut().extend(indices.as_ref().iter().map(|&index| (index, rect)));
         },
         |_, (), _, _| {},
     )

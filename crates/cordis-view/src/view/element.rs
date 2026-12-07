@@ -92,6 +92,17 @@ impl Element for SurfaceSlot {
         window: &mut Window,
         cx: &mut App,
     ) -> Hitbox {
+        let scale = window.scale_factor();
+        let area = crate::model::grid::Area::from(bounds);
+        #[cfg(windows)]
+        let (area, pixels) = ChildSurface::grid_geometry(area, scale);
+        #[cfg(windows)]
+        let bounds = Bounds::new(
+            gpui::point(gpui::px(area.x), gpui::px(area.y)),
+            gpui::size(gpui::px(area.width), gpui::px(area.height)),
+        );
+        #[cfg(not(windows))]
+        let pixels = ((area.width * scale).round() as u32, (area.height * scale).round() as u32);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         if let Some(id) = id {
             let view = self.view.read(cx);
@@ -100,7 +111,7 @@ impl Element for SurfaceSlot {
             });
         }
         let placed = hitbox.clone();
-        self.view.update(cx, |view, cx| view.place(bounds, placed, window, cx));
+        self.view.update(cx, |view, cx| view.place(bounds, pixels, placed, window, cx));
         hitbox
     }
 
@@ -108,14 +119,14 @@ impl Element for SurfaceSlot {
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _bounds: Bounds<Pixels>,
         _layout: &mut (),
         hitbox: &mut Hitbox,
         window: &mut Window,
         cx: &mut App,
     ) {
         let focus = self.view.read(cx).focus.clone();
-        window.handle_input(&focus, ElementInputHandler::new(bounds, self.view.clone()), cx);
+        window.handle_input(&focus, ElementInputHandler::new(hitbox.bounds, self.view.clone()), cx);
         let (view, over) = (self.view.clone(), hitbox.clone());
         // The capture phase: whatever is drawn on top, a drag still hears its moves.
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {

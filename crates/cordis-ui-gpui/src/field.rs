@@ -11,15 +11,21 @@
 //! form field pressed and held shows its own, over the field.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui::{
-    Anchor, Bounds, ClickEvent, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
-    FocusHandle, KeyDownEvent, LongPressEvent, Pixels, Render, Role, Stateful, Subscription,
-    TouchPhase, UTF16Selection, Window, anchored, canvas, deferred, div, prelude::*, px, rgb,
+    Anchor, Bounds, ClickEvent, Context, EntityInputHandler, EventEmitter, FocusHandle,
+    KeyDownEvent, LongPressEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Render,
+    Rgba, Role, Stateful, Subscription, TouchPhase, UTF16Selection, Window, anchored, canvas,
+    deferred, div, prelude::*, px, rgb,
 };
 
 use crate::editing::{self, History, Op, edit};
+use crate::view::{Contrast, Ink};
 use cordis_ui::{Chrome, Line};
+
+mod layout;
+use layout::FieldLayout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FieldEvent {
@@ -47,11 +53,18 @@ pub struct TextField {
     focus: FocusHandle,
     text: u32,
     accent: u32,
+    contrast: Option<Contrast>,
     done: bool,
     form: Option<FormStyle>,
+    focused_placeholder: bool,
     history: History,
     /// The touch Edit menu, open over the field at these bounds.
     menu: Option<Bounds<Pixels>>,
+    layout: Option<Rc<FieldLayout>>,
+    #[cfg(windows)]
+    ime_position: Option<(Bounds<Pixels>, f32)>,
+    scroll: Pixels,
+    selection_pointer: Option<Point<Pixels>>,
     _blur: Option<Subscription>,
 }
 
@@ -83,10 +96,17 @@ impl TextField {
             focus,
             text: color,
             accent,
+            contrast: None,
             done: false,
             form: None,
+            focused_placeholder: false,
             history: History::default(),
             menu: None,
+            layout: None,
+            #[cfg(windows)]
+            ime_position: None,
+            scroll: px(0.0),
+            selection_pointer: None,
             _blur: Some(blur),
         }
     }
@@ -106,10 +126,17 @@ impl TextField {
             focus: cx.focus_handle(),
             text: color,
             accent,
+            contrast: None,
             done: false,
             form: Some(style),
+            focused_placeholder: false,
             history: History::default(),
             menu: None,
+            layout: None,
+            #[cfg(windows)]
+            ime_position: None,
+            scroll: px(0.0),
+            selection_pointer: None,
             _blur: None,
         }
     }
@@ -132,13 +159,37 @@ impl TextField {
         &self.focus
     }
 
-    pub(crate) fn set_colors(
-        &mut self,
-        text: u32,
-        accent: u32,
-        subtle: u32,
-        cx: &mut Context<Self>,
-    ) {
+    /// Applies the platform's selection colours to a newly created field.
+    pub fn with_contrast(mut self, contrast: Option<Contrast>) -> Self {
+        self.contrast = contrast;
+        self
+    }
+
+    /// Keeps the prompt visible in a search field that starts focused.
+    pub fn with_focused_placeholder(mut self, show: bool) -> Self {
+        self.focused_placeholder = show;
+        self
+    }
+
+    /// Retints an existing field while preserving its edit and selection.
+    pub fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
+        if self.text == ink.text
+            && self.accent == ink.accent
+            && self.contrast == ink.contrast
+            && self.form.as_ref().is_none_or(|form| {
+                form.subtle == ink.subtle && form.subtle_alpha == ink.subtle_alpha
+            })
+        {
+            return;
+        }
+        self.contrast = ink.contrast;
+        if let Some(form) = &mut self.form {
+            form.subtle_alpha = ink.subtle_alpha;
+        }
+        self.set_colors(ink.text, ink.accent, ink.subtle, cx);
+    }
+
+    pub fn set_colors(&mut self, text: u32, accent: u32, subtle: u32, cx: &mut Context<Self>) {
         self.text = text;
         self.accent = accent;
         if let Some(form) = &mut self.form {
@@ -147,10 +198,78 @@ impl TextField {
         cx.notify();
     }
 
-    fn changed(&self, cx: &mut Context<Self>) {
+    fn selection_paint(&self) -> (Rgba, Option<Rgba>) {
+        match self.contrast {
+            Some(colors) => (rgb(colors.selection), Some(rgb(colors.selected_text))),
+            None => (rgb(self.accent).opacity(0.40), None),
+        }
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.layout = None;
+        self.selection_pointer = None;
         if self.form.is_some() {
             cx.emit(FieldEvent::Changed(self.line.text().to_owned()));
         }
+    }
+
+    fn pointer_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        window.request_virtual_keyboard();
+        self.selection_pointer = None;
+        if self.line.marked().is_none()
+            && let Some(layout) = &self.layout
+        {
+            self.history.settle();
+            match event.click_count {
+                1 => {
+                    self.line.move_to(layout.nearest_byte(event.position), event.modifiers.shift);
+                    self.selection_pointer = Some(event.position);
+                }
+                2 => self.line.select_word_at(layout.hit_byte(event.position)),
+                _ => self.line.select_all(),
+            }
+            window.notify_text_selection_changed(&self.focus);
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn pointer_drag(&mut self, point: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(previous) = self.selection_pointer else { return };
+        if !self.focus.is_focused(window) || self.line.marked().is_some() {
+            self.selection_pointer = None;
+            return;
+        }
+        cx.stop_propagation();
+        if previous == point {
+            return;
+        }
+        if let Some(layout) = &self.layout {
+            let byte = if point.x < layout.bounds.left() {
+                0
+            } else if point.x >= layout.bounds.right() {
+                self.line.text().len()
+            } else {
+                layout.nearest_byte(point)
+            };
+            if byte != self.line.head() {
+                self.line.move_to(byte, true);
+                window.notify_text_selection_changed(&self.focus);
+                cx.notify();
+            }
+            self.selection_pointer = Some(point);
+        }
+    }
+
+    fn pointer_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.pointer_drag(event.position, window, cx);
+        self.selection_pointer = None;
     }
 
     fn finish(&mut self, submit: bool, cx: &mut Context<Self>) {
@@ -175,6 +294,9 @@ impl TextField {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Text goes to the input handler; other chords to whoever owns them.
+        if cfg!(windows) && event.prefer_character_input {
+            return;
+        }
         let Some(op) = editing::op(&event.keystroke) else { return };
         // Keys an input method is composing with are its own.
         if self.line.marked().is_some() && !matches!(op, Op::Submit | Op::Cancel) {
@@ -412,7 +534,11 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        Some(UTF16Selection { range: self.utf16_range(self.line.selection()), reversed: false })
+        let selection = self.line.selection();
+        Some(UTF16Selection {
+            reversed: self.line.head() < selection.end,
+            range: self.utf16_range(selection),
+        })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
@@ -449,7 +575,7 @@ impl EntityInputHandler for TextField {
         &mut self,
         range: Option<Range<usize>>,
         text: &str,
-        _: Option<Range<usize>>,
+        selected: Option<Range<usize>>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -458,146 +584,94 @@ impl EntityInputHandler for TextField {
             self.history.record(&self.line, true);
         }
         self.line.mark_in(range, text);
+        if let (Some(marked), Some(selected)) = (self.line.marked(), selected) {
+            let start = self.line.utf16(marked.start);
+            let end = self.line.utf16(marked.end);
+            let from = self.line.from_utf16(start.saturating_add(selected.start).min(end));
+            let to = self.line.from_utf16(start.saturating_add(selected.end).min(end));
+            self.line.move_to(from, false);
+            self.line.move_to(to, true);
+        }
+        self.layout = None;
+        self.selection_pointer = None;
         cx.notify();
     }
 
     fn bounds_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         element: Bounds<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        Some(element)
+        Some(
+            self.layout
+                .as_ref()
+                .map_or(element, |layout| layout.range_bounds(self.byte_range(range))),
+        )
     }
 
     fn character_index_for_point(
         &mut self,
-        _: gpui::Point<Pixels>,
+        point: Point<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        None
+        let layout = self.layout.as_ref()?;
+        layout.bounds.contains(&point).then(|| self.line.utf16(layout.nearest_byte(point)))
     }
 }
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.focus.is_focused(window);
-        // A secure field draws a dot where each character is.
-        let shown: String = match &self.form {
-            Some(style) if style.secure => self.line.text().chars().map(|_| '•').collect(),
-            _ => self.line.text().to_owned(),
-        };
-        let at = |byte: usize| -> usize {
-            match &self.form {
-                Some(style) if style.secure => {
-                    let count = self.line.text()[..byte].chars().count();
-                    shown.char_indices().nth(count).map_or(shown.len(), |(i, _)| i)
-                }
-                _ => byte,
-            }
-        };
-        let selection = at(self.line.selection().start)..at(self.line.selection().end);
-        let marked = self.line.marked().map(|range| at(range.start)..at(range.end));
-        let focus = self.focus.clone();
-        let entity = cx.entity();
         let menu = self.menu.map(|over| self.edit_menu(over, cx));
-        let text = shown.clone();
-        let span = |range: Range<usize>| div().flex_none().child(text[range].to_owned());
-        let caret = || {
-            div().flex_none().w(px(Chrome::HAIRLINE)).h(px(Chrome::TITLE + 2.0)).bg(rgb(self.text))
-        };
-        let form = self.form.clone();
-        let editing = form.is_none() || focused;
-        // What is being composed is underlined; a selection is tinted; an
-        // empty one is the caret.
-        let (middle, cut) = match marked {
-            Some(range) => (span(range.clone()).underline(), range),
-            None if selection.is_empty() && editing => (caret(), selection),
-            None if selection.is_empty() => (div(), selection),
-            None => (span(selection.clone()).bg(rgb(self.accent).opacity(0.40)), selection),
-        };
-        let prompt = form.as_ref().filter(|_| shown.is_empty() && !focused).map(|style| {
-            div()
-                .flex_none()
-                .text_color(rgb(style.subtle).opacity(style.subtle_alpha))
-                .child(style.placeholder.clone())
-        });
+        let form = self.form.as_ref();
+        let secure = form.is_some_and(|style| style.secure);
+        let held = cx.weak_entity();
         let field = div()
             .id("text-field")
-            .role(if self.form.as_ref().is_some_and(|style| style.secure) {
-                Role::PasswordInput
-            } else {
-                Role::TextInput
-            })
-            .when_some(form.as_ref(), |field, style| {
-                field.aria_placeholder(style.placeholder.clone())
-            })
-            .when(!form.as_ref().is_some_and(|style| style.secure), |field| {
-                field.aria_value(self.line.text().to_owned())
-            })
-            .relative()
+            .debug_selector(|| "text-field".to_owned())
+            .role(if secure { Role::PasswordInput } else { Role::TextInput })
+            .when_some(form, |field, style| field.aria_placeholder(style.placeholder.clone()))
+            .when(!secure, |field| field.aria_value(self.line.text().to_owned()))
             .flex()
-            .flex_row()
             .items_center()
             .overflow_hidden()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down));
-        let mut field = Self::edit_actions(field, cx);
-        field = match &form {
-            None => field.max_w(px(Chrome::TAB_TITLE_WIDTH)),
-            Some(style) => field
-                .w_full()
-                .when(!style.leading, |field| field.justify_end())
-                .cursor_text()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus, cx);
-                        // A touch screen's keyboard comes up for the field
-                        // pressed, as a text field's does; elsewhere this
-                        // does nothing.
-                        window.request_virtual_keyboard();
-                        cx.notify();
-                    }),
-                ),
-        };
-        field
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, (), window, cx| {
-                        let held = entity.downgrade();
-                        let form = form.is_some();
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx);
-                        // Pressed and held: the field's own Edit menu.
-                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
-                            if !form
-                                || !phase.bubble()
-                                || event.phase != TouchPhase::Started
-                                || !bounds.contains(&event.start_position)
-                            {
-                                return;
-                            }
-                            window.prevent_default();
-                            let _ = held.update(cx, |this, cx| {
-                                window.focus(&this.focus, cx);
-                                window.request_virtual_keyboard();
-                                this.menu = Some(bounds);
-                                cx.notify();
-                            });
-                        });
-                    },
+            .cursor_text()
+            .when(form.is_some(), |field| {
+                field.w_full().child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, (), window, _| {
+                            window.on_mouse_event(
+                                move |event: &LongPressEvent, phase, window, cx| {
+                                    if phase.bubble()
+                                        && event.phase == TouchPhase::Started
+                                        && bounds.contains(&event.start_position)
+                                    {
+                                        window.prevent_default();
+                                        let _ = held.update(cx, |field, cx| {
+                                            window.focus(&field.focus, cx);
+                                            window.request_virtual_keyboard();
+                                            field.menu = Some(bounds);
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
                 )
-                .absolute()
-                .size_full(),
-            )
-            .children(menu)
-            .children(prompt)
-            .child(span(0..cut.start))
-            .child(middle)
-            .child(span(cut.end..shown.len()))
+            })
+            .when(form.is_none(), |field| field.max_w(px(Chrome::TAB_TITLE_WIDTH)))
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::pointer_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::pointer_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::pointer_up));
+        Self::edit_actions(field, cx).child(self.line_element(window, cx)).children(menu)
     }
 }
 
@@ -632,6 +706,223 @@ mod input {
         cx.update(|_, cx| field.read(cx).text().to_owned())
     }
 
+    fn location(
+        field: &gpui::Entity<TextField>,
+        byte: usize,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Point<Pixels> {
+        cx.update(|_, cx| {
+            let layout = field.read(cx).layout.as_ref().unwrap();
+            let caret = layout.range_bounds(byte..byte);
+            gpui::point(caret.left(), caret.center().y)
+        })
+    }
+
+    #[gpui::test]
+    fn pointer_edits_and_reversed_selection_use_the_shaped_unicode_line(cx: &mut TestAppContext) {
+        let (field, cx) = focused("ab中文😀末尾", cx);
+        let insert = location(&field, "ab中".len(), cx);
+        cx.simulate_click(insert, gpui::Modifiers::default());
+        cx.simulate_input("X");
+        assert_eq!(text(&field, cx), "ab中X文😀末尾");
+
+        let start = location(&field, "ab中X文😀".len(), cx);
+        let end = location(&field, "ab".len(), cx);
+        cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_move(end, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::default());
+        let selection = cx.update(|window, cx| {
+            field.update(cx, |field, cx| field.selected_text_range(false, window, cx).unwrap())
+        });
+        assert!(selection.reversed);
+        assert_eq!(selection.range, 2..7);
+        cx.dispatch_action(edit::Copy);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("中X文😀")
+        );
+    }
+
+    #[gpui::test]
+    fn double_click_selects_the_word_under_the_glyph(cx: &mut TestAppContext) {
+        let (field, cx) = focused("alpha 文件-2", cx);
+        let start = location(&field, "alpha ".len(), cx);
+        let second = location(&field, "alpha 文".len(), cx);
+        let position = gpui::point(start.x + (second.x - start.x) / 2.0, start.y);
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            modifiers: gpui::Modifiers::default(),
+            position,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.dispatch_action(edit::Copy);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("文件"));
+    }
+
+    #[gpui::test]
+    fn a_masked_field_maps_pointer_positions_without_copying_its_text(cx: &mut TestAppContext) {
+        let (field, cx) = cx.add_window_view(|_, cx| {
+            let style = FormStyle { secure: true, ..style() };
+            TextField::form("中😀尾", style, 0xFFFFFF, 0x0A84FF, cx)
+        });
+        cx.run_until_parked();
+        let caret = location(&field, "中😀".len(), cx);
+        cx.simulate_click(caret, gpui::Modifiers::default());
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                assert_eq!(field.selected_text_range(false, window, cx).unwrap().range, 3..3,);
+            })
+        });
+        cx.simulate_keystrokes("shift-left");
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
+        cx.dispatch_action(edit::Copy);
+        assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()).as_deref(), Some("kept"));
+        cx.simulate_input("?");
+        assert_eq!(text(&field, cx), "中?尾");
+    }
+
+    #[gpui::test]
+    fn a_long_field_scrolls_to_the_caret_and_reports_the_composition_position(
+        cx: &mut TestAppContext,
+    ) {
+        let (field, cx) = focused("Password-example-with-a-long-prefix-文件名-establish", cx);
+        cx.simulate_resize(gpui::size(px(112.0), px(60.0)));
+        cx.simulate_keystrokes("home");
+        assert_eq!(cx.update(|_, cx| field.read(cx).scroll), px(0.0));
+        let start = location(&field, 0, cx);
+        let beyond = gpui::point(px(122.0), start.y);
+        cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_move(beyond, MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(beyond, MouseButton::Left, gpui::Modifiers::default());
+        cx.update(|_, cx| {
+            let field = field.read(cx);
+            assert_eq!(field.line.selection(), 0..field.line.text().len());
+        });
+        cx.simulate_keystrokes("end");
+        assert!(cx.update(|_, cx| field.read(cx).scroll) > px(0.0));
+
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "東京", Some(1..1), window, cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                let selection = field.selected_text_range(false, window, cx).unwrap();
+                let mark = field.marked_text_range(window, cx).unwrap();
+                assert_eq!(selection.range, mark.start + 1..mark.start + 1);
+                let viewport = field.layout.as_ref().unwrap().bounds;
+                let caret =
+                    field.bounds_for_range(selection.range.clone(), viewport, window, cx).unwrap();
+                assert!(caret.left() < viewport.right());
+                assert!(caret.left() > viewport.left());
+                assert_eq!(
+                    field.character_index_for_point(
+                        gpui::point(caret.left(), caret.center().y),
+                        window,
+                        cx
+                    ),
+                    Some(selection.range.start),
+                );
+            })
+        });
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn a_composing_field_refreshes_the_ime_anchor_after_resize_and_dpi_change(
+        cx: &mut TestAppContext,
+    ) {
+        let (field, cx) = focused("A long prefix before 中文 composition", cx);
+        cx.simulate_resize(gpui::size(px(240.0), px(60.0)));
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            field.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "東京😀", Some(2..2), window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let anchor = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| field.read(cx).ime_position.expect("a focused composition anchor"))
+        };
+        let flush = |cx: &mut gpui::VisualTestContext| {
+            assert!(cx.update(|window, cx| window.simulate_next_frame(cx)) > 0);
+        };
+        let (wide, scale) = anchor(cx);
+        flush(cx);
+
+        cx.simulate_resize(gpui::size(px(112.0), px(60.0)));
+        cx.run_until_parked();
+        let (narrow, narrow_scale) = anchor(cx);
+        assert!(narrow.left() < wide.left());
+        assert_eq!(narrow_scale, scale);
+        flush(cx);
+
+        cx.simulate_scale_factor_change(1.25);
+        cx.run_until_parked();
+        let (scaled, new_scale) = anchor(cx);
+        assert_eq!(new_scale, 1.25);
+        assert!((scaled.left() - narrow.left()).abs() <= px(1.0));
+        flush(cx);
+
+        let other = cx.update(|window, cx| {
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            other
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(other.is_focused(window));
+            assert!(field.read(cx).ime_position.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn text_selection_repaints_when_the_contrast_theme_changes(cx: &mut TestAppContext) {
+        let (field, cx) = focused("Café 東京", cx);
+        cx.simulate_keystrokes("home shift-end");
+        let initial_selection = cx.update(|_, cx| field.read(cx).line.selection());
+        assert_eq!(initial_selection, 0.."Café 東京".len());
+        let selection = |cx: &mut gpui::VisualTestContext, color: u32| {
+            cx.update(|window, _| {
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background.as_solid() == Some(rgb(color).into()))
+            })
+        };
+        let mut ink = Ink::for_dark(true);
+        for contrast in [
+            Contrast { selection: 0xD6F550, selected_text: 0x201000, disabled: 0xBBBBBB },
+            Contrast { selection: 0x143B70, selected_text: 0xFFFFFF, disabled: 0x888888 },
+        ] {
+            ink.contrast = Some(contrast);
+            cx.update(|_, cx| field.update(cx, |field, cx| field.set_ink(ink, cx)));
+            cx.run_until_parked();
+            assert!(selection(cx, contrast.selection));
+            cx.update(|_, cx| {
+                let field = field.read(cx);
+                assert_eq!(
+                    field.selection_paint(),
+                    (rgb(contrast.selection), Some(rgb(contrast.selected_text)))
+                );
+                assert_eq!(field.line.selection(), initial_selection);
+                assert_eq!(field.text(), "Café 東京");
+            });
+        }
+        ink.contrast = None;
+        cx.update(|_, cx| field.update(cx, |field, cx| field.set_ink(ink, cx)));
+        cx.run_until_parked();
+        assert!(!selection(cx, 0x143B70));
+        cx.simulate_input("renamed");
+        assert_eq!(text(&field, cx), "renamed");
+    }
+
     #[gpui::test]
     fn word_keys_undo_and_the_clipboard(cx: &mut TestAppContext) {
         let (field, cx) = focused("git push origin", cx);
@@ -643,7 +934,7 @@ mod input {
         assert_eq!(text(&field, cx), "git push ");
         cx.simulate_keystrokes("alt-b alt-shift-f cmd-x");
         assert_eq!(text(&field, cx), "git  ");
-        cx.simulate_keystrokes("ctrl-a cmd-v");
+        cx.simulate_keystrokes("home cmd-v");
         assert_eq!(text(&field, cx), "pushgit  ");
         cx.simulate_keystrokes("ctrl-w ctrl-u");
         assert_eq!(text(&field, cx), "git  ");
@@ -705,6 +996,37 @@ mod input {
         );
         assert!(cx.debug_bounds("field-menu-Paste").is_none(), "copying puts it away");
         assert_eq!(text(&field, cx), "ada lovelace");
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn windows_fields_support_the_clipboard_word_edits_and_redo(cx: &mut TestAppContext) {
+        let (field, cx) = focused("git push origin", cx);
+        cx.simulate_keystrokes("end ctrl-backspace");
+        assert_eq!(text(&field, cx), "git push ");
+        cx.simulate_keystrokes("ctrl-z");
+        assert_eq!(text(&field, cx), "git push origin");
+        cx.simulate_keystrokes("ctrl-y ctrl-shift-left ctrl-c end ctrl-v");
+        assert_eq!(text(&field, cx), "git push push ");
+        cx.simulate_keystrokes("ctrl-a ctrl-x");
+        assert_eq!(text(&field, cx), "");
+        cx.simulate_keystrokes("shift-insert");
+        assert_eq!(text(&field, cx), "git push push ");
+        cx.simulate_keystrokes("ctrl-home ctrl-delete");
+        assert_eq!(text(&field, cx), " push push ");
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn windows_character_input_can_share_a_key_with_an_edit(cx: &mut TestAppContext) {
+        let (field, cx) = focused("beta", cx);
+        cx.simulate_keystrokes("home");
+        let mut keystroke = gpui::Keystroke::parse("alt-d").unwrap();
+        keystroke.key_char = Some("ð".to_owned());
+        cx.simulate_event(KeyDownEvent { keystroke, is_held: false, prefer_character_input: true });
+        assert_eq!(text(&field, cx), "beta");
+        cx.simulate_input("ð");
+        assert_eq!(text(&field, cx), "ðbeta");
     }
 
     /// The Edit menu reaches the focused field.

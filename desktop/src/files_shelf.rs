@@ -14,7 +14,7 @@ use cordis_desktop_core::sync::lock;
 use cordis_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Transfer, TransferError};
 
 /// A preview asks for this many bytes at most. The plugin passes its own limit too.
-const READ_AHEAD: u64 = 256 * 1024;
+pub(crate) const READ_AHEAD: u64 = 256 * 1024;
 
 /// What a previewer shows while the real copy is on its way (`loadingPreview`).
 const LOADING: &str = "Loading preview…";
@@ -55,7 +55,7 @@ impl FileConnection {
         *lock(&self.open) = None;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn closed(&self) -> bool {
         self.session.has_changed().is_err()
     }
@@ -85,7 +85,7 @@ pub(crate) struct SessionFiles {
     /// The terminal's shell is on this machine, and the platform can show
     /// its files in a file manager.
     pub(crate) on_this_machine: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) editor: Option<Arc<crate::file_edit::Editor>>,
 }
 
@@ -293,7 +293,7 @@ impl FileShelf for SessionFiles {
         })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn edit(&self, path: String, ask_above: u64) -> BoxFuture<Result<bool, String>> {
         let editor = self.editor.clone();
         let connection = self.connection.clone();
@@ -303,12 +303,12 @@ impl FileShelf for SessionFiles {
         })
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn supports_editing(&self) -> bool {
         self.editor.is_some()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn editing_problem(&self) -> Option<String> {
         self.editor.as_ref()?.problem()
     }
@@ -360,6 +360,7 @@ impl FileShelf for SessionFiles {
 
 fn entry_of(entry: RemoteEntry) -> FileEntry {
     FileEntry {
+        hidden: false,
         name: entry.name,
         path: entry.path,
         kind: match entry.kind {
@@ -380,7 +381,7 @@ pub(crate) fn download_name(remote: &str) -> String {
 
 /// Takes `name` in `directory`, or the first of `name 2`, `name 3`… that is
 /// free, by creating it: whoever asks next is given another.
-fn reserve(directory: &Path, name: &str) -> io::Result<PathBuf> {
+pub(crate) fn download_names(name: &str) -> impl Iterator<Item = String> {
     let path = Path::new(name);
     let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or(name);
     let extension = path
@@ -388,9 +389,13 @@ fn reserve(directory: &Path, name: &str) -> io::Result<PathBuf> {
         .and_then(|ext| ext.to_str())
         .map(|ext| format!(".{ext}"))
         .unwrap_or_default();
-    let numbered = (2..10_000).map(|number| format!("{stem} {number}{extension}"));
     let last = format!("{stem}-{}{extension}", uuid::Uuid::new_v4());
-    for candidate in std::iter::once(name.to_owned()).chain(numbered).chain([last]) {
+    let numbered = (2..10_000).map(move |number| format!("{stem} {number}{extension}"));
+    std::iter::once(name.to_owned()).chain(numbered).chain([last])
+}
+
+fn reserve(directory: &Path, name: &str) -> io::Result<PathBuf> {
+    for candidate in download_names(name) {
         let candidate = directory.join(candidate);
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(_) => return Ok(candidate),

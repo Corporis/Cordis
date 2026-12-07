@@ -387,6 +387,19 @@ fn a_working_directory_report_that_is_not_one_is_ignored() {
     assert_eq!(terminal.working_directory(), Some("/home/ada"));
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_working_directory_reports_accept_drive_and_unc_paths() {
+    let mut terminal = Terminal::new(ScreenSize::new(80, 4));
+    for path in [r"D:\workspace; logs\目录", r"\\server\share\job"] {
+        terminal.feed(format!("\x1b]9;9;{path}\x1b\\").as_bytes());
+        assert_eq!(terminal.working_directory(), Some(path));
+    }
+    terminal.feed(b"\x1b]9;9;D:relative\x07");
+    assert_eq!(terminal.working_directory(), Some(r"\\server\share\job"));
+    assert!(terminal.screen().row_text(0).trim().is_empty());
+}
+
 /// Insertion at the right edge discards a wide glyph that no longer fits.
 #[test]
 fn a_link_stops_before_a_wide_character_discarded_at_the_edge() {

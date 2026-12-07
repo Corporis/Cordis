@@ -7,6 +7,8 @@
 //! with ⌘-click links.
 
 use cordis_core::{ScreenFrame, ScreenRow};
+#[cfg(windows)]
+use unicode_segmentation::UnicodeSegmentation;
 
 /// How a drag chooses text: a character drag is the cells under the
 /// pointer; a word or a line drag, from a double or triple click, grows by
@@ -126,6 +128,9 @@ fn clusters(row: &ScreenRow) -> Vec<Cluster> {
     let mut column = 0;
     let mut result = Vec::new();
     for run in &row.runs {
+        #[cfg(windows)]
+        let glyphs: Vec<_> = run.text.graphemes(true).collect();
+        #[cfg(not(windows))]
         let glyphs: Vec<char> = run.text.chars().collect();
         let count = glyphs.len();
         if count == 0 || run.columns == 0 {
@@ -279,6 +284,25 @@ mod tests {
             select(Kind::Character, Point::new(0, 2), Point::new(0, 3), &frame).unwrap();
         assert_eq!(text(&frame, selection), "中文");
         assert_eq!(spans(selection, &frame), [Span { row: 0, start: 1, end: 5 }]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn combined_text_and_emoji_keep_their_own_columns() {
+        let frame = screen(
+            vec![ScreenRow {
+                runs: vec![run("e\u{301}x", 2, false), run("👩‍💻界", 4, false)]
+            }],
+            6,
+        );
+        for (column, expected, start, end) in
+            [(0, "e\u{301}", 0, 1), (1, "x", 1, 2), (3, "👩‍💻", 2, 4), (4, "界", 4, 6)]
+        {
+            let point = Point::new(0, column);
+            let selection = select(Kind::Character, point, point, &frame).unwrap();
+            assert_eq!(text(&frame, selection), expected);
+            assert_eq!(spans(selection, &frame), [Span { row: 0, start, end }]);
+        }
     }
 
     #[test]

@@ -54,7 +54,7 @@ fn apply_deferred(renderer: &mut TerminalRenderer, deferred: &Deferred) {
 
 impl RenderSurface {
     /// Capture a Win32 `HWND` on the thread that owns it, presented through
-    /// DirectComposition. No device work is performed until initialize() is
+    /// DXGI. No device work is performed until initialize() is
     /// awaited. The window must outlive this surface; `hwnd` is a
     /// pointer-sized integer, not a toolkit type.
     pub fn from_hwnd(hwnd: u64) -> Result<Arc<Self>, RenderError> {

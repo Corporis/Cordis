@@ -40,6 +40,10 @@ pub use window::run;
 pub(crate) struct Drag {
     pub page: WorkspaceId,
     pub path: Path,
+    #[cfg(windows)]
+    pub grip: f32,
+    #[cfg(windows)]
+    pub moved: bool,
 }
 
 /// What a chip's rename field names: its terminal, or the tab it is the
@@ -106,11 +110,15 @@ pub(crate) struct Desktop {
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
+    #[cfg(windows)]
+    pub(crate) tooltip_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) bindings: crate::commands::Bindings,
     /// The quick terminal's chords, by slot, that the system would not
     /// register: Settings ▸ General says so.
     pub(crate) quick_unregistered: [bool; 2],
     appearance: TerminalAppearance,
+    #[cfg(windows)]
+    opacity_preview: Option<u8>,
     /// Whether the window draws dark: the system's choice, unless Settings forces one.
     window_dark: bool,
     pub(crate) runtime: Arc<Runtime>,
@@ -130,6 +138,7 @@ impl Desktop {
         chrome: Entity<ChromeView>,
         runtime: Arc<Runtime>,
         open: Option<String>,
+        #[cfg(windows)] activated_by_ssh_link: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -167,10 +176,16 @@ impl Desktop {
             drag: None,
             focus,
             palette: None,
-            bindings: crate::commands::Bindings::new(bindings),
+            #[cfg(windows)]
+            tooltip_bounds: None,
+            bindings: crate::commands::Bindings::for_app(bindings, cx),
             quick_unregistered: [false; 2],
             appearance: preferences.terminal,
-            window_dark: cordis_ui_gpui::is_dark(window.appearance()),
+            #[cfg(windows)]
+            opacity_preview: None,
+            window_dark: cordis_ui_gpui::is_dark(crate::pane::system_window_appearance(
+                window.appearance(),
+            )),
             runtime,
             plugins,
             history: session_history::History::open(preferences.history_lines),
@@ -179,7 +194,15 @@ impl Desktop {
             open_at_launch: open.map(|name| (name, std::time::Instant::now())),
             _chrome_events: events,
         };
-        desktop.finish_launch(preferences.terminal, preferences.open_local, unopened, window, cx);
+        desktop.finish_launch(
+            preferences.terminal,
+            preferences.open_local,
+            unopened,
+            #[cfg(windows)]
+            activated_by_ssh_link,
+            window,
+            cx,
+        );
         desktop
     }
 
@@ -222,6 +245,7 @@ impl Desktop {
         terminal: TerminalAppearance,
         open_local: bool,
         unopened: Option<String>,
+        #[cfg(windows)] activated_by_ssh_link: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -231,6 +255,8 @@ impl Desktop {
         let prefs = cordis_desktop_core::quick::Preferences::load();
         let order = cordis_ui::phone::bar_order(&prefs.key_bar);
         self.chrome.update(cx, |view, _| view.phone.key_order = order);
+        #[cfg(windows)]
+        let open_local = open_local && !activated_by_ssh_link;
         let reopen = prefs.reopen_tabs && self.open_at_launch.is_none();
         if !self.open_named_host(window, cx) && !(reopen && self.reopen_left_open(window, cx)) {
             if self.open_at_launch.is_none() && open_local && crate::platform::LOCAL_SHELL {
@@ -252,6 +278,10 @@ impl Desktop {
         crate::platform::install_pinch(window);
         cx.observe_window_activation(window, |this, window, cx| {
             this.foreground = window.is_window_active();
+            #[cfg(windows)]
+            if !this.foreground {
+                this.cancel_plugin_popup_resize(cx);
+            }
             this.keep_sessions();
             this.mark_seen();
             this.reconnect_lost_away(window, cx);
@@ -262,13 +292,36 @@ impl Desktop {
     }
 
     fn chrome_event(&mut self, event: ChromeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if event == ChromeEvent::AppMenu {
+            self.open_application_menu(window, cx);
+            return;
+        }
+        #[cfg(windows)]
+        if let ChromeEvent::StatusOverflow { indices, anchor } = event {
+            self.open_status_menu(&indices, anchor, window, cx);
+            return;
+        }
+        #[cfg(windows)]
+        if let ChromeEvent::StatusAnchorMoved { index, anchor } = event {
+            self.move_status_popup_anchor(index, anchor, cx);
+            return;
+        }
+        #[cfg(windows)]
+        if let ChromeEvent::TabsMenu { anchor, placement } = event {
+            self.open_tabs_menu(anchor, placement, window, cx);
+            return;
+        }
         if self.phone_event(&event, window, cx) {
             self.follow_screen(window, cx);
             self.sync(cx);
             return;
         }
         // Choosing a terminal that is already open shows it; opening one does too (`open`).
-        let opens = matches!(event, ChromeEvent::Select(_) | ChromeEvent::PickHost(_));
+        let opens = matches!(
+            event,
+            ChromeEvent::Select(_) | ChromeEvent::ActivateTab(_) | ChromeEvent::PickHost(_)
+        );
         self.window_chrome_event(event, window, cx);
         if opens {
             self.show_terminal(window, cx);
@@ -292,6 +345,18 @@ impl Desktop {
                 Some(id) => self.workspaces = self.workspaces.selecting(*id),
                 None => {}
             },
+            ChromeEvent::ActivateTab(index) => {
+                if let Some(id) = strip.get(index) {
+                    self.workspaces = self.workspaces.selecting(*id);
+                }
+            }
+            ChromeEvent::TabMenuAt { index, x, y } => {
+                if let Some(&id) = strip.get(index) {
+                    self.open_tab_menu_at(id, gpui::point(gpui::px(x), gpui::px(y)), window, cx);
+                }
+                // A dismissed keyboard menu gives focus back to its tab.
+                return;
+            }
             ChromeEvent::Menu(index) => {
                 if let Some(id) = strip.get(index) {
                     self.open_tab_menu(*id, window, cx);
@@ -324,6 +389,11 @@ impl Desktop {
             ChromeEvent::Accessory(index) => self.toggle_inspector(index, None, cx),
             ChromeEvent::StatusAccessory(index, anchor) => {
                 self.toggle_inspector(index, Some(anchor), cx)
+            }
+            #[cfg(windows)]
+            ChromeEvent::HostPickerClosed if self.chrome.read(cx).status_has_focus(window) => {
+                self.sync(cx);
+                return;
             }
             other => self.chrome_gesture(other, window, cx),
         }
@@ -359,8 +429,9 @@ impl Desktop {
         self.follow_find(cx);
         self.mark_seen();
         self.guard_keyboard();
+        #[cfg(not(windows))]
         self.persist_history();
-        self.name_terminals();
+        self.name_terminals(cx);
         self.keep_sessions();
         let (mark, presence) = self.status();
         let route = self.route_shown();
@@ -452,8 +523,8 @@ impl Desktop {
 
     /// Every host's chips, numbered among their own host's (`TerminalLabels`):
     /// the strip shows the current host's, a Handoff names them all.
-    fn name_terminals(&mut self) {
-        let home = std::env::var("HOME").ok();
+    fn name_terminals(&mut self, _cx: &mut Context<Self>) {
+        let home = label_home();
         let rows: Vec<(String, Label)> = self
             .workspaces
             .strip()
@@ -464,8 +535,13 @@ impl Desktop {
             .collect();
         let titles = labels::titles_by_host(&rows);
         for id in self.terminals.ids().collect::<Vec<_>>() {
+            let title = titles.get(&id);
             if let Some(terminal) = self.terminals.get_mut(id) {
-                terminal.names.title = titles.get(&id).cloned();
+                terminal.names.title = title.cloned();
+            }
+            #[cfg(windows)]
+            if let Some(pane) = self.terminals.live(id) {
+                pane.view.update(_cx, |view, cx| view.set_accessible_name(title.cloned(), cx));
             }
         }
     }
@@ -474,6 +550,9 @@ impl Desktop {
     fn label(&self, id: PaneId, home: Option<&str>) -> Label {
         let pane = self.terminals.live(id);
         let names = self.terminals.get(id).map(|terminal| &terminal.names);
+        #[cfg(windows)]
+        let home =
+            home.filter(|_| self.terminals.host(id) == Some(cordis_desktop_core::hosts::LOCAL_ID));
         Label {
             id: Some(id),
             pinned: names.and_then(|names| names.pinned.clone()),
@@ -493,7 +572,7 @@ impl Desktop {
         let Some(index) = self.strip().iter().position(|other| *other == id) else {
             return;
         };
-        let home = std::env::var("HOME").ok();
+        let home = label_home();
         let seed = labels::seed(&self.label(id, home.as_deref()));
         self.renaming = Some(Renaming::Terminal(id));
         self.reveal_tab_bar(cx);
@@ -534,7 +613,8 @@ impl Desktop {
     /// on the theme's own background. Bars, menus, notices and the palette
     /// are then the theme's colours, as the terminal is.
     pub(crate) fn themed_ink(&self) -> Ink {
-        themed_ink(&self.appearance, self.window_dark)
+        crate::platform::contrast_ink()
+            .unwrap_or_else(|| themed_ink(&self.appearance, self.window_dark))
     }
 
     /// Hands [`Self::themed_ink`] to everything the window draws with it.
@@ -547,25 +627,39 @@ impl Desktop {
             crate::platform::status_bar(dark);
         }
         let ink = system.as_ref().map_or_else(|| self.themed_ink(), |(ink, _)| *ink);
-        self.chrome.update(cx, |view, cx| {
-            view.ink = ink;
+        let menu_ink = self.chrome.update(cx, |view, cx| {
             if let Some((_, colors)) = system {
                 view.phone.colors = colors;
             }
-            cx.notify();
+            view.set_ink(ink, cx);
+            view.chrome_ink()
         });
+        #[cfg(windows)]
+        cordis_ui_gpui::PanelInk::set(menu_ink, cx);
+        if let Some((palette, _)) = &self.palette {
+            palette.update(cx, |view, cx| view.set_ink(ink, cx));
+        }
         self.plugins.panel.update(cx, |view, cx| {
+            #[cfg(windows)]
+            let ink = menu_ink;
             view.ink = ink;
             cx.notify();
         });
         self.plugins.menu.update(cx, |view, cx| {
-            view.ink = ink;
+            view.ink = menu_ink;
             cx.notify();
         });
         // The terminals' selection and links take the accent, in the mode drawn.
         self.restyle_terminals(cx);
         cx.notify();
     }
+}
+
+fn label_home() -> Option<String> {
+    #[cfg(windows)]
+    return dirs::home_dir().and_then(|path| path.into_os_string().into_string().ok());
+    #[cfg(not(windows))]
+    std::env::var("HOME").ok()
 }
 
 /// Light or dark as Settings chose or the window is, on that theme's background.

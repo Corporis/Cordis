@@ -100,7 +100,11 @@ pub(crate) fn pages(out: PathBuf) {
         let window = cx
             .open_window(bounds, |_, cx| {
                 cx.new(|cx| {
-                    let mut view = view(gpui::WindowAppearance::Dark);
+                    let mut view = view(
+                        gpui::WindowAppearance::Dark,
+                        #[cfg(windows)]
+                        cx,
+                    );
                     view.selected = index;
                     view.show(page, cx);
                     view

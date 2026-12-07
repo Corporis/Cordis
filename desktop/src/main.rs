@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 //! `cordis-desktop`: the Windows and Mac host (Decisions/0022).
 //!
 //! GPUI owns the window. `cordis-ui` paints the chrome; each terminal is a
@@ -8,6 +10,7 @@
 
 mod access_sign_in;
 mod apple;
+#[cfg(unix)]
 mod askpass_server;
 mod builtins;
 mod cache;
@@ -15,7 +18,7 @@ mod canvas;
 mod close;
 mod commands;
 mod connect;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod file_edit;
 mod files_shelf;
 mod handoff;
@@ -42,12 +45,26 @@ fn main() {
     if let Some(status) = cordis_desktop_core::askpass::from_environment() {
         std::process::exit(status);
     }
-    match cordis_desktop_core::web_plugins::from_command_line() {
-        Ok(true) => return,
-        Ok(false) => {}
+    #[cfg(windows)]
+    let ssh_link = match platform::ssh_link_argument(std::env::args().skip(1)) {
+        Ok(link) => link,
         Err(error) => {
             eprintln!("cordis-desktop: {error}");
             std::process::exit(1);
+        }
+    };
+    #[cfg(windows)]
+    let check_plugin_arguments = ssh_link.is_none();
+    #[cfg(not(windows))]
+    let check_plugin_arguments = true;
+    if check_plugin_arguments {
+        match cordis_desktop_core::web_plugins::from_command_line() {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("cordis-desktop: {error}");
+                std::process::exit(1);
+            }
         }
     }
     #[cfg(feature = "snapshot")]
@@ -70,7 +87,25 @@ fn main() {
     platform::notifications::install();
     // A launch by a password manager's export: before the scene connects.
     platform::catch_activities();
-    if let Err(error) = workspace::run(open) {
+    #[cfg(windows)]
+    let launch = ssh_link.as_ref().map_or_else(
+        || platform::Launch::Workspace(open.as_deref()),
+        |(url, _)| platform::Launch::SshLink(url),
+    );
+    #[cfg(windows)]
+    let _instance = match platform::claim_instance(launch) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("cordis-desktop: {error}");
+            std::process::exit(1);
+        }
+    };
+    if let Err(error) = workspace::run(
+        open,
+        #[cfg(windows)]
+        ssh_link.map(|(_, destination)| destination),
+    ) {
         eprintln!("cordis-desktop: {error}");
         std::process::exit(1);
     }

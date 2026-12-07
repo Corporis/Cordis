@@ -56,7 +56,7 @@ fn value_of(raw: &str) -> Value {
     parsed["value"].clone()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn standalone_panel_gets_the_latest_snapshot_and_only_subscribed_updates() {
     use crate::web_plugins::PageCall;
@@ -95,7 +95,7 @@ fn standalone_panel_gets_the_latest_snapshot_and_only_subscribed_updates() {
     assert_eq!(value_of(&panel.call("host.panelState", "null"))["frame"]["revision"], 5);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn native_notification_schedules_a_receipt_without_asking_a_question() {
     let host = Arc::new(FakeHost::default());
@@ -327,7 +327,7 @@ fn a_companion_needs_its_permission_and_the_persons_grant() {
     host.granted.lock().unwrap().push("example-app://settings".into());
     assert_eq!(value_of(&declared.call("host.settingsSnapshot", "null")), Value::Null);
     assert!(undeclared.call("host.settingsSnapshot", "null").contains("permissionDenied"));
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         assert!(undeclared.call("host.ensureCompanion", "null").contains("permissionDenied"));
         assert_eq!(value_of(&declared.call("host.ensureCompanion", "null")), Value::Null);
@@ -336,7 +336,7 @@ fn a_companion_needs_its_permission_and_the_persons_grant() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn a_page_writes_only_when_its_manifest_declares_writing() {
     let url = "http://127.0.0.1:9/jobs";
@@ -440,7 +440,8 @@ fn storage_notify_ask_and_context_stay_inside_the_grant() {
     // No host grants documents: the method is not there to call.
     assert!(bridge.call("document.read", r#"{"handle":"doc-1"}"#).contains("unknown method"));
 
-    let denied = if cfg!(target_os = "macos") { "permissionDenied" } else { "unavailable" };
+    let denied =
+        if cfg!(any(target_os = "macos", windows)) { "permissionDenied" } else { "unavailable" };
     assert!(bridge.call("network.stream", r#"{"url":"https://example.com"}"#).contains(denied));
     assert!(bridge.call("host.reconnect", "null").contains("unavailable"));
     assert!(bridge.call("no.such", "null").contains("unknown method"));

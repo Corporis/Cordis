@@ -438,6 +438,11 @@ pub trait Surface: Send + Sync {
     /// draft stays.
     fn paste(&self, _text: &str) {}
 
+    /// Types paths from the shell's machine as arguments, with no Return.
+    fn paste_paths(&self, paths: &[String]) {
+        self.paste(&text::shell_words(paths));
+    }
+
     /// Opens another terminal on this one's host, as the host's New Tab does.
     fn new_shell(&self) {}
 
@@ -525,6 +530,11 @@ pub trait Host: Send + Sync {
         Box::pin(async { None })
     }
 
+    /// A menu at a point in the host window's logical coordinates.
+    fn menu_at(&self, _x: f32, _y: f32, items: Vec<MenuItem>) -> BoxFuture<Option<usize>> {
+        self.menu(items)
+    }
+
     /// Asks for a folder on this machine, then keeps its path under `key`,
     /// as [`Host::set`] would. A cancel keeps what was there.
     fn choose_folder(&self, _key: &str) {}
@@ -539,6 +549,12 @@ pub trait Host: Send + Sync {
     /// or, for empty, when it was open.
     fn quick_look(&self, _paths: Vec<String>) -> BoxFuture<bool> {
         Box::pin(async { false })
+    }
+
+    /// Updates a loading preview. A native previewer can use `expected` to
+    /// discard a late update after the loading preview has closed or changed.
+    fn replace_quick_look(&self, _expected: Vec<String>, paths: Vec<String>) -> BoxFuture<bool> {
+        self.quick_look(paths)
     }
 
     /// An in-app notice: a note in this window's stack, over the terminal,
@@ -649,6 +665,8 @@ pub struct FileEntry {
     pub path: String,
     pub kind: FileKind,
     pub size: u64,
+    /// The filesystem marks this entry as hidden independently of its name.
+    pub hidden: bool,
 }
 
 /// Files where a terminal's shell is running. The host speaks the protocol;
@@ -659,6 +677,17 @@ pub trait FileShelf: Send + Sync {
 
     /// The account's home directory, as an absolute path.
     fn home(&self) -> BoxFuture<Result<String, String>>;
+
+    /// Maps an absolute path in the shell's native spelling to the
+    /// browser's slash-separated spelling when the two differ.
+    fn browser_path(&self, _path: &str) -> Option<String> {
+        None
+    }
+
+    /// What Copy Path puts on the clipboard, in the shell's native spelling.
+    fn clipboard_path(&self, path: &str) -> String {
+        path.to_owned()
+    }
 
     /// What is in `directory`. `.` and `..` are not entries.
     fn list(&self, directory: String) -> BoxFuture<Result<Vec<FileEntry>, String>>;
@@ -686,8 +715,7 @@ pub trait FileShelf: Send + Sync {
         transfer: Arc<Transfer>,
     ) -> BoxFuture<Result<String, TransferError>>;
 
-    /// A copy of `path` that can be fetched again, in the host's cache here
-    /// and under the file's name: what a preview shows.
+    /// Where the previewer can open `path`: the local document or a cached copy.
     fn fetch(
         &self,
         path: String,

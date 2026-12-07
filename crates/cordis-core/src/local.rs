@@ -77,6 +77,8 @@ impl Local {
     /// a caller who was not already inside a runtime. A signature that can
     /// only be used correctly is better than a comment asking for it.
     pub async fn open(self) -> Result<TerminalSession, LocalError> {
+        #[cfg(windows)]
+        let program = self.command.program_name().to_owned();
         let shell = Shell::open(self.command, WindowSize::new(self.size.columns, self.size.rows))?;
         // Local, not absent. Nothing was authenticated and nothing is being
         // held open — but a second command can be run here just as it can on
@@ -84,7 +86,7 @@ impl Local {
         // built on that from being remote-only by accident.
         let terminal_name = shell.tty_name().map(str::to_owned);
         let process_id = shell.process_id();
-        Ok(TerminalSession::start_with(
+        let session = TerminalSession::start_with(
             shell,
             self.size,
             self.options,
@@ -92,7 +94,14 @@ impl Local {
             terminal_name,
             process_id,
             self.history,
-        ))
+        );
+        #[cfg(windows)]
+        let session = {
+            let mut session = session;
+            session.local_program = Some(program);
+            session
+        };
+        Ok(session)
     }
 }
 

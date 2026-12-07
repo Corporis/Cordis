@@ -55,14 +55,25 @@ pub fn movement(keystroke: &Keystroke) -> Option<Movement> {
 /// Where the highlight goes among `available`, from `current`. A highlight
 /// that is not there starts from the end the movement comes from.
 pub fn navigate(current: Option<usize>, movement: Movement, available: &[usize]) -> Option<usize> {
+    navigate_with_page_size(current, movement, available, PAGE)
+}
+
+/// Moves through a list whose visible row count depends on the window size.
+pub fn navigate_with_page_size(
+    current: Option<usize>,
+    movement: Movement,
+    available: &[usize],
+    page_size: usize,
+) -> Option<usize> {
     let (first, last) = (available.first().copied()?, available.last().copied()?);
+    let page = page_size.clamp(1, available.len()) as isize;
     let step: isize = match movement {
         Movement::First => return Some(first),
         Movement::Last => return Some(last),
         Movement::Previous => -1,
         Movement::Next => 1,
-        Movement::PageUp => -(PAGE as isize),
-        Movement::PageDown => PAGE as isize,
+        Movement::PageUp => -page,
+        Movement::PageDown => page,
     };
     let Some(at) = current.and_then(|id| available.iter().position(|other| *other == id)) else {
         return Some(if step > 0 { first } else { last });

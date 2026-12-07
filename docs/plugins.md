@@ -365,8 +365,13 @@ Two more permissions widen what a page may do, and are declared the same way:
   JSON object `body` to one of the `networkURLs`.
 - `companion` (with `settingsURL`): `host.ensureCompanion` starts the service
   of the app that opens `settingsURL`, and `host.settingsSnapshot` reads the
-  settings that app publishes. The app names the plugin's id in its
-  `Info.plist` (`CordisCompanionPlugin`).
+  settings that app publishes. On macOS, the app names the plugin's id in its
+  `Info.plist` (`CordisCompanionPlugin`). On Windows, the registered protocol
+  handler (for example `Example.exe`) publishes `Example.cordis.json` beside
+  it with `plugin`, an optional `executable` file name in the same folder,
+  and `settingsFields`, the list of public keys it exposes. The public JSON
+  object goes in `Example.cordis-settings.json` beside the handler. Cordis
+  invokes the declared service executable with the argument `ensure`.
 
 `settingsURL` is an address with the package's own scheme
 (`example-app://settings`); `http`, `file` and other system schemes are

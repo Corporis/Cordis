@@ -3,6 +3,7 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -23,7 +24,18 @@ pub(super) struct LocalVersion {
 }
 
 impl LocalVersion {
-    pub(super) fn of(metadata: &fs::Metadata) -> io::Result<Self> {
+    pub(super) fn of(file: &File) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            let (size, inode, modified) = crate::platform::file_stamp(file)?;
+            Ok(Self { size, inode, modified, nanos: 0 })
+        }
+        #[cfg(unix)]
+        Self::from_metadata(&file.metadata()?)
+    }
+
+    #[cfg(unix)]
+    fn from_metadata(metadata: &fs::Metadata) -> io::Result<Self> {
         if !metadata.is_file() {
             return Err(io::Error::other("The editing copy is no longer a regular file."));
         }
@@ -37,7 +49,10 @@ impl LocalVersion {
     }
 
     pub(super) fn read(path: &Path) -> io::Result<Self> {
-        Self::of(&fs::symlink_metadata(path)?)
+        #[cfg(windows)]
+        return Self::of(&read_no_follow(path)?);
+        #[cfg(unix)]
+        Self::from_metadata(&fs::symlink_metadata(path)?)
     }
 }
 
@@ -243,10 +258,18 @@ pub(super) fn read_no_follow(path: &Path) -> io::Result<File> {
 /// A new file at `path` only this account can read, refused when anything
 /// is there already.
 pub(super) fn create_private(path: &Path) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(path)
 }
 
 /// `path` and any folder above it that is missing, closed to other accounts.
 pub(super) fn private_dir(path: &Path) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(path)
+    let mut builder = DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(path)
 }

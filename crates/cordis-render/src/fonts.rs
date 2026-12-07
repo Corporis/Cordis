@@ -45,7 +45,9 @@ fn catalogue() -> &'static Mutex<Catalogue> {
         #[cfg(target_os = "ios")]
         db.set_monospace_family(crate::ios_fonts::MONOSPACE);
         #[cfg(windows)]
-        db.set_monospace_family("Consolas");
+        if let Some(family) = windows_monospace(&db) {
+            db.set_monospace_family(family);
+        }
         // A stored face id has to be a family query. PostScript names are not
         // families until they are installed beside the public family.
         install_identity_aliases(&mut db);
@@ -121,6 +123,44 @@ pub(crate) fn snapshot() -> (FontSystem, u64) {
 
 pub(crate) fn generation() -> u64 {
     lock_catalogue().generation
+}
+
+#[cfg(windows)]
+fn windows_monospace(db: &fontdb::Database) -> Option<&'static str> {
+    ["Cascadia Mono", "Consolas", "Lucida Console", "Courier New"]
+        .into_iter()
+        .find(|name| covers(db, name, 'M'))
+}
+
+pub(crate) fn face_id(db: &fontdb::Database, family: &str) -> Option<fontdb::ID> {
+    db.query(&fontdb::Query { families: &[fontdb::Family::Name(family)], ..Default::default() })
+}
+
+pub(crate) fn covers(db: &fontdb::Database, family: &str, character: char) -> bool {
+    face_id(db, family)
+        .and_then(|id| {
+            db.with_face_data(id, |data, index| {
+                ttf_parser::Face::parse(data, index)
+                    .is_ok_and(|face| face.glyph_index(character).is_some())
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Keeps usable font preferences. An empty name asks the renderer for its
+/// default, which also covers a face saved on a different device.
+pub fn resolve_fonts(mut primary: String, mut wide: String) -> (String, String) {
+    if primary.is_empty() && wide.is_empty() {
+        return (primary, wide);
+    }
+    let catalogue = lock_catalogue();
+    if !primary.is_empty() && !covers(&catalogue.db, &primary, 'M') {
+        primary.clear();
+    }
+    if !wide.is_empty() && face_id(&catalogue.db, &wide).is_none() {
+        wide.clear();
+    }
+    (primary, wide)
 }
 
 /// A catalogue id is a family alias on that face, so it is used unchanged.
@@ -280,5 +320,38 @@ mod tests {
         let mut drawable = database_of(&tables);
         drop_undrawable_faces(&mut drawable);
         assert!(!drawable.is_empty(), "outlines present");
+    }
+
+    #[test]
+    fn a_stored_font_from_another_device_uses_the_local_defaults() {
+        let missing = "Cordis Missing Face".to_owned();
+        assert_eq!(resolve_fonts(missing.clone(), missing), (String::new(), String::new()));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_prefers_cascadia_mono_and_falls_back_to_consolas() {
+        let windows = std::env::var_os("WINDIR").unwrap();
+        let directory = std::path::Path::new(&windows).join("Fonts");
+        let mut available = fontdb::Database::new();
+        available.load_font_file(directory.join("consola.ttf")).expect("Consolas");
+        assert_eq!(windows_monospace(&available), Some("Consolas"));
+        available.set_monospace_family("Consolas");
+        let mut no_cjk = FontSystem::new_with_locale_and_db("en-US".into(), available);
+        let (narrow, wide) = crate::renderer::measure_font(&mut no_cjk, 19.5, "", "")
+            .expect("a machine without CJK fonts still has a terminal grid")
+            .advances();
+        assert_eq!(wide, narrow * 2.0);
+
+        let catalogue = lock_catalogue();
+        let expected =
+            if covers(&catalogue.db, "Cascadia Mono", 'M') { "Cascadia Mono" } else { "Consolas" };
+        let regular = catalogue
+            .db
+            .query(&fontdb::Query { families: &[fontdb::Family::Monospace], ..Default::default() })
+            .unwrap();
+        assert!(
+            catalogue.db.face(regular).unwrap().families.iter().any(|(name, _)| name == expected)
+        );
     }
 }

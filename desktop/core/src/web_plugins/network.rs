@@ -1,4 +1,4 @@
-//! The macOS host's HTTP transport. A request gets a single system curl
+//! The native page host's HTTP transport. A request gets a single system curl
 //! process, an exact consented URL and no browser cookies or redirects.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -184,8 +184,24 @@ impl Stream {
 
 fn curl(url: &Url, write: Option<(&str, Option<&Value>)>) -> io::Result<Child> {
     let stream = write.is_none();
-    let mut command = Command::new("/usr/bin/curl");
-    command.env_clear().args([
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("/usr/bin/curl");
+        command.env_clear();
+        command
+    };
+    #[cfg(windows)]
+    let mut command = {
+        use std::{os::windows::process::CommandExt, path::PathBuf};
+        let system = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| io::Error::other("Windows system directory is unavailable."))?;
+        let mut command = Command::new(system.join("System32").join("curl.exe"));
+        command.env_clear().env("SystemRoot", system).creation_flags(0x08000000);
+        command
+    };
+    command.args([
         "--disable",
         "--silent",
         "--no-location",
@@ -213,7 +229,8 @@ fn curl(url: &Url, write: Option<(&str, Option<&Value>)>) -> io::Result<Child> {
             "60",
         ]);
     } else if let Some((method, body)) = write {
-        command.args(["--request", method, "--output", "/dev/null", "--write-out", "%{http_code}"]);
+        let discard = if cfg!(windows) { "NUL" } else { "/dev/null" };
+        command.args(["--request", method, "--output", discard, "--write-out", "%{http_code}"]);
         if body.is_some() {
             command.args(["--header", "Content-Type: application/json"]);
         }
@@ -353,6 +370,50 @@ mod tests {
         assert_eq!(found.into_inner(), [json!({"event":"queue","data":"one\ntwo"})]);
         let mut redirect = &b"HTTP/1.1 302 Found\r\nContent-Type: text/event-stream\r\n\r\n"[..];
         assert!(headers(&mut redirect).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_curl_sends_a_registered_loopback_request() {
+        use std::{io::BufReader, net::TcpListener, time::Duration};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/events", listener.local_addr().unwrap())).unwrap();
+        let mut child = curl(&url, Some(("POST", Some(&json!({"state":"ready"}))))).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let start = std::time::Instant::now();
+        let (mut socket, _) = loop {
+            match listener.accept() {
+                Ok(accepted) => break accepted,
+                Err(error)
+                    if error.kind() == io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(5) =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("curl did not connect: {error}"),
+            }
+        };
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut input = BufReader::new(&socket);
+        let mut header = String::new();
+        input.read_line(&mut header).unwrap();
+        assert_eq!(header, "POST /events HTTP/1.1\r\n");
+        loop {
+            header.clear();
+            assert_ne!(input.read_line(&mut header).unwrap(), 0);
+            if header == "\r\n" {
+                break;
+            }
+        }
+        let mut body = [0; 17];
+        input.read_exact(&mut body).unwrap();
+        assert_eq!(&body, br#"{"state":"ready"}"#);
+        socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").unwrap();
+        let mut status = String::new();
+        child.stdout.take().unwrap().read_to_string(&mut status).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(status, "204");
     }
 
     #[test]

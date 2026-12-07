@@ -36,16 +36,16 @@ impl Inner {
         let Some(files) = self.shelf_or_fail() else { return };
         let stand_ins: Vec<String> =
             shown.iter().filter_map(|entry| files.loading_copy(entry.path.clone())).collect();
-        if !stand_ins.is_empty() {
-            self.host.quick_look(stand_ins.clone()).await;
-        }
+        let loading = !stand_ins.is_empty() && self.host.quick_look(stand_ins.clone()).await;
         let copies = self.fetch_all(&shown).await;
-        if copies.is_empty() {
-            // Nothing landed: the stand-ins go, and the problem says why.
-            if !stand_ins.is_empty() {
-                self.host.quick_look(Vec::new()).await;
-            }
-        } else if !self.host.quick_look(copies).await
+        let empty = copies.is_empty();
+        let shown_natively = if loading {
+            self.host.replace_quick_look(stand_ins, copies).await
+        } else {
+            empty || self.host.quick_look(copies).await
+        };
+        if !empty
+            && !shown_natively
             && let Some(first) = shown.into_iter().next()
         {
             self.preview_entry(first).await;

@@ -164,13 +164,13 @@ fn a_folder_downloads_with_what_is_in_it_under_a_free_name_and_skips_links() {
     shelf.put("/home/a/src", entry("/home/a/src", "loop", FileKind::Link, 0));
     let here = std::env::temp_dir().join(format!("cordis-files-test-{}", std::process::id()));
     std::fs::create_dir_all(here.join("src")).unwrap();
-    let folder = here.display().to_string();
-    block_on(tab.inner.save_into(vec![src], folder.clone()));
+    block_on(tab.inner.save_into(vec![src], here.display().to_string()));
     // `src` was taken here, so the copy is `src 2`, with its folder inside.
     assert!(here.join("src 2").is_dir() && here.join("src 2/lib").is_dir());
     let calls = shelf.calls();
-    assert!(calls.contains(&format!("save /home/a/src/main.rs {folder}/src 2")));
-    assert!(calls.contains(&format!("save /home/a/src/lib/mod.rs {folder}/src 2/lib")));
+    let copy = here.join("src 2");
+    assert!(calls.contains(&format!("save /home/a/src/main.rs {}", copy.display())));
+    assert!(calls.contains(&format!("save /home/a/src/lib/mod.rs {}", copy.join("lib").display())));
     assert!(!calls.iter().any(|call| call.contains("loop")));
     std::fs::remove_dir_all(&here).unwrap();
 }

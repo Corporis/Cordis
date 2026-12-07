@@ -351,7 +351,21 @@ mod tests {
             focused: 0,
             layout: None,
         };
-        let (closed, build, logs) = (tab("Closed"), tab("Build"), tab("Logs"));
+        let (closed, mut build, logs) = (tab("Closed"), tab("Build"), tab("Logs"));
+        build.terminals[0].attachments = vec![json!({"pluginID":"tmux","state":"b3Bz"})];
+        build.terminals.push(Terminal {
+            archive: Some(Archive::new()),
+            pinned: None,
+            directory: None,
+            attachments: Vec::new(),
+        });
+        build.focused = 1;
+        build.layout = Some(Layout::Split(
+            Direction::Right,
+            Box::new(Layout::Terminal(0)),
+            Box::new(Layout::Terminal(1)),
+            0.6,
+        ));
         let mut store = Store::open(&root).unwrap();
         store.remember(closed.clone());
         store.save(vec![build.clone(), logs.clone()]).unwrap();

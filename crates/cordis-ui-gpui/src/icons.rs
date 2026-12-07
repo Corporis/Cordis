@@ -71,6 +71,12 @@ impl Style {
             Self::Key | Self::Caption => 13.0,
         }
     }
+
+    /// The bundled SVG's full layout box, including its breathing room.
+    pub(crate) fn svg_points(self) -> f32 {
+        let points = self.points();
+        if self == Self::Badge { points * LARGE + 2.0 } else { points + 2.0 }
+    }
 }
 
 /// How much larger a symbol's large scale draws than its point size.
@@ -124,15 +130,10 @@ pub(crate) fn icon(
             .h(px(drawn.height))
             .into_any_element();
     }
-    // SVG stand-ins are drawn a little larger than the point size, as a symbol's box is.
-    let size = match style {
-        Style::Badge => style.points() * LARGE + 2.0,
-        _ => style.points() + 2.0,
-    };
     svg()
         .path(icon.path())
         .flex_none()
-        .size(px(size))
+        .size(px(style.svg_points()))
         .text_color(gpui::rgb(rgb).opacity(alpha))
         .into_any_element()
 }
@@ -185,5 +186,12 @@ mod tests {
         }
         assert!(Assets.load("icons/missing.svg").unwrap().is_none());
         assert_eq!(Assets.list("icons/").unwrap().len(), Icon::ALL.len());
+    }
+
+    #[test]
+    fn built_in_status_buttons_have_icons_without_system_symbols() {
+        assert_eq!(Icon::named("folder"), Some(Icon::Files));
+        assert_eq!(Icon::named("rectangle.3.offgrid"), Some(Icon::SplitPanes));
+        assert_eq!(Icon::named("network"), Some(Icon::Network));
     }
 }

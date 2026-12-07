@@ -4,6 +4,7 @@
 //! ⇧⌘Z, the clipboard chords, and the Emacs keys AppKit gives every field.
 //! On top, the Readline aliases a terminal user expects: ⌥B,
 //! ⌥F and ⌥D, ⌃W, ⌃U, ⌃_, ⌃G for Escape and ⌃M or ⌃J for Return.
+//! Windows also uses its Ctrl conventions for the clipboard, undo, and words.
 
 use gpui::Keystroke;
 
@@ -49,6 +50,11 @@ pub(crate) fn op(keystroke: &Keystroke) -> Option<Op> {
     let m = keystroke.modifiers;
     let key = keystroke.key.as_str();
     if m.control && !m.platform && !m.alt {
+        if cfg!(windows)
+            && let Some(edit) = windows_control(key, m.shift)
+        {
+            return Some(edit);
+        }
         return control(key, m.shift);
     }
     if m.alt && !m.platform && !m.control {
@@ -60,7 +66,34 @@ pub(crate) fn op(keystroke: &Keystroke) -> Option<Op> {
     if m.control || m.alt || m.platform {
         return None;
     }
+    if cfg!(windows) && m.shift {
+        match key {
+            "insert" => return Some(Op::Paste),
+            "delete" => return Some(Op::Cut),
+            _ => {}
+        }
+    }
     plain(key, m.shift)
+}
+
+fn windows_control(key: &str, shift: bool) -> Option<Op> {
+    Some(match key {
+        "left" => Op::Move(Toward::WordLeft, shift),
+        "right" => Op::Move(Toward::WordRight, shift),
+        "home" => Op::Move(Toward::Start, shift),
+        "end" => Op::Move(Toward::End, shift),
+        "z" if shift => Op::Redo,
+        _ if shift => return None,
+        "a" => Op::SelectAll,
+        "c" | "insert" => Op::Copy,
+        "x" => Op::Cut,
+        "v" => Op::Paste,
+        "z" => Op::Undo,
+        "y" => Op::Redo,
+        "backspace" => Op::Delete(Toward::WordLeft),
+        "delete" => Op::Delete(Toward::WordRight),
+        _ => return None,
+    })
 }
 
 fn plain(key: &str, shift: bool) -> Option<Op> {
@@ -224,7 +257,8 @@ mod tests {
         assert_eq!(op(&underscore), Some(Op::Undo));
         assert_eq!(key("ctrl-g"), Some(Op::Cancel));
         assert_eq!(key("ctrl-j"), Some(Op::Submit));
-        assert_eq!(key("ctrl-a"), Some(Op::Move(Toward::Start, false)));
+        let select = if cfg!(windows) { Op::SelectAll } else { Op::Move(Toward::Start, false) };
+        assert_eq!(key("ctrl-a"), Some(select));
     }
 
     #[test]

@@ -14,20 +14,23 @@
 //! redraw. This view opens no window.
 
 mod controls;
+#[cfg(windows)]
+mod form_focus;
 mod rows;
+mod slider;
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, FontWeight, Image, IntoElement,
-    KeyDownEvent, Render, Role, Subscription, Window, div, img, linear_color_stop, linear_gradient,
-    prelude::*, px, relative,
+    KeyDownEvent, Render, Role, Subscription, Window, WindowControlArea, div, img,
+    linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 
 use crate::field::{FieldEvent, FormStyle, TextField};
 use crate::icons::{Icon, Style, Symbols, icon};
-use crate::paint::{SYSTEM_FONT, paint};
+use crate::paint::{SYSTEM_FONT, paint, tip};
 use crate::view::Ink;
 use controls::{footer_button, push_button};
 use rows::row;
@@ -42,6 +45,8 @@ pub const SIDEBAR: f32 = 168.0;
 /// `Chrome.settingsMinWidth` and `settingsMinHeight`.
 pub const MIN_WIDTH: f32 = 660.0;
 pub const MIN_HEIGHT: f32 = 500.0;
+pub const WINDOWS_MIN_WIDTH: f32 = 500.0;
+pub const WINDOWS_MIN_HEIGHT: f32 = 300.0;
 /// The app's icon in the sidebar's footer.
 pub const APP_ICON: f32 = 18.0;
 /// The window as it first opens.
@@ -123,6 +128,7 @@ const LINE: f32 = 1.2;
 const BADGE_SHEEN: f32 = 0.25;
 /// Where the first sidebar row starts: under the traffic lights.
 const SIDEBAR_TOP: f32 = 52.0;
+const SIDEBAR_COMPACT: f32 = 56.0;
 const SIDEBAR_ROW: f32 = 35.0;
 const SIDEBAR_INSET: f32 = 10.0;
 const SIDEBAR_RADIUS: f32 = 8.0;
@@ -167,6 +173,19 @@ pub struct SettingsInk {
     pub sidebar_alpha: f32,
 }
 
+impl SettingsInk {
+    fn highlight(self) -> (u32, u32) {
+        self.chrome.contrast.map_or((self.chrome.accent, 0xFFFFFF), |colors| {
+            (colors.selection, colors.selected_text)
+        })
+    }
+
+    fn ring(self) -> gpui::Rgba {
+        let alpha = if self.chrome.contrast.is_some() { 1.0 } else { RING_ALPHA };
+        paint(self.chrome.accent, alpha)
+    }
+}
+
 pub struct SettingsView {
     pub sections: Vec<SectionRow>,
     pub selected: usize,
@@ -175,15 +194,26 @@ pub struct SettingsView {
     pub symbols: Option<Arc<dyn Symbols>>,
     /// The app's icon in the sidebar's footer, and its version.
     pub app_icon: Option<Arc<Image>>,
+    #[cfg(windows)]
+    prepared_app_icon: Option<Arc<gpui::RenderImage>>,
     pub version: String,
+    /// Settings uses the same in-client controls as the Windows workspace.
+    pub caption_buttons: bool,
     fields: HashMap<String, (Entity<TextField>, Subscription)>,
     fields_of: String,
     /// Each focusable control's handle, by its key; kept per page.
     focus: HashMap<String, FocusHandle>,
     /// The sidebar's one focus stop: arrows move through its sections.
     sidebar: Option<FocusHandle>,
+    sidebar_scroll: gpui::ScrollHandle,
+    sidebar_selection: Option<(usize, gpui::Pixels)>,
+    #[cfg(windows)]
+    form_scroll: gpui::ScrollHandle,
+    #[cfg(windows)]
+    form_bounds: form_focus::FormBounds,
     /// The field with the caret, as of this frame: its frame draws the ring.
     focused_field: Option<String>,
+    slider_drag: Option<(String, u8)>,
     /// On a phone: the list or a pushed page, one at a time.
     pub phone: Option<PhoneSettings>,
     /// The phone's push and pop between the list and a page.
@@ -212,12 +242,22 @@ impl SettingsView {
             ink,
             symbols,
             app_icon: None,
+            #[cfg(windows)]
+            prepared_app_icon: None,
             version: String::new(),
+            caption_buttons: false,
             fields: HashMap::new(),
             fields_of: String::new(),
             focus: HashMap::new(),
             sidebar: None,
+            sidebar_scroll: Default::default(),
+            sidebar_selection: None,
+            #[cfg(windows)]
+            form_scroll: Default::default(),
+            #[cfg(windows)]
+            form_bounds: Default::default(),
             focused_field: None,
+            slider_drag: None,
             phone: None,
             stack: crate::motion::Stack::default(),
             leaving: None,
@@ -226,9 +266,23 @@ impl SettingsView {
         }
     }
 
+    #[cfg(windows)]
+    pub fn set_prepared_app_icon(&mut self, icon: Option<Arc<gpui::RenderImage>>) {
+        self.prepared_app_icon = icon;
+    }
+
+    fn app_icon_source(&self) -> Option<gpui::ImageSource> {
+        #[cfg(windows)]
+        if let Some(icon) = &self.prepared_app_icon {
+            return Some(icon.clone().into());
+        }
+        self.app_icon.clone().map(Into::into)
+    }
+
     /// Shows `page`. Another page's fields start again from what it says.
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         if page.key != self.fields_of {
+            self.cancel_percentage_preview(cx);
             let fields = std::mem::take(&mut self.fields);
             let focus = std::mem::take(&mut self.focus);
             phone::leave(self, &page, fields, focus);
@@ -242,6 +296,15 @@ impl SettingsView {
                 _ => false,
             })
         });
+        if self.slider_drag.as_ref().is_some_and(|(active, _)| {
+            !page
+                .groups
+                .iter()
+                .flat_map(|group| &group.rows)
+                .any(|row| matches!(row, Row::Percentage { id, .. } if id == active))
+        }) {
+            self.cancel_percentage_preview(cx);
+        }
         self.page = page;
         cx.notify();
     }
@@ -254,13 +317,18 @@ impl SettingsView {
         }
     }
 
+    pub fn cancel_percentage_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.slider_drag.take() {
+            cx.emit(SettingsEvent::PreviewPercentage(id, None));
+            cx.notify();
+        }
+    }
+
     pub fn set_ink(&mut self, ink: SettingsInk, cx: &mut Context<Self>) {
         self.ink = ink;
-        let chrome = ink.chrome;
+        let chrome = Ink { subtle_alpha: PLACEHOLDER_ALPHA, ..ink.chrome };
         for (field, _) in self.fields.values() {
-            field.update(cx, |field, cx| {
-                field.set_colors(chrome.text, chrome.accent, chrome.subtle, cx);
-            });
+            field.update(cx, |field, cx| field.set_ink(chrome, cx));
         }
         cx.notify();
     }
@@ -288,7 +356,10 @@ impl SettingsView {
             subtle_alpha: PLACEHOLDER_ALPHA,
             leading,
         };
-        let field = cx.new(|cx| TextField::form(value, style, chrome.text, chrome.accent, cx));
+        let field = cx.new(|cx| {
+            TextField::form(value, style, chrome.text, chrome.accent, cx)
+                .with_contrast(chrome.contrast)
+        });
         // A field is a stop for Tab like every other control.
         let _ = field.read(cx).focus_handle().clone().tab_stop(true);
         let key = id.to_owned();
@@ -330,6 +401,15 @@ impl SettingsView {
         paint(self.ink.chrome.subtle, self.ink.chrome.subtle_alpha)
     }
 
+    fn form_control(&self, element: impl IntoElement, focus: &FocusHandle) -> AnyElement {
+        let element = element.into_any_element();
+        #[cfg(windows)]
+        let element = self.track_form_control(element, focus);
+        #[cfg(not(windows))]
+        let _ = focus;
+        element
+    }
+
     /// Tab and Shift-Tab move through the controls; Escape leaves a pushed page.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &event.keystroke;
@@ -340,6 +420,8 @@ impl SettingsView {
                 } else {
                     window.focus_next(cx);
                 }
+                #[cfg(windows)]
+                self.reveal_focused_control(window, cx);
                 cx.stop_propagation();
             }
             "escape" if self.page.back => {
@@ -354,6 +436,11 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(windows)]
+        self.form_bounds.borrow_mut().clear();
+        if self.caption_buttons {
+            crate::caption::begin_layout(window, cx);
+        }
         let m = self.metrics();
         let ink = self.ink;
         self.focused_field = self
@@ -371,6 +458,13 @@ impl Render for SettingsView {
             window.focus(&sidebar_focus, cx);
         }
         let sidebar_focused = sidebar_focus.is_focused(window);
+        let viewport = window.viewport_size();
+        let compact = self.caption_buttons && viewport.width < px(MIN_WIDTH);
+        if self.caption_buttons && self.sidebar_selection != Some((self.selected, viewport.height))
+        {
+            self.sidebar_selection = Some((self.selected, viewport.height));
+            self.sidebar_scroll.scroll_to_item(self.selected);
+        }
         div()
             .flex()
             .flex_row()
@@ -380,8 +474,8 @@ impl Render for SettingsView {
             .line_height(relative(LINE))
             .text_color(paint(ink.chrome.text, ink.chrome.text_alpha))
             .on_key_down(cx.listener(Self::key_down))
-            .child(sidebar(self, sidebar_focus, sidebar_focused, cx))
-            .child(detail(self, cx))
+            .child(sidebar(self, sidebar_focus, sidebar_focused, compact, cx))
+            .child(detail(self, window, cx))
     }
 }
 
@@ -389,16 +483,25 @@ fn sidebar(
     view: &mut SettingsView,
     focus: FocusHandle,
     focused: bool,
+    compact: bool,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let m = view.metrics();
     let ink = view.ink;
+    let windows = view.caption_buttons;
     let rows: Vec<AnyElement> = view
         .sections
         .iter()
         .enumerate()
         .map(|(index, section)| {
             let selected = index == view.selected;
+            let contrast = ink.chrome.contrast.is_some();
+            let (highlight, highlighted_text) = ink.highlight();
+            let badge_text = if contrast {
+                if selected { highlighted_text } else { ink.chrome.text }
+            } else {
+                0xFFFFFF
+            };
             let badge = div()
                 .flex_none()
                 .flex()
@@ -406,20 +509,24 @@ fn sidebar(
                 .justify_center()
                 .size(px(BADGE))
                 .rounded(px(BADGE_RADIUS))
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(paint(sheen(section.tint), 1.0), 0.0),
-                    linear_color_stop(paint(section.tint, 1.0), 1.0),
-                ))
-                .child(icon(view.symbols.as_deref(), section.icon, Style::Badge, 0xFFFFFF, 1.0));
-            // With the keyboard in the list, the selection takes the accent.
-            let fill = if focused {
-                paint(ink.chrome.accent, 1.0)
+                .when(!contrast, |badge| {
+                    badge.bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(paint(sheen(section.tint), 1.0), 0.0),
+                        linear_color_stop(paint(section.tint, 1.0), 1.0),
+                    ))
+                })
+                .child(icon(view.symbols.as_deref(), section.icon, Style::Badge, badge_text, 1.0));
+            let show_highlight = focused || contrast;
+            let fill = if show_highlight {
+                paint(highlight, 1.0)
             } else {
                 paint(ink.selection, ink.selection_alpha)
             };
+            let row_focus = focus.clone();
             div()
                 .id(("section", index))
+                .debug_selector(move || format!("settings-section-{index}"))
                 .role(Role::Tab)
                 .aria_label(section.title.clone())
                 .aria_selected(selected)
@@ -428,13 +535,25 @@ fn sidebar(
                 .items_center()
                 .gap(px(Chrome::SPACE_INLINE))
                 .h(px(SIDEBAR_ROW))
+                .when(windows, |row| row.flex_none())
                 .px(px(Chrome::SPACE_INLINE))
                 .rounded(px(SIDEBAR_RADIUS))
                 .when(selected, |row| row.bg(fill))
-                .when(selected && focused, |row| row.text_color(paint(0xFFFFFF, 1.0)))
+                .when(selected && show_highlight, |row| {
+                    row.text_color(paint(highlighted_text, 1.0))
+                })
                 .child(badge)
-                .child(section.title.clone())
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Section(index))))
+                .when_else(
+                    compact,
+                    |row| row.justify_center().tooltip(tip(section.title.clone(), ink.chrome)),
+                    |row| row.child(section.title.clone()),
+                )
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    if windows {
+                        window.focus(&row_focus, cx);
+                    }
+                    cx.emit(SettingsEvent::Section(index));
+                }))
                 .into_any_element()
         })
         .collect();
@@ -448,13 +567,16 @@ fn sidebar(
         .py(px(m.card_radius))
         .border_t_1()
         .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha))
-        .children(view.app_icon.clone().map(|image| img(image).flex_none().size(px(APP_ICON))))
+        .children(view.app_icon_source().map(|image| img(image).flex_none().size(px(APP_ICON))))
         .child(div().text_size(px(m.caption)).font_weight(FontWeight::MEDIUM).child("Cordis"))
         .child(div().flex_1())
         .child(
             div()
                 .text_size(px(m.caption))
-                .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha * 0.7))
+                .text_color(paint(
+                    ink.chrome.subtle,
+                    if ink.chrome.contrast.is_some() { 1.0 } else { ink.chrome.subtle_alpha * 0.7 },
+                ))
                 .child(format!("v{}", view.version)),
         );
     let count = view.sections.len();
@@ -462,25 +584,59 @@ fn sidebar(
     // The material under a tint of the form's own ground, and the form's ink.
     div()
         .flex_none()
-        .w(px(SIDEBAR))
+        .debug_selector(|| "settings-navigation".to_owned())
+        .w(px(if compact { SIDEBAR_COMPACT } else { SIDEBAR }))
         .h_full()
         .flex()
         .flex_col()
         .bg(paint(ink.window, ink.sidebar_alpha))
         .text_color(paint(ink.chrome.text, ink.chrome.text_alpha))
-        .child(div().flex_none().h(px(SIDEBAR_TOP)))
+        .child(div().id("settings-drag").flex_none().h(px(SIDEBAR_TOP)).when(windows, |title| {
+            crate::caption::control_area(
+                title.debug_selector(|| "settings-drag".to_owned()),
+                WindowControlArea::Drag,
+                true,
+                cx,
+            )
+            .flex()
+            .items_center()
+            .text_size(px(m.footnote))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha))
+            .when_else(
+                compact,
+                |title| {
+                    let mark = view.app_icon_source().map_or_else(
+                        || view.symbol(Icon::Settings, ink.chrome.subtle, ink.chrome.subtle_alpha),
+                        |image| img(image).flex_none().size(px(APP_ICON)).into_any_element(),
+                    );
+                    title.justify_center().child(mark)
+                },
+                |title| title.px(px(Chrome::SPACE_INSET + 3.0)).child("Settings"),
+            )
+        }))
         .child(
             div()
                 .id("sections")
+                .debug_selector(|| "settings-sections".to_owned())
                 .role(Role::TabList)
                 .track_focus(&focus)
                 .flex()
                 .flex_col()
                 .px(px(SIDEBAR_INSET))
+                .when(windows, |list| {
+                    list.aria_orientation(gpui::Orientation::Vertical)
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .overflow_y_scroll()
+                        .track_scroll(&view.sidebar_scroll)
+                })
                 .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
                     let next = match event.keystroke.key.as_str() {
                         "up" => selected.checked_sub(1),
                         "down" => Some(selected + 1).filter(|next| *next < count),
+                        "home" if windows => (count > 0).then_some(0),
+                        "end" if windows => count.checked_sub(1),
                         _ => return,
                     };
                     if let Some(next) = next {
@@ -490,8 +646,8 @@ fn sidebar(
                 }))
                 .children(rows),
         )
-        .child(div().flex_1())
-        .child(footer)
+        .when(!windows, |sidebar| sidebar.child(div().flex_1()))
+        .when(!compact, |sidebar| sidebar.child(footer))
 }
 
 /// `tint` with some white in it: the top of the badge.
@@ -505,7 +661,12 @@ fn sheen(tint: u32) -> u32 {
 
 /// The title bar's row: Back when the page was pushed, then the title and,
 /// for a page about one thing, what that thing is.
-fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>) -> gpui::Div {
+fn toolbar(
+    view: &mut SettingsView,
+    page: &Page,
+    window: &Window,
+    cx: &mut Context<SettingsView>,
+) -> gpui::Div {
     let m = view.metrics();
     let ink = view.ink;
     let back = page.back.then(|| {
@@ -513,6 +674,10 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
         controls::focusable(
             div()
                 .id("back")
+                .when(view.caption_buttons, |back| {
+                    back.accessibility_id("settings-back")
+                        .debug_selector(|| "settings-back".to_owned())
+                })
                 .role(Role::Button)
                 .aria_label("Back")
                 .flex_none()
@@ -536,6 +701,38 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
             .truncate()
             .child(page.subtitle.clone())
     });
+    let title = div()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(px(m.title))
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(page.title.clone()),
+        )
+        .children(subtitle);
+    let custom_caption = view.caption_buttons && !window.is_fullscreen();
+    let title = if custom_caption {
+        crate::caption::control_area(
+            div()
+                .id("settings-page-drag")
+                .debug_selector(|| "settings-page-drag".to_owned())
+                .flex()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .items_center()
+                .child(title.flex_1()),
+            WindowControlArea::Drag,
+            true,
+            cx,
+        )
+        .into_any_element()
+    } else {
+        title.into_any_element()
+    };
     div()
         .flex_none()
         .h(px(TOOLBAR))
@@ -544,28 +741,22 @@ fn toolbar(view: &mut SettingsView, page: &Page, cx: &mut Context<SettingsView>)
         .items_center()
         .gap(px(Chrome::SPACE_SMALL))
         .pl(px(if page.back { Chrome::SPACE_INSET } else { COLUMN_INSET + m.row_inset }))
-        .pr(px(COLUMN_INSET))
+        .pr(px(if view.caption_buttons { 0.0 } else { COLUMN_INSET }))
         .children(back)
-        .child(
-            div()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_size(px(m.title))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(page.title.clone()),
-                )
-                .children(subtitle),
-        )
+        .child(title)
+        .when(custom_caption, |toolbar| {
+            toolbar.child(crate::caption::buttons(ink.chrome, Chrome::TAB, window, cx).self_start())
+        })
 }
 
-fn detail(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoElement {
+fn detail(
+    view: &mut SettingsView,
+    window: &Window,
+    cx: &mut Context<SettingsView>,
+) -> impl IntoElement {
     let ink = view.ink;
     let page = view.page.clone();
-    let toolbar = toolbar(view, &page, cx);
+    let toolbar = toolbar(view, &page, window, cx);
     let groups: Vec<AnyElement> = page
         .groups
         .iter()
@@ -585,6 +776,14 @@ fn detail(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoE
                 .children(page.buttons.iter().map(|button| footer_button(view, button, cx))),
         )
     });
+    let form = div()
+        .id("form")
+        .flex_1()
+        .overflow_y_scroll()
+        .pb(px(COLUMN_INSET))
+        .child(column().children(groups));
+    #[cfg(windows)]
+    let form = form.track_scroll(&view.form_scroll);
     div()
         .relative()
         .flex_1()
@@ -594,14 +793,7 @@ fn detail(view: &mut SettingsView, cx: &mut Context<SettingsView>) -> impl IntoE
         .flex_col()
         .bg(paint(ink.window, 1.0))
         .child(toolbar)
-        .child(
-            div()
-                .id("form")
-                .flex_1()
-                .overflow_y_scroll()
-                .pb(px(COLUMN_INSET))
-                .child(column().children(groups)),
-        )
+        .child(form)
         .children(footer.map(|footer| {
             div()
                 .flex_none()
@@ -748,6 +940,7 @@ mod clicks {
                 text_alpha: 1.0,
                 subtle_alpha: 1.0,
                 separator_alpha: 1.0,
+                contrast: None,
             },
             window: 0x1E1E1E,
             group: 0x2A2A2A,
@@ -775,6 +968,237 @@ mod clicks {
             key: "host-A".into(),
             groups: vec![Group { header: None, rows: vec![secret] }],
             ..Page::default()
+        }
+    }
+
+    #[gpui::test]
+    fn windows_settings_keeps_the_caption_controls_at_the_top_right(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.caption_buttons = true;
+            view.show(
+                Page {
+                    key: "host".into(),
+                    title: "An unusually long host name in the page title".repeat(4),
+                    subtitle: "A saved remote host".into(),
+                    back: true,
+                    ..Page::default()
+                },
+                cx,
+            );
+            view
+        });
+        let width = px(WINDOWS_MIN_WIDTH);
+        cx.simulate_resize(gpui::size(width, px(WINDOWS_MIN_HEIGHT)));
+        cx.run_until_parked();
+        let drag = cx.debug_bounds("settings-drag").unwrap();
+        let page_drag = cx.debug_bounds("settings-page-drag").unwrap();
+        let back = cx.debug_bounds("settings-back").unwrap();
+        let minimize = cx.debug_bounds("caption-minimize").unwrap();
+        let maximize = cx.debug_bounds("caption-maximize").unwrap();
+        let close = cx.debug_bounds("caption-close").unwrap();
+        assert!(drag.right() <= minimize.left());
+        assert!(back.right() <= page_drag.left());
+        assert!(page_drag.size.width >= px(Chrome::WINDOWS_DRAG_WIDTH));
+        assert!(page_drag.right() <= minimize.left());
+        assert_eq!(page_drag.top(), drag.top());
+        assert_eq!(minimize.right(), maximize.left());
+        assert_eq!(maximize.right(), close.left());
+        assert_eq!(close.right(), width);
+        assert_eq!(close.top(), drag.top());
+    }
+
+    #[gpui::test]
+    fn the_compact_windows_settings_sidebar_keeps_the_selected_section_in_view(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, cx| {
+            let sections = (0..10)
+                .map(|index| SectionRow {
+                    title: format!("Settings section {index}"),
+                    icon: Icon::General,
+                    tint: 0x8E8E93,
+                    hidden: false,
+                })
+                .collect();
+            let mut view = SettingsView::new(sections, ink(), None);
+            view.caption_buttons = true;
+            cx.subscribe(&cx.entity(), |view: &mut SettingsView, _, event, cx| {
+                if let SettingsEvent::Section(index) = event {
+                    view.selected = *index;
+                    cx.notify();
+                }
+            })
+            .detach();
+            view
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(px(WIDTH), px(HEIGHT)));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("settings-navigation").unwrap().size.width, px(SIDEBAR));
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        cx.simulate_resize(gpui::size(px(WINDOWS_MIN_WIDTH), px(WINDOWS_MIN_HEIGHT)));
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("settings-navigation").unwrap().size.width, px(SIDEBAR_COMPACT));
+        let viewport = cx.debug_bounds("settings-sections").unwrap();
+        let last = cx.debug_bounds("settings-section-9").unwrap();
+        assert!(last.top() >= viewport.top() && last.bottom() <= viewport.bottom());
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+        let first = cx.debug_bounds("settings-section-0").unwrap();
+        assert!(first.top() >= viewport.top() && first.bottom() <= viewport.bottom());
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn tab_reveals_an_offscreen_picker_and_anchors_it_to_the_drawn_button(cx: &mut TestAppContext) {
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.caption_buttons = true;
+            let mut rows =
+                vec![Row::Value { label: "Setting".into(), value: "Default".into() }; 14];
+            rows.push(Row::Picker {
+                id: "theme".into(),
+                label: "Theme".into(),
+                value: "Frosted Glass".into(),
+            });
+            view.show(
+                Page {
+                    key: "appearance".into(),
+                    title: "Appearance".into(),
+                    groups: vec![Group { header: None, rows }],
+                    ..Page::default()
+                },
+                cx,
+            );
+            view
+        });
+        let view = window.root(cx).unwrap();
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|cx| {
+            let events = events.clone();
+            cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+                events.borrow_mut().push(event.clone());
+            })
+            .detach();
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(px(WINDOWS_MIN_WIDTH), px(WINDOWS_MIN_HEIGHT)));
+        cx.run_until_parked();
+        assert!(view.update(&mut cx, |view, _| view.picker_anchor("theme")).is_none());
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+
+        let button = cx.debug_bounds("picker-theme").unwrap();
+        assert_eq!(view.update(&mut cx, |view, _| view.picker_anchor("theme")), Some(button));
+        cx.simulate_keystrokes("space");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        assert_eq!(
+            *events.borrow(),
+            [SettingsEvent::Picker("theme".into()), SettingsEvent::Picker("theme".into())]
+        );
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn tab_keeps_form_controls_visible_without_scrolling_to_the_fixed_footer(
+        cx: &mut TestAppContext,
+    ) {
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.caption_buttons = true;
+            let toggle = |id: &str| Row::Toggle {
+                id: id.into(),
+                label: id.into(),
+                symbol: None,
+                on: false,
+                help: None,
+            };
+            let spacer = vec![Row::Value { label: "Setting".into(), value: "Default".into() }; 10];
+            let mut rows = vec![toggle("on-top")];
+            rows.extend(spacer.clone());
+            rows.push(Row::Field {
+                id: "host".into(),
+                label: "Host".into(),
+                value: String::new(),
+                placeholder: "Hostname".into(),
+                secure: false,
+            });
+            rows.extend(spacer);
+            rows.push(Row::Percentage {
+                id: "opacity".into(),
+                label: "Background Opacity".into(),
+                value: 80,
+                min: 50,
+                max: 100,
+            });
+            view.show(
+                Page {
+                    key: "focus-form".into(),
+                    title: "Focus".into(),
+                    groups: vec![Group { header: None, rows }],
+                    buttons: vec![cordis_ui::Footer {
+                        id: "save".into(),
+                        title: "Save".into(),
+                        default: true,
+                        enabled: true,
+                    }],
+                    ..Page::default()
+                },
+                cx,
+            );
+            view
+        });
+        let view = window.root(cx).unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(gpui::size(px(WINDOWS_MIN_WIDTH), px(WINDOWS_MIN_HEIGHT)));
+        for scale in [1.0, 1.5, 2.0] {
+            cx.update(|window, cx| {
+                window.set_scale_factor(scale);
+                let focus = view.update(cx, |view, cx| view.sidebar_focus(cx));
+                window.focus(&focus, cx);
+            });
+            cx.run_until_parked();
+
+            let assert_focus = |cx: &mut VisualTestContext, key| {
+                cx.update(|window, cx| {
+                    let view = view.read(cx);
+                    let focus = if key == "host" {
+                        view.fields[key].0.read(cx).focus_handle()
+                    } else {
+                        &view.focus[key]
+                    };
+                    assert!(focus.is_focused(window), "{key} at {scale} scale");
+                    let positions = view.form_bounds.borrow();
+                    let bounds = positions.get(&gpui::ElementId::from(focus));
+                    if key == "footer-save" {
+                        assert!(bounds.is_none());
+                    } else {
+                        let bounds = bounds.unwrap();
+                        let viewport = view.form_scroll.bounds();
+                        assert!(
+                            bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                            "{key} at {scale} scale: {bounds:?} in {viewport:?}"
+                        );
+                    }
+                    view.form_scroll.offset()
+                })
+            };
+            for key in ["toggle-on-top", "host", "slider-opacity"] {
+                cx.simulate_keystrokes("tab");
+                cx.run_until_parked();
+                assert_focus(&mut cx, key);
+            }
+            let offset = assert_focus(&mut cx, "slider-opacity");
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            assert_eq!(assert_focus(&mut cx, "footer-save"), offset);
+            for key in ["slider-opacity", "host", "toggle-on-top"] {
+                cx.simulate_keystrokes("shift-tab");
+                cx.run_until_parked();
+                assert_focus(&mut cx, key);
+            }
         }
     }
 
@@ -953,6 +1377,82 @@ mod clicks {
             *events.borrow(),
             [SettingsEvent::Step("size".into(), false), SettingsEvent::Step("size".into(), true)]
         );
+    }
+
+    #[gpui::test]
+    fn a_percentage_slider_commits_after_drag_and_accepts_keyboard_input(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point, size};
+
+        let window = cx.add_window(|_, cx| {
+            let mut view = SettingsView::new(vec![], ink(), None);
+            view.caption_buttons = true;
+            view.show(
+                Page {
+                    key: "appearance".into(),
+                    groups: vec![Group {
+                        header: None,
+                        rows: vec![Row::Percentage {
+                            id: "opacity".into(),
+                            label: "Background Opacity".into(),
+                            value: 60,
+                            min: 50,
+                            max: 100,
+                        }],
+                    }],
+                    ..Page::default()
+                },
+                cx,
+            );
+            view
+        });
+        let view = window.root(cx).unwrap();
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        cx.update(|cx| {
+            cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+                seen.borrow_mut().push(event.clone())
+            })
+            .detach()
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(size(px(WINDOWS_MIN_WIDTH), px(WINDOWS_MIN_HEIGHT)));
+        cx.run_until_parked();
+        let slider = cx.debug_bounds("slider-opacity").unwrap();
+        assert!(slider.left() >= px(0.0) && slider.right() <= px(MIN_WIDTH));
+        assert!(slider.size.width >= px(100.0));
+        let none = Modifiers::none();
+        let preview = |value| SettingsEvent::PreviewPercentage("opacity".into(), value);
+        let commit = |value| SettingsEvent::SetPercentage("opacity".into(), value);
+        let outside = slider.center() + point(slider.size.width, px(0.));
+        cx.simulate_mouse_down(slider.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(outside, Some(MouseButton::Left), none);
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), [preview(Some(75)), preview(Some(100))]);
+        cx.simulate_mouse_up(outside, MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(events.borrow().last(), Some(&commit(100)));
+        events.borrow_mut().clear();
+
+        cx.simulate_keystrokes("right home");
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), [commit(61), commit(50)]);
+        events.borrow_mut().clear();
+
+        cx.simulate_mouse_down(slider.center(), MouseButton::Left, none);
+        cx.simulate_keystrokes("escape");
+        cx.simulate_mouse_up(slider.center(), MouseButton::Left, none);
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), [preview(Some(75)), preview(None)]);
+        events.borrow_mut().clear();
+
+        cx.simulate_mouse_down(slider.center(), MouseButton::Left, none);
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.show(Page { key: "general".into(), ..Page::default() }, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(*events.borrow(), [preview(Some(75)), preview(None)]);
     }
 
     /// On a phone, a page inside a section gives way by sliding: deeper is

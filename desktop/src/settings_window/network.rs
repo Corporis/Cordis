@@ -19,7 +19,7 @@ impl Desktop {
             .iter()
             .map(|label| ((*label).to_owned(), *label == current.label()))
             .collect();
-        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+        self.pick_from_menu("proxy", entries, cx, move |this, chosen, cx| {
             let proxy = match chosen {
                 0 => Proxy::Automatic,
                 1 => match &current {
@@ -43,7 +43,7 @@ impl Desktop {
             .iter()
             .map(|engine| (engine.label().to_owned(), *engine == current))
             .collect();
-        self.pick_from_menu(entries, cx, move |this, chosen, cx| {
+        self.pick_from_menu("ssh-client", entries, cx, move |this, chosen, cx| {
             let engine = Engine::ALL.get(chosen).copied();
             this.save_network(|network| network.ssh = engine);
             this.show_settings(cx);

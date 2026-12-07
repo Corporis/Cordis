@@ -22,6 +22,8 @@ pub enum Choice {
     Close,
     OpenLink,
     CopyLink,
+    CopySelection,
+    Paste,
     /// Index into [`Menu::plugin`].
     Plugin(u16),
     /// Index into [`Menu::file`]: a plugin's offer for a printed path.
@@ -69,6 +71,22 @@ pub struct Menu {
 }
 
 impl Menu {
+    /// Add editing actions to the Windows terminal menu. Existing entries
+    /// keep their choice indices, including plugin commands and file actions.
+    pub fn with_terminal_editing(mut self, can_copy: bool, can_paste: bool, web: bool) -> Self {
+        for entry in &mut self.entries {
+            if let Entry::Item { title, choice, .. } = entry
+                && self.choices.get(*choice) == Some(&Choice::CopyLink)
+            {
+                *title = if web { "Copy Link" } else { "Copy Path" }.into();
+            }
+        }
+        let copy = self.item("Copy", can_copy, false, Choice::CopySelection);
+        let paste = self.item("Paste", can_paste, false, Choice::Paste);
+        self.entries.splice(0..0, [copy, paste, Entry::Separator]);
+        self
+    }
+
     /// What the item the platform answered with does.
     pub fn choice(&self, answered: usize) -> Option<Choice> {
         self.choices.get(answered).copied()
@@ -269,6 +287,23 @@ mod tests {
             PaneId(2),
             Direction::Right,
         )
+    }
+
+    #[test]
+    fn windows_editing_keeps_the_link_action_and_its_choice() {
+        let menu = terminal_menu(&split(), PaneId(2), &Local, true, &[], &[]);
+        let link_index =
+            menu.choices.iter().position(|choice| *choice == Choice::CopyLink).unwrap();
+        let menu = menu.with_terminal_editing(false, true, true);
+        assert_eq!(titles(&menu.entries[..3]), ["Copy (off)", "Paste", "—"]);
+        let Entry::Item { choice: copy, .. } = menu.entries[0] else { panic!() };
+        let Entry::Item { choice: paste, .. } = menu.entries[1] else { panic!() };
+        assert_eq!(menu.choice(copy), Some(Choice::CopySelection));
+        assert_eq!(menu.choice(paste), Some(Choice::Paste));
+        assert_eq!(menu.choice(link_index), Some(Choice::CopyLink));
+        assert!(menu.entries.iter().any(|entry| matches!(entry,
+            Entry::Item { title, choice, .. } if title == "Copy Link" && *choice == link_index
+        )));
     }
 
     #[test]

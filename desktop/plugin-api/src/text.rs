@@ -33,13 +33,40 @@ pub fn display(name: &str) -> String {
 pub fn file_name(name: &str) -> String {
     let cleaned: String = display(name)
         .chars()
-        .map(|character| if matches!(character, '/' | '\\' | ':') { '_' } else { character })
+        .map(|character| {
+            if matches!(character, '/' | '\\' | ':')
+                || cfg!(windows) && matches!(character, '<' | '>' | '"' | '|' | '?' | '*')
+            {
+                '_'
+            } else {
+                character
+            }
+        })
         .collect();
+    #[cfg(windows)]
+    let cleaned = {
+        let trimmed = cleaned.trim_end_matches([' ', '.']);
+        if windows_device_name(trimmed) { format!("_{trimmed}") } else { trimmed.to_owned() }
+    };
     if matches!(cleaned.as_str(), "" | "." | "..") {
         FALLBACK_FILE_NAME.to_owned()
     } else {
         cleaned
     }
+}
+
+/// Whether Windows interprets a file name as a DOS device alias.
+#[cfg(windows)]
+pub fn windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let numbered = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || numbered.is_some_and(|number| {
+            matches!(
+                number,
+                "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
 }
 
 /// `text` as one word to a POSIX shell (`Names.shellQuoted`): bare when
@@ -134,5 +161,13 @@ mod tests {
         for gone in ["", ".", "..", "\u{202E}"] {
             assert_eq!(file_name(gone), FALLBACK_FILE_NAME);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_download_names_avoid_devices_and_invalid_characters() {
+        assert_eq!(file_name("Aux.txt"), "_Aux.txt");
+        assert_eq!(file_name("COM¹ .txt"), "_COM¹ .txt");
+        assert_eq!(file_name("old | name?.txt. "), "old _ name_.txt");
     }
 }

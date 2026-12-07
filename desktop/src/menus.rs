@@ -7,7 +7,7 @@ use cordis_core::terminal::Link;
 use cordis_desktop_core::split::PaneId;
 use cordis_desktop_core::tab_menu::{self, Choice, Menu, Terminals};
 use cordis_view::links;
-use gpui::{ClipboardItem, Context, Window};
+use gpui::{ClipboardItem, Context, Pixels, Point, Window};
 
 use crate::platform;
 use crate::plugin_host::FileLink;
@@ -52,9 +52,19 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_tab_menu_at(id, window.mouse_position(), window, cx);
+    }
+
+    pub(crate) fn open_tab_menu_at(
+        &mut self,
+        id: PaneId,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let commands = self.command_offers(id);
         let menu = tab_menu::tab_menu(&self.workspaces, id, self, &commands);
-        self.show_menu(menu, id, None, window, cx);
+        self.show_menu(menu, id, None, at, window, cx);
     }
 
     /// `link` is the link under the pointer. A web address adds Open and Copy.
@@ -63,6 +73,29 @@ impl Desktop {
         &mut self,
         id: PaneId,
         link: Option<Link>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_menu_at(id, link, window.mouse_position(), window, cx);
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn open_keyboard_terminal_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.shown() else { return };
+        let Some(pane) = self.terminals.live(id) else { return };
+        let at = pane.view.read(cx).keyboard_menu_position();
+        self.terminal_menu_at(id, None, at, window, cx);
+    }
+
+    fn terminal_menu_at(
+        &mut self,
+        id: PaneId,
+        link: Option<Link>,
+        at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -75,10 +108,16 @@ impl Desktop {
             .unwrap_or_default();
         let commands = self.command_offers(id);
         let menu = tab_menu::terminal_menu(&self.workspaces, id, self, web, &files, &commands);
+        #[cfg(windows)]
+        let menu = menu.with_terminal_editing(
+            self.terminals.live(id).is_some_and(|pane| pane.view.read(cx).copy().is_some()),
+            self.is_live(id) && cx.read_from_clipboard().is_some(),
+            web,
+        );
         if self.on_phone(cx) {
             self.show_phone_menu(PhoneMenu { menu, id, link }, window, cx);
         } else {
-            self.show_menu(menu, id, link, window, cx);
+            self.show_menu(menu, id, link, at, window, cx);
         }
     }
 
@@ -158,14 +197,25 @@ impl Desktop {
         menu: Menu,
         id: PaneId,
         link: Option<MenuLink>,
+        at: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        let Some(anchor) = platform::MenuAnchor::new(window, f32::from(at.x), f32::from(at.y))
+        else {
+            return;
+        };
+        #[cfg(not(windows))]
+        let _ = at;
         // Opened from a task, not this handler: the menu's tracking loop
         // delivers events while it runs, and GPUI is mid-dispatch here.
         cx.spawn_in(window, async move |this, cx| {
-            let Some(choice) = platform::menu(&menu.entries).and_then(|answer| menu.choice(answer))
-            else {
+            #[cfg(windows)]
+            let answer = anchor.show(&menu.entries);
+            #[cfg(not(windows))]
+            let answer = platform::menu(&menu.entries);
+            let Some(choice) = answer.and_then(|answer| menu.choice(answer)) else {
                 return;
             };
             let picked = match choice {
@@ -219,6 +269,19 @@ impl Desktop {
                     cx.write_to_clipboard(ClipboardItem::new_string(link.link.text));
                 }
             }
+            Choice::CopySelection => {
+                if let Some(text) =
+                    self.terminals.live(id).and_then(|pane| pane.view.read(cx).copy())
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+            }
+            Choice::Paste => {
+                if self.is_live(id) {
+                    self.select(id, cx);
+                    self.paste(window, cx);
+                }
+            }
             Choice::Plugin(_) => {
                 if let Some((plugin, command)) = picked {
                     self.run_plugin_command(id, &plugin, &command);
@@ -252,6 +315,8 @@ fn phone_sections(menu: &Menu) -> Vec<Vec<MenuItem>> {
                     | Choice::JoinSplits
                     | Choice::Select(_)
                     | Choice::NewTerminal
+                    | Choice::CopySelection
+                    | Choice::Paste
                     | Choice::Plugin(_) => {
                         continue;
                     }

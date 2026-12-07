@@ -11,7 +11,11 @@ use super::pages::{KeyEntry, KeysForm, key_bindings_page, keys};
 use crate::commands::{Overrides, group_of, key_binding};
 use crate::workspace::Desktop;
 
-const NEEDS_MODIFIER: &str = "Use Command, Option or Control with that key, or a function key.";
+const NEEDS_MODIFIER: &str = if cfg!(windows) {
+    "Use Ctrl, Alt or Win with that key, or a function key."
+} else {
+    "Use Command, Option or Control with that key, or a function key."
+};
 
 impl Desktop {
     /// Every command and plugin shortcut, as the page lists them.

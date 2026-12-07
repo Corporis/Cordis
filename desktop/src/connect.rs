@@ -26,7 +26,8 @@ use crate::platform::secrets;
 
 mod asker;
 mod launch;
-pub(crate) mod openssh;
+#[cfg(unix)]
+mod openssh;
 mod prompter;
 mod refused;
 mod route;
@@ -186,6 +187,13 @@ pub(crate) fn can_log_in(host: &Host, refused: &Refused) -> bool {
         || refused.saved_password(host).is_some()
 }
 
+pub(crate) fn uses_openssh(_host: &Host) -> bool {
+    #[cfg(unix)]
+    return openssh::logs_in(_host);
+    #[cfg(not(unix))]
+    false
+}
+
 /// The person's login shell on this machine, where its tab's history left
 /// it, writing on to that history.
 pub(crate) fn shell(launch: Option<Launch>) -> Local {
@@ -193,12 +201,17 @@ pub(crate) fn shell(launch: Option<Launch>) -> Local {
         let path = std::path::Path::new(path);
         path.is_absolute() && path.is_dir()
     });
-    // In the person's home otherwise, whatever directory an app launched
-    // from Finder or the Dock inherited.
+    // In the person's home otherwise, regardless of how the app was launched.
+    #[cfg(windows)]
+    let directory = directory.map(PathBuf::from).or_else(dirs::home_dir);
+    #[cfg(not(windows))]
     let directory =
         directory.or_else(|| std::env::var("HOME").ok().filter(|path| path.starts_with('/')));
     let shell = match launch.as_ref().and_then(|launch| launch.command.as_deref()) {
         Some(command) => cordis_core::local_shell::Command::through_shell(command),
+        #[cfg(windows)]
+        None => cordis_desktop_core::quick::Preferences::load().local_shell.command(),
+        #[cfg(not(windows))]
         None => cordis_core::local_shell::Command::login_shell(),
     };
     let command =
@@ -318,7 +331,8 @@ async fn dial_at(login: Login) -> Result<Dialled, Failure> {
     if let Some(expired) = expired_certificate(&login.host) {
         return Err(Failure::connection(expired));
     }
-    if openssh::logs_in(&login.host) {
+    #[cfg(unix)]
+    if uses_openssh(&login.host) {
         return openssh::dial(&login).await;
     }
     built_in(login).await

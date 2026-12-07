@@ -230,9 +230,9 @@ Phase 2's acceptance is in place — recorded §12 workloads asserted against
 screen state, and `cargo-fuzz` over everything that reads remote bytes. Phase 4
 draws with the shared Rust wgpu renderer into a child surface the GPUI host
 keeps: a `CAMetalLayer` on a Mac, and on Windows a child HWND presented
-through DirectComposition. Neither takes input: keys and the pointer reach
-GPUI, and the view handles them. On Windows the input method's composing text
-is not drawn over the terminal yet. There is no second
+through DXGI. Neither takes input: keys and the pointer reach
+GPUI, and the view handles them. On Windows, GPUI draws the input method's
+composing text through a hole in the native surface. There is no second
 terminal painter. Pixel readback tests exercise the same shared render pass.
 
 A login asks through dialogs, and reads a question that comes back as the

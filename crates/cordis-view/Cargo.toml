@@ -92,12 +92,19 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 # The child surface on Windows: a child window of GPUI's that takes no
 # input, presented through DirectComposition.
 [target.'cfg(windows)'.dependencies]
+unicode-segmentation = "1"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_Ime"] }
 
 # What a frame costs on this side of the renderer. Phase 4 chose a GPU stack
 # by measurement (spec §23), so the measurement is a command, not a memory.

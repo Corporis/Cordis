@@ -41,5 +41,7 @@ pub mod sync;
 pub mod tab_menu;
 pub mod totp;
 pub mod web_plugins;
+#[cfg(windows)]
+pub mod windows_shell;
 pub mod working_directory;
 pub mod workspaces;

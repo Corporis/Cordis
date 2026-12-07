@@ -261,6 +261,9 @@ fn scoped(row: Row, plugin: &str) -> Row {
         },
         Row::Picker { id, label, value } => Row::Picker { id: scope(id), label, value },
         Row::Stepper { id, label, value } => Row::Stepper { id: scope(id), label, value },
+        Row::Percentage { id, label, value, min, max } => {
+            Row::Percentage { id: scope(id), label, value, min, max }
+        }
         Row::Toggle { id, label, symbol, on, help } => {
             Row::Toggle { id: scope(id), label, symbol, on, help }
         }
@@ -301,7 +304,7 @@ impl Desktop {
                 let extension = extension(&**plugin, self.plugins.is_enabled(&id), &*host);
                 // The registry knows a package from a built-in; the disk is not asked.
                 match self.plugins.registry.package(&id) {
-                    Some(package) if cfg!(target_os = "macos") => {
+                    Some(package) if cfg!(any(target_os = "macos", windows)) => {
                         updatable(with_access(extension, &package.declared(), &*host))
                     }
                     Some(_) => updatable(extension),

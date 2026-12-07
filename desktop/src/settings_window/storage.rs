@@ -37,36 +37,36 @@ impl Storage {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn editing_bytes() -> Option<u64> {
     Some(crate::file_edit::editing_bytes())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn editing_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn stranded_edits(
     targets: &[cordis_desktop_core::history::Target],
 ) -> Option<(usize, std::path::PathBuf)> {
     crate::file_edit::stranded_edits(targets)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn stranded_edits(
     _targets: &[cordis_desktop_core::history::Target],
 ) -> Option<(usize, std::path::PathBuf)> {
     None
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn editing_location() -> Option<std::path::PathBuf> {
     crate::file_edit::editing_location()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn editing_location() -> Option<std::path::PathBuf> {
     None
 }
@@ -113,7 +113,7 @@ impl Desktop {
     /// The cache itself, made if nothing has been kept yet, so there is one to open.
     pub(super) fn open_cache(&self, cx: &mut Context<Self>) {
         match crate::cache::here(crate::cache::PREVIEWS).and_then(|_| crate::cache::location()) {
-            Ok(directory) => self.open_in_finder(&directory, cx),
+            Ok(directory) => self.open_folder(&directory, cx),
             Err(error) => self.settings_notice(OPEN_FAILED, &error.to_string(), cx),
         }
     }
@@ -132,13 +132,13 @@ impl Desktop {
                 .map(|(_, root)| root)
         };
         match folder {
-            Some(folder) => self.open_in_finder(&folder, cx),
+            Some(folder) => self.open_folder(&folder, cx),
             None => self.settings_notice(OPEN_FAILED, "The folder is not there.", cx),
         }
     }
 
-    /// `folder` in the Finder, or a notice naming it when it cannot be shown.
-    fn open_in_finder(&self, folder: &std::path::Path, cx: &mut Context<Self>) {
+    /// Shows `folder` in the file manager, or names it if it cannot be shown.
+    fn open_folder(&self, folder: &std::path::Path, cx: &mut Context<Self>) {
         if !platform::open_folder(folder) {
             let reason = format!("{} could not be shown.", folder.display());
             self.settings_notice(OPEN_FAILED, &reason, cx);
@@ -183,15 +183,14 @@ fn middle(path: &str) -> String {
 pub(super) fn files_page(storage: Option<Storage>) -> Page {
     let section = Section::Files;
     let shown = |path: &std::path::Path| middle(&abbreviate(&path.to_string_lossy()));
-    // Finder is the Mac's: elsewhere the place is only named.
     let open = |id: &str| -> Vec<RowAction> {
-        if !cfg!(target_os = "macos") {
+        if !platform::REVEALS_FILES {
             return Vec::new();
         }
         vec![RowAction {
             id: id.into(),
             icon: Icon::OpenOutside,
-            help: "Show in Finder".into(),
+            help: if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }.into(),
             enabled: true,
         }]
     };
@@ -293,7 +292,7 @@ mod tests {
         assert_eq!(unmeasured.title, "Files");
         assert_eq!(unmeasured.groups[0].header.as_deref(), Some("Cache"));
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[0] else { panic!("location") };
-        assert!(value.ends_with(".cache/cordis"), "{value}");
+        assert!(std::path::Path::new(value).ends_with(".cache/cordis"), "{value}");
         assert!(value.chars().count() <= PATH_SHOWN, "{value}");
         let Row::Actions { value, .. } = &unmeasured.groups[0].rows[1] else { panic!("size") };
         assert_eq!(value, "Measuring…");
@@ -322,8 +321,12 @@ mod tests {
             }
             assert!(files_actions(page).iter().all(|(id, ..)| id.starts_with("files-")));
         }
-        assert_eq!(full.groups.len(), if cfg!(target_os = "macos") { 2 } else { 1 });
-        assert_eq!(files_actions(&full).len(), if cfg!(target_os = "macos") { 3 } else { 1 });
+        assert_eq!(full.groups.len(), if cfg!(any(target_os = "macos", windows)) { 2 } else { 1 });
+        assert_eq!(
+            files_actions(&full).len(),
+            1 + usize::from(platform::REVEALS_FILES)
+                + usize::from(cfg!(any(target_os = "macos", windows)))
+        );
         if let Some(Row::Value { value, .. }) = full.groups.get(1).map(|group| &group.rows[1]) {
             assert_eq!(value, "2.0 MB");
         }
@@ -332,7 +335,7 @@ mod tests {
     /// Edit copies a profile change left where nothing looks for them: a
     /// count and a way to them, only while there are any.
     #[test]
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn edit_copies_open_in_finder_and_say_how_many_were_left_behind() {
         let stranded = std::path::PathBuf::from("/tmp/stranded-root");
         let page =
@@ -344,7 +347,10 @@ mod tests {
         let open = &actions[..];
         assert_eq!(open.len(), 1);
         assert_eq!((open[0].id.as_str(), open[0].icon), (EDITS_OPEN, Icon::OpenOutside));
-        assert_eq!(open[0].help, "Show in Finder");
+        assert_eq!(
+            open[0].help,
+            if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }
+        );
         assert_eq!(none.len(), 3);
 
         let left = edits(&page(Some((3, stranded))));
@@ -353,6 +359,9 @@ mod tests {
         assert_eq!((label.as_str(), value.as_str()), ("Edits Not Sent", "3"));
         assert_eq!(actions.len(), 1);
         assert_eq!((actions[0].id.as_str(), actions[0].icon), (STRANDED_OPEN, Icon::OpenOutside));
-        assert_eq!(actions[0].help, "Show in Finder");
+        assert_eq!(
+            actions[0].help,
+            if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }
+        );
     }
 }

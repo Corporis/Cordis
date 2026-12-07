@@ -9,7 +9,7 @@ use gpui::{AsyncWindowContext, WeakEntity};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use super::edit::{self, EditAction};
 use super::surface::{self, Job, typed_line};
 use super::{host, inspector, lifecycle, routing};
@@ -30,7 +30,7 @@ pub(super) enum Request {
         plugin: String,
         reply: oneshot::Sender<bool>,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Edit {
         action: EditAction,
         reply: oneshot::Sender<Option<serde_json::Value>>,
@@ -64,6 +64,7 @@ pub(super) enum Request {
     },
     Menu {
         items: Vec<MenuItem>,
+        position: Option<(f32, f32)>,
         reply: oneshot::Sender<Option<usize>>,
     },
     /// Another terminal on `pane`'s host.
@@ -81,6 +82,7 @@ pub(super) enum Request {
         key: String,
     },
     QuickLook {
+        expected: Option<Vec<String>>,
         paths: Vec<String>,
         reply: oneshot::Sender<bool>,
     },
@@ -183,7 +185,7 @@ pub(super) async fn answer(
         Request::Reconnect { pane, plugin, reply } => {
             lifecycle::answer_reconnect(this, cx, pane, plugin, reply)
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         Request::Edit { action, reply } => edit::answer_edit(this, cx, action, reply),
         Request::Dismiss { plugin } => inspector::answer_dismiss(this, cx, plugin),
         Request::Show { plugin } => inspector::answer_show(this, cx, plugin),
@@ -196,13 +198,17 @@ pub(super) async fn answer(
         Request::AskText { plugin, question, reply } => {
             host::answer_text(this, cx, plugin, question, reply)
         }
-        Request::Menu { items, reply } => menu(cx, items, reply),
+        Request::Menu { items, position, reply } => menu(cx, items, position, reply),
         Request::NewShell(pane) => routing::answer_new_shell(this, cx, pane),
         Request::FindShellTty(pane) => super::shell_tty::answer_find(this, cx, pane),
         Request::Rename { pane, name } => routing::answer_rename(this, cx, pane, &name),
         Request::ChooseFolder { plugin, key } => choose_folder(this, cx, plugin, key),
-        Request::QuickLook { paths, reply } => {
-            let _ = reply.send(platform::quick_look(&paths));
+        Request::QuickLook { expected, paths, reply } => {
+            let shown = match expected {
+                Some(expected) => platform::replace_quick_look(&expected, &paths),
+                None => platform::quick_look(&paths),
+            };
+            let _ = reply.send(shown);
             true
         }
         Request::Notice { plugin, notice } => {
@@ -225,8 +231,14 @@ pub(super) async fn answer(
 }
 
 fn refresh(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext) -> bool {
-    this.update_in(cx, |this, _, cx| {
-        #[cfg(target_os = "macos")]
+    this.update_in(cx, |this, _window, cx| {
+        #[cfg(windows)]
+        if this.plugins.pages.take_popup_escape()
+            && this.dismiss_plugin_popup_and_focus(_window, cx)
+        {
+            return;
+        }
+        #[cfg(any(target_os = "macos", windows))]
         this.plugins.pages.flush();
         this.sync_plugins(cx);
         // A page can change its height or finish loading without changing
@@ -246,7 +258,7 @@ fn open(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, url: String) ->
 
 fn open_settings(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext, url: String) -> bool {
     this.update_in(cx, |_, _, _| {
-        platform::open_external(&url);
+        platform::open_plugin_settings(&url);
     })
     .is_ok()
 }
@@ -259,16 +271,27 @@ fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) ->
 
 /// No system notifications here yet: the plugin hears that it was not
 /// delivered, and may post a notice instead.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn notify(_: String, _: Notification, reply: oneshot::Sender<bool>) -> bool {
     let _ = reply.send(false);
+    true
+}
+
+#[cfg(windows)]
+fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
+    let _ = reply.send(platform::notifications::deliver(plugin, notice));
     true
 }
 
 fn notification_permission(request: bool, reply: oneshot::Sender<bool>) -> bool {
     #[cfg(target_os = "macos")]
     platform::notifications::permission(request, reply);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let _ = request;
+        let _ = reply.send(platform::notifications::permission());
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = request;
         let _ = reply.send(false);
@@ -277,9 +300,9 @@ fn notification_permission(request: bool, reply: oneshot::Sender<bool>) -> bool 
 }
 
 fn companion_settings(plugin: String, url: String, reply: oneshot::Sender<Option<String>>) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let value = platform::companion_settings(&plugin, &url);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let value = {
         let _ = (plugin, url);
         None
@@ -289,9 +312,9 @@ fn companion_settings(plugin: String, url: String, reply: oneshot::Sender<Option
 }
 
 fn companion_service(plugin: String, url: String, reply: oneshot::Sender<Option<PathBuf>>) -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let value = platform::companion_service(&plugin, &url);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     let value = {
         let _ = (plugin, url);
         None
@@ -300,11 +323,12 @@ fn companion_service(plugin: String, url: String, reply: oneshot::Sender<Option<
     true
 }
 
-/// A plugin's menu at the pointer. The platform's tracking loop runs off
+/// A plugin's menu. The platform's tracking loop runs off
 /// this loop, so other requests are answered meanwhile.
 fn menu(
     cx: &mut AsyncWindowContext,
     items: Vec<MenuItem>,
+    _position: Option<(f32, f32)>,
     reply: oneshot::Sender<Option<usize>>,
 ) -> bool {
     use cordis_desktop_core::tab_menu::Entry;
@@ -318,7 +342,17 @@ fn menu(
             MenuItem::Separator => Entry::Separator,
         })
         .collect();
-    cx.spawn(async move |_| _ = reply.send(platform::menu(&entries))).detach();
+    cx.spawn(async move |_cx| {
+        #[cfg(windows)]
+        if let Some((x, y)) = _position {
+            let anchor =
+                _cx.update(|window, _| platform::MenuAnchor::new(window, x, y)).ok().flatten();
+            let _ = reply.send(anchor.and_then(|anchor| anchor.show(&entries)));
+            return;
+        }
+        let _ = reply.send(platform::menu(&entries));
+    })
+    .detach();
     true
 }
 

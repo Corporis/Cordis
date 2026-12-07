@@ -136,7 +136,14 @@ impl Attachment for TmuxTab {
     }
 
     fn saved_state(&self) -> Option<Vec<u8>> {
-        let attached = self.core.attached()?;
+        let attached = {
+            let state = self.core.lock();
+            let attached = state.attached();
+            #[cfg(windows)]
+            let attached =
+                attached.or_else(|| state.resume.clone().or_else(|| state.resuming.clone()));
+            attached?
+        };
         serde_json::to_vec(
             &serde_json::json!({"sessionID":attached.id,"sessionName":attached.name}),
         )
