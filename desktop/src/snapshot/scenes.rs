@@ -123,7 +123,7 @@ fn hero(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painte
         width: LARGE.0,
         height: LARGE.1,
         tabs,
-        accessories: accessories(&registry, Some("tmux sessions")),
+        accessories: accessories(&registry, shell_picker(&registry).as_deref()),
         split,
         selected: PaneId(1),
         panel: Some(Inspector::Rows(train.inspector())),
@@ -149,7 +149,7 @@ fn tmux(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painte
         width: SMALL.0,
         height: SMALL.1,
         tabs: vec![chip(train.mark(), String::new(), true), chip(None, PROJECT_NAME.into(), false)],
-        accessories: accessories(&registry, Some("tmux sessions")),
+        accessories: accessories(&registry, shell_picker(&registry).as_deref()),
         split: Split::Pane(PaneId(1)),
         selected: PaneId(1),
         panel: Some(Inspector::Rows(train.inspector())),
@@ -180,15 +180,13 @@ fn files(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Paint
     train.close();
 }
 
-/// Mount the built-in Files plugin itself, showing a clean sample directory.
+/// The built-in file browser itself, mounted over a clean sample
+/// directory. `builtins` hands the plugin over: this scene names none.
 fn files_panel(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut Painter) {
     const PROJECT: &str = "/home/you/projects/polymer-md";
     let registry = crate::builtins::registry();
-    let plugin = registry
-        .plugins()
-        .iter()
-        .find(|plugin| plugin.metadata().id == "dev.cordis.files")
-        .expect("built-in Files");
+    let plugin = crate::builtins::file_browser();
+    let toggle = plugin.accessory().map(|accessory| accessory.name);
     let shelf = FakeShelf::new(PROJECT);
     for name in ["configs", "results", "src", "tests"] {
         shelf.put(PROJECT, FakeShelf::entry(PROJECT, name, FileKind::Directory, 0));
@@ -211,17 +209,16 @@ fn files_panel(cx: &mut HeadlessAppContext, out: &std::path::Path, painter: &mut
     assert!(shelf.calls().iter().any(|call| call == &format!("list {PROJECT}")));
     let panel = attachment
         .canvas()
-        .expect("Files canvas")
+        .expect("the file browser paints its own inspector")
         .downcast::<Canvas>()
-        .ok()
-        .expect("built-in Files GPUI view");
+        .expect("a GPUI canvas from the file browser");
     let shot = Shot {
         name: "files-panel-light",
         dark: false,
         width: LARGE.0,
         height: SMALL.1,
         tabs: vec![chip(None, PROJECT_NAME.into(), true)],
-        accessories: accessories(&registry, Some("Files")),
+        accessories: accessories(&registry, toggle.as_deref()),
         split: Split::Pane(PaneId(2)),
         selected: PaneId(2),
         panel: Some(Inspector::PluginCanvas(panel)),
@@ -251,6 +248,16 @@ fn tmux_tab(registry: &Registry, host: &Arc<dyn Host>, tty: &str) -> Box<dyn Att
     });
     attachment.shown(true);
     attachment
+}
+
+/// The name on the shell picker's toggle, as its plugin gives it.
+fn shell_picker(registry: &Registry) -> Option<String> {
+    registry
+        .plugins()
+        .iter()
+        .filter_map(|plugin| plugin.accessory())
+        .find(|accessory| accessory.placement == Placement::Shell)
+        .map(|accessory| accessory.name)
 }
 
 fn label(id: u64, set: impl FnOnce(&mut Label)) -> Label {
