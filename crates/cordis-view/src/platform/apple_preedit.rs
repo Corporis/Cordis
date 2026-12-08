@@ -83,10 +83,15 @@ impl Preedit {
         let string = unsafe {
             NSAttributedString::new_with_attributes(&NSString::from_str(marked), &attributes)
         };
+        let scale = f64::from(scale);
+        // Whole device pixels, or Core Animation resamples the text's
+        // bitmap onto the screen's and it comes out soft.
         let measured = string.size();
+        let text = CGSize::new(pixels_up(measured.width, scale), pixels_up(measured.height, scale));
         let bounds = parent.bounds();
         let height = if caret.height > 0.0 { f64::from(caret.height) } else { f64::from(row) };
-        let width = measured.width + SIDE * 2.0;
+        let height = pixels_up(height, scale);
+        let width = text.width + SIDE * 2.0;
         let mut x = f64::from(caret.x);
         if x + width > bounds.size.width {
             x = (bounds.size.width - width).max(0.0);
@@ -94,16 +99,31 @@ impl Preedit {
         let top = f64::from(caret.y);
         let y =
             if super::apple::top_down(parent) { top } else { bounds.size.height - top - height };
+        // The terminal's own layer can sit between pixels: snap where the
+        // chip lands on the screen, not only where it is in that layer.
+        let origin = parent.frame().origin;
+        let x = pixels(origin.x + x, scale) - origin.x;
+        let y = pixels(origin.y + y, scale) - origin.y;
         self.chip.setFrame(CGRect::new(CGPoint::new(x, y), CGSize::new(width, height)));
         self.chip.setBackgroundColor(Some(&text_background()));
-        self.chip.setContentsScale(f64::from(scale));
-        let inset = ((height - measured.height) / 2.0).max(0.0);
-        self.text.setFrame(CGRect::new(CGPoint::new(SIDE, inset), measured));
-        self.text.setContentsScale(f64::from(scale));
+        self.chip.setContentsScale(scale);
+        let inset = pixels(((height - text.height) / 2.0).max(0.0), scale);
+        self.text.setFrame(CGRect::new(CGPoint::new(SIDE, inset), text));
+        self.text.setContentsScale(scale);
         // SAFETY: a CATextLayer takes an attributed string as its string.
         unsafe { self.text.setString(Some(&string)) };
         self.chip.setHidden(false);
     }
+}
+
+/// `points` on the nearest device pixel.
+fn pixels(points: f64, scale: f64) -> f64 {
+    if scale > 0.0 { (points * scale).round() / scale } else { points }
+}
+
+/// `points` grown to a whole number of device pixels.
+fn pixels_up(points: f64, scale: f64) -> f64 {
+    if scale > 0.0 { (points * scale).ceil() / scale } else { points }
 }
 
 /// What text is typed on: the text background on a Mac, the system
@@ -147,5 +167,21 @@ fn still(layer: &CALayer) {
 impl Drop for Preedit {
     fn drop(&mut self) {
         self.chip.removeFromSuperlayer();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pixels, pixels_up};
+
+    /// A chip between pixels is resampled onto the screen and blurs.
+    #[test]
+    fn the_composing_text_lands_on_whole_device_pixels() {
+        assert_eq!(pixels(10.3, 2.0), 10.5);
+        assert_eq!(pixels(10.2, 2.0), 10.0);
+        assert_eq!(pixels_up(75.26, 2.0), 75.5);
+        assert_eq!(pixels_up(16.0, 2.0), 16.0);
+        assert_eq!(pixels(7.4, 1.0), 7.0);
+        assert_eq!(pixels(7.4, 0.0), 7.4);
     }
 }
