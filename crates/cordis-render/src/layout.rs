@@ -110,9 +110,9 @@ fn append_row(
         // Text present but not to be drawn: what a shell does while
         // reading a password. The background above is still painted, so
         // the cell does not become a hole in a highlighted region.
-        let draws_text = !run.style.hidden && !run.text.chars().all(char::is_whitespace);
-        if draws_text {
-            list.texts.push(TextRun {
+        if !run.style.hidden {
+            let color = if run.style.dim { foreground.with_alpha(0.6) } else { foreground };
+            let text = TextRun {
                 font_size: metrics.size,
                 cell_width: metrics.cell_width,
                 x,
@@ -120,16 +120,88 @@ fn append_row(
                 width,
                 height: metrics.line_height,
                 text: run.text.clone(),
-                color: if run.style.dim { foreground.with_alpha(0.6) } else { foreground },
+                color,
                 bold: run.style.bold,
                 italic: run.style.italic,
                 underline: !matches!(run.style.underline, crate::frame::Underline::None),
                 underline_color: run.style.underline_color.map(|paint| palette.resolve(paint)),
                 strikethrough: run.style.strikethrough,
-            });
+            };
+            let visible = run.columns.min(columns as u32 - column);
+            append_text(list, text, run.columns, visible, (column, index as u32), metrics);
         }
 
         column += run.columns;
+    }
+}
+
+/// A run's text, with what [`crate::figures`] draws taken out of it and
+/// drawn on the grid: the rest stays runs for the font, split around them.
+/// A decorated run is left whole, so its underline is not broken.
+fn append_text(
+    list: &mut DrawList,
+    run: TextRun,
+    columns: u32,
+    visible: u32,
+    (column, row): (u32, u32),
+    metrics: &FontMetrics,
+) {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let graphemes = run.text.graphemes(true).count() as u32;
+    let figured = !run.underline
+        && !run.strikethrough
+        && graphemes == columns
+        && run.text.chars().any(crate::figures::is_figure);
+    if !figured {
+        push_text(list, run);
+        return;
+    }
+    let top = metrics.cell_y(row).round() as i32;
+    let bottom = metrics.cell_y(row + 1).round() as i32;
+    let light = (metrics.cell_width / 8.0).round().max(1.0) as i32;
+    let mut pending: Option<(u32, String)> = None;
+    let flush = |list: &mut DrawList, pending: &mut Option<(u32, String)>, end: u32| {
+        if let Some((start, text)) = pending.take() {
+            push_text(
+                list,
+                TextRun {
+                    x: metrics.cell_x(start),
+                    width: metrics.cells_width(end - start),
+                    text,
+                    ..run.clone()
+                },
+            );
+        }
+    };
+    for (offset, grapheme) in run.text.graphemes(true).enumerate() {
+        let at = column + offset as u32;
+        if offset as u32 >= visible {
+            break;
+        }
+        let mut characters = grapheme.chars();
+        let single = characters.next().filter(|_| characters.next().is_none());
+        let cell = crate::figures::CellBox {
+            left: metrics.cell_x(at).round() as i32,
+            top,
+            right: metrics.cell_x(at + 1).round() as i32,
+            bottom,
+        };
+        if let Some(character) = single
+            && crate::figures::draw(character, cell, light, run.color, &mut list.figures)
+        {
+            flush(list, &mut pending, at);
+        } else {
+            pending.get_or_insert_with(|| (at, String::new())).1.push_str(grapheme);
+        }
+    }
+    flush(list, &mut pending, column + visible.min(graphemes));
+}
+
+/// A run for the font, unless it is only blank cells.
+fn push_text(list: &mut DrawList, run: TextRun) {
+    if !run.text.chars().all(char::is_whitespace) {
+        list.texts.push(run);
     }
 }
 
@@ -246,6 +318,7 @@ impl LayoutCache {
         for row in &self.rows {
             list.rects.extend_from_slice(&row.rects);
             list.texts.extend_from_slice(&row.texts);
+            list.figures.extend_from_slice(&row.figures);
         }
         let grid = (metrics.cells_width(frame.columns), metrics.cell_y(frame.rows));
         let origin = placement.map(|placed| placed.origin(grid.0, grid.1));
@@ -452,6 +525,29 @@ mod tests {
         let list = prepare(&frame, &metrics(), &Palette::dark());
         assert_eq!(list.texts.len(), 1);
         assert_eq!(list.texts[0].width, 4.0 * metrics().cell_width);
+    }
+
+    /// Box drawing is drawn on the grid; the text round it stays runs for
+    /// the font, each at its own columns.
+    #[test]
+    fn figures_are_taken_out_of_a_run_and_drawn_on_the_grid() {
+        let list = prepare(&one_row(vec![styled("ab─│cd", 6)]), &metrics(), &Palette::dark());
+        let texts: Vec<_> = list.texts.iter().map(|run| (run.text.as_str(), run.x)).collect();
+        assert_eq!(texts, [("ab", 0.0), ("cd", 4.0 * 8.0)]);
+        assert_eq!(list.texts[1].width, 2.0 * 8.0);
+        assert!(!list.figures.is_empty());
+        assert!(list.figures.iter().all(|rect| rect.x >= 16.0 && rect.x + rect.width <= 32.0));
+        assert!(list.rects.is_empty(), "a figure is not a cell background");
+
+        let mut underlined = styled("a─b", 3);
+        underlined.style.underline = crate::frame::Underline::Single;
+        let list = prepare(&one_row(vec![underlined]), &metrics(), &Palette::dark());
+        assert_eq!(list.texts.len(), 1, "an underlined run stays whole");
+        assert!(list.figures.is_empty());
+
+        let mut hidden = styled("──", 2);
+        hidden.style.hidden = true;
+        assert!(prepare(&one_row(vec![hidden]), &metrics(), &Palette::dark()).is_empty());
     }
 
     #[test]

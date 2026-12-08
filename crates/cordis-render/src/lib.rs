@@ -15,6 +15,7 @@
 
 mod draw;
 mod fallback;
+mod figures;
 mod fonts;
 mod frame;
 mod images;

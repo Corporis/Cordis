@@ -166,6 +166,9 @@ pub struct DrawList {
     pub rects: Vec<BgRect>,
     /// Glyphs, top-to-bottom, left-to-right within a row.
     pub texts: Vec<TextRun>,
+    /// Box drawing, blocks and Powerline separators, drawn on the grid
+    /// rather than from a font, in the glyphs' layer.
+    pub figures: Vec<BgRect>,
     pub images: Vec<ImageQuad>,
     /// At most one caret, after the text so a block sits over its glyph.
     pub cursor: Option<CursorQuad>,
@@ -178,6 +181,7 @@ impl DrawList {
     pub fn is_empty(&self) -> bool {
         self.rects.is_empty()
             && self.texts.is_empty()
+            && self.figures.is_empty()
             && self.images.is_empty()
             && self.cursor.is_none()
     }

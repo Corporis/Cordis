@@ -153,6 +153,10 @@ impl DrawList {
             rect.x += dx;
             rect.y += dy;
         }
+        for figure in &mut self.figures {
+            figure.x += dx;
+            figure.y += dy;
+        }
         for run in &mut self.texts {
             run.x += dx;
             run.y += dy;

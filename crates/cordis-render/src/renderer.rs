@@ -862,6 +862,17 @@ impl TerminalRenderer {
         drop(held);
 
         let backgrounds_end = self.quads.instances.len() as u32;
+        // Figures are text drawn as rects: over the selection, with the glyphs.
+        for figure in &list.figures {
+            self.quads.push_rect(
+                figure.x,
+                figure.y,
+                figure.width,
+                figure.height,
+                figure.color,
+                screen,
+            );
+        }
         // Decorations use the same geometry on every platform.
         for run in &list.texts {
             if run.underline {
