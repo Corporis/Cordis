@@ -13,6 +13,8 @@
 //! This crate is headless-first: [`layout::prepare`] is pure, and its tests
 //! link no UI framework and no GPU (spec §8, §15).
 
+#[cfg(test)]
+mod coverage;
 mod draw;
 mod fallback;
 mod figures;

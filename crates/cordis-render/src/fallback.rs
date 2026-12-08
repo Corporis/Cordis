@@ -19,6 +19,37 @@ pub(crate) const WIDE_FAMILIES: &[&str] = &["Microsoft YaHei UI", "Microsoft YaH
 pub(crate) const WIDE_FAMILIES: &[&str] =
     &["Noto Sans CJK SC", "Noto Sans Mono CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei"];
 
+/// Where a one-column symbol the chosen face lacks is drawn from, before
+/// colour emoji: `⏺` and `⏸`, which an agent prints on every line.
+///
+/// A character whose emoji form is its default — `✅`, `⭐` — the terminal
+/// gives two columns, and a run of those still reaches the emoji face. One
+/// given one column is text, as Terminal and Ghostty draw it; the platform's
+/// lists put colour emoji before every symbol face, and a blue button the
+/// size of a glyph lands in the line.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const TEXT_SYMBOL_FAMILIES: &[&str] = &["Apple Symbols", "STIX Two Math"];
+#[cfg(windows)]
+pub(crate) const TEXT_SYMBOL_FAMILIES: &[&str] = &["Segoe UI Symbol", "Cambria Math"];
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+pub(crate) const TEXT_SYMBOL_FAMILIES: &[&str] =
+    &["Noto Sans Symbols", "Noto Sans Symbols 2", "DejaVu Sans"];
+
+/// Where a two-column cluster the wide face lacks is drawn from first: the
+/// terminal gave `⚡` two columns because its emoji form is its default, and
+/// the fallback lists reach a text face that has it (Menlo) before emoji.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub(crate) const EMOJI_FAMILIES: &[&str] = &["Apple Color Emoji"];
+#[cfg(windows)]
+pub(crate) const EMOJI_FAMILIES: &[&str] = &["Segoe UI Emoji"];
+#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+pub(crate) const EMOJI_FAMILIES: &[&str] = &["Noto Color Emoji"];
+
+/// Whether a face draws colour emoji: cosmic-text's own test, by name.
+pub(crate) fn is_emoji_face(post_script_name: &str) -> bool {
+    post_script_name.contains("Emoji")
+}
+
 /// The fallback list for the platform this renderer runs on.
 #[cfg(target_os = "ios")]
 pub(crate) fn platform() -> impl Fallback {

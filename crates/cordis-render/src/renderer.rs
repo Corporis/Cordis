@@ -75,7 +75,7 @@ fn requested_weight(fonts: &FontSystem, name: &str, bold: bool) -> Weight {
 /// it has such glyphs, or the platform's. Always one family where there is
 /// one — left to fallback, every character is looked for on its own, and a
 /// line of Chinese comes out in a Japanese face with the odd Songti glyph.
-fn wide_face(fonts: &FontSystem, primary: &str, wide: &str) -> String {
+pub(crate) fn wide_face(fonts: &FontSystem, primary: &str, wide: &str) -> String {
     if !wide.is_empty() {
         return wide.to_owned();
     }
@@ -1245,7 +1245,12 @@ fn text_top(run: &TextRun, buffer: &Buffer, baseline: f32) -> f32 {
 
 /// One run shaped into a buffer, spaced to the grid. `wide` is the family
 /// double-width runs are drawn in ([`wide_face`]).
-fn build_buffer(fonts: &mut FontSystem, run: &TextRun, primary: &str, wide: &str) -> Buffer {
+pub(crate) fn build_buffer(
+    fonts: &mut FontSystem,
+    run: &TextRun,
+    primary: &str,
+    wide: &str,
+) -> Buffer {
     // Draw at exactly the size used to measure the cell grid.
     let font_size = run.font_size;
     let metrics = Metrics::new(font_size, run.height);
@@ -1276,7 +1281,83 @@ fn build_buffer(fonts: &mut FontSystem, run: &TextRun, primary: &str, wide: &str
 
     buffer.set_text(&run.text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(fonts, false);
+    let wide_run = chosen != primary;
+    {
+        let symbols = redirects(fonts, &buffer, chosen, wide_run, run.bold);
+        if !symbols.is_empty() {
+            let mut spans = Vec::new();
+            let mut at = 0;
+            for (range, symbol) in &symbols {
+                spans.push((&run.text[at..range.start], attrs.clone()));
+                spans.push((&run.text[range.clone()], attrs.clone().family(family(symbol))));
+                at = range.end;
+            }
+            spans.push((&run.text[at..], attrs.clone()));
+            buffer.set_rich_text(spans, &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(fonts, false);
+        }
+    }
     buffer
+}
+
+/// The clusters of a run that fallback drew from the wrong face, and the face
+/// to draw each in. A cluster no listed face carries keeps the one it had.
+/// The terminal has already said text or emoji, by the width it gave.
+///
+/// - Colour emoji in one column: text ([`crate::fallback::TEXT_SYMBOL_FAMILIES`]),
+///   unless the cluster asks for emoji (`U+FE0F`).
+/// - Text from a face other than the wide one, in two columns: emoji
+///   ([`crate::fallback::EMOJI_FAMILIES`]).
+fn redirects(
+    fonts: &mut FontSystem,
+    buffer: &Buffer,
+    chosen: &str,
+    wide: bool,
+    bold: bool,
+) -> Vec<(std::ops::Range<usize>, &'static str)> {
+    let own = if chosen.is_empty() {
+        fonts.db().family_name(&Family::Monospace).to_owned()
+    } else {
+        chosen.to_owned()
+    };
+    let mut found = Vec::new();
+    for line in buffer.layout_runs() {
+        for glyph in line.glyphs {
+            let cluster = &line.text[glyph.start..glyph.end];
+            if found.iter().any(|(r, _)| r == &(glyph.start..glyph.end)) {
+                continue;
+            }
+            let emoji = is_emoji(fonts, glyph.font_id);
+            let families: &[&'static str] = if wide {
+                if emoji || face_matches(fonts, glyph.font_id, &own) {
+                    continue;
+                }
+                crate::fallback::EMOJI_FAMILIES
+            } else if emoji && !cluster.contains('\u{FE0F}') {
+                crate::fallback::TEXT_SYMBOL_FAMILIES
+            } else {
+                continue;
+            };
+            let carrier = families.iter().copied().find(|family| {
+                face_id(fonts.db(), family).is_some_and(|id| {
+                    let weight = requested_weight(fonts, family, bold);
+                    fonts.get_font(id, weight).is_some_and(|font| {
+                        let map = font.as_swash().charmap();
+                        cluster.chars().all(|character| map.map(character) != 0)
+                    })
+                })
+            });
+            if let Some(carrier) = carrier {
+                found.push((glyph.start..glyph.end, carrier));
+            }
+        }
+    }
+    found.sort_by_key(|(range, _)| range.start);
+    found
+}
+
+fn is_emoji(fonts: &FontSystem, id: fontdb::ID) -> bool {
+    fonts.db().face(id).is_some_and(|face| crate::fallback::is_emoji_face(&face.post_script_name))
 }
 
 #[cfg(test)]
