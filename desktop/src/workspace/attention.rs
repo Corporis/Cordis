@@ -1,6 +1,6 @@
 //! A terminal's program asking for a person — the bell, a notification
 //! (OSC 9, OSC 777) — while nobody watches it, and the work it reports
-//! (OSC 9;4). Its chip carries a dot until it is seen and a line for the
+//! (OSC 9;4). Its chip carries a bell until it is seen and a line for the
 //! work; the system is told, and a click there brings it forward. And a
 //! password prompt in front guards the keyboard while it waits.
 
@@ -209,7 +209,7 @@ impl Desktop {
         }
     }
 
-    /// No system notifications here yet: the chip's dot is what is said.
+    /// These platforms show the notification in the tab.
     #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     fn notify_terminal(&self, _: PaneId, _: &Notice, _: &mut Context<Self>) {}
 }

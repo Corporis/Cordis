@@ -23,6 +23,9 @@ impl Chrome {
     pub const TRAFFIC_LIGHTS: f32 = 76.0;
     pub const MARGIN: f32 = 12.0;
     pub const TAB_TITLE_WIDTH: f32 = 144.0;
+    /// Bounds of a whole horizontal tab, including its icons and padding.
+    pub const TAB_MIN_WIDTH: f32 = 96.0;
+    pub const TAB_MAX_WIDTH: f32 = 220.0;
     /// The close glyph. The control that holds it is [`Self::ICON`] wide.
     pub const TAB_CLOSE: f32 = 9.0;
     pub const TAB_SIDEBAR_MIN: f32 = 180.0;

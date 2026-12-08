@@ -163,8 +163,7 @@ pub struct Tab {
     pub symbol: String,
     /// A plugin's state for this terminal, drawn before its title.
     pub indicator: Option<(u32, String)>,
-    /// Its program asked for attention while nobody watched: a dot after
-    /// the title until it is seen.
+    /// Its program asked for attention while nobody watched.
     pub waiting: bool,
     /// Work its program says it is doing: a line along the chip's foot.
     pub progress: Option<Meter>,

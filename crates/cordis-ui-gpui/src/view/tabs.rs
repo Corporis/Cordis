@@ -13,7 +13,7 @@ use super::drag::{chip_source, draggable_chip};
 use super::tab_shape::{Opening, selected_tab};
 use super::{ChromeEvent, ChromeView};
 use crate::icons::{Icon, Style, icon, named_symbol};
-use crate::paint::{HOVER_OPACITY, TITLE_LINE, hit, paint, rule};
+use crate::paint::{HOVER_OPACITY, TITLE_LINE, hit, paint, rule, tip};
 use cordis_ui::{Chrome, Meter, MeterTone, Placement, Rect, Tab};
 
 pub(super) struct TabKeyboard {
@@ -204,7 +204,7 @@ pub(super) fn tabs_menu_button(
         }),
     )
     .aria_label("Open Tabs")
-    .tooltip(crate::paint::tip("Open Tabs", ink))
+    .tooltip(tip("Open Tabs", ink))
     .relative()
     .flex()
     .flex_none()
@@ -295,10 +295,10 @@ fn chip(
 ) -> gpui::Div {
     let row = row(horizontal);
     let chip = div()
+        .debug_selector(move || format!("tab-chip-{index}"))
         .group(chip_group(index))
         .relative()
         .flex()
-        .flex_none()
         .flex_row()
         .items_center()
         .h(px(row))
@@ -308,19 +308,22 @@ fn chip(
         .child(tab_control(view, horizontal, close_slot(view, index, row, tab.selected, cx)))
         .children(tab.progress.map(|meter| meter_line(view, meter)));
     if horizontal {
-        return chip.pl(px(Chrome::SPACE_INSET)).pr(px(Chrome::SPACE_INLINE)).when(
-            tab.selected && view.ink.contrast.is_some(),
-            |chip| {
+        return chip
+            .min_w(px(Chrome::TAB_MIN_WIDTH))
+            .max_w(px(Chrome::TAB_MAX_WIDTH))
+            .pl(px(Chrome::SPACE_INSET))
+            .pr(px(Chrome::SPACE_INLINE))
+            .when(tab.selected && view.ink.contrast.is_some(), |chip| {
                 chip.child(
                     rule(horizontal, view.ink)
                         .id("contrast-tab-rule")
                         .debug_selector(|| "contrast-tab-rule".to_owned()),
                 )
-            },
-        );
+            });
     }
     // A column keeps its wash and edge rule.
-    chip.w(px(span))
+    chip.flex_none()
+        .w(px(span))
         .pl(px(Chrome::SPACE_GROUP))
         .pr(px(Chrome::SPACE_SMALL))
         .rounded(px(Chrome::ROW_RADIUS))
@@ -343,14 +346,18 @@ fn tab_face(
     let (color, alpha) =
         if tab.selected { (ink.text, ink.text_alpha) } else { (ink.subtle, ink.subtle_alpha) };
     let row = row(horizontal);
+    let mut label = tab.title.clone();
+    if let Some((_, status)) = &tab.indicator {
+        label.push_str(", ");
+        label.push_str(status);
+    }
+    if tab.waiting {
+        label.push_str(", Unread notification");
+    }
     let face = div()
         .id(("tab", index))
         .role(Role::Tab)
-        .aria_label(
-            tab.indicator
-                .as_ref()
-                .map_or_else(|| tab.title.clone(), |(_, label)| format!("{}, {label}", tab.title)),
-        )
+        .aria_label(label.clone())
         .aria_selected(tab.selected)
         .debug_selector(move || format!("tab-{index}"))
         .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -379,6 +386,8 @@ fn tab_face(
             }),
         )
         .flex()
+        .flex_auto()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .gap(px(Chrome::SPACE_INLINE))
@@ -412,13 +421,14 @@ fn tab_face(
     let title = match editing {
         // The field is the title, in the title's face (medium in the strip).
         Some(rename) => div()
-            .flex_none()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .when(view.workspace.caption_buttons, |field| {
                 if horizontal {
                     // Keep the chip's width steady while its text is edited.
                     field.w(px(Chrome::TAB_TITLE_WIDTH))
                 } else {
-                    field.flex().flex_1().min_w(px(0.0))
+                    field.flex().flex_1()
                 }
             })
             .text_size(px(Chrome::TITLE))
@@ -434,16 +444,17 @@ fn tab_face(
         }),
     };
     // A chip being renamed keeps the pointer for its field.
-    let face = if editing.is_some() { face } else { chip_source(face, index, view.ink.accent) };
-    let face =
-        if horizontal { face.child(title) } else { face.flex_1().min_w(px(0.0)).child(title) };
-    face.when(tab.waiting, |face| {
-        face.child(div().flex_none().size(px(WAITING_DOT)).rounded_full().bg(rgb(view.ink.accent)))
+    let face = if editing.is_some() {
+        face
+    } else {
+        chip_source(face, index, view.ink.accent).tooltip(tip(label, ink))
+    };
+    face.child(title).when(tab.waiting, |face| {
+        let bell = icon(view.symbols.as_deref(), Icon::Bell, Style::Accessory, color, alpha);
+        face.child(tab_control(view, horizontal, bell))
     })
 }
 
-/// The dot after a title whose program asked for attention unwatched.
-const WAITING_DOT: f32 = 6.0;
 /// The thickness of a chip's progress line.
 const METER_LINE: f32 = 2.0;
 
@@ -535,7 +546,6 @@ impl Element for UnclippedTabControl {
 fn title_text(title: &str, color: u32, alpha: f32, medium: bool) -> gpui::Div {
     let mut text = div()
         .min_w(px(0.0))
-        .max_w(px(Chrome::TAB_TITLE_WIDTH))
         .truncate()
         .text_size(px(Chrome::TITLE))
         .line_height(px(TITLE_LINE))

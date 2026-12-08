@@ -501,6 +501,44 @@ fn a_long_host_list_scrolls_without_moving_its_actions(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn horizontal_tabs_fit_their_titles_and_shrink_to_share_the_strip(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| {
+        let mut chrome = sample();
+        chrome.tabs = vec![
+            Tab::new("sh").selected(),
+            Tab::new("integration tests"),
+            Tab { waiting: true, ..Tab::new("production logs ".repeat(10)) },
+        ];
+        chrome
+    });
+    cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    cx.run_until_parked();
+    let short = cx.debug_bounds("tab-chip-0").unwrap().size.width;
+    let medium = cx.debug_bounds("tab-chip-1").unwrap().size.width;
+    let long = cx.debug_bounds("tab-chip-2").unwrap().size.width;
+    assert!(short < medium && medium < long, "{short:?}, {medium:?}, {long:?}");
+    assert_eq!(long, px(Chrome::TAB_MAX_WIDTH));
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.workspace.width = Chrome::WINDOW_MIN_WIDTH;
+            let unread = view.tabs[2].clone();
+            view.tabs.resize(6, unread);
+            cx.notify();
+        });
+    });
+    cx.simulate_resize(size(px(Chrome::WINDOW_MIN_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    cx.run_until_parked();
+    let chip = cx.debug_bounds("tab-chip-2").unwrap();
+    assert!(chip.size.width >= px(Chrome::TAB_MIN_WIDTH) && chip.size.width < long);
+    let close = cx.debug_bounds("close-2").unwrap();
+    assert_eq!(close.size.width, px(Chrome::ICON));
+    assert!(close.right() <= chip.right());
+    let strip = cx.debug_bounds("horizontal-tabs").unwrap();
+    assert!(cx.debug_bounds("tab-chip-5").unwrap().right() <= strip.right());
+}
+
+#[gpui::test]
 fn a_long_tab_strip_keeps_the_add_button_inside_the_window(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, _| {
         let mut chrome = sample();

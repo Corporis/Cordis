@@ -12,6 +12,7 @@ pub enum Icon {
     Photo,
 
     Terminal,
+    Bell,
     Close,
     Plus,
     ChevronDown,
@@ -84,7 +85,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::Audio,
         Self::Video,
         Self::Archive,
@@ -93,6 +94,7 @@ impl Icon {
         Self::Code,
         Self::Photo,
         Self::Terminal,
+        Self::Bell,
         Self::Close,
         Self::Plus,
         Self::ChevronDown,
@@ -157,6 +159,7 @@ impl Icon {
             Self::Code => "chevron.left.forwardslash.chevron.right",
             Self::Photo => "photo",
             Self::Terminal => "terminal",
+            Self::Bell => "bell",
             Self::Close => "xmark",
             Self::Plus => "plus",
             Self::ChevronDown => "chevron.down",
@@ -212,6 +215,7 @@ impl Icon {
             Self::Code => "icons/code.svg",
             Self::Photo => "icons/photo.svg",
             Self::Terminal => "icons/terminal.svg",
+            Self::Bell => "icons/bell.svg",
             Self::Close => "icons/close.svg",
             Self::Plus => "icons/plus.svg",
             Self::ChevronDown => "icons/chevron-down.svg",
@@ -268,6 +272,7 @@ impl Icon {
             Self::Code => include_bytes!("../icons/code.svg"),
             Self::Photo => include_bytes!("../icons/photo.svg"),
             Self::Terminal => include_bytes!("../icons/terminal.svg"),
+            Self::Bell => include_bytes!("../icons/bell.svg"),
             Self::Close => include_bytes!("../icons/close.svg"),
             Self::Plus => include_bytes!("../icons/plus.svg"),
             Self::ChevronDown => include_bytes!("../icons/chevron-down.svg"),

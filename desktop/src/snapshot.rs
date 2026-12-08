@@ -383,7 +383,12 @@ fn workspace(cx: &mut HeadlessAppContext, out: &std::path::Path) {
 fn tab_strip(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     use cordis_ui::Tab;
     let tabs = || {
-        vec![Tab::new("build"), Tab::new("logs"), Tab::new("Terminal").selected(), Tab::new("vim")]
+        vec![
+            Tab { waiting: true, ..Tab::new("release build for the staging environment") },
+            Tab::new("logs"),
+            Tab::new("Terminal").selected(),
+            Tab::new("vim"),
+        ]
     };
     for dark in [true, false] {
         let name = if dark { "tabs-dark" } else { "tabs-light" };
@@ -488,6 +493,7 @@ fn tokens(out: &std::path::Path) {
             "tab": Chrome::TAB, "status": Chrome::STATUS, "titlebar": Chrome::TITLEBAR,
             "trafficLights": Chrome::TRAFFIC_LIGHTS, "margin": Chrome::MARGIN,
             "tabTitleWidth": Chrome::TAB_TITLE_WIDTH, "tabRadius": Chrome::TAB_RADIUS,
+            "tabWidth": [Chrome::TAB_MIN_WIDTH, Chrome::TAB_MAX_WIDTH],
             "tabFillet": Chrome::TAB_FILLET, "tabSeparator": Chrome::TAB_SEPARATOR,
             "tabStripWash": Chrome::TAB_STRIP_WASH, "selectionOpacity": Chrome::SELECTION_OPACITY,
             "inspector": [Chrome::INSPECTOR_MIN, Chrome::INSPECTOR_IDEAL, Chrome::INSPECTOR_MAX],
