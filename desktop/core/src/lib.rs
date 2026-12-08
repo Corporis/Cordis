@@ -23,6 +23,7 @@ pub mod known_hosts;
 pub mod labels;
 pub mod library;
 pub mod live;
+pub mod locale;
 pub mod login;
 pub mod network;
 pub mod openssh;

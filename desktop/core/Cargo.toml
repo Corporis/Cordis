@@ -44,6 +44,9 @@ curve25519-dalek = { version = "5", default-features = false }
 salsa20 = "0.11"
 poly1305 = "0.9"
 getrandom = "0.4"
+# The person's language, for a shell's LANG (`locale`). cosmic-text's, in
+# the tree already.
+sys-locale = "0.3"
 
 # Web plugins run in Boa on platforms without a native page host.
 [target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]

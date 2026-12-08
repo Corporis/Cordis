@@ -42,10 +42,19 @@ pub(crate) use self::route::{route_label, tunnel_proxy};
 pub const TERM: &str = "xterm-256color";
 
 /// What a shell is told beside `TERM`, here and on a host: the embedded
-/// graphics backend, so that clients such as Codex enable Kitty graphics.
-/// `TERM` still describes the text capabilities.
+/// graphics backend, so that clients such as Codex enable Kitty graphics,
+/// and the person's language as a UTF-8 locale
+/// (`cordis_desktop_core::locale`). `TERM` still describes the text
+/// capabilities.
 pub(crate) fn environment() -> Vec<(String, String)> {
-    vec![("TERM_PROGRAM".into(), "cordis-ghostty".into()), ("COLORTERM".into(), "truecolor".into())]
+    let mut environment = vec![
+        ("TERM_PROGRAM".into(), "cordis-ghostty".into()),
+        ("COLORTERM".into(), "truecolor".into()),
+    ];
+    if let Some(lang) = cordis_desktop_core::locale::lang() {
+        environment.push(("LANG".into(), lang));
+    }
+    environment
 }
 pub const SCROLLBACK: usize = 10_000;
 
