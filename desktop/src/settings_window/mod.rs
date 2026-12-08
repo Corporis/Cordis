@@ -232,12 +232,12 @@ fn options(cx: &App) -> WindowOptions {
     let wanted = size(px(settings_metrics::WIDTH), px(settings_metrics::HEIGHT));
     let display = cx.primary_display();
     let extent = |size| {
-        if cfg!(windows) {
-            if let Some(display) = &display {
-                let work = display.visible_bounds().size;
-                let gpui::Size { width, height } = size;
-                return gpui::size(work.width.min(width), work.height.min(height));
-            }
+        if cfg!(windows)
+            && let Some(display) = &display
+        {
+            let work = display.visible_bounds().size;
+            let gpui::Size { width, height } = size;
+            return gpui::size(work.width.min(width), work.height.min(height));
         }
         size
     };

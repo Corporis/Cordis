@@ -71,12 +71,8 @@ impl Inner {
             Some(Query::Path(text)) => {
                 self.spawn(|this| Box::pin(async move { this.reveal_query(text).await }));
             }
-            Some(Query::Name(_)) => {
-                if self.open_selected() || !cfg!(windows) {
-                    self.close_find();
-                }
-            }
-            None => {}
+            Some(Query::Name(_)) if self.open_selected() || !cfg!(windows) => self.close_find(),
+            _ => {}
         }
     }
 

@@ -14,8 +14,10 @@ pub struct CaptionActions(pub fn(&Window, WindowControlArea));
 
 impl Global for CaptionActions {}
 
+type CaptionArea = (WindowControlArea, Bounds<Pixels>);
+
 /// Reports layout bounds to the Windows host for native caption hit testing.
-pub struct CaptionHitTest(pub fn(&Window, Option<(WindowControlArea, Bounds<Pixels>)>));
+pub struct CaptionHitTest(pub fn(&Window, Option<CaptionArea>));
 
 impl Global for CaptionHitTest {}
 

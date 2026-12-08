@@ -24,9 +24,11 @@ impl Anchor {
             align_right: false,
         }
     }
+    #[cfg(windows)]
     pub(crate) fn below(control: Bounds<Pixels>) -> Self {
         Self { control, above: false, align_right: true }
     }
+    #[cfg(windows)]
     pub(crate) fn button(rect: cordis_ui::Rect, above: bool) -> Self {
         Self {
             control: Bounds::new(

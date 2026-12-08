@@ -240,8 +240,7 @@ pub(super) fn status(
         let probe = anchor_probe(view, indices.clone(), anchor.clone(), None);
         let more = action(
             view,
-            "status-more",
-            "More status actions",
+            ("status-more", "More status actions"),
             Icon::ChevronUp,
             selected,
             move || {
@@ -263,8 +262,7 @@ pub(super) fn status(
     if view.workspace.settings {
         let settings = action(
             view,
-            "settings",
-            "Settings",
+            ("settings", "Settings"),
             Icon::Settings,
             view.settings_open,
             || Some(ChromeEvent::Settings),
@@ -313,8 +311,7 @@ fn accessory_group(buttons: Vec<(bool, Stateful<gpui::Div>)>, gap: f32) -> gpui:
 
 fn action(
     view: &ChromeView,
-    id: &'static str,
-    label: &'static str,
+    (id, label): (&'static str, &'static str),
     symbol: Icon,
     selected: bool,
     event: impl Fn() -> Option<ChromeEvent> + 'static,
