@@ -1,8 +1,8 @@
 //! One font catalogue for native hosts. Storage and native font discovery belong
 //! to the host; parsing, face identity and shaping belong to this crate.
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use glyphon::{FontSystem, fontdb};
+use glyphon::{FontSystem, SwashCache, fontdb};
 use sha2::{Digest, Sha256};
 
 const ALIAS_LANGUAGE: fontdb::Language = fontdb::Language::English_UnitedStates;
@@ -21,6 +21,37 @@ struct Catalogue {
     db: fontdb::Database,
     faces: Vec<FontFace>,
     generation: u64,
+    /// What every renderer of this generation shapes with, made when the
+    /// first one asks.
+    shaper: Option<Shaper>,
+}
+
+/// The font system and glyph rasterizer every renderer draws with.
+///
+/// cosmic-text caches inside a `FontSystem`: each face it has read, which
+/// faces answer a family, which carry a character. Building the answers
+/// reads font files from disk. A renderer with its own system paid that on
+/// its first frame, so a tab shown for the first time stalled the window
+/// while it looked for the fallback face of a `❯` another tab had already
+/// found. Shared, a face is read once for the process.
+#[derive(Clone)]
+pub(crate) struct Shaper(Arc<Mutex<Shaping>>);
+
+pub(crate) struct Shaping {
+    pub(crate) fonts: FontSystem,
+    /// Rasterized glyphs, keyed by face ids of `fonts`.
+    pub(crate) swash: SwashCache,
+}
+
+impl Shaper {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Shaping> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 fn lock_catalogue() -> std::sync::MutexGuard<'static, Catalogue> {
@@ -52,7 +83,7 @@ fn catalogue() -> &'static Mutex<Catalogue> {
         // families until they are installed beside the public family.
         install_identity_aliases(&mut db);
         let faces = published_faces(&db);
-        Mutex::new(Catalogue { db, faces, generation: 0 })
+        Mutex::new(Catalogue { db, faces, generation: 0, shaper: None })
     })
 }
 
@@ -99,6 +130,7 @@ pub fn register_font(data: Vec<u8>) -> Result<Vec<FontFace>, RenderError> {
             catalogue.db.push_face_info(face);
             catalogue.faces.push(record.clone());
             catalogue.generation += 1;
+            catalogue.shaper = None;
         }
         result.push(record);
     }
@@ -109,16 +141,35 @@ fn content_digest(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(crate) fn snapshot() -> (FontSystem, u64) {
-    let catalogue = lock_catalogue();
-    (
-        FontSystem::new_with_locale_and_db_and_fallback(
-            "en-US".into(),
-            catalogue.db.clone(),
-            crate::fallback::platform(),
-        ),
-        catalogue.generation,
+fn font_system(db: &fontdb::Database) -> FontSystem {
+    FontSystem::new_with_locale_and_db_and_fallback(
+        "en-US".into(),
+        db.clone(),
+        crate::fallback::platform(),
     )
+}
+
+/// The shaper of the catalogue as it stands, and its generation.
+pub(crate) fn shared() -> (Shaper, u64) {
+    let mut guard = lock_catalogue();
+    let catalogue = &mut *guard;
+    let db = &catalogue.db;
+    let shaper = catalogue
+        .shaper
+        .get_or_insert_with(|| {
+            Shaper(Arc::new(Mutex::new(Shaping {
+                fonts: font_system(db),
+                swash: SwashCache::new(),
+            })))
+        })
+        .clone();
+    (shaper, catalogue.generation)
+}
+
+/// A font system of the catalogue that no renderer shares: a test's own.
+#[cfg(test)]
+pub(crate) fn snapshot() -> FontSystem {
+    font_system(&lock_catalogue().db)
 }
 
 pub(crate) fn generation() -> u64 {
@@ -320,6 +371,16 @@ mod tests {
         let mut drawable = database_of(&tables);
         drop_undrawable_faces(&mut drawable);
         assert!(!drawable.is_empty(), "outlines present");
+    }
+
+    /// A tab shown for the first time finds the faces another tab already
+    /// read: one font system for the process, not one per renderer.
+    #[test]
+    fn every_renderer_of_a_catalogue_shapes_with_one_font_system() {
+        let (first, generation) = shared();
+        let (second, again) = shared();
+        assert_eq!(generation, again, "no test here registers a font");
+        assert!(first.same(&second));
     }
 
     #[test]

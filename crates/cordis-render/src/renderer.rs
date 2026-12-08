@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use glyphon::{
     Attrs, Buffer, Cache, Color, ColorMode, Family, FontSystem, Metrics, Resolution, Shaping,
-    Style, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, fontdb,
+    Style, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, fontdb,
 };
 
 use crate::draw::{DrawList, Rgba, TextRun};
@@ -390,8 +390,8 @@ pub struct TerminalRenderer {
     layout: crate::layout::LayoutCache,
     font_generation: u64,
     config: wgpu::SurfaceConfiguration,
-    fonts: FontSystem,
-    swash: SwashCache,
+    /// Shared with every renderer in the process ([`crate::fonts::Shaper`]).
+    shaper: crate::fonts::Shaper,
     atlas: TextAtlas,
     text: TextRenderer,
     viewport: Viewport,
@@ -575,7 +575,7 @@ impl TerminalRenderer {
         let viewport = Viewport::new(&device, &cache);
         let quads = QuadPipeline::new(&device, format);
 
-        let (fonts, font_generation) = crate::fonts::snapshot();
+        let (shaper, font_generation) = crate::fonts::shared();
         Ok(Self {
             #[cfg(feature = "diagnostics")]
             gpu_timers: (0..4).filter_map(|_| crate::diagnostics::GpuTimer::new(&device)).collect(),
@@ -585,7 +585,7 @@ impl TerminalRenderer {
             #[cfg(windows)]
             reconfigured_after_outdated: false,
             config,
-            fonts,
+            shaper,
             font_generation,
             layout: Default::default(),
             offscreen: None,
@@ -598,7 +598,6 @@ impl TerminalRenderer {
             padding: None,
             veil: 0.0,
             device_error,
-            swash: SwashCache::new(),
             atlas,
             text,
             viewport,
@@ -804,8 +803,12 @@ impl TerminalRenderer {
         }
 
         // Glyphs. One `Buffer` per run, placed by `left`/`top`. Unchanged
-        // runs keep the buffer shaped last frame.
-        self.sync_buffers(&list.texts);
+        // runs keep the buffer shaped last frame. The shared shaper is held
+        // only until the glyphs are in the atlas, never across the acquire.
+        let shaper = self.shaper.clone();
+        let mut held = shaper.lock();
+        let shaping = &mut *held;
+        self.sync_buffers(&mut shaping.fonts, &list.texts);
 
         // All fragments in a terminal row share the primary font's baseline.
         // Independently centering fallback fonts makes mixed text jump vertically.
@@ -820,7 +823,7 @@ impl TerminalRenderer {
                     return baseline;
                 }
                 let baseline =
-                    font_baseline(&mut self.fonts, run.font_size, run.height, &self.font_family);
+                    font_baseline(&mut shaping.fonts, run.font_size, run.height, &self.font_family);
                 self.baseline_cache = Some((key.0, key.1, baseline));
                 baseline
             })
@@ -849,13 +852,14 @@ impl TerminalRenderer {
             .prepare(
                 &self.device,
                 &self.queue,
-                &mut self.fonts,
+                &mut shaping.fonts,
                 &mut self.atlas,
                 &self.viewport,
                 areas,
-                &mut self.swash,
+                &mut shaping.swash,
             )
             .map_err(|error| RenderError::Surface(error.to_string()))?;
+        drop(held);
 
         let backgrounds_end = self.quads.instances.len() as u32;
         // Decorations use the same geometry on every platform.
@@ -1121,14 +1125,13 @@ impl TerminalRenderer {
 
     pub fn measure(&mut self, size: f32) -> Result<FontMetrics, RenderError> {
         if self.font_generation != crate::fonts::generation() {
-            (self.fonts, self.font_generation) = crate::fonts::snapshot();
+            (self.shaper, self.font_generation) = crate::fonts::shared();
             self.wide_face = None;
             self.layout.invalidate();
             self.baseline_cache = None;
             self.metrics_cache = None;
             self.buffer_keys.clear();
             self.buffers.clear();
-            self.swash = SwashCache::new();
             self.atlas = TextAtlas::with_color_mode(
                 &self.device,
                 &self.queue,
@@ -1142,29 +1145,33 @@ impl TerminalRenderer {
         {
             return Ok(metrics);
         }
-        let metrics =
-            measure_font(&mut self.fonts, size, &self.font_family, &self.wide_font_family)?;
+        let metrics = measure_font(
+            &mut self.shaper.lock().fonts,
+            size,
+            &self.font_family,
+            &self.wide_font_family,
+        )?;
         self.metrics_cache = Some((size.to_bits(), metrics));
         Ok(metrics)
     }
 
     /// Shapes only the runs whose text or metrics changed.
-    fn sync_buffers(&mut self, runs: &[TextRun]) {
+    fn sync_buffers(&mut self, fonts: &mut FontSystem, runs: &[TextRun]) {
         let mut old: std::collections::HashMap<BufferKey, Vec<Buffer>> = Default::default();
         for (key, buffer) in
             std::mem::take(&mut self.buffer_keys).into_iter().zip(std::mem::take(&mut self.buffers))
         {
             old.entry(key).or_default().push(buffer);
         }
-        let wide = self.wide_face.get_or_insert_with(|| {
-            wide_face(&self.fonts, &self.font_family, &self.wide_font_family)
-        });
+        let wide = self
+            .wide_face
+            .get_or_insert_with(|| wide_face(fonts, &self.font_family, &self.wide_font_family));
         for run in runs {
             let key = BufferKey::of(run);
             let buffer = old
                 .get_mut(&key)
                 .and_then(Vec::pop)
-                .unwrap_or_else(|| build_buffer(&mut self.fonts, run, &self.font_family, wide));
+                .unwrap_or_else(|| build_buffer(fonts, run, &self.font_family, wide));
             self.buffer_keys.push(key);
             self.buffers.push(buffer);
         }
@@ -1263,7 +1270,7 @@ fn build_buffer(fonts: &mut FontSystem, run: &TextRun, primary: &str, wide: &str
 
 #[cfg(test)]
 fn glyph_xs(text: &str, pitch: f32, height: f32) -> Vec<f32> {
-    let (mut fonts, _) = crate::fonts::snapshot();
+    let mut fonts = crate::fonts::snapshot();
     let run = TextRun {
         font_size: height / 1.2,
         cell_width: pitch,
@@ -1320,7 +1327,7 @@ fn unique_face_id_keeps_its_own_weight_when_the_run_is_bold() {
 
 #[test]
 fn a_missing_face_is_not_sized_from_a_fallback() {
-    let (mut fonts, _) = crate::fonts::snapshot();
+    let mut fonts = crate::fonts::snapshot();
     let error = measure_font(&mut fonts, 13.0, "Cordis Missing Face", "").unwrap_err();
     assert!(matches!(error, RenderError::Font(_)), "{error}");
     let error = measure_font(&mut fonts, 13.0, "", "Cordis Missing Face").unwrap_err();
@@ -1332,7 +1339,7 @@ fn a_missing_face_is_not_sized_from_a_fallback() {
 fn a_windows_emoji_face_keeps_the_grid_measurable_and_draws_color_emoji() {
     use glyphon::cosmic_text::SwashContent;
 
-    let (mut fonts, _) = crate::fonts::snapshot();
+    let mut fonts = crate::fonts::snapshot();
     let emoji = "Segoe UI Emoji";
     assert!(!covers(fonts.db(), emoji, WIDE_SAMPLE));
     let defaults = measure_font(&mut fonts, 19.5, "", "").unwrap();
@@ -1468,7 +1475,7 @@ fn wide_run(text: &str, bold: bool) -> TextRun {
 #[test]
 #[cfg(target_os = "macos")]
 fn chinese_is_one_face_at_one_size_whatever_the_primary() {
-    let (mut fonts, _) = crate::fonts::snapshot();
+    let mut fonts = crate::fonts::snapshot();
     for primary in ["", "Menlo", "Menlo-Regular"] {
         let wide = wide_face(&fonts, primary, "");
         for bold in [false, true] {
@@ -1493,7 +1500,7 @@ fn chinese_is_one_face_at_one_size_whatever_the_primary() {
 #[test]
 #[cfg(target_os = "macos")]
 fn a_latin_face_is_measured_beside_the_platforms_wide_one() {
-    let (mut fonts, _) = crate::fonts::snapshot();
+    let mut fonts = crate::fonts::snapshot();
     let chosen = measure_font(&mut fonts, 13.0, "Courier New", "").expect("measured");
     assert!(chosen.cell_width > 0.0);
     assert_eq!(wide_face(&fonts, "Courier New", "Songti SC"), "Songti SC");
