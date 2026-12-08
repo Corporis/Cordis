@@ -24,6 +24,7 @@ const SAMPLES: &[(&str, &str, u32)] = &[
     ("Arrows and marks", "→ ← ↑ ↓ ⇒ ✓ ✗ ✔ ✘ • … ★ ☆ ◆ ◇", 1),
     ("Prompts and agents", "❯ ❮ ➜ ◈ ⏺ ⎿ ⏵ ⏸ ⚡ ⚠ ⓘ", 1),
     ("Braille spinners", "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", 1),
+    ("Nerd Font icons", "\u{E0A0} \u{F07B} \u{F015} \u{E7A8} \u{EA60} \u{F0001} \u{F31B}", 1),
     // Drawn left to right, as every terminal does: shown, not laid out.
     ("Arabic", "مرحبا بالعالم", 1),
     ("Devanagari", "नमस्ते दुनिया", 1),

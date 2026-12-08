@@ -58,6 +58,16 @@ fn lock_catalogue() -> std::sync::MutexGuard<'static, Catalogue> {
     catalogue().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Symbols Nerd Font Mono 3.5.1 (`fonts/`, MIT; its icon sets' own licences
+/// beside it). The icons prompts, editors and file listers print — a git
+/// branch, a folder, a language's logo — sit in the private use area, where
+/// no system font draws them: shipped with the renderer, as Ghostty and
+/// WezTerm ship it, they are drawn without a patched font installed.
+const SYMBOLS: &[u8] = include_bytes!("../fonts/SymbolsNerdFontMono-Regular.ttf");
+
+/// The bundled face's family ([`SYMBOLS`]).
+pub(crate) const SYMBOLS_FAMILY: &str = "Symbols Nerd Font Mono";
+
 const MAX_FONT_BYTES: u64 = 128 * 1024 * 1024;
 
 fn catalogue() -> &'static Mutex<Catalogue> {
@@ -83,6 +93,8 @@ fn catalogue() -> &'static Mutex<Catalogue> {
         // families until they are installed beside the public family.
         install_identity_aliases(&mut db);
         let faces = published_faces(&db);
+        // After the faces a person picks from: this one is only looked in.
+        db.load_font_source(fontdb::Source::Binary(Arc::new(SYMBOLS)));
         Mutex::new(Catalogue { db, faces, generation: 0, shaper: None })
     })
 }

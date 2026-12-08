@@ -1308,6 +1308,11 @@ pub(crate) fn build_buffer(
 ///   unless the cluster asks for emoji (`U+FE0F`).
 /// - Text from a face other than the wide one, in two columns: emoji
 ///   ([`crate::fallback::EMOJI_FAMILIES`]).
+/// - An icon of the private use area from anywhere but the run's own face: a
+///   system font's private codes are its own (Wingdings' symbols sit on
+///   Font Awesome's), and a prompt's icons are Nerd Fonts'
+///   ([`crate::fonts::SYMBOLS_FAMILY`]). A patched font chosen for the run
+///   draws its own.
 fn redirects(
     fonts: &mut FontSystem,
     buffer: &Buffer,
@@ -1333,6 +1338,11 @@ fn redirects(
                     continue;
                 }
                 crate::fallback::EMOJI_FAMILIES
+            } else if cluster.chars().all(is_private_use)
+                && (glyph.glyph_id == 0 || !face_matches(fonts, glyph.font_id, &own))
+                && !face_matches(fonts, glyph.font_id, crate::fonts::SYMBOLS_FAMILY)
+            {
+                &[crate::fonts::SYMBOLS_FAMILY]
             } else if emoji && !cluster.contains('\u{FE0F}') {
                 crate::fallback::TEXT_SYMBOL_FAMILIES
             } else {
@@ -1358,6 +1368,11 @@ fn redirects(
 
 fn is_emoji(fonts: &FontSystem, id: fontdb::ID) -> bool {
     fonts.db().face(id).is_some_and(|face| crate::fallback::is_emoji_face(&face.post_script_name))
+}
+
+/// Codes Unicode leaves to fonts to agree on: the BMP's and planes 15 and 16.
+fn is_private_use(character: char) -> bool {
+    matches!(character, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{10FFFD}')
 }
 
 #[cfg(test)]
@@ -1386,6 +1401,49 @@ fn glyph_xs(text: &str, pitch: f32, height: f32) -> Vec<f32> {
         }
     }
     xs
+}
+
+/// A git branch, a folder, Rust's logo and a Material icon, as a prompt
+/// prints them: the bundled face draws each, whatever face the run is in,
+/// and none of them comes from a system font's private codes.
+#[test]
+fn nerd_font_icons_are_drawn_from_the_bundled_face() {
+    let mut fonts = crate::fonts::snapshot();
+    let icons = "\u{E0A0}\u{F07B}\u{E7A8}\u{F0001}";
+    let primaries: &[&str] = if cfg!(target_os = "macos") { &["", "Menlo"] } else { &[""] };
+    for primary in primaries {
+        let run = TextRun {
+            font_size: 26.0,
+            cell_width: 16.0,
+            x: 0.0,
+            y: 0.0,
+            width: 64.0,
+            height: 31.2,
+            text: icons.to_owned(),
+            color: Rgba::new(1.0, 1.0, 1.0, 1.0),
+            bold: false,
+            italic: false,
+            underline: false,
+            underline_color: None,
+            strikethrough: false,
+        };
+        let buffer = build_buffer(&mut fonts, &run, primary, "");
+        for line in buffer.layout_runs() {
+            for glyph in line.glyphs {
+                let icon = &line.text[glyph.start..glyph.end];
+                assert_ne!(glyph.glyph_id, 0, "{primary:?}: {icon:?} is a box");
+                assert!(
+                    face_matches(&fonts, glyph.font_id, crate::fonts::SYMBOLS_FAMILY),
+                    "{primary:?}: {icon:?} from {:?}",
+                    fonts.db().face(glyph.font_id).map(|face| &face.post_script_name)
+                );
+            }
+        }
+    }
+    assert!(
+        !crate::fonts::font_faces().iter().any(|face| face.family == crate::fonts::SYMBOLS_FAMILY),
+        "the bundled face is not one to pick"
+    );
 }
 
 #[test]

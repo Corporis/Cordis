@@ -24,6 +24,9 @@
 *.vt   -text -whitespace
 *.snap text eol=lf
 
+# Fonts shipped with the renderer.
+*.ttf  binary
+
 # Native artifacts are build outputs, never committed.
 *.dll  binary
 *.lib  binary
