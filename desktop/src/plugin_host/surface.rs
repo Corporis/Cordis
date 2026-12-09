@@ -307,7 +307,7 @@ pub(super) fn typed_line(line: &str) -> Vec<Input> {
 }
 
 fn control(letter: char) -> Input {
-    Input::Key { key: Key::Char(letter), modifiers: Modifiers::control() }
+    Input::chord(Key::Char(letter), Modifiers::control())
 }
 
 /// Whether `pane`'s input waits on an attachment. `false` when the window is gone.

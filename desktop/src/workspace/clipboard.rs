@@ -14,7 +14,10 @@
 //! image on the clipboard pastes them as ⌘V does; with text it stays the
 //! program's.
 
+use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use cordis_core::terminal::Input;
 use cordis_desktop_core::split::PaneId;
@@ -22,6 +25,10 @@ use gpui::{ClipboardEntry, ClipboardItem, Context, Image, ImageFormat, Keystroke
 
 use super::Desktop;
 use crate::cache;
+
+/// The multi-line paste question's checkbox.
+#[cfg(target_os = "macos")]
+const DONT_ASK_AGAIN: &str = "Don't Ask Again";
 
 /// What a paste carries. A file copy can also carry a text or image representation.
 #[derive(Debug, PartialEq)]
@@ -97,19 +104,28 @@ impl Desktop {
     pub(crate) fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match cx.read_from_clipboard().and_then(pasted) {
             #[cfg(target_os = "macos")]
-            Some(Pasted::Text(text)) if text.contains(['\r', '\n']) => {
+            Some(Pasted::Text(text))
+                if text.contains(['\r', '\n'])
+                    && cordis_desktop_core::quick::Preferences::load().confirm_paste =>
+            {
                 use cordis_desktop_core::dialog::{Dialog, Role};
 
                 let Some(pane) = self.shown() else { return };
                 let Some(live) = self.terminals.live(pane) else { return };
                 let session_id = live.session.id();
                 let dialog =
-                    Dialog::confirm("Paste multiple lines?", None, "Paste", Role::Confirm, vec![]);
+                    Dialog::confirm("Paste multiple lines?", None, "Paste", Role::Confirm, vec![])
+                        .with_suppression(DONT_ASK_AGAIN);
                 let answer = crate::platform::ask(window, &dialog);
                 cx.spawn(async move |this, cx| {
                     let Ok(Some(reply)) = answer.await else { return };
                     if dialog.affirms(&reply) {
-                        let _ = this.update(cx, |this, _| {
+                        let _ = this.update(cx, |this, cx| {
+                            // Ticked and pasted: the next paste is not asked
+                            // about. Settings ▸ General turns it back on.
+                            if reply.suppressed {
+                                this.update_window_prefs(|prefs| prefs.confirm_paste = false, cx);
+                            }
                             if this.shown() == Some(pane)
                                 && this
                                     .terminals
@@ -185,19 +201,46 @@ impl Desktop {
         }
         let Some(connection) = self.plugins.file_connection(pane) else { return };
         let name = name.unwrap_or_else(cache::folder_name);
+        // The tab's foot shows how much has gone, in an upload's colour.
+        let total: u64 =
+            sources.iter().filter_map(|path| fs::metadata(path).ok()).map(|meta| meta.len()).sum();
+        let done = Arc::new(AtomicU64::new(0));
+        let report = Arc::clone(&done);
         let sent = self.runtime.spawn(async move {
             let files = connection.files().await?;
-            cache::send_pasted(&files, &name, &sources).await.map_err(|error| error.to_string())
+            let sent = move |bytes| report.store(bytes, Ordering::Relaxed);
+            cache::send_pasted(&files, &name, &sources, sent)
+                .await
+                .map_err(|error| error.to_string())
         });
         cx.spawn_in(window, async move |this, cx| {
+            while !sent.is_finished() {
+                let percent = sending_percent(done.load(Ordering::Relaxed), total);
+                let _ = this.update(cx, |this, cx| this.sending_progress(pane, Some(percent), cx));
+                cx.background_executor().timer(SENDING_TICK).await;
+            }
             let sent = sent.await.unwrap_or_else(|error| Err(error.to_string()));
-            let _ = this.update_in(cx, |this, window, _| match sent {
-                Ok(paths) => this.paste_paths(pane, &paths),
-                Err(error) => this.notice("Could Not Paste", &error, window),
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.sending_progress(pane, None, cx);
+                match sent {
+                    Ok(paths) => this.paste_paths(pane, &paths),
+                    Err(error) => this.notice("Could Not Paste", &error, window),
+                }
             });
         })
         .detach();
     }
+}
+
+/// How often a paste on its way redraws its tab's progress line.
+const SENDING_TICK: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// `done` of `total` bytes as a chip's percent; an empty paste is done.
+fn sending_percent(done: u64, total: u64) -> u8 {
+    if total == 0 {
+        return 100;
+    }
+    (done.min(total) * 100 / total) as u8
 }
 
 #[cfg(test)]
@@ -205,6 +248,14 @@ mod tests {
     use gpui::{ExternalPaths, Modifiers};
 
     use super::*;
+
+    #[test]
+    fn a_paste_on_its_way_is_a_percent_of_its_bytes() {
+        assert_eq!(sending_percent(0, 400), 0);
+        assert_eq!(sending_percent(100, 400), 25);
+        assert_eq!(sending_percent(900, 400), 100, "a file that grew is done, not past it");
+        assert_eq!(sending_percent(0, 0), 100);
+    }
 
     #[test]
     fn a_finder_copy_pastes_its_files_not_their_names() {

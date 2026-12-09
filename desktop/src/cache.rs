@@ -131,11 +131,13 @@ pub(crate) async fn sweep_there(files: &RemoteFiles, now: DateTime<Local>) {
 }
 
 /// Sends `sources` from here into a new paste folder named `name` on the
-/// far side; the paths there they arrived at.
+/// far side; the paths there they arrived at. `sent` hears the bytes sent
+/// so far, all the files together.
 pub(crate) async fn send_pasted(
     files: &RemoteFiles,
     name: &str,
     sources: &[PathBuf],
+    sent: impl Fn(u64) + Send + Sync + Clone + 'static,
 ) -> Result<Vec<String>, FileError> {
     let home = files.home().await?;
     let home = home.trim_end_matches('/');
@@ -149,6 +151,7 @@ pub(crate) async fn send_pasted(
         files.make_private_directory(directory).await?;
     }
     let mut arrived = Vec::new();
+    let mut before = 0;
     for source in sources {
         let file = source.file_name().map_or_else(
             || cordis_plugin::text::FALLBACK_FILE_NAME.to_owned(),
@@ -156,7 +159,18 @@ pub(crate) async fn send_pasted(
         );
         let target = format!("{folder}/{file}");
         let source = source.display().to_string();
-        files.upload(&source, &target, false, |_| {}, &CancellationToken::new()).await?;
+        let report = sent.clone();
+        let moved = files
+            .upload(
+                &source,
+                &target,
+                false,
+                move |bytes| report(before + bytes),
+                &CancellationToken::new(),
+            )
+            .await?;
+        before += moved;
+        sent(before);
         arrived.push(target);
     }
     Ok(arrived)

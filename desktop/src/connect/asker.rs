@@ -72,10 +72,7 @@ mod asker_tests {
         assert_eq!(reply.as_mut().poll(&mut cx), Poll::Pending);
         let question = inbox.try_recv().unwrap();
         question.shown.send(()).unwrap();
-        question
-            .answer
-            .send(Some(Reply { action: 1, values: vec!["test password".into()] }))
-            .unwrap();
+        question.answer.send(Some(Reply::new(1, vec!["test password".into()]))).unwrap();
         let Poll::Ready(Some(answer)) = reply.as_mut().poll(&mut cx) else {
             panic!("the UI task did not receive the answer");
         };
@@ -99,7 +96,7 @@ mod asker_tests {
             tokio::time::sleep(limit * 3).await;
             assert!(!queued.is_finished());
             question.shown.send(()).unwrap();
-            question.answer.send(Some(Reply { action: 1, values: vec!["late".into()] })).unwrap();
+            question.answer.send(Some(Reply::new(1, vec!["late".into()]))).unwrap();
             assert_eq!(queued.await.unwrap().unwrap().values, ["late"]);
 
             // Shown and left alone, it does run out.

@@ -18,7 +18,7 @@ pub(super) fn bar(
     phone: Phone,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let order = if view.phone.key_order.is_empty() {
         cordis_ui::phone::bar_order(&[])
     } else {
@@ -62,7 +62,7 @@ fn key_button(
     place: Rect,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let held = match key {
         BarKey::Control => view.phone.held.control,
         BarKey::Option => view.phone.held.option,

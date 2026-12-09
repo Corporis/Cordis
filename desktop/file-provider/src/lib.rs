@@ -418,7 +418,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_folder_is_listed_written_renamed_and_emptied() {
-        let files = Connection::Local.files().await.unwrap();
+        let files = Connection::Local(Default::default()).files().await.unwrap();
         let home = scratch("home");
         let here = scratch("here");
         let source = format!("{here}/note.txt");

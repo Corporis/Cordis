@@ -91,6 +91,27 @@ pub fn wants_menu_bar(
     has_window && (holding_for_hide || (enabled && preference))
 }
 
+/// What a row of the menu-bar icon's menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusAction {
+    ShowMain,
+    Settings,
+    Quit,
+}
+
+/// The menu-bar icon's right-click menu, top to bottom: the window,
+/// Settings, and Quit under a separator (`None`). Summoned, the first row
+/// is the way back to the window's own place.
+pub fn status_menu(summoned: bool) -> [Option<(StatusAction, &'static str)>; 4] {
+    let show = if summoned { "Return to Main Window" } else { "Show Main Window" };
+    [
+        Some((StatusAction::ShowMain, show)),
+        Some((StatusAction::Settings, "Settings…")),
+        None,
+        Some((StatusAction::Quit, "Quit Cordis")),
+    ]
+}
+
 /// Dock and the application menu terminate the process directly. Ask first
 /// when the workspace window is up and this quit was not already confirmed.
 /// No window yet — launch failed — and there is nothing to ask about.
@@ -246,6 +267,12 @@ pub struct Preferences {
     pub terminal: TerminalAppearance,
     /// Kept apart from `terminal`, which is copied into every pane.
     pub fonts: TerminalFonts,
+    /// Settings ▸ General ▸ Option as Meta.
+    pub option_key: crate::option_key::OptionKey,
+    /// Settings ▸ General ▸ Confirm Multi-line Paste: text with a line
+    /// break is asked about before it is typed. On until a person ticks
+    /// Don't Ask Again.
+    pub confirm_paste: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -317,10 +344,12 @@ impl Default for Preferences {
             key_bar: Vec::new(),
             key_bindings: None,
             quit_after_last_tab: false,
+            confirm_paste: true,
             handoff: false,
             handoff_tunnel: String::new(),
             terminal: TerminalAppearance::default(),
             fonts: TerminalFonts::default(),
+            option_key: crate::option_key::OptionKey::default(),
         }
     }
 }
@@ -425,6 +454,11 @@ impl Preferences {
             .trim()
             .to_owned();
         prefs.reopen_tabs = value.get("reopenTabs").and_then(Value::as_bool) == Some(true);
+        prefs.confirm_paste =
+            value.get("confirmMultilinePaste").and_then(Value::as_bool) != Some(false);
+        if let Some(option) = value.get("optionAsMeta").and_then(Value::as_str) {
+            prefs.option_key = crate::option_key::OptionKey::parse(option);
+        }
         prefs.key_bar = value
             .get("keyBar")
             .and_then(Value::as_array)
@@ -492,6 +526,8 @@ impl Preferences {
             "handoffTunnel": self.handoff_tunnel,
             "historyLines": self.history_lines,
             "reopenTabs": self.reopen_tabs,
+            "confirmMultilinePaste": self.confirm_paste,
+            "optionAsMeta": self.option_key.stored(),
             "keyBar": self.key_bar,
             "keyBindings": self.key_bindings,
             "terminal": {
@@ -713,6 +749,28 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_bar_icons_menu_offers_the_window_settings_and_quit() {
+        let rows = status_menu(false);
+        let actions: Vec<_> = rows.iter().map(|row| row.map(|(action, _)| action)).collect();
+        assert_eq!(
+            actions,
+            [
+                Some(StatusAction::ShowMain),
+                Some(StatusAction::Settings),
+                None,
+                Some(StatusAction::Quit)
+            ],
+            "Settings sits with the window, and Quit apart under the separator"
+        );
+        assert_eq!(rows[0].map(|(_, title)| title), Some("Show Main Window"));
+        assert_eq!(rows[1].map(|(_, title)| title), Some("Settings…"));
+        // Summoned, the first row is the way back; the rest does not change.
+        let summoned = status_menu(true);
+        assert_eq!(summoned[0].map(|(_, title)| title), Some("Return to Main Window"));
+        assert_eq!(summoned[1..], rows[1..]);
+    }
+
+    #[test]
     fn closing_the_summon_only_dismisses_it() {
         // Summoned, the close button puts the overlay away and nothing else:
         // the window goes back as it was, the app neither hides nor quits.
@@ -775,5 +833,22 @@ mod tests {
         assert_eq!(prefs.summoned_size(), None);
         let again = Preferences::parse(&Preferences::default().to_json());
         assert_eq!(again, Preferences::default());
+    }
+
+    #[test]
+    fn a_multi_line_paste_is_asked_about_until_turned_off() {
+        assert!(Preferences::parse("{}").confirm_paste);
+        let off = Preferences { confirm_paste: false, ..Preferences::default() };
+        assert!(!Preferences::parse(&off.to_json()).confirm_paste);
+        assert!(Preferences::parse(&Preferences::default().to_json()).confirm_paste);
+    }
+
+    #[test]
+    fn option_as_meta_is_kept_and_starts_automatic() {
+        use crate::option_key::OptionKey;
+        assert_eq!(Preferences::parse("{}").option_key, OptionKey::Automatic);
+        let left = Preferences { option_key: OptionKey::Left, ..Preferences::default() };
+        assert!(left.to_json().contains(r#""optionAsMeta":"left""#));
+        assert_eq!(Preferences::parse(&left.to_json()).option_key, OptionKey::Left);
     }
 }

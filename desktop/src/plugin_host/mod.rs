@@ -179,9 +179,8 @@ impl Plugins {
         cx: &mut Context<Desktop>,
     ) -> Self {
         let store = open_store(&registry);
-        let ink = cordis_ui_gpui::panel_ink(window, cx);
-        let panel = cx.new(|_| PanelView::new(ink, platform::symbols()));
-        let menu = cx.new(|_| MenuView::new(ink, platform::symbols()));
+        let panel = cx.new(|cx| PanelView::new(platform::symbols(), cx));
+        let menu = cx.new(|cx| MenuView::new(platform::symbols(), cx));
         let events = cx.subscribe(&panel, |this, _, event: &PanelEvent, cx| {
             this.panel_event(event.clone(), cx);
         });
@@ -380,8 +379,8 @@ impl Plugins {
 
     /// Every enabled plugin still at work, as its Live Activity shows it.
     fn living(&self) -> Vec<cordis_desktop_core::live::Live> {
-        /// The system's blue, for a plugin whose bands carry no colour.
-        const ACCENT: u32 = 0x0A84FF;
+        // The system's blue, for a plugin whose bands carry no colour.
+        use cordis_ui::ink::system::BLUE as ACCENT;
         self.enabled()
             .into_iter()
             .filter_map(|plugin| {

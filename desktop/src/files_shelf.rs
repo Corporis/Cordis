@@ -210,18 +210,36 @@ impl FileShelf for SessionFiles {
         })
     }
 
-    fn remove(&self, path: String) -> BoxFuture<Result<(), String>> {
+    fn remove(
+        &self,
+        path: String,
+        transfer: Arc<Transfer>,
+    ) -> BoxFuture<Result<(), TransferError>> {
         let this = self.clone();
         Box::pin(async move {
             let files = this.files().await?;
+            let (progress, cancellation) = reporting(&transfer);
             let removed = match files.lstat(&path).await {
                 Ok(entry) if entry.kind == RemoteKind::Directory => {
-                    files.remove_tree(&path, &CancellationToken::new()).await.map(|_| ())
+                    // Counted first, so the row says how far through it is.
+                    match files.count_tree(&path, &cancellation).await {
+                        Ok(total) => {
+                            transfer.expect(total);
+                            files
+                                .remove_tree_reporting(&path, &cancellation, &progress)
+                                .await
+                                .map(|_| ())
+                        }
+                        Err(error) => Err(error),
+                    }
                 }
-                Ok(_) => files.remove(&path).await,
+                Ok(_) => {
+                    transfer.expect(1);
+                    files.remove(&path).await.map(|()| progress(1))
+                }
                 Err(error) => Err(error),
             };
-            removed.map_err(|error| this.explain(&files, error))
+            removed.map_err(|error| this.refuse(&files, error))
         })
     }
 

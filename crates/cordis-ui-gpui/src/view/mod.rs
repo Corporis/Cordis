@@ -36,6 +36,7 @@ use crate::paint::{SYSTEM_FONT, at, bar, drag_strip, hairline, paint};
 use cordis_ui::{Chrome, Icon, Kind, Placement, Rect, Side, Tab, Workspace, layout};
 pub use drag::Dragging;
 use drag::{canvas_target, column_handles, follow_columns};
+use gpui::App;
 use host_picker::host_picker;
 pub use host_picker::{Picker, host_picker_frame};
 #[cfg(windows)]
@@ -48,87 +49,8 @@ use status::status;
 use tab_shape::{Opening, SelectedTabFill, strip_ground};
 use tabs::{chips, plus, tab_row};
 
-/// Ink the host supplies. Chrome follows the platform's semantic colours, so
-/// this crate does not freeze a light or dark palette of its own.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ink {
-    pub text: u32,
-    pub subtle: u32,
-    pub separator: u32,
-    pub accent: u32,
-    pub surface: u32,
-    pub presence: u32,
-    /// `Theme.warning`: a terminal that is down.
-    pub warning: u32,
-    /// `Theme.danger`: what failed, and a destructive verb.
-    pub danger: u32,
-    pub text_alpha: f32,
-    pub subtle_alpha: f32,
-    pub separator_alpha: f32,
-    /// Selection and disabled colours supplied by a system contrast theme.
-    pub contrast: Option<Contrast>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Contrast {
-    pub selection: u32,
-    pub selected_text: u32,
-    pub disabled: u32,
-}
-
-impl Ink {
-    /// Shared chrome roles for the appearance reported by the window.
-    pub fn for_appearance(appearance: gpui::WindowAppearance) -> Self {
-        Self::for_dark(is_dark(appearance))
-    }
-
-    /// The same roles drawn on `surface`: a workspace's chrome sits on its
-    /// theme's background, so its bars, menus and notices are the terminal's
-    /// colours rather than the system's grey.
-    pub fn on(self, surface: u32) -> Self {
-        Self { surface, ..self }
-    }
-
-    /// Keep foregrounds legible as the tint over Windows glass fades.
-    pub fn over_windows_glass(mut self, opacity: f32) -> Self {
-        if cfg!(windows) && self.contrast.is_none() {
-            let lift = ((1.0 - opacity) * 2.0).clamp(0.0, 1.0);
-            self.text_alpha += (1.0 - self.text_alpha) * 0.8 * lift;
-            self.subtle_alpha += (1.0 - self.subtle_alpha) * 0.6 * lift;
-        }
-        self
-    }
-
-    /// Shared chrome roles, light or dark.
-    pub fn for_dark(dark: bool) -> Self {
-        let foreground = if dark { 0xFFFFFF } else { 0x000000 };
-        Self {
-            text: foreground,
-            subtle: foreground,
-            separator: foreground,
-            accent: 0x007AFF,
-            surface: if dark { 0x1E1E1E } else { 0xF5F5F7 },
-            presence: if dark { 0x30D158 } else { 0x20823B },
-            warning: if dark { 0xFF9F0A } else { 0x9A5500 },
-            danger: if dark { 0xFF453A } else { 0xBB211B },
-            text_alpha: 0.85,
-            subtle_alpha: if dark { 0.55 } else { 0.62 },
-            separator_alpha: 0.10,
-            contrast: None,
-        }
-    }
-
-    /// A tone's colour and opacity: secondary, green, orange and red.
-    pub fn tone(&self, tone: cordis_ui::Tone) -> (u32, f32) {
-        use cordis_ui::Tone;
-        match tone {
-            Tone::Secondary => (self.subtle, self.subtle_alpha),
-            Tone::Success => (self.presence, 1.0),
-            Tone::Warning => (self.warning, 1.0),
-            Tone::Danger => (self.danger, 1.0),
-        }
-    }
-}
+/// The chrome's roles, as the host resolved them (`cordis_ui::ink`).
+pub use cordis_ui::ink::{Contrast, Ink};
 
 /// Whether the window draws dark.
 pub fn is_dark(appearance: gpui::WindowAppearance) -> bool {
@@ -340,15 +262,6 @@ pub struct ChromeView {
     pub presence: Presence,
     pub host_open: bool,
     pub settings_open: bool,
-    pub ink: Ink,
-    /// Frosted Glass: the bars leave their fill clear so the window's one
-    /// backdrop shows through (`WorkspaceMaterial`). The host decides it,
-    /// Reduce Transparency and Increase Contrast included.
-    pub glass: bool,
-    /// Over glass, how much of the terminal's own background the grid
-    /// paints (`window.backgroundOpacity`): what a popover is filled with,
-    /// so it is the window's material and not a slab on it.
-    pub glass_opacity: f32,
     /// The platform's symbols. `None` draws the bundled stand-ins.
     pub symbols: Option<Arc<dyn Symbols>>,
     /// The selected terminal's state on the host bar.
@@ -412,46 +325,62 @@ impl ChromeView {
     const MIN_GLASS_BAR_OPACITY: f32 = 0.77;
     const MIN_GLASS_TAB_TITLE_OPACITY: f32 = 0.66;
 
+    /// The chrome's ink: the app's style ([`crate::tokens`]), read as it
+    /// draws, never kept.
+    pub fn ink(&self, cx: &App) -> Ink {
+        crate::tokens(cx).chrome
+    }
+
+    /// Frosted Glass: the bars leave their fill clear so the window's one
+    /// backdrop shows through (`WorkspaceMaterial`). Reduce Transparency
+    /// and Increase Contrast have already had their say.
+    pub fn glass(&self, cx: &App) -> bool {
+        crate::tokens(cx).glass.is_some()
+    }
+
+    /// Over glass, how much of the terminal's own background the grid
+    /// paints (`window.backgroundOpacity`): what a popover is filled with,
+    /// so it is the window's material and not a slab on it.
+    pub fn glass_opacity(&self, cx: &App) -> f32 {
+        crate::tokens(cx).glass.unwrap_or(1.0)
+    }
+
     /// The foreground used by the workspace chrome and its floating panels.
-    pub fn chrome_ink(&self) -> Ink {
-        if self.workspace.caption_buttons && self.glass {
-            self.ink.over_windows_glass(self.glass_opacity)
-        } else {
-            self.ink
-        }
+    pub fn chrome_ink(&self, cx: &App) -> Ink {
+        if self.workspace.caption_buttons { crate::tokens(cx).panel() } else { self.ink(cx) }
     }
 
     /// What the workspace bars and the Windows inspector are filled with.
-    pub fn bar_fill(&self) -> gpui::Rgba {
-        if self.glass {
-            self.glass_tint(Self::MIN_GLASS_BAR_OPACITY)
+    pub fn bar_fill(&self, cx: &App) -> gpui::Rgba {
+        if self.glass(cx) {
+            self.glass_tint(Self::MIN_GLASS_BAR_OPACITY, cx)
         } else {
-            paint(self.ink.surface, 1.0)
+            paint(self.ink(cx).surface, 1.0)
         }
     }
 
-    fn glass_tint(&self, minimum: f32) -> gpui::Rgba {
-        let opacity = self.glass_opacity;
+    fn glass_tint(&self, minimum: f32, cx: &App) -> gpui::Rgba {
+        let opacity = self.glass_opacity(cx);
         // The workspace already paints its tint under the chrome. Add just enough
         // of the same colour to keep text readable over an opposite backdrop.
         let alpha = if cfg!(windows)
             && self.workspace.caption_buttons
-            && self.ink.contrast.is_none()
+            && self.ink(cx).contrast.is_none()
             && opacity < minimum
         {
             (minimum - opacity) / (1.0 - opacity)
         } else {
             0.0
         };
-        paint(self.ink.surface, alpha)
+        paint(self.ink(cx).surface, alpha)
     }
 
-    fn tab_strip_wash(&self) -> gpui::Rgba {
-        let wash = paint(self.ink.text, Chrome::TAB_STRIP_WASH);
-        if !self.glass {
+    fn tab_strip_wash(&self, cx: &App) -> gpui::Rgba {
+        let wash = paint(self.ink(cx).text, Chrome::TAB_STRIP_WASH);
+        if !self.glass(cx) {
             return wash;
         }
-        let tint = self.glass_tint(Self::MIN_GLASS_BAR_OPACITY);
+        let tint = self.glass_tint(Self::MIN_GLASS_BAR_OPACITY, cx);
         // Composite the wash and tint into one paint so the selected tab can
         // leave a hole through both to the terminal backdrop.
         let alpha = wash.a + tint.a * (1.0 - wash.a);
@@ -460,50 +389,26 @@ impl ChromeView {
 
     /// What the selected horizontal tab is filled with. The Windows glass tab
     /// shares the workspace backdrop and may tint the area behind its title.
-    fn selected_tab_fill(&self) -> SelectedTabFill {
-        if cfg!(windows) && self.workspace.caption_buttons && self.glass {
-            return SelectedTabFill::Backdrop(self.glass_tint(Self::MIN_GLASS_TAB_TITLE_OPACITY));
+    fn selected_tab_fill(&self, cx: &App) -> SelectedTabFill {
+        if cfg!(windows) && self.workspace.caption_buttons && self.glass(cx) {
+            return SelectedTabFill::Backdrop(
+                self.glass_tint(Self::MIN_GLASS_TAB_TITLE_OPACITY, cx),
+            );
         }
         SelectedTabFill::Surface(paint(
-            self.ink.surface,
-            if self.glass { self.glass_opacity } else { 1.0 },
+            self.ink(cx).surface,
+            if self.glass(cx) { self.glass_opacity(cx) } else { 1.0 },
         ))
     }
 
-    /// What a popover — the host picker, a note — is filled with: the
-    /// surface, as translucent over glass as the terminal's background, so
-    /// the window's backdrop shows through it as it does through the grid.
-    pub fn popover_fill(&self) -> gpui::Rgba {
-        crate::menu::menu_fill(self.ink, self.glass, self.glass_opacity)
-    }
-
-    /// Retints the chrome and its open host search when the workspace material changes.
-    pub fn set_glass(&mut self, opacity: Option<f32>, cx: &mut Context<Self>) {
-        self.glass = opacity.is_some();
-        self.glass_opacity = opacity.unwrap_or(1.0);
-        self.retint_picker(cx);
-        cx.notify();
+    /// What a popover — the host picker, a note — is filled with: a card
+    /// inside the window ([`crate::menu::surface_fill`]).
+    pub fn popover_fill(&self, cx: &App) -> gpui::Rgba {
+        crate::menu::surface_fill(&crate::tokens(cx), crate::menu::Layer::InWindow)
     }
 
     pub fn status_anchor(&self, index: usize) -> Option<Rect> {
         self.status_ribbons.anchors.borrow().get(&index).copied()
-    }
-
-    /// Applies a theme change to the chrome and its open editors.
-    pub fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
-        self.ink = ink;
-        if let Some(rename) = &self.renaming {
-            rename.field.update(cx, |field, cx| field.set_ink(ink, cx));
-        }
-        self.retint_picker(cx);
-        cx.notify();
-    }
-
-    fn retint_picker(&self, cx: &mut Context<Self>) {
-        if let Some((field, _)) = &self.picker.search {
-            let ink = self.chrome_ink();
-            field.update(cx, |field, cx| field.set_ink(ink, cx));
-        }
     }
 
     /// The chip at `index` becomes a field holding `seed`, selected
@@ -515,10 +420,7 @@ impl ChromeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ink = self.ink;
-        let field = cx.new(|cx| {
-            TextField::new(seed, ink.text, ink.accent, window, cx).with_contrast(ink.contrast)
-        });
+        let field = cx.new(|cx| TextField::new(seed, window, cx));
         let events = cx.subscribe_in(&field, window, move |this, _, event: &FieldEvent, _, cx| {
             // A rename reports when it ends, not as it is typed.
             let ended = match event {
@@ -587,7 +489,7 @@ impl Render for ChromeView {
             return phone::render(self, phone, window, cx).into_any_element();
         }
         let frame = layout(&self.workspace, &self.tabs);
-        let ink = self.ink;
+        let ink = self.ink(cx);
         let width = self.workspace.width;
         let strip = frame.region(Kind::TabStrip);
         let column = frame.region(Kind::TabSidebar);
@@ -643,7 +545,7 @@ fn titlebar(
     window: &Window,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let width = view.workspace.width;
     view.status_ribbons.anchors.borrow_mut().clear();
     let mut row = div()
@@ -672,7 +574,7 @@ fn titlebar(
                     && view.tab_scroll.overflow == Some(Placement::Horizontal))
                 .then(|| tabs::tabs_menu_button(view, Placement::Horizontal, cx).self_end()),
             );
-        strip_ground(&opening, view.tab_strip_wash(), line).into_any_element()
+        strip_ground(&opening, view.tab_strip_wash(cx), line).into_any_element()
     } else {
         hairline(width, false, line).into_any_element()
     };
@@ -695,13 +597,13 @@ fn titlebar(
         ))
     };
     bar(0.0, width, height)
-        .when(!horizontal || !view.glass, |bar| bar.bg(view.bar_fill()))
+        .when(!horizontal || !view.glass(cx), |bar| bar.bg(view.bar_fill(cx)))
         .child(ground)
         .child(row)
 }
 
 fn app_menu(view: &ChromeView, height: f32, cx: &mut Context<ChromeView>) -> impl IntoElement {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     div()
         .flex_none()
         .flex()
@@ -722,11 +624,11 @@ fn app_menu(view: &ChromeView, height: f32, cx: &mut Context<ChromeView>) -> imp
             .flex()
             .items_center()
             .justify_center()
-            .size(px(26.0))
+            .size(px(Chrome::APP_MENU_BUTTON))
             .child(
                 gpui::svg()
                     .path(Icon::Menu.path())
-                    .size(px(14.0))
+                    .size(px(Chrome::APP_MENU_GLYPH))
                     .text_color(paint(ink.subtle, ink.subtle_alpha)),
             ),
         )
@@ -734,7 +636,7 @@ fn app_menu(view: &ChromeView, height: f32, cx: &mut Context<ChromeView>) -> imp
 
 fn sidebar(view: &ChromeView, column: Rect, cx: &mut Context<ChromeView>) -> gpui::Div {
     at(column)
-        .bg(view.bar_fill())
+        .bg(view.bar_fill(cx))
         .flex()
         .flex_col()
         .child(tabs::keyboard_tabs(

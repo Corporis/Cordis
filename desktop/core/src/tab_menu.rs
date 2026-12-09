@@ -2,10 +2,12 @@
 //!
 //! A chip's: New Terminal; the tab's terminals,
 //! the focused one checked; the four splits and Join All Splits; Rename
-//! Terminal; Close Terminal. The terminal's own, on a right click
-//! (`TabSet.terminalMenu`, `KeyCaptureView.menu`): Switch Terminal; New
-//! Terminal and New Tab; the splits; Rename and Close; and, over a link,
-//! what the link offers. The platform draws them (`platform::menu`).
+//! Terminal; Close Terminal. The terminal's own, on a right click, is
+//! short: what a link under the pointer offers; Copy and Paste; Split
+//! Right and Split Down; each plugin's commands under its name; and what
+//! the system offers every app's text — AutoFill, Dictation, Emoji &
+//! Symbols. Managing terminals is the chip's. A phone's is its own
+//! (`phone_menu`). The platform draws them (`platform::menu`).
 
 use crate::split::{Direction, PaneId};
 use crate::workspaces::Workspaces;
@@ -28,6 +30,8 @@ pub enum Choice {
     Plugin(u16),
     /// Index into [`Menu::file`]: a plugin's offer for a printed path.
     Link(u16),
+    /// Index into [`Menu::system`]: an item the system offers.
+    System(u16),
 }
 
 /// What a plugin will do with the path under the pointer.
@@ -42,8 +46,36 @@ pub struct FileOffer {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandOffer {
     pub plugin: String,
+    /// The plugin's name, which a terminal's menu files its commands under.
+    pub name: String,
     pub id: String,
     pub title: String,
+}
+
+/// An item the system offers every app's text, such as macOS's AutoFill.
+/// `path` is where the platform finds it again; `items`, when there are
+/// any, make it a submenu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SystemOffer {
+    pub title: String,
+    pub enabled: bool,
+    pub path: Vec<usize>,
+    pub items: Vec<SystemOffer>,
+}
+
+/// What a terminal's own menu offers besides its splits.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TerminalOffers<'a> {
+    /// Text is selected, so Copy has something to copy.
+    pub selection: bool,
+    /// The clipboard holds something, so Paste has something to paste.
+    pub clipboard: bool,
+    /// The link under the pointer is a web address.
+    pub web: bool,
+    /// What plugins offer for a path under the pointer.
+    pub files: &'a [FileOffer],
+    pub commands: &'a [CommandOffer],
+    pub system: &'a [SystemOffer],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,25 +100,10 @@ pub struct Menu {
     choices: Vec<Choice>,
     plugins: Vec<(String, String)>,
     files: Vec<(String, String)>,
+    system: Vec<Vec<usize>>,
 }
 
 impl Menu {
-    /// Add editing actions to the Windows terminal menu. Existing entries
-    /// keep their choice indices, including plugin commands and file actions.
-    pub fn with_terminal_editing(mut self, can_copy: bool, can_paste: bool, web: bool) -> Self {
-        for entry in &mut self.entries {
-            if let Entry::Item { title, choice, .. } = entry
-                && self.choices.get(*choice) == Some(&Choice::CopyLink)
-            {
-                *title = if web { "Copy Link" } else { "Copy Path" }.into();
-            }
-        }
-        let copy = self.item("Copy", can_copy, false, Choice::CopySelection);
-        let paste = self.item("Paste", can_paste, false, Choice::Paste);
-        self.entries.splice(0..0, [copy, paste, Entry::Separator]);
-        self
-    }
-
     /// What the item the platform answered with does.
     pub fn choice(&self, answered: usize) -> Option<Choice> {
         self.choices.get(answered).copied()
@@ -100,6 +117,11 @@ impl Menu {
     /// The path action `Choice::Link` names: the plugin's id, then the action's.
     pub fn file(&self, index: u16) -> Option<(String, String)> {
         self.files.get(usize::from(index)).cloned()
+    }
+
+    /// Where the platform finds the item `Choice::System` names.
+    pub fn system(&self, index: u16) -> Option<&[usize]> {
+        self.system.get(usize::from(index)).map(Vec::as_slice)
     }
 
     fn item(&mut self, title: &str, enabled: bool, checked: bool, choice: Choice) -> Entry {
@@ -152,23 +174,89 @@ impl Menu {
         }
         self.entries.push(Entry::Separator);
         for command in commands {
-            let index = u16::try_from(self.plugins.len()).unwrap_or(u16::MAX);
-            self.plugins.push((command.plugin.clone(), command.id.clone()));
-            self.push(&command.title, true, Choice::Plugin(index));
+            let entry = self.command(command);
+            self.entries.push(entry);
         }
     }
 
+    /// Each plugin's commands in a submenu under its name, in the order
+    /// the plugins first offered one.
+    fn plugin_submenus(&mut self, commands: &[CommandOffer]) {
+        if commands.is_empty() {
+            return;
+        }
+        self.entries.push(Entry::Separator);
+        let mut plugins: Vec<&CommandOffer> = Vec::new();
+        for command in commands {
+            if !plugins.iter().any(|seen| seen.plugin == command.plugin) {
+                plugins.push(command);
+            }
+        }
+        for plugin in plugins {
+            let entries = commands
+                .iter()
+                .filter(|command| command.plugin == plugin.plugin)
+                .map(|command| self.command(command))
+                .collect();
+            self.entries.push(Entry::Submenu { title: plugin.name.clone(), entries });
+        }
+    }
+
+    fn command(&mut self, command: &CommandOffer) -> Entry {
+        let index = u16::try_from(self.plugins.len()).unwrap_or(u16::MAX);
+        self.plugins.push((command.plugin.clone(), command.id.clone()));
+        self.item(&command.title, true, false, Choice::Plugin(index))
+    }
+
+    /// A path's offers, then Copy Path, then a separator.
     fn files(&mut self, offers: &[FileOffer]) {
         if offers.is_empty() {
             return;
         }
-        self.entries.push(Entry::Separator);
         for offer in offers {
             let index = u16::try_from(self.files.len()).unwrap_or(u16::MAX);
             self.files.push((offer.plugin.clone(), offer.id.clone()));
             self.push(&offer.title, true, Choice::Link(index));
         }
-        self.push("Copy", true, Choice::CopyLink);
+        self.push("Copy Path", true, Choice::CopyLink);
+        self.entries.push(Entry::Separator);
+    }
+
+    /// The link under the pointer: a web address's two items, or what the
+    /// plugins offer for a path.
+    fn link(&mut self, web: bool, files: &[FileOffer]) {
+        if web {
+            self.push("Open Link", true, Choice::OpenLink);
+            self.push("Copy Link", true, Choice::CopyLink);
+            self.entries.push(Entry::Separator);
+        } else {
+            self.files(files);
+        }
+    }
+
+    fn system_offers(&mut self, offers: &[SystemOffer]) {
+        if offers.is_empty() {
+            return;
+        }
+        self.entries.push(Entry::Separator);
+        let entries = self.system_entries(offers);
+        self.entries.extend(entries);
+    }
+
+    fn system_entries(&mut self, offers: &[SystemOffer]) -> Vec<Entry> {
+        offers
+            .iter()
+            .map(|offer| {
+                if offer.items.is_empty() {
+                    let index = u16::try_from(self.system.len()).unwrap_or(u16::MAX);
+                    self.system.push(offer.path.clone());
+                    self.item(&offer.title, offer.enabled, false, Choice::System(index))
+                } else {
+                    let entries = self.system_entries(&offer.items);
+                    Entry::Submenu { title: offer.title.clone(), entries }
+                }
+            })
+            .collect()
     }
 }
 
@@ -209,38 +297,49 @@ pub fn tab_menu(
     menu
 }
 
-/// The terminal's own menu.
-/// `link` is a web address under the pointer. `files` is what plugins offer
-/// for a printed path; a web address does not ask them.
+/// The terminal's own menu, on a right click.
 pub fn terminal_menu(
     state: &Workspaces,
     id: PaneId,
     terminals: &impl Terminals,
-    link: bool,
-    files: &[FileOffer],
-    commands: &[CommandOffer],
+    offers: &TerminalOffers,
 ) -> Menu {
     let mut menu = Menu::default();
     if state.containing(id).is_none() {
         return menu;
     }
-    let list = menu.terminals(state, id, terminals);
-    menu.entries.push(Entry::Submenu { title: "Switch Terminal".into(), entries: list });
+    menu.link(offers.web, offers.files);
+    menu.push("Copy", offers.selection, Choice::CopySelection);
+    menu.push("Paste", offers.clipboard, Choice::Paste);
     menu.entries.push(Entry::Separator);
-    menu.push("New Terminal", true, Choice::NewTerminal);
-    menu.push("New Tab", true, Choice::NewTab);
-    menu.splits(state, id, terminals);
+    let can_split = terminals.can_split(id);
+    menu.push("Split Right", can_split, Choice::Split(Direction::Right));
+    menu.push("Split Down", can_split, Choice::Split(Direction::Down));
+    menu.plugin_submenus(offers.commands);
+    menu.system_offers(offers.system);
+    menu
+}
+
+/// A phone's terminal menu, under its own Select, Copy and Paste: a new
+/// terminal, Rename and Close — a phone has no chips — then what the link
+/// under the finger offers.
+pub fn phone_menu(
+    state: &Workspaces,
+    id: PaneId,
+    terminals: &impl Terminals,
+    web: bool,
+    files: &[FileOffer],
+) -> Menu {
+    let mut menu = Menu::default();
+    if state.containing(id).is_none() {
+        return menu;
+    }
+    menu.push("New Terminal", true, Choice::NewTab);
     menu.entries.push(Entry::Separator);
     menu.push("Rename Terminal", terminals.can_rename(), Choice::Rename);
     menu.push("Close Terminal", true, Choice::Close);
-    if link {
-        menu.entries.push(Entry::Separator);
-        menu.push("Open Link", true, Choice::OpenLink);
-        menu.push("Copy", true, Choice::CopyLink);
-    } else {
-        menu.files(files);
-    }
-    menu.commands(commands);
+    menu.entries.push(Entry::Separator);
+    menu.link(web, files);
     menu
 }
 
@@ -290,23 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_editing_keeps_the_link_action_and_its_choice() {
-        let menu = terminal_menu(&split(), PaneId(2), &Local, true, &[], &[]);
-        let link_index =
-            menu.choices.iter().position(|choice| *choice == Choice::CopyLink).unwrap();
-        let menu = menu.with_terminal_editing(false, true, true);
-        assert_eq!(titles(&menu.entries[..3]), ["Copy (off)", "Paste", "—"]);
-        let Entry::Item { choice: copy, .. } = menu.entries[0] else { panic!() };
-        let Entry::Item { choice: paste, .. } = menu.entries[1] else { panic!() };
-        assert_eq!(menu.choice(copy), Some(Choice::CopySelection));
-        assert_eq!(menu.choice(paste), Some(Choice::Paste));
-        assert_eq!(menu.choice(link_index), Some(Choice::CopyLink));
-        assert!(menu.entries.iter().any(|entry| matches!(entry,
-            Entry::Item { title, choice, .. } if title == "Copy Link" && *choice == link_index
-        )));
-    }
-
-    #[test]
     fn the_chip_menu_is_the_mac_tab_menu() {
         let menu = tab_menu(&split(), PaneId(1), &Local, &[]);
         assert_eq!(
@@ -331,33 +413,64 @@ mod tests {
         assert_eq!(menu.choice(choice), Some(Choice::Select(PaneId(2))));
     }
 
+    fn detach() -> CommandOffer {
+        CommandOffer {
+            plugin: "tmux".into(),
+            name: "tmux".into(),
+            id: "detach".into(),
+            title: "Detach Session".into(),
+        }
+    }
+
+    fn autofill() -> Vec<SystemOffer> {
+        let leaf = |title: &str, path: Vec<usize>| SystemOffer {
+            title: title.into(),
+            enabled: true,
+            path,
+            items: Vec::new(),
+        };
+        vec![
+            SystemOffer {
+                title: "AutoFill".into(),
+                enabled: true,
+                path: vec![14],
+                items: vec![leaf("Contact…", vec![14, 0]), leaf("Passwords…", vec![14, 1])],
+            },
+            SystemOffer { enabled: false, ..leaf("Start Dictation…", vec![15]) },
+        ]
+    }
+
     #[test]
-    fn the_terminal_menu_is_the_mac_terminal_menu_and_a_link_adds_its_own() {
-        let menu = terminal_menu(&split(), PaneId(2), &Local, true, &[], &[]);
+    fn the_terminal_menu_is_short_and_ends_with_what_the_system_offers() {
+        let system = autofill();
+        let offers = TerminalOffers { selection: true, system: &system, ..Default::default() };
+        let menu = terminal_menu(&split(), PaneId(2), &Local, &offers);
         assert_eq!(
             titles(&menu.entries),
             [
-                "Switch Terminal ▸ Terminal 1 — Connected, Terminal 2 — Connected ✓",
-                "—",
-                "New Terminal",
-                "New Tab",
-                "Split Left",
-                "Split Right",
-                "Split Up",
-                "Split Down",
-                "Join All Splits",
-                "—",
-                "Rename Terminal (off)",
-                "Close Terminal",
-                "—",
-                "Open Link",
                 "Copy",
+                "Paste (off)",
+                "—",
+                "Split Right",
+                "Split Down",
+                "—",
+                "AutoFill ▸ Contact…, Passwords…",
+                "Start Dictation… (off)",
             ]
         );
-        assert!(
-            !titles(&terminal_menu(&split(), PaneId(2), &Local, false, &[], &[]).entries)
-                .contains(&"Open Link".to_owned())
-        );
+        let Entry::Submenu { entries, .. } = &menu.entries[6] else { panic!() };
+        let Entry::Item { choice, .. } = entries[1] else { panic!() };
+        let Some(Choice::System(index)) = menu.choice(choice) else { panic!() };
+        assert_eq!(menu.system(index), Some(&[14, 1][..]));
+    }
+
+    #[test]
+    fn a_web_link_comes_first() {
+        let offers = TerminalOffers { web: true, ..Default::default() };
+        let shown = titles(&terminal_menu(&split(), PaneId(2), &Local, &offers).entries);
+        assert_eq!(&shown[..4], ["Open Link", "Copy Link", "—", "Copy (off)"]);
+        let plain = terminal_menu(&split(), PaneId(2), &Local, &TerminalOffers::default());
+        assert!(!titles(&plain.entries).contains(&"Open Link".to_owned()));
     }
 
     #[test]
@@ -370,39 +483,47 @@ mod tests {
     }
 
     #[test]
-    fn a_plugins_commands_follow_the_menu() {
-        let commands = [CommandOffer {
-            plugin: "plugin".into(),
-            id: "detach".into(),
-            title: "Detach Session".into(),
-        }];
+    fn a_plugins_commands_follow_the_chip_menu_and_sit_under_its_name_in_the_terminals() {
+        let commands = [detach()];
         let menu = tab_menu(&split(), PaneId(1), &Local, &commands);
         let shown = titles(&menu.entries);
         assert_eq!(&shown[shown.len() - 2..], ["—", "Detach Session"]);
         let Entry::Item { choice, .. } = menu.entries.last().unwrap() else { panic!() };
         assert_eq!(menu.choice(*choice), Some(Choice::Plugin(0)));
-        assert_eq!(menu.plugin(0), Some(("plugin".into(), "detach".into())));
-        let terminal = terminal_menu(&split(), PaneId(2), &Local, false, &[], &commands);
-        assert!(titles(&terminal.entries).ends_with(&["—".into(), "Detach Session".into()]));
+        assert_eq!(menu.plugin(0), Some(("tmux".into(), "detach".into())));
+
+        let files = CommandOffer {
+            plugin: "files".into(),
+            name: "Files".into(),
+            id: "refresh".into(),
+            title: "Refresh".into(),
+        };
+        let attach = CommandOffer { id: "attach".into(), title: "0".into(), ..detach() };
+        let commands = [detach(), files, attach];
+        let offers = TerminalOffers { commands: &commands, ..Default::default() };
+        let terminal = terminal_menu(&split(), PaneId(2), &Local, &offers);
+        assert!(titles(&terminal.entries).ends_with(&[
+            "—".into(),
+            "tmux ▸ Detach Session, 0".into(),
+            "Files ▸ Refresh".into(),
+        ]));
+        let Some(Entry::Submenu { entries, .. }) = terminal.entries.iter().rev().nth(1) else {
+            panic!()
+        };
+        let Entry::Item { choice, .. } = entries[1] else { panic!() };
+        let Some(Choice::Plugin(index)) = terminal.choice(choice) else { panic!() };
+        assert_eq!(terminal.plugin(index), Some(("tmux".into(), "attach".into())));
     }
 
     #[test]
-    fn a_path_offer_follows_close_and_copy_follows_it() {
+    fn a_path_offer_comes_first_and_copy_path_follows_it() {
         let files =
             [FileOffer { plugin: "browser".into(), id: "open".into(), title: "Quick Look".into() }];
-        let commands = [CommandOffer {
-            plugin: "plugin".into(),
-            id: "detach".into(),
-            title: "Detach Session".into(),
-        }];
-        let menu = terminal_menu(&split(), PaneId(2), &Local, false, &files, &commands);
+        let offers = TerminalOffers { files: &files, ..Default::default() };
+        let menu = terminal_menu(&split(), PaneId(2), &Local, &offers);
         let shown = titles(&menu.entries);
-        let close = shown.iter().position(|title| title == "Close Terminal").expect("close");
-        assert_eq!(
-            &shown[close..],
-            ["Close Terminal", "—", "Quick Look", "Copy", "—", "Detach Session"]
-        );
-        let Entry::Item { choice, .. } = &menu.entries[close + 2] else { panic!() };
+        assert_eq!(&shown[..4], ["Quick Look", "Copy Path", "—", "Copy (off)"]);
+        let Entry::Item { choice, .. } = &menu.entries[0] else { panic!() };
         assert_eq!(menu.choice(*choice), Some(Choice::Link(0)));
         assert_eq!(menu.file(0), Some(("browser".into(), "open".into())));
     }

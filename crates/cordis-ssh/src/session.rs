@@ -453,6 +453,7 @@ impl Connection {
             jumps: self.jumps,
             id: next_session_id(),
             address: self.address,
+            environment: Vec::new(),
         }
     }
 
@@ -557,6 +558,22 @@ impl russh::Signer for Held<'_> {
     }
 }
 
+/// Asks the far side to set `environment` on `channel` without waiting to
+/// hear whether it did: a server sets only the names its `AcceptEnv` allows,
+/// and one that refuses starts the same program.
+async fn ask_for(
+    channel: &russh::Channel<russh::client::Msg>,
+    environment: &[(String, String)],
+) -> Result<(), SshError> {
+    for (name, value) in environment {
+        channel
+            .set_env(false, name.as_str(), value.as_str())
+            .await
+            .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
+    }
+    Ok(())
+}
+
 fn unlocking_error(unlocking: Unlocking) -> SshError {
     match unlocking {
         // The same decision as walking away from an interactive prompt.
@@ -580,9 +597,21 @@ pub struct Session {
     jumps: Vec<Session>,
     id: u64,
     address: Option<IpAddr>,
+    /// What every command channel asks the far side for.
+    environment: Vec<(String, String)>,
 }
 
 impl Session {
+    /// Variables every [`exec`](Self::exec) asks the far side for, as
+    /// OpenSSH's `SendEnv` asks on each session: a command run beside a
+    /// shell should read its output in the shell's locale, not the bare
+    /// one `sshd` gives a session nobody asked a `LANG` for. Asked for and
+    /// no more, as [`shell`](Self::shell)'s are.
+    pub fn environment(mut self, environment: Vec<(String, String)>) -> Self {
+        self.environment = environment;
+        self
+    }
+
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
@@ -630,12 +659,7 @@ impl Session {
             .await
             .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
         confirm(&mut channel, "the pseudo-terminal").await?;
-        for (name, value) in environment {
-            channel
-                .set_env(false, name.as_str(), value.as_str())
-                .await
-                .map_err(|error| SshError::ShellRefused { cause: error.to_string() })?;
-        }
+        ask_for(&channel, environment).await?;
 
         let what = match command {
             Some(command) => channel.exec(true, command).await.map(|()| "the command"),
@@ -648,8 +672,12 @@ impl Session {
     }
 
     /// Opens a command channel without a PTY. Output is never mixed with a shell.
+    ///
+    /// The channel asks for the session's [`environment`](Self::environment)
+    /// before the command starts.
     pub async fn exec(&self, command: &str) -> Result<Shell, SshError> {
         let mut channel = self.handle.channel_open_session().await?;
+        ask_for(&channel, &self.environment).await?;
         channel.exec(true, command).await?;
         confirm(&mut channel, "the command").await?;
         Ok(Shell { channel, size: WindowSize::default() })

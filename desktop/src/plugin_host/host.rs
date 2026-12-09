@@ -82,25 +82,26 @@ impl Drop for Asking {
     }
 }
 
-/// A plugin's question: its title and verb, under the plugin's own name.
-fn plugin_question(plugin: String, title: String, verb: String) -> Dialog {
-    Dialog::confirm(title, Some(plugin), verb, Role::Destructive, Vec::new())
+/// A plugin's question: its title and its verb. The plugin's name is not
+/// a message: it says nothing about what is asked.
+fn plugin_question(title: String, verb: String) -> Dialog {
+    Dialog::confirm(title, None, verb, Role::Destructive, Vec::new())
 }
 
 /// A plugin's question with several verbs: `cancel` first, as Escape's,
 /// then the verbs, the first of them Return's.
-fn plugin_choice(plugin: String, title: String, verbs: &[String], cancel: &str) -> Dialog {
+fn plugin_choice(title: String, verbs: &[String], cancel: &str) -> Dialog {
     let actions = std::iter::once(Action::cancel(cancel))
         .chain(verbs.iter().map(|verb| Action::confirm(verb)));
-    Dialog::new(title, Some(plugin), Vec::new(), actions.collect())
+    Dialog::new(title, None, Vec::new(), actions.collect())
 }
 
 /// A plugin's question for a name: one text field starting at `initial`,
 /// then Cancel and the verb.
-fn plugin_text(plugin: String, title: String, verb: &str, initial: String) -> Dialog {
+fn plugin_text(title: String, verb: &str, initial: String) -> Dialog {
     let field = Field { initial, ..Field::new("", FieldKind::Text) };
     let actions = vec![Action::cancel("Cancel"), Action::confirm(verb)];
-    Dialog::new(title, Some(plugin), vec![field], actions)
+    Dialog::new(title, None, vec![field], actions)
 }
 
 /// What a text question's reply typed, when it chose the verb (action 1).
@@ -108,19 +109,17 @@ fn typed(reply: Option<Reply>) -> Option<String> {
     reply.filter(|reply| reply.action == 1).and_then(|reply| reply.values.into_iter().next())
 }
 
-/// A plugin's question on the window, under the plugin's own name; the
-/// person's reply reaches `answered`. `false` when the window is gone.
+/// A plugin's question on the window; the person's reply reaches
+/// `answered`. `false` when the window is gone.
 fn present(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
-    plugin: String,
-    dialog: impl FnOnce(String) -> Dialog,
+    dialog: Dialog,
     answered: impl FnOnce(Option<Reply>) + Send + 'static,
 ) -> bool {
-    let Ok(pending) = this.update_in(cx, |this, window, _| {
-        let name = this.plugins.registry.find(&plugin).map(|plugin| plugin.metadata().name);
+    let Ok(pending) = this.update_in(cx, |_, window, _| {
         platform::present_for_question();
-        platform::ask(window, &dialog(name.unwrap_or(plugin)))
+        platform::ask(window, &dialog)
     }) else {
         answered(None);
         return false;
@@ -134,54 +133,39 @@ fn present(
 pub(super) fn answer_confirm(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
-    plugin: String,
     title: String,
     verb: String,
     reply: oneshot::Sender<bool>,
 ) -> bool {
-    present(
-        this,
-        cx,
-        plugin,
-        |name| plugin_question(name, title, verb),
-        move |answer| _ = reply.send(answer.map(|answer| answer.action) == Some(1)),
-    )
+    present(this, cx, plugin_question(title, verb), move |answer| {
+        _ = reply.send(answer.map(|answer| answer.action) == Some(1))
+    })
 }
 
 /// A plugin's question with several verbs. `false` when the window is gone.
 pub(super) fn answer_choose(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
-    plugin: String,
     question: (String, Vec<String>, String),
     reply: oneshot::Sender<Option<usize>>,
 ) -> bool {
     let (title, verbs, cancel) = question;
-    present(
-        this,
-        cx,
-        plugin,
-        |name| plugin_choice(name, title, &verbs, &cancel),
-        move |answer| _ = reply.send(answer.and_then(|answer| answer.action.checked_sub(1))),
-    )
+    present(this, cx, plugin_choice(title, &verbs, &cancel), move |answer| {
+        _ = reply.send(answer.and_then(|answer| answer.action.checked_sub(1)))
+    })
 }
 
 /// A plugin's question for a name. `false` when the window is gone.
 pub(super) fn answer_text(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
-    plugin: String,
     question: (String, String, String),
     reply: oneshot::Sender<Option<String>>,
 ) -> bool {
     let (title, verb, initial) = question;
-    present(
-        this,
-        cx,
-        plugin,
-        |name| plugin_text(name, title, &verb, initial),
-        move |answer| _ = reply.send(typed(answer)),
-    )
+    present(this, cx, plugin_text(title, &verb, initial), move |answer| {
+        _ = reply.send(typed(answer))
+    })
 }
 
 impl DesktopHost {
@@ -272,12 +256,7 @@ impl Host for DesktopHost {
 
     fn confirm(&self, title: &str, verb: &str) -> BoxFuture<bool> {
         let (reply, answer) = oneshot::channel();
-        let request = Request::Confirm {
-            plugin: self.plugin.clone(),
-            title: title.to_owned(),
-            verb: verb.to_owned(),
-            reply,
-        };
+        let request = Request::Confirm { title: title.to_owned(), verb: verb.to_owned(), reply };
         let Some(asking) = self.ask_one(request) else { return Box::pin(async { false }) };
         Box::pin(async move {
             let _asking = asking;
@@ -288,11 +267,8 @@ impl Host for DesktopHost {
     fn choose(&self, title: &str, verbs: &[&str], cancel: &str) -> BoxFuture<Option<usize>> {
         let (reply, answer) = oneshot::channel();
         let verbs = verbs.iter().map(|verb| (*verb).to_owned()).collect();
-        let request = Request::Choose {
-            plugin: self.plugin.clone(),
-            question: (title.to_owned(), verbs, cancel.to_owned()),
-            reply,
-        };
+        let request =
+            Request::Choose { question: (title.to_owned(), verbs, cancel.to_owned()), reply };
         let Some(asking) = self.ask_one(request) else { return Box::pin(async { None }) };
         Box::pin(async move {
             let _asking = asking;
@@ -303,7 +279,6 @@ impl Host for DesktopHost {
     fn ask_text(&self, title: &str, verb: &str, initial: &str) -> BoxFuture<Option<String>> {
         let (reply, answer) = oneshot::channel();
         let request = Request::AskText {
-            plugin: self.plugin.clone(),
             question: (title.to_owned(), verb.to_owned(), initial.to_owned()),
             reply,
         };
@@ -546,7 +521,7 @@ mod lifecycle_tests {
     }
 
     #[test]
-    fn a_plugin_asks_one_question_at_a_time_under_its_own_name() {
+    fn a_plugin_asks_one_question_at_a_time_and_its_name_is_no_message() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (requests, mut receiver) = tokio::sync::mpsc::unbounded_channel();
         let host = DesktopHost {
@@ -557,15 +532,15 @@ mod lifecycle_tests {
             tasks: Arc::default(),
         };
         let first = host.confirm("End?", "End");
-        let Ok(Request::Confirm { plugin, title, verb, reply }) = receiver.try_recv() else {
+        let Ok(Request::Confirm { title, verb, reply }) = receiver.try_recv() else {
             panic!("a question")
         };
         // A second one while the first is up is declined without a dialog.
         assert!(!runtime.block_on(host.confirm("Again?", "End")));
         assert!(receiver.try_recv().is_err());
-        let dialog = plugin_question(plugin, title, verb);
+        let dialog = plugin_question(title, verb);
         assert_eq!(dialog.title, "End?");
-        assert_eq!(dialog.message.as_deref(), Some("test.plugin"));
+        assert_eq!(dialog.message, None, "the plugin's name says nothing about what is asked");
         reply.send(true).unwrap();
         assert!(runtime.block_on(first));
         // Answered or abandoned, the next one is shown.
@@ -587,22 +562,23 @@ mod lifecycle_tests {
             tasks: Arc::default(),
         };
         let asked = host.ask_text("Rename Session", "Rename", "dev");
-        let Ok(Request::AskText { plugin, question, reply }) = receiver.try_recv() else {
+        let Ok(Request::AskText { question, reply }) = receiver.try_recv() else {
             panic!("a text question")
         };
         // One question at a time, as with every other.
         assert_eq!(runtime.block_on(host.ask_text("Again", "Rename", "")), None);
         let (title, verb, initial) = question;
-        let dialog = plugin_text(plugin, title, &verb, initial);
+        let dialog = plugin_text(title, &verb, initial);
         assert_eq!(dialog.title, "Rename Session");
+        assert_eq!(dialog.message, None);
         assert_eq!(dialog.fields.len(), 1);
         assert_eq!(dialog.fields[0].initial, "dev");
         assert_eq!(dialog.fields[0].kind, FieldKind::Text);
         let titles: Vec<_> = dialog.actions.iter().map(|action| action.title.as_str()).collect();
         assert_eq!(titles, ["Cancel", "Rename"]);
-        reply.send(typed(Some(Reply { action: 1, values: vec!["ops".into()] }))).unwrap();
+        reply.send(typed(Some(Reply::new(1, vec!["ops".into()])))).unwrap();
         assert_eq!(runtime.block_on(asked).as_deref(), Some("ops"));
-        assert_eq!(typed(Some(Reply { action: 0, values: vec!["ops".into()] })), None);
+        assert_eq!(typed(Some(Reply::new(0, vec!["ops".into()]))), None);
         assert_eq!(typed(None), None);
     }
 

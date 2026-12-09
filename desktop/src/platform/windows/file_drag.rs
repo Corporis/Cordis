@@ -99,7 +99,9 @@ fn drag(hwnd: windows_sys::Win32::Foundation::HWND, paths: &[PathBuf]) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
     use std::fs;
+    use std::os::windows::ffi::OsStringExt;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL,
     };
@@ -132,7 +134,7 @@ mod tests {
                 let length = DragQueryFileW(handle, index, None);
                 let mut path = vec![0; length as usize + 1];
                 DragQueryFileW(handle, index, Some(&mut path));
-                dropped.push(PathBuf::from(String::from_utf16_lossy(&path[..length as usize])));
+                dropped.push(PathBuf::from(OsString::from_wide(&path[..length as usize])));
             }
             ReleaseStgMedium(&mut medium);
             dropped

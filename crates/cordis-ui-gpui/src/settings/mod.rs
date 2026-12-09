@@ -28,10 +28,10 @@ use gpui::{
     linear_color_stop, linear_gradient, prelude::*, px, relative,
 };
 
-use crate::field::{FieldEvent, FormStyle, TextField};
+use crate::controls::{ControlInk, ControlSize, LINE, RING};
+use crate::field::{FieldEvent, FormStyle, Prompt, TextField};
 use crate::icons::{Icon, Style, Symbols, icon};
 use crate::paint::{SYSTEM_FONT, paint, tip};
-use crate::view::Ink;
 use controls::{footer_button, push_button};
 use rows::row;
 
@@ -94,12 +94,17 @@ impl Metrics {
         row: 34.0,
         row_inset: 12.0,
         card_radius: 10.0,
-        control: 22.0,
-        control_radius: 6.0,
+        control: ControlSize::MAC.height,
+        control_radius: ControlSize::MAC.radius,
         field_width: 240.0,
         switch_width: 32.0,
         switch_height: 18.0,
     };
+
+    /// A control's height and corner, as the shared controls take them.
+    pub(super) fn size(self) -> ControlSize {
+        ControlSize { height: self.control, radius: self.control_radius }
+    }
 
     pub(super) const PHONE: Self = Self {
         body: 17.0,
@@ -112,8 +117,8 @@ impl Metrics {
         row: 44.0,
         row_inset: 16.0,
         card_radius: 10.0,
-        control: 32.0,
-        control_radius: 8.0,
+        control: ControlSize::PHONE.height,
+        control_radius: ControlSize::PHONE.radius,
         field_width: 190.0,
         switch_width: 51.0,
         switch_height: 31.0,
@@ -122,8 +127,6 @@ impl Metrics {
 
 /// `NSColor.placeholderTextColor`: the text colour at this opacity.
 const PLACEHOLDER_ALPHA: f32 = 0.35;
-/// AppKit's line: ascender to descender, where GPUI's own is taller.
-const LINE: f32 = 1.2;
 /// How much white the top of a badge's gradient (`Color.gradient`) takes.
 const BADGE_SHEEN: f32 = 0.25;
 /// Where the first sidebar row starts: under the traffic lights.
@@ -148,41 +151,35 @@ const WELL_WIDTH: f32 = 96.0;
 /// The switch's knob inset in its track, and the off track's ink.
 const SWITCH_INSET: f32 = 2.0;
 const SWITCH_OFF_ALPHA: f32 = 0.18;
-/// The keyboard focus ring: its width and opacity over the accent.
-const RING: f32 = 2.0;
-const RING_ALPHA: f32 = 0.55;
 
-/// The colours a form needs beyond the chrome's [`Ink`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SettingsInk {
-    pub chrome: Ink,
-    /// `Theme.window`: behind the form, and inside a text field.
-    pub window: u32,
-    /// A group's fill.
-    pub group: u32,
-    /// The selected sidebar row's fill, and its opacity.
-    pub selection: u32,
-    pub selection_alpha: f32,
-    /// A push button's and a pop-up's fill.
-    pub control: u32,
-    pub control_alpha: f32,
-    /// How much of [`Self::window`] lies over the sidebar's material: what
-    /// the system's sidebar material tints, so the desktop shows only
-    /// faintly and the two columns read as one window. 1 when the system
-    /// asks for no transparency.
-    pub sidebar_alpha: f32,
+/// The colours a form needs beyond the chrome's [`Ink`] (`cordis_ui::ink`).
+pub use cordis_ui::ink::SettingsInk;
+
+/// How Settings paints with its ink: the shared controls' colours, the
+/// highlight and the focus ring.
+pub(super) trait SettingsPaint {
+    fn controls(self) -> ControlInk;
+    fn highlight(self) -> (u32, u32);
+    fn ring(self) -> gpui::Rgba;
 }
 
-impl SettingsInk {
+impl SettingsPaint for SettingsInk {
+    /// What the shared controls draw with: a field holds the window's fill.
+    fn controls(self) -> ControlInk {
+        ControlInk {
+            chrome: self.chrome,
+            field: self.window,
+            control: self.control,
+            control_alpha: self.control_alpha,
+        }
+    }
+
     fn highlight(self) -> (u32, u32) {
-        self.chrome.contrast.map_or((self.chrome.accent, 0xFFFFFF), |colors| {
-            (colors.selection, colors.selected_text)
-        })
+        self.chrome.highlight()
     }
 
     fn ring(self) -> gpui::Rgba {
-        let alpha = if self.chrome.contrast.is_some() { 1.0 } else { RING_ALPHA };
-        paint(self.chrome.accent, alpha)
+        self.controls().ring()
     }
 }
 
@@ -190,7 +187,6 @@ pub struct SettingsView {
     pub sections: Vec<SectionRow>,
     pub selected: usize,
     pub page: Page,
-    pub ink: SettingsInk,
     pub symbols: Option<Arc<dyn Symbols>>,
     /// The app's icon in the sidebar's footer, and its version.
     pub app_icon: Option<Arc<Image>>,
@@ -230,16 +226,11 @@ pub struct SettingsView {
 impl EventEmitter<SettingsEvent> for SettingsView {}
 
 impl SettingsView {
-    pub fn new(
-        sections: Vec<SectionRow>,
-        ink: SettingsInk,
-        symbols: Option<Arc<dyn Symbols>>,
-    ) -> Self {
+    pub fn new(sections: Vec<SectionRow>, symbols: Option<Arc<dyn Symbols>>) -> Self {
         Self {
             sections,
             selected: 0,
             page: Page::default(),
-            ink,
             symbols,
             app_icon: None,
             #[cfg(windows)]
@@ -324,13 +315,10 @@ impl SettingsView {
         }
     }
 
-    pub fn set_ink(&mut self, ink: SettingsInk, cx: &mut Context<Self>) {
-        self.ink = ink;
-        let chrome = Ink { subtle_alpha: PLACEHOLDER_ALPHA, ..ink.chrome };
-        for (field, _) in self.fields.values() {
-            field.update(cx, |field, cx| field.set_ink(chrome, cx));
-        }
-        cx.notify();
+    /// Settings' ink: the app's style ([`crate::tokens`]), read as it
+    /// draws, never kept.
+    pub fn ink(&self, cx: &gpui::App) -> SettingsInk {
+        crate::tokens(cx).settings
     }
 
     /// The text field for `id`, made from the row the first time it is drawn.
@@ -348,18 +336,13 @@ impl SettingsView {
         if let Some((field, _)) = self.fields.get(id) {
             return field.clone();
         }
-        let chrome = self.ink.chrome;
         let style = FormStyle {
             placeholder: placeholder.to_owned(),
             secure,
-            subtle: chrome.text,
-            subtle_alpha: PLACEHOLDER_ALPHA,
+            prompt: Prompt::Faint(PLACEHOLDER_ALPHA),
             leading,
         };
-        let field = cx.new(|cx| {
-            TextField::form(value, style, chrome.text, chrome.accent, cx)
-                .with_contrast(chrome.contrast)
-        });
+        let field = cx.new(|cx| TextField::form(value, style, cx));
         // A field is a stop for Tab like every other control.
         let _ = field.read(cx).focus_handle().clone().tab_stop(true);
         let key = id.to_owned();
@@ -388,17 +371,31 @@ impl SettingsView {
         if self.phone.is_some() { Metrics::PHONE } else { Metrics::MAC }
     }
 
+    /// A button's or a field's size, in the style's corners.
+    fn control_size(&self, cx: &gpui::App) -> ControlSize {
+        ControlSize { radius: self.control_radius(cx), ..self.metrics().size() }
+    }
+
+    /// A control's corners: a phone's are UIKit's; a Mac's, the style's.
+    fn control_radius(&self, cx: &gpui::App) -> f32 {
+        if self.phone.is_some() {
+            Metrics::PHONE.control_radius
+        } else {
+            self.ink(cx).chrome.radius.control
+        }
+    }
+
     fn symbol(&self, which: Icon, rgb: u32, alpha: f32) -> AnyElement {
         icon(self.symbols.as_deref(), which, Style::Symbol, rgb, alpha)
     }
 
-    fn tone(&self, tone: Tone) -> gpui::Rgba {
-        let (rgb, alpha) = self.ink.chrome.tone(tone);
+    fn tone(&self, tone: Tone, cx: &gpui::App) -> gpui::Rgba {
+        let (rgb, alpha) = self.ink(cx).chrome.tone(tone);
         paint(rgb, alpha)
     }
 
-    fn secondary(&self) -> gpui::Rgba {
-        paint(self.ink.chrome.subtle, self.ink.chrome.subtle_alpha)
+    fn secondary(&self, cx: &gpui::App) -> gpui::Rgba {
+        paint(self.ink(cx).chrome.subtle, self.ink(cx).chrome.subtle_alpha)
     }
 
     fn form_control(&self, element: impl IntoElement, focus: &FocusHandle) -> AnyElement {
@@ -442,7 +439,7 @@ impl Render for SettingsView {
             crate::caption::begin_layout(window, cx);
         }
         let m = self.metrics();
-        let ink = self.ink;
+        let ink = self.ink(cx);
         self.focused_field = self
             .fields
             .iter()
@@ -487,7 +484,7 @@ fn sidebar(
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let windows = view.caption_buttons;
     let rows: Vec<AnyElement> = view
         .sections
@@ -500,7 +497,7 @@ fn sidebar(
             let badge_text = if contrast {
                 if selected { highlighted_text } else { ink.chrome.text }
             } else {
-                0xFFFFFF
+                cordis_ui::ink::system::WHITE
             };
             let badge = div()
                 .flex_none()
@@ -668,7 +665,7 @@ fn toolbar(
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let back = page.back.then(|| {
         let focus = view.focus_handle("back", cx);
         controls::focusable(
@@ -685,7 +682,7 @@ fn toolbar(
                 .items_center()
                 .justify_center()
                 .size(px(m.control + Chrome::SPACE_INLINE))
-                .rounded(px(m.control_radius))
+                .rounded(px(view.control_radius(cx)))
                 .child(view.symbol(Icon::ChevronLeft, ink.chrome.text, ink.chrome.text_alpha))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Back))),
             &focus,
@@ -697,7 +694,7 @@ fn toolbar(
     let subtitle = (!page.subtitle.is_empty()).then(|| {
         div()
             .text_size(px(m.footnote))
-            .text_color(view.secondary())
+            .text_color(view.secondary(cx))
             .truncate()
             .child(page.subtitle.clone())
     });
@@ -754,7 +751,7 @@ fn detail(
     window: &Window,
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let page = view.page.clone();
     let toolbar = toolbar(view, &page, window, cx);
     let groups: Vec<AnyElement> = page
@@ -791,7 +788,7 @@ fn detail(
         .h_full()
         .flex()
         .flex_col()
-        .bg(paint(ink.window, 1.0))
+        .bg(paint(ink.window, ink.window_alpha))
         .child(toolbar)
         .child(form)
         .children(footer.map(|footer| {
@@ -817,7 +814,7 @@ fn group(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let notes: Vec<(&str, Tone)> = group
         .rows
         .iter()
@@ -855,9 +852,12 @@ fn group(
             .flex()
             .flex_col()
             .rounded(px(m.card_radius))
-            .bg(paint(ink.group, 1.0))
+            .bg(paint(ink.group, ink.group_alpha))
             .border_1()
-            .border_color(paint(ink.chrome.separator, ink.chrome.separator_alpha * 0.6))
+            .border_color(paint(
+                ink.chrome.separator,
+                ink.chrome.separator_alpha * Chrome::CARD_EDGE,
+            ))
             .children(rows)
     });
     let bar = (!bar.is_empty()).then(|| {
@@ -874,20 +874,19 @@ fn group(
                 _ => None,
             }))
     });
-    let notes = (!notes.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(Chrome::SPACE_TIGHT))
-            .px(px(m.row_inset))
-            .pt(px(if card.is_some() || bar.is_some() { Chrome::SPACE_INLINE } else { 0.0 }))
-            .text_size(px(m.footnote))
-            .children(
-                notes
-                    .into_iter()
-                    .map(|(text, tone)| div().text_color(view.tone(tone)).child(text.to_owned())),
-            )
-    });
+    let notes =
+        (!notes.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(Chrome::SPACE_TIGHT))
+                .px(px(m.row_inset))
+                .pt(px(if card.is_some() || bar.is_some() { Chrome::SPACE_INLINE } else { 0.0 }))
+                .text_size(px(m.footnote))
+                .children(notes.into_iter().map(|(text, tone)| {
+                    div().text_color(view.tone(tone, cx)).child(text.to_owned())
+                }))
+        });
     div()
         .w_full()
         .max_w(px(COLUMN))
@@ -900,7 +899,7 @@ fn group(
                 .pb(px(m.header_gap))
                 .text_size(px(m.header))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(view.secondary())
+                .text_color(view.secondary(cx))
                 .child(header)
         }))
         .children(card)
@@ -926,32 +925,6 @@ mod clicks {
 
     use super::*;
 
-    fn ink() -> SettingsInk {
-        SettingsInk {
-            chrome: Ink {
-                text: 0xFFFFFF,
-                subtle: 0x999999,
-                separator: 0x444444,
-                accent: 0x0A84FF,
-                surface: 0x222222,
-                presence: 0x30D158,
-                warning: 0xFF9F0A,
-                danger: 0xFF453A,
-                text_alpha: 1.0,
-                subtle_alpha: 1.0,
-                separator_alpha: 1.0,
-                contrast: None,
-            },
-            window: 0x1E1E1E,
-            group: 0x2A2A2A,
-            selection: 0xFFFFFF,
-            selection_alpha: 0.1,
-            control: 0xFFFFFF,
-            control_alpha: 0.12,
-            sidebar_alpha: 0.78,
-        }
-    }
-
     fn password_page(key: bool, value: &str) -> Page {
         let secret = if key {
             Row::Press { id: "key".into(), label: "Key".into(), value: "None".into() }
@@ -974,7 +947,7 @@ mod clicks {
     #[gpui::test]
     fn windows_settings_keeps_the_caption_controls_at_the_top_right(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.caption_buttons = true;
             view.show(
                 Page {
@@ -1021,7 +994,7 @@ mod clicks {
                     hidden: false,
                 })
                 .collect();
-            let mut view = SettingsView::new(sections, ink(), None);
+            let mut view = SettingsView::new(sections, None);
             view.caption_buttons = true;
             cx.subscribe(&cx.entity(), |view: &mut SettingsView, _, event, cx| {
                 if let SettingsEvent::Section(index) = event {
@@ -1054,7 +1027,7 @@ mod clicks {
     #[gpui::test]
     fn tab_reveals_an_offscreen_picker_and_anchors_it_to_the_drawn_button(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.caption_buttons = true;
             let mut rows =
                 vec![Row::Value { label: "Setting".into(), value: "Default".into() }; 14];
@@ -1106,7 +1079,7 @@ mod clicks {
         cx: &mut TestAppContext,
     ) {
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.caption_buttons = true;
             let toggle = |id: &str| Row::Toggle {
                 id: id.into(),
@@ -1207,7 +1180,7 @@ mod clicks {
     #[gpui::test]
     fn a_field_that_left_the_page_starts_again_from_its_row(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.show(password_page(false, "saved"), cx);
             view
         });
@@ -1264,7 +1237,7 @@ mod clicks {
             buttons: vec![],
         };
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(sections, ink(), None);
+            let mut view = SettingsView::new(sections, None);
             view.show(page, cx);
             view
         });
@@ -1318,7 +1291,7 @@ mod clicks {
             ..Page::default()
         };
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.show(page, cx);
             view
         });
@@ -1354,7 +1327,7 @@ mod clicks {
             ..Page::default()
         };
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.show(page, cx);
             view
         });
@@ -1384,7 +1357,7 @@ mod clicks {
         use gpui::{Modifiers, MouseButton, point, size};
 
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.caption_buttons = true;
             view.show(
                 Page {
@@ -1463,7 +1436,7 @@ mod clicks {
         let section = Page { key: "Identities".into(), back: false, ..Page::default() };
         let host = Page { back: true, ..password_page(false, "typed") };
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.phone = Some(PhoneSettings { pushed: true, motion: true, sheet: false });
             view.show(section.clone(), cx);
             view
@@ -1500,7 +1473,7 @@ mod clicks {
     #[gpui::test]
     fn without_motion_a_page_changes_in_place(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| {
-            let mut view = SettingsView::new(vec![], ink(), None);
+            let mut view = SettingsView::new(vec![], None);
             view.phone = Some(PhoneSettings { pushed: true, motion: false, sheet: false });
             view.show(Page { key: "a".into(), ..Page::default() }, cx);
             view.show(Page { key: "b".into(), back: true, ..Page::default() }, cx);

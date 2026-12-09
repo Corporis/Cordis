@@ -18,6 +18,13 @@ terminal state → ScreenFrame + palette + damage + pointer overlay
                Windows                    macOS
 ```
 
+Damage carries through: a row the layout did not lay out again, or laid out
+to the same runs, keeps the runs it shaped, and every eight rows share one
+glyph renderer that is prepared again only when one of its rows changed
+(`crates/cordis-render/src/text_rows.rs`). A frame that prepares every
+group — every row changed, the atlas filled, or two seconds of partial
+frames — is the one that trims the atlas.
+
 ## Ownership and interfaces
 
 - The terminal core owns VT state, damage and input encoding, with no UI/GPU

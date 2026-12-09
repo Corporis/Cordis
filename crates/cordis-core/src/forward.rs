@@ -171,7 +171,7 @@ impl Connection {
         match self {
             // Session ids count up from 1 and do not use the high bit.
             Self::Remote(session) => session.id(),
-            Self::Local => 0,
+            Self::Local(_) => 0,
             Self::OpenSsh(client) => client.lease_id() | (1_u64 << 63),
         }
     }
@@ -186,7 +186,7 @@ impl Connection {
         if port < 1024 {
             return Err(ConnectionError::new("ports below 1024 are not forwarded"));
         }
-        if matches!(self, Self::Local) {
+        if matches!(self, Self::Local(_)) {
             let (stop, _) = watch::channel(false);
             return Ok(Listener { local_port: port, already_local: true, stop });
         }
@@ -216,7 +216,7 @@ impl Connection {
                 }
                 Err(ConnectionError::new(last.expect("a loopback address was tried")))
             }
-            Self::Local => TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            Self::Local(_) => TcpStream::connect((Ipv4Addr::LOCALHOST, port))
                 .await
                 .map(Pipe::Socket)
                 .map_err(ConnectionError::new),

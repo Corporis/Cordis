@@ -104,17 +104,13 @@ async fn typing_does_not_wait_for_the_parser() {
     assert_eq!(session.viewport().offset, 0, "typing returned to the live screen");
 }
 
-#[cfg(windows)]
+/// Unbracketed, a line break is the Return typing it would send — once for
+/// CRLF — on every connection, a Windows console's included.
 #[tokio::test]
-async fn windows_plain_paste_uses_one_return_per_line_break() {
-    let (mut session, sender, writes) = probe();
+async fn a_plain_paste_uses_one_return_per_line_break() {
+    let (session, sender, writes) = probe();
     let text = "甲\nsecond\r\nthird\rfourth\n\n";
     let paste = Input::Paste(text.into());
-    session.send(&paste).unwrap();
-    received(&writes, text.as_bytes()).await;
-    writes.lock().unwrap().clear();
-
-    session.connection = Some(Connection::Local);
     session.send(&paste).unwrap();
     received(&writes, "甲\rsecond\rthird\rfourth\r\r".as_bytes()).await;
     writes.lock().unwrap().clear();
@@ -152,6 +148,24 @@ async fn composed_text_returns_to_the_live_screen() {
 
     received(&writes, family.as_bytes()).await;
     assert_eq!(session.viewport().offset, 0, "typing returned to the live screen");
+}
+
+/// A key coming up, which no program here asked to hear, sends nothing and
+/// is not typing: the history being read stays on screen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_sends_nothing_leaves_the_history_in_view() {
+    use cordis_terminal::{KeyAction, KeyEvent, Modifiers};
+    let (session, sender, writes) = probe();
+    printed(&session, &sender, b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8").await;
+    session.scroll(Scroll::PageUp);
+    let offset = session.viewport().offset;
+    assert!(offset > 0, "scrolled back");
+
+    let up = KeyEvent::new(Key::Char('a'), Modifiers::NONE).with_action(KeyAction::Release);
+    session.send(&Input::Key(up)).unwrap();
+    session.send(&Input::chord(Key::Shift, Modifiers::shift())).unwrap();
+    assert_eq!(session.viewport().offset, offset, "still where it was read");
+    assert!(writes.lock().unwrap().is_empty(), "nothing was sent");
 }
 
 /// A program part way through a synchronized redraw (DECSET 2026) is not a

@@ -10,7 +10,7 @@ use gpui::{
     fill, point, prelude::*, px, rgb, size,
 };
 
-use super::TextField;
+use super::{Prompt, TextField};
 
 const MASK: char = '•';
 
@@ -106,14 +106,20 @@ impl TextField {
         let display = DisplayText::new(self.line.text(), form.is_some_and(|style| style.secure));
         let prompt =
             form.filter(|_| display.byte_len == 0 && (!focused || self.focused_placeholder));
-        let prompt_inset =
-            if focused && prompt.is_some_and(|style| style.leading) { px(3.0) } else { px(0.0) };
+        let prompt_inset = if focused && prompt.is_some_and(|style| style.leading) {
+            px(Chrome::FIELD_LEAD)
+        } else {
+            px(0.0)
+        };
         let text =
             prompt.map_or_else(|| display.text.clone(), |style| single_line(&style.placeholder));
         let style = window.text_style();
-        let color = match prompt {
-            Some(_) if self.contrast.is_some() => rgb(self.text).into(),
-            Some(style) => rgb(style.subtle).opacity(style.subtle_alpha).into(),
+        let ink = Self::ink(cx);
+        let color = match prompt.map(|style| style.prompt) {
+            Some(_) if ink.contrast.is_some() => rgb(ink.text).into(),
+            Some(Prompt::Subtle) => rgb(ink.subtle).opacity(ink.subtle_alpha).into(),
+            Some(Prompt::Faint(alpha)) => rgb(ink.text).opacity(alpha).into(),
+            Some(Prompt::Fixed(color, alpha)) => rgb(color).opacity(alpha).into(),
             None => style.color,
         };
         let run = TextRun {
@@ -136,7 +142,7 @@ impl TextField {
         } else if selection.is_empty() {
             vec![run]
         } else {
-            let (background, foreground) = self.selection_paint();
+            let (background, foreground) = Self::selection_paint(ink);
             let mut selected = run.clone();
             selected.background_color = Some(background.into());
             if let Some(foreground) = foreground {
@@ -152,12 +158,12 @@ impl TextField {
             None,
         );
         let height = window.line_height();
-        let caret_width = px(if self.contrast.is_some() { Chrome::RULE } else { Chrome::HAIRLINE });
+        let caret_width = px(if ink.contrast.is_some() { Chrome::RULE } else { Chrome::HAIRLINE });
         let minimum = (line.width + caret_width).min(px(Chrome::TAB_TITLE_WIDTH));
         let full_width = form.is_some();
         let trailing = form.is_some_and(|style| !style.leading);
         let show_caret = focused && selection.is_empty() && marked.is_none();
-        let caret_color = rgb(self.text);
+        let caret_color = rgb(ink.text);
         let head = self.line.head();
         let previous_scroll = self.scroll;
         let record = cx.weak_entity();
@@ -261,11 +267,10 @@ mod tests {
             let style = FormStyle {
                 placeholder: prompt.into(),
                 secure: false,
-                subtle: 0x999999,
-                subtle_alpha: 1.0,
+                prompt: Prompt::Fixed(0x999999, 1.0),
                 leading: true,
             };
-            TextField::form("", style, 0xFFFFFF, 0x0A84FF, cx).with_focused_placeholder(true)
+            TextField::form("", style, cx).with_focused_placeholder(true)
         });
         cx.update(|window, cx| window.focus(&field.read(cx).focus_handle().clone(), cx));
         cx.run_until_parked();

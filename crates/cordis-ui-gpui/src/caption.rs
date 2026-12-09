@@ -72,7 +72,7 @@ pub(crate) fn buttons(ink: Ink, height: f32, window: &Window, cx: &App) -> gpui:
         let label_color = match (enabled, ink.contrast) {
             (true, _) => window_label,
             (false, Some(contrast)) => paint(contrast.disabled, 1.0),
-            (false, None) => paint(ink.text, ink.subtle_alpha * 0.4),
+            (false, None) => paint(ink.text, ink.subtle_alpha * Chrome::DISABLED_OPACITY),
         };
         let button = div()
             .id(id)
@@ -96,7 +96,7 @@ pub(crate) fn buttons(ink: Ink, height: f32, window: &Window, cx: &App) -> gpui:
             .w(px(Chrome::CAPTION_BUTTON_WIDTH))
             .h(px(height))
             .font_family("Segoe MDL2 Assets")
-            .text_size(px(10.0))
+            .text_size(px(Chrome::CAPTION_GLYPH))
             .text_color(label_color)
             .when(enabled, |button| {
                 if let Some(contrast) = ink.contrast {
@@ -107,15 +107,27 @@ pub(crate) fn buttons(ink: Ink, height: f32, window: &Window, cx: &App) -> gpui:
                         .active(move |style| style.bg(fill).text_color(text))
                 } else if id == "caption-close" {
                     button
-                        .hover(|style| style.bg(gpui::rgb(0xc42b1c)).text_color(gpui::white()))
-                        .active(|style| style.bg(gpui::rgb(0xa92418)).text_color(gpui::white()))
+                        .hover(|style| {
+                            style
+                                .bg(gpui::rgb(cordis_ui::ink::system::CLOSE_HOVER))
+                                .text_color(gpui::white())
+                        })
+                        .active(|style| {
+                            style
+                                .bg(gpui::rgb(cordis_ui::ink::system::CLOSE_PRESSED))
+                                .text_color(gpui::white())
+                        })
                 } else {
                     button
                         .hover(move |style| {
-                            style.bg(paint(ink.text, 0.10)).text_color(active_label)
+                            style
+                                .bg(paint(ink.text, Chrome::CAPTION_HOVER))
+                                .text_color(active_label)
                         })
                         .active(move |style| {
-                            style.bg(paint(ink.text, 0.17)).text_color(active_label)
+                            style
+                                .bg(paint(ink.text, Chrome::CAPTION_PRESSED))
+                                .text_color(active_label)
                         })
                 }
             })

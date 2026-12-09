@@ -10,6 +10,14 @@ pub fn restart_frames(_window: &gpui::Window) {}
 
 pub fn install_quit_guard(_title: &str) {}
 
+/// The system adds nothing to a terminal's menu here.
+pub fn system_offers() -> Vec<cordis_desktop_core::tab_menu::SystemOffer> {
+    Vec::new()
+}
+
+/// Nothing was offered, so there is nothing to pick.
+pub fn perform_system_offer(_path: &[usize]) {}
+
 /// No quit is ever held here, so there is none to answer.
 pub fn answer_terminate(_quit: bool) -> bool {
     false

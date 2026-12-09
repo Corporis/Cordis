@@ -14,16 +14,15 @@ use gpui::{
 use crate::icons::{Style, Symbols, named_symbol as named, spinner, symbol_or};
 use crate::paint::{HOVER_OPACITY, MONO_FONT, SYSTEM_FONT, UI_ROW, paint, tip};
 use crate::view::Ink;
+use cordis_ui::ink::Tokens;
 use cordis_ui::panel::{Item, Panel, PanelEvent, TextStyle};
 use cordis_ui::{Chrome, Icon};
 
+/// Drawn in the app's style ([`tokens`]): over glass its toolbar leaves the
+/// backdrop showing, as the chrome's bars do.
 pub struct PanelView {
     pub panel: Panel,
-    pub ink: Ink,
     pub symbols: Option<Arc<dyn Symbols>>,
-    /// The window is glass: the toolbar leaves the backdrop showing, as the
-    /// chrome's bars do.
-    pub glass: bool,
 }
 
 impl EventEmitter<PanelEvent> for PanelView {}
@@ -40,42 +39,50 @@ pub struct PanelSymbols(pub Option<Arc<dyn Symbols>>);
 
 impl Global for PanelSymbols {}
 
-/// A native contrast theme for independently painted plugin panels.
-pub struct PanelContrast(pub Option<Ink>);
+/// The app's style, resolved ([`Tokens`]): what every window, panel, menu
+/// and dialog draws with. It is the one copy. The host sets it whenever the
+/// theme, light or dark, the glass, the system's contrast or the person's
+/// own style file changes; every view reads it as it renders and observes
+/// it ([`follow_style`]), so none keeps a colour of its own to go stale.
+pub struct AppTokens(pub Tokens);
 
-impl Global for PanelContrast {}
+impl Global for AppTokens {}
 
-/// The workspace's resolved Windows colours, including its glass foreground,
-/// for an inspector that paints its own canvas.
-#[cfg(windows)]
-pub struct PanelInk(pub Ink);
-
-#[cfg(windows)]
-impl Global for PanelInk {}
-
-#[cfg(windows)]
-impl PanelInk {
-    pub fn set(ink: Ink, cx: &mut App) {
-        if cx.try_global::<Self>().map(|panel| panel.0) != Some(ink) {
-            cx.set_global(Self(ink));
+impl AppTokens {
+    /// Sets the tokens, telling observers only when they changed.
+    pub fn set(tokens: Tokens, cx: &mut App) {
+        if cx.try_global::<Self>().map(|current| current.0) != Some(tokens) {
+            cx.set_global(Self(tokens));
         }
     }
+}
+
+/// The tokens the host set; none before it did.
+pub fn app_tokens(cx: &App) -> Option<Tokens> {
+    cx.try_global::<AppTokens>().map(|tokens| tokens.0)
+}
+
+/// The tokens to draw with now: the host's, or with no host at all the
+/// system's dark roles.
+pub fn tokens(cx: &App) -> Tokens {
+    app_tokens(cx).unwrap_or_else(|| Tokens::plain(true))
+}
+
+/// Repaints the view whenever the app's style changes.
+pub fn follow_style<V: 'static>(cx: &mut Context<V>) {
+    cx.observe_global::<AppTokens>(|_, cx| cx.notify()).detach();
 }
 
 pub fn panel_ink(window: &Window, cx: &App) -> Ink {
     panel_ink_for_appearance(window.appearance(), cx)
 }
 
-/// Resolves colours when the observer has the app's appearance instead of a window.
+/// The ink a panel painted on its own draws with: the app's tokens as the
+/// workspace's bars draw them ([`Tokens::panel`]), and only with no host
+/// at all the plain roles of `appearance`.
 pub fn panel_ink_for_appearance(appearance: gpui::WindowAppearance, cx: &App) -> Ink {
-    if let Some(ink) = cx.try_global::<PanelContrast>().and_then(|contrast| contrast.0) {
-        return ink;
-    }
-    #[cfg(windows)]
-    if let Some(ink) = cx.try_global::<PanelInk>() {
-        return ink.0;
-    }
-    Ink::for_appearance(appearance)
+    app_tokens(cx)
+        .map_or_else(|| Ink::for_dark(crate::is_dark(appearance)), |tokens| tokens.panel())
 }
 
 /// What the host registered as [`PanelSymbols`]; none before it did.
@@ -126,7 +133,7 @@ pub fn panel_button(
         .items_center()
         .justify_center()
         .size(px(UI_ROW))
-        .rounded(px(Chrome::ROW_RADIUS))
+        .rounded(px(ink.radius.row))
         .child(mark)
         .tooltip(tip(help.to_owned(), ink))
         .when(enabled, |button| {
@@ -149,7 +156,6 @@ pub fn panel_busy(ink: Ink) -> AnyElement {
 pub(crate) fn panel_editor<V: EventEmitter<PanelEvent> + 'static>(
     id: &str,
     initial: &str,
-    ink: Ink,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
@@ -157,8 +163,7 @@ pub(crate) fn panel_editor<V: EventEmitter<PanelEvent> + 'static>(
     let id = id.to_owned();
     let field = window.use_keyed_state(gpui::SharedString::from(id.clone()), cx, |window, cx| {
         let previous_focus = window.focused(cx);
-        let field = crate::TextField::new(initial, ink.text, ink.accent, window, cx)
-            .with_contrast(ink.contrast);
+        let field = crate::TextField::new(initial, window, cx);
         cx.subscribe_in(
             &cx.entity(),
             window,
@@ -179,13 +184,13 @@ pub(crate) fn panel_editor<V: EventEmitter<PanelEvent> + 'static>(
         .detach();
         field
     });
-    field.update(cx, |field, cx| field.set_ink(ink, cx));
     div().flex_1().min_w(px(0.0)).child(field).into_any_element()
 }
 
 impl PanelView {
-    pub fn new(ink: Ink, symbols: Option<Arc<dyn Symbols>>) -> Self {
-        Self { panel: Panel::default(), ink, symbols, glass: false }
+    pub fn new(symbols: Option<Arc<dyn Symbols>>, cx: &mut Context<Self>) -> Self {
+        follow_style(cx);
+        Self { panel: Panel::default(), symbols }
     }
 
     /// Draws `panel` from now on.
@@ -203,7 +208,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ink = self.ink;
+        let ink = tokens(cx).panel();
         let symbols = self.symbols.as_deref();
         match item {
             Item::Text { text, style, press, help } => {
@@ -239,7 +244,7 @@ impl PanelView {
                 }
             }
             Item::Symbol { name, tone, help } => {
-                let (rgb, alpha) = self.ink.tone(*tone);
+                let (rgb, alpha) = ink.tone(*tone);
                 let mark = div().id(gpui::ElementId::Name(key.into())).flex_none().child(named(
                     symbols,
                     name,
@@ -288,9 +293,7 @@ impl PanelView {
                 }))
                 .into_any_element()
             }
-            Item::Edit { id, initial } => {
-                crate::panel_view::panel_editor(id, initial, ink, window, cx)
-            }
+            Item::Edit { id, initial } => crate::panel_view::panel_editor(id, initial, window, cx),
             Item::Busy => panel_busy(ink),
             Item::Spacer => div().flex_1().into_any_element(),
             Item::Indent => div().flex_none().w(px(UI_ROW)).into_any_element(),
@@ -324,7 +327,7 @@ impl PanelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ink = self.ink;
+        let ink = tokens(cx).panel();
         let cells: Vec<AnyElement> = items
             .iter()
             .enumerate()
@@ -344,7 +347,7 @@ impl PanelView {
             .gap(px(Chrome::SPACE_INLINE))
             .min_h(px(if matches!(items, [Item::Divider]) { Chrome::HAIRLINE } else { UI_ROW }))
             .px(px(Chrome::SPACE_INLINE))
-            .rounded(px(Chrome::ROW_RADIUS))
+            .rounded(px(ink.radius.row))
             .when(header, |line| line.mt(px(Chrome::SPACE_SMALL)))
             .children(cells);
         match press {
@@ -372,7 +375,8 @@ impl PanelView {
 
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ink = self.ink;
+        let style = tokens(cx);
+        let ink = style.panel();
         let panel = self.panel.clone();
         // Stays up when the list is empty, so its controls are always there.
         let bar: Vec<AnyElement> = panel
@@ -425,7 +429,7 @@ impl Render for PanelView {
                 column
                     .child(
                         panel_toolbar()
-                            .bg(paint(ink.surface, if self.glass { 0.0 } else { 1.0 }))
+                            .bg(paint(ink.surface, if style.glass.is_some() { 0.0 } else { 1.0 }))
                             .children(bar),
                     )
                     .child(
@@ -461,13 +465,62 @@ mod clicks {
             text_alpha: 0.85,
             subtle_alpha: 0.55,
             separator_alpha: 0.10,
+            radius: cordis_ui::Radii::DEFAULT,
             contrast: None,
         }
     }
 
+    /// A plugin painting its own panel draws in the app's tokens once the
+    /// host sets them, and in the new ones when the theme changes; a
+    /// contrast theme still wins.
+    #[gpui::test]
+    fn a_painted_panel_follows_the_app_tokens(cx: &mut TestAppContext) {
+        let dark = gpui::WindowAppearance::Dark;
+        cx.update(|cx| {
+            assert_eq!(panel_ink_for_appearance(dark, cx), Ink::for_dark(true));
+            let soft = Tokens::plain(false);
+            AppTokens::set(soft, cx);
+            assert_eq!(panel_ink_for_appearance(dark, cx), soft.chrome);
+            let contrast = Ink { surface: 0x000000, ..ink() };
+            AppTokens::set(Tokens::resolve(soft.style, Some(contrast), false), cx);
+            assert_eq!(panel_ink_for_appearance(dark, cx), contrast);
+        });
+    }
+
+    /// An open panel reads the app's style as it renders: a theme chosen
+    /// while it is shown repaints its toolbar.
+    #[gpui::test]
+    fn an_open_panel_repaints_in_the_style_the_app_tokens_carry(cx: &mut TestAppContext) {
+        let tokens_on =
+            |surface| Tokens { chrome: Ink { surface, ..ink() }, ..Tokens::plain(true) };
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            AppTokens::set(tokens_on(0x1E1E1E), cx);
+            PanelView::new(None, cx)
+        });
+        cx.simulate_resize(gpui::size(px(320.), px(240.)));
+        let panel = Panel {
+            toolbar: vec![Item::button("refresh", "arrow.clockwise", "Refresh")],
+            ..Panel::default()
+        };
+        cx.update(|_, cx| view.update(cx, |view, cx| view.show(panel, cx)));
+        let filled = |cx: &mut gpui::VisualTestContext, surface: u32| {
+            cx.run_until_parked();
+            cx.update(|window, _| {
+                let at = gpui::point(px(300.), px(4.)).scale(window.scale_factor());
+                window.painted_quads().iter().any(|quad| {
+                    quad.background.as_solid() == Some(paint(surface, 1.0).into())
+                        && quad.bounds.contains(&at)
+                })
+            })
+        };
+        assert!(filled(cx, 0x1E1E1E));
+        cx.update(|_, cx| AppTokens::set(tokens_on(0xF7F8FA), cx));
+        assert!(filled(cx, 0xF7F8FA) && !filled(cx, 0x1E1E1E));
+    }
+
     #[gpui::test]
     fn an_inline_edit_keeps_typing_across_panel_updates(cx: &mut TestAppContext) {
-        let (view, cx) = cx.add_window_view(|_, _| PanelView::new(ink(), None));
+        let (view, cx) = cx.add_window_view(|_, cx| PanelView::new(None, cx));
         let mut panel = Panel::default();
         panel.rows.push(vec![Item::Edit { id: "name".into(), initial: "old".into() }]);
         let seen = Rc::new(RefCell::new(Vec::new()));
@@ -514,7 +567,7 @@ mod clicks {
             empty: None,
         };
         let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = PanelView::new(ink(), None);
+            let mut view = PanelView::new(None, cx);
             view.show(panel, cx);
             view
         });
@@ -574,7 +627,7 @@ mod clicks {
             empty: None,
         };
         let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = PanelView::new(ink(), None);
+            let mut view = PanelView::new(None, cx);
             view.show(panel, cx);
             view
         });

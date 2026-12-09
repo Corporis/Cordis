@@ -5,7 +5,7 @@
 //! nothing more.
 
 use cordis_ui::phone::{Phone, Touch};
-use cordis_ui::{Icon, Rect};
+use cordis_ui::{Chrome, Icon, Rect};
 use gpui::{
     Animation, AnimationExt, ClickEvent, Context, IntoElement, MouseButton, MouseDownEvent, div,
     prelude::*, px,
@@ -56,7 +56,7 @@ pub(super) fn over(
         Menu::Host(index, _) => host_sections(view, index, cx),
         Menu::Terminal(_) => terminal_sections(view, cx),
     };
-    let ink = view.ink;
+    let ink = view.ink(cx);
     // Longer than the room it has, it scrolls, as a context menu does.
     let mut card = div().id("phone-menu").min_h(px(0.0)).overflow_y_scroll().flex().flex_col();
     for (index, (header, rows)) in sections.into_iter().enumerate() {
@@ -72,8 +72,8 @@ pub(super) fn over(
             div()
                 .flex_none()
                 .px(px(Touch::MARGIN))
-                .pt(px(8.0))
-                .pb(px(4.0))
+                .pt(px(Chrome::SPACE_GROUP))
+                .pb(px(Chrome::SPACE_SMALL))
                 .truncate()
                 .text_size(px(Touch::CAPTION))
                 .text_color(paint(ink.subtle, ink.subtle_alpha))
@@ -83,7 +83,10 @@ pub(super) fn over(
         for (at, row) in rows.into_iter().enumerate() {
             if at > 0 {
                 card = card.child(
-                    div().flex_none().h(px(0.5)).bg(paint(ink.separator, ink.separator_alpha)),
+                    div()
+                        .flex_none()
+                        .h(px(Touch::SEPARATOR))
+                        .bg(paint(ink.separator, ink.separator_alpha)),
                 );
             }
             card = card.child(row);
@@ -92,7 +95,7 @@ pub(super) fn over(
     // Pressed and held, the row lifts over the list, which dims under it.
     let lifted = match menu {
         Menu::Host(index, row) => Some(
-            super::hosts::lifted(view, index)
+            super::hosts::lifted(view, index, cx)
                 .absolute()
                 .left(px(phone.insets.left + Touch::MARGIN))
                 .right(px(phone.insets.right + Touch::MARGIN))
@@ -102,7 +105,7 @@ pub(super) fn over(
     };
     let mut layer = div().absolute().size_full();
     if lifted.is_some() {
-        layer = layer.bg(paint(0x000000, 0.3));
+        layer = layer.bg(paint(cordis_ui::ink::system::BLACK, Touch::SCRIM));
     }
     let room = (view.workspace.height - top - phone.insets.bottom - 8.0).max(Touch::MENU_ROW);
     // Opened, it grows out of what opened it and comes up, as a menu does.
@@ -169,7 +172,7 @@ fn measure(view: gpui::Entity<ChromeView>) -> impl IntoElement {
 
 /// Every terminal open, by host, the one in front checked, then a new one.
 fn title_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Section> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let mut sections: Vec<Section> = view
         .phone
         .groups
@@ -220,7 +223,7 @@ fn title_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Sectio
 /// The ⋯ menu: the plugins the bar has no room for, under their names,
 /// then what the host gave, in its sections.
 fn command_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Section> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let plugins: Vec<gpui::AnyElement> = view
         .accessories
         .iter()
@@ -260,7 +263,7 @@ fn command_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Sect
 /// A host pressed and held: connect, its identity, edit it, delete it —
 /// one list, the destructive verb last and red, as `.contextMenu` draws it.
 fn host_sections(view: &ChromeView, index: usize, cx: &mut Context<ChromeView>) -> Vec<Section> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let items = [
         (HostAction::Connect, "Connect", ink.text),
         (HostAction::Identity, "Identity and Authentication…", ink.text),
@@ -282,7 +285,7 @@ fn host_sections(view: &ChromeView, index: usize, cx: &mut Context<ChromeView>) 
 
 /// The terminal pressed and held: select, copy, paste, then its own menu.
 fn terminal_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Section> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     view.phone
         .terminal_menu
         .iter()
@@ -319,7 +322,7 @@ fn terminal_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Sec
                     if enabled {
                         row.into_any_element()
                     } else {
-                        row.opacity(0.35).into_any_element()
+                        row.opacity(Touch::DIMMED).into_any_element()
                     }
                 })
                 .collect();
@@ -348,7 +351,7 @@ fn command_row(
     mark: Option<gpui::AnyElement>,
     cx: &mut Context<ChromeView>,
 ) -> gpui::AnyElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let color = if command.destructive { ink.danger } else { ink.text };
     let (id, enabled) = (command.id, command.enabled);
     let row = row(format!("phone-command-{id}"), &command.title, color, cx, move |this, cx| {
@@ -357,7 +360,7 @@ fn command_row(
         }
     })
     .children(mark);
-    if enabled { row.into_any_element() } else { row.opacity(0.35).into_any_element() }
+    if enabled { row.into_any_element() } else { row.opacity(Touch::DIMMED).into_any_element() }
 }
 
 /// A menu row named `id`, which a test finds it by.
@@ -378,8 +381,8 @@ fn row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .active(|style| style.bg(gpui::rgb(0x808080).opacity(0.2)))
+        .gap(px(Chrome::SPACE_GROUP))
+        .active(|style| style.bg(paint(Touch::MENU_PRESSED.0, Touch::MENU_PRESSED.1)))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             press(this, cx);

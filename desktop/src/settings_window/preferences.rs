@@ -13,7 +13,7 @@ use crate::platform;
 use crate::workspace::Desktop;
 
 impl Desktop {
-    pub(super) fn update_window_prefs(
+    pub(crate) fn update_window_prefs(
         &mut self,
         change: impl FnOnce(&mut cordis_desktop_core::quick::Preferences),
         cx: &mut Context<Self>,
@@ -228,6 +228,18 @@ impl Desktop {
             choices.iter().map(|quit| (last_tab_label(*quit).into(), *quit == current)).collect();
         self.pick_from_menu("last-tab", entries, cx, move |this, chosen, cx| {
             this.update_window_prefs(|prefs| prefs.quit_after_last_tab = choices[chosen], cx);
+            this.show_settings(cx);
+        });
+    }
+
+    pub(super) fn pick_option_key(&mut self, cx: &mut Context<Self>) {
+        use cordis_desktop_core::option_key::{OptionKey, PICKER};
+        let current = Preferences::load().option_key;
+        let choices = OptionKey::ALL;
+        let entries = choices.iter().map(|key| (key.label().into(), *key == current)).collect();
+        self.pick_from_menu(PICKER, entries, cx, move |this, chosen, cx| {
+            this.update_window_prefs(|prefs| prefs.option_key = choices[chosen], cx);
+            this.apply_option_key(cx);
             this.show_settings(cx);
         });
     }

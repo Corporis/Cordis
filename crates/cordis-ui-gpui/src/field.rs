@@ -14,14 +14,15 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, Bounds, ClickEvent, Context, EntityInputHandler, EventEmitter, FocusHandle,
+    Anchor, App, Bounds, ClickEvent, Context, EntityInputHandler, EventEmitter, FocusHandle,
     KeyDownEvent, LongPressEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Render,
     Rgba, Role, Stateful, Subscription, TouchPhase, UTF16Selection, Window, anchored, canvas,
     deferred, div, prelude::*, px, rgb,
 };
 
 use crate::editing::{self, History, Op, edit};
-use crate::view::{Contrast, Ink};
+use crate::view::Ink;
+use cordis_ui::phone::Touch;
 use cordis_ui::{Chrome, Line};
 
 mod layout;
@@ -40,20 +41,30 @@ pub enum FieldEvent {
 pub struct FormStyle {
     pub placeholder: String,
     pub secure: bool,
-    /// The prompt's colour, and its opacity.
-    pub subtle: u32,
-    pub subtle_alpha: f32,
+    /// What colour the prompt is drawn in.
+    pub prompt: Prompt,
     /// Text starts at the leading edge, as a search's; a settings value sits
     /// at the trailing edge.
     pub leading: bool,
 }
 
+/// A prompt's colour: a role of the app's style, so it follows the theme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Prompt {
+    /// The ink's secondary text.
+    Subtle,
+    /// The ink's text at this opacity: a Mac form's placeholder.
+    Faint(f32),
+    /// A colour no theme decides — a phone's system grey — and its opacity.
+    Fixed(u32, f32),
+}
+
+/// One line of editable text. Its caret, selection and prompt are drawn in
+/// the app's style ([`crate::tokens`]) as it renders, so it keeps no colour
+/// of its own and follows a theme change mid-edit.
 pub struct TextField {
     line: Line,
     focus: FocusHandle,
-    text: u32,
-    accent: u32,
-    contrast: Option<Contrast>,
     done: bool,
     form: Option<FormStyle>,
     focused_placeholder: bool,
@@ -68,6 +79,9 @@ pub struct TextField {
     _blur: Option<Subscription>,
 }
 
+/// How much of the accent a selection is filled with.
+const SELECTION_ALPHA: f32 = 0.40;
+
 /// The touch Edit menu's verbs, in the order a phone's has them.
 const MENU: [(&str, Op); 5] = [
     ("Cut", Op::Cut),
@@ -80,23 +94,15 @@ const MENU: [(&str, Op); 5] = [
 impl EventEmitter<FieldEvent> for TextField {}
 
 impl TextField {
-    /// Focused, with `text` selected. `color` is the text's, `accent` the selection's.
-    pub fn new(
-        text: &str,
-        color: u32,
-        accent: u32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    /// Focused, with `text` selected.
+    pub fn new(text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::follow_style(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let blur = cx.on_blur(&focus, window, |this, _, cx| this.finish(true, cx));
         Self {
             line: Line::selected(text),
             focus,
-            text: color,
-            accent,
-            contrast: None,
             done: false,
             form: None,
             focused_placeholder: false,
@@ -112,21 +118,13 @@ impl TextField {
     }
 
     /// A form's field: not focused until clicked, and never finished.
-    pub fn form(
-        text: &str,
-        style: FormStyle,
-        color: u32,
-        accent: u32,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn form(text: &str, style: FormStyle, cx: &mut Context<Self>) -> Self {
+        crate::follow_style(cx);
         let mut line = Line::selected(text);
         line.end(false);
         Self {
             line,
             focus: cx.focus_handle(),
-            text: color,
-            accent,
-            contrast: None,
             done: false,
             form: Some(style),
             focused_placeholder: false,
@@ -159,49 +157,22 @@ impl TextField {
         &self.focus
     }
 
-    /// Applies the platform's selection colours to a newly created field.
-    pub fn with_contrast(mut self, contrast: Option<Contrast>) -> Self {
-        self.contrast = contrast;
-        self
-    }
-
     /// Keeps the prompt visible in a search field that starts focused.
     pub fn with_focused_placeholder(mut self, show: bool) -> Self {
         self.focused_placeholder = show;
         self
     }
 
-    /// Retints an existing field while preserving its edit and selection.
-    pub fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
-        if self.text == ink.text
-            && self.accent == ink.accent
-            && self.contrast == ink.contrast
-            && self.form.as_ref().is_none_or(|form| {
-                form.subtle == ink.subtle && form.subtle_alpha == ink.subtle_alpha
-            })
-        {
-            return;
-        }
-        self.contrast = ink.contrast;
-        if let Some(form) = &mut self.form {
-            form.subtle_alpha = ink.subtle_alpha;
-        }
-        self.set_colors(ink.text, ink.accent, ink.subtle, cx);
+    /// The ink the field draws with: the app's, as the bars draw it.
+    fn ink(cx: &App) -> Ink {
+        crate::tokens(cx).panel()
     }
 
-    pub fn set_colors(&mut self, text: u32, accent: u32, subtle: u32, cx: &mut Context<Self>) {
-        self.text = text;
-        self.accent = accent;
-        if let Some(form) = &mut self.form {
-            form.subtle = subtle;
-        }
-        cx.notify();
-    }
-
-    fn selection_paint(&self) -> (Rgba, Option<Rgba>) {
-        match self.contrast {
+    /// The selection's fill and, under a contrast theme, its text.
+    fn selection_paint(ink: Ink) -> (Rgba, Option<Rgba>) {
+        match ink.contrast {
             Some(colors) => (rgb(colors.selection), Some(rgb(colors.selected_text))),
-            None => (rgb(self.accent).opacity(0.40), None),
+            None => (rgb(ink.accent).opacity(SELECTION_ALPHA), None),
         }
     }
 
@@ -418,7 +389,7 @@ impl TextField {
                 .id(("edit-menu", index))
                 .debug_selector(move || format!("field-menu-{title}"))
                 .role(Role::Button)
-                .px(px(14.0))
+                .px(px(Touch::EDIT_MENU_INSET))
                 .h_full()
                 .flex()
                 .items_center()
@@ -435,8 +406,8 @@ impl TextField {
             anchored()
                 .attach(over, Anchor::TopCenter)
                 .anchor(Anchor::BottomCenter)
-                .offset(gpui::point(px(0.0), px(-6.0)))
-                .snap_to_window_with_margin(px(8.0))
+                .offset(gpui::point(px(0.0), px(-Touch::EDIT_MENU_LIFT)))
+                .snap_to_window_with_margin(px(Touch::EDIT_MENU_MARGIN))
                 .child(
                     div()
                         .id("edit-menu")
@@ -447,7 +418,7 @@ impl TextField {
                         .overflow_hidden()
                         .bg(rgb(MENU_FILL))
                         .text_color(rgb(0xFFFFFF))
-                        .text_size(px(15.0))
+                        .text_size(px(Touch::EDIT_MENU_TEXT))
                         .shadow_lg()
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                             this.menu = None;
@@ -471,7 +442,7 @@ impl TextField {
 }
 
 /// The touch Edit menu: a dark capsule in either appearance, as a phone's.
-const MENU_HEIGHT: f32 = 38.0;
+const MENU_HEIGHT: f32 = Touch::EDIT_MENU;
 const MENU_FILL: u32 = 0x2C2C2E;
 const MENU_PRESSED: u32 = 0x48484A;
 const MENU_RULE: u32 = 0x48484A;
@@ -685,8 +656,7 @@ mod input {
         FormStyle {
             placeholder: String::new(),
             secure: false,
-            subtle: 0x999999,
-            subtle_alpha: 1.0,
+            prompt: Prompt::Fixed(0x999999, 1.0),
             leading: false,
         }
     }
@@ -695,8 +665,7 @@ mod input {
         text: &'static str,
         cx: &'a mut TestAppContext,
     ) -> (gpui::Entity<TextField>, &'a mut gpui::VisualTestContext) {
-        let (field, cx) =
-            cx.add_window_view(|_, cx| TextField::form(text, style(), 0xFFFFFF, 0x0A84FF, cx));
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::form(text, style(), cx));
         cx.update(|window, cx| window.focus(&field.read(cx).focus_handle().clone(), cx));
         cx.run_until_parked();
         (field, cx)
@@ -764,7 +733,7 @@ mod input {
     fn a_masked_field_maps_pointer_positions_without_copying_its_text(cx: &mut TestAppContext) {
         let (field, cx) = cx.add_window_view(|_, cx| {
             let style = FormStyle { secure: true, ..style() };
-            TextField::form("中😀尾", style, 0xFFFFFF, 0x0A84FF, cx)
+            TextField::form("中😀尾", style, cx)
         });
         cx.run_until_parked();
         let caret = location(&field, "中😀".len(), cx);
@@ -896,27 +865,28 @@ mod input {
                     .any(|quad| quad.background.as_solid() == Some(rgb(color).into()))
             })
         };
-        let mut ink = Ink::for_dark(true);
+        use crate::view::Contrast;
+        let plain = crate::Tokens::plain(true);
         for contrast in [
             Contrast { selection: 0xD6F550, selected_text: 0x201000, disabled: 0xBBBBBB },
             Contrast { selection: 0x143B70, selected_text: 0xFFFFFF, disabled: 0x888888 },
         ] {
-            ink.contrast = Some(contrast);
-            cx.update(|_, cx| field.update(cx, |field, cx| field.set_ink(ink, cx)));
+            let ink = Ink { contrast: Some(contrast), ..Ink::for_dark(true) };
+            let tokens = crate::Tokens::resolve(plain.style, Some(ink), false);
+            cx.update(|_, cx| crate::AppTokens::set(tokens, cx));
             cx.run_until_parked();
             assert!(selection(cx, contrast.selection));
             cx.update(|_, cx| {
                 let field = field.read(cx);
                 assert_eq!(
-                    field.selection_paint(),
+                    TextField::selection_paint(TextField::ink(cx)),
                     (rgb(contrast.selection), Some(rgb(contrast.selected_text)))
                 );
                 assert_eq!(field.line.selection(), initial_selection);
                 assert_eq!(field.text(), "Café 東京");
             });
         }
-        ink.contrast = None;
-        cx.update(|_, cx| field.update(cx, |field, cx| field.set_ink(ink, cx)));
+        cx.update(|_, cx| crate::AppTokens::set(plain, cx));
         cx.run_until_parked();
         assert!(!selection(cx, 0x143B70));
         cx.simulate_input("renamed");
@@ -944,8 +914,7 @@ mod input {
     /// Edit menu, whose Paste pastes and puts the menu away.
     #[gpui::test]
     fn a_field_pressed_and_held_pastes_from_its_own_menu(cx: &mut TestAppContext) {
-        let (field, cx) =
-            cx.add_window_view(|_, cx| TextField::form("", style(), 0xFFFFFF, 0x0A84FF, cx));
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::form("", style(), cx));
         cx.simulate_resize(gpui::size(gpui::px(400.0), gpui::px(200.0)));
         cx.run_until_parked();
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("ssh.example.org".into()));
@@ -968,9 +937,7 @@ mod input {
     /// up, now with Copy: one press and two taps copy a word.
     #[gpui::test]
     fn select_keeps_the_menu_up_to_copy_what_it_took(cx: &mut TestAppContext) {
-        let (field, cx) = cx.add_window_view(|_, cx| {
-            TextField::form("ada lovelace", style(), 0xFFFFFF, 0x0A84FF, cx)
-        });
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::form("ada lovelace", style(), cx));
         cx.simulate_resize(gpui::size(gpui::px(400.0), gpui::px(200.0)));
         cx.run_until_parked();
         let at = gpui::point(gpui::px(200.0), gpui::px(10.0));
@@ -1047,8 +1014,7 @@ mod input {
     /// replaces that letter and reports the text once.
     #[gpui::test]
     fn an_input_method_range_is_replaced(cx: &mut TestAppContext) {
-        let (field, cx) =
-            cx.add_window_view(|_, cx| TextField::form("😀cafe", style(), 0xFFFFFF, 0x0A84FF, cx));
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::form("😀cafe", style(), cx));
         let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = seen.clone();
         cx.update(|_, cx| {
@@ -1075,8 +1041,7 @@ mod input {
     /// with nothing inserted after it: the word stays and is reported.
     #[gpui::test]
     fn a_word_confirmed_by_unmarking_is_the_text(cx: &mut TestAppContext) {
-        let (field, cx) =
-            cx.add_window_view(|_, cx| TextField::form("", style(), 0xFFFFFF, 0x0A84FF, cx));
+        let (field, cx) = cx.add_window_view(|_, cx| TextField::form("", style(), cx));
         let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let sink = seen.clone();
         cx.update(|_, cx| {

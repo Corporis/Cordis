@@ -7,7 +7,14 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::{Metrics, RING, SWITCH_INSET, SWITCH_OFF_ALPHA, SettingsInk, SettingsView, WELL_WIDTH};
+use super::{
+    Metrics, RING, SWITCH_INSET, SWITCH_OFF_ALPHA, SettingsInk, SettingsPaint, SettingsView,
+    WELL_WIDTH,
+};
+use crate::controls::{
+    BUTTON_MIN_WIDTH, ButtonRole, button, chip as shared_chip, field_frame as shared_field_frame,
+    focus_ring,
+};
 use crate::field::TextField;
 use crate::icons::Icon;
 use crate::paint::{paint, tip};
@@ -23,23 +30,15 @@ pub(super) fn focusable(
     ink: SettingsInk,
     cx: &mut Context<SettingsView>,
 ) -> Stateful<gpui::Div> {
-    let ring = ink.ring();
-    let border = ink
-        .chrome
-        .contrast
-        .map_or(gpui::transparent_black(), |_| paint(ink.chrome.text, 1.0).into());
-    element
-        .track_focus(focus)
-        .border(px(RING))
-        .border_color(border)
-        .focus_visible(move |style| style.border_color(ring))
-        .on_key_down(cx.listener(move |_, key: &KeyDownEvent, _, cx| {
+    focus_ring(element, focus, ink.controls()).on_key_down(cx.listener(
+        move |_, key: &KeyDownEvent, _, cx| {
             let modified = key.keystroke.modifiers.modified();
             if matches!(key.keystroke.key.as_str(), "space" | "enter") && !modified {
                 cx.emit(event.clone());
                 cx.stop_propagation();
             }
-        }))
+        },
+    ))
 }
 
 pub(super) fn form_focusable(
@@ -49,7 +48,7 @@ pub(super) fn form_focusable(
     view: &SettingsView,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    view.form_control(focusable(element, focus, event, view.ink, cx), focus)
+    view.form_control(focusable(element, focus, event, view.ink(cx), cx), focus)
 }
 
 /// A push button: a word on the control fill, red when it destroys.
@@ -60,18 +59,15 @@ pub(super) fn push_button(
     destructive: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let key = format!("button-{id}");
     let focus = view.focus_handle(&key, cx);
     let event = SettingsEvent::Button(id.to_owned());
     let click = event.clone();
+    let role = ButtonRole { destructive, ..ButtonRole::PLAIN };
     form_focusable(
-        chip(ink, view.metrics(), &key)
+        button(ink.controls(), view.control_size(cx), element_id(&key), title.to_owned(), role)
             .debug_selector(|| key.clone())
-            .role(Role::Button)
-            .aria_label(title.to_owned())
-            .when(destructive, |button| button.text_color(paint(ink.chrome.danger, 1.0)))
-            .child(title.to_owned())
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
         &focus,
         event,
@@ -83,34 +79,19 @@ pub(super) fn push_button(
 /// Cancel and Save under a page: the default one in the accent.
 pub(super) fn footer_button(
     view: &mut SettingsView,
-    button: &Footer,
+    footer: &Footer,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let ink = view.ink;
-    let key = format!("footer-{}", button.id);
-    let enabled = button.enabled;
-    let event = SettingsEvent::Button(button.id.clone());
+    let ink = view.ink(cx);
+    let key = format!("footer-{}", footer.id);
+    let enabled = footer.enabled;
+    let event = SettingsEvent::Button(footer.id.clone());
     let click = event.clone();
     let focus = view.focus_handle(&key, cx);
-    let (highlight, highlighted_text) = ink.highlight();
-    let chip = chip(ink, view.metrics(), &key)
-        .role(Role::Button)
-        .aria_label(button.title.clone())
-        .min_w(px(72.0))
-        .justify_center()
-        .when(button.default && enabled, |chip| {
-            chip.bg(paint(highlight, 1.0)).text_color(paint(highlighted_text, 1.0))
-        })
-        .when(!enabled, |chip| {
-            if let Some(colors) = ink.chrome.contrast {
-                chip.border(px(RING))
-                    .border_color(paint(colors.disabled, 1.0))
-                    .text_color(paint(colors.disabled, 1.0))
-            } else {
-                chip.opacity(0.45)
-            }
-        })
-        .child(button.title.clone());
+    let role = ButtonRole { default: footer.default, destructive: false, enabled };
+    let chip =
+        button(ink.controls(), view.control_size(cx), element_id(&key), footer.title.clone(), role)
+            .min_w(px(BUTTON_MIN_WIDTH));
     if !enabled {
         return chip.into_any_element();
     }
@@ -133,11 +114,11 @@ pub(super) fn pop_up(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let focus = view.focus_handle(key, cx);
     let click = event.clone();
     form_focusable(
-        chip(ink, view.metrics(), key)
+        chip(ink, view.control_size(cx), key)
             .debug_selector(|| key.to_owned())
             .role(Role::Button)
             .aria_value(value.to_owned())
@@ -145,7 +126,11 @@ pub(super) fn pop_up(
             .max_w(px(m.field_width))
             .pr(px(Chrome::SPACE_INLINE))
             .child(div().min_w(px(0.0)).truncate().child(value.to_owned()))
-            .child(view.symbol(Icon::ChevronUpDown, ink.chrome.text, ink.chrome.text_alpha * 0.8))
+            .child(view.symbol(
+                Icon::ChevronUpDown,
+                ink.chrome.text,
+                ink.chrome.text_alpha * Chrome::MARK_OPACITY,
+            ))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
         &focus,
         event,
@@ -164,7 +149,7 @@ pub(super) fn stepper(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let steps: Vec<AnyElement> = [(false, Icon::Minus, "Decrease"), (true, Icon::Plus, "Increase")]
         .into_iter()
         .map(|(up, which, name)| {
@@ -182,7 +167,7 @@ pub(super) fn stepper(
                     .items_center()
                     .justify_center()
                     .size(px(m.control + RING))
-                    .rounded(px(m.control_radius))
+                    .rounded(px(view.control_radius(cx)))
                     .child(view.symbol(which, ink.chrome.text, ink.chrome.text_alpha))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone()))),
                 &focus,
@@ -198,12 +183,18 @@ pub(super) fn stepper(
         .flex_row()
         .items_center()
         .gap(px(Chrome::SPACE_GROUP))
-        .child(div().min_w(px(44.0)).flex().justify_end().child(value.to_owned()))
+        .child(
+            div()
+                .min_w(px(Chrome::STEPPER_VALUE_WIDTH))
+                .flex()
+                .justify_end()
+                .child(value.to_owned()),
+        )
         .child(
             div()
                 .flex()
                 .flex_row()
-                .rounded(px(m.control_radius))
+                .rounded(px(view.control_radius(cx)))
                 .bg(paint(ink.control, ink.control_alpha))
                 .children(steps),
         )
@@ -220,13 +211,13 @@ pub(super) fn field_frame(
     cx: &gpui::App,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     // A phone's form field is the row's trailing text, as in Settings:
     // no box of its own inside the card's.
     if view.phone.is_some() && !full {
         return div()
             .flex_1()
-            .min_w(px(80.0))
+            .min_w(px(Chrome::FIELD_MIN_WIDTH))
             .h(px(m.row))
             .flex()
             .items_center()
@@ -234,24 +225,10 @@ pub(super) fn field_frame(
             .into_any_element();
     }
     let focused = view.focused_field.as_deref() == Some(id);
-    let border = if focused {
-        ink.ring()
-    } else {
-        paint(ink.chrome.separator, ink.chrome.separator_alpha * 1.6)
-    };
-    let frame = div()
+    let frame = shared_field_frame(ink.controls(), view.control_size(cx), focused)
         .flex_none()
         .when(full, |frame| frame.flex_1())
         .when(!full, |frame| frame.flex_shrink(1.0).w(px(m.field_width)))
-        .min_w(px(80.0))
-        .h(px(m.control + RING))
-        .flex()
-        .items_center()
-        .px(px(Chrome::SPACE_INLINE))
-        .rounded(px(m.control_radius))
-        .bg(paint(ink.window, 1.0))
-        .border(px(if focused { RING } else { Chrome::HAIRLINE }))
-        .border_color(border)
         .child(field.clone());
     view.form_control(frame, field.read(cx).focus_handle())
 }
@@ -267,11 +244,11 @@ pub(super) fn segmented(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
-    let raised = ink
-        .chrome
-        .contrast
-        .map_or(paint(ink.chrome.text, 0.16), |colors| paint(colors.selection, 1.0));
+    let ink = view.ink(cx);
+    let raised =
+        ink.chrome.contrast.map_or(paint(ink.chrome.text, Chrome::SEGMENT_RAISE), |colors| {
+            paint(colors.selection, 1.0)
+        });
     let segments: Vec<AnyElement> = options
         .iter()
         .enumerate()
@@ -299,10 +276,10 @@ pub(super) fn segmented(
                     .justify_center()
                     .gap(px(Chrome::SPACE_SMALL))
                     .when(fill, |segment| segment.flex_1().min_w(px(0.0)))
-                    .when(!fill, |segment| segment.min_w(px(88.0)))
+                    .when(!fill, |segment| segment.min_w(px(Chrome::SEGMENT_MIN_WIDTH)))
                     .h(px(m.control - 2.0))
                     .px(px(Chrome::SPACE_GROUP))
-                    .rounded(px(m.control_radius - 1.0))
+                    .rounded(px(view.control_radius(cx) - 1.0))
                     .when(chosen, |segment| segment.bg(raised))
                     .text_color(paint(text, ink.chrome.text_alpha))
                     .child(view.symbol(*which, text, ink.chrome.text_alpha))
@@ -322,14 +299,17 @@ pub(super) fn segmented(
         .when(!fill, |control| control.flex_none())
         .flex()
         .flex_row()
-        .p(px(1.0))
-        .rounded(px(m.control_radius))
+        .p(px(Chrome::HAIRLINE))
+        .rounded(px(view.control_radius(cx)))
         .bg(paint(ink.control, ink.control_alpha))
         .children(segments)
         .into_any_element()
 }
 
 /// A Mac switch: an accent capsule with its knob at the end it is set to.
+/// The hairline round a switch's knob: black, this faint, on any theme.
+const KNOB_EDGE: f32 = 0.12;
+
 pub(super) fn switch(ink: SettingsInk, m: Metrics, on: bool) -> gpui::Div {
     let contrast = ink.chrome.contrast.is_some();
     let (highlight, highlighted_text) = ink.highlight();
@@ -358,8 +338,8 @@ pub(super) fn switch(ink: SettingsInk, m: Metrics, on: bool) -> gpui::Div {
                 .size(px(knob))
                 .rounded(px(knob / 2.0))
                 .bg(paint(knob_color, 1.0))
-                .border(px(0.5))
-                .border_color(paint(0x000000, 0.12)),
+                .border(px(Chrome::HALF_HAIRLINE))
+                .border_color(paint(cordis_ui::ink::system::BLACK, KNOB_EDGE)),
         )
 }
 
@@ -372,13 +352,13 @@ pub(super) fn well(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let key = format!("well-{}", slot.id);
     let focus = view.focus_handle(&key, cx);
     let event = SettingsEvent::Action(slot.id.clone());
     let click = event.clone();
     let (shown, color) = if slot.listening {
-        ("Type Shortcut".to_owned(), view.secondary())
+        ("Type Shortcut".to_owned(), view.secondary(cx))
     } else if slot.conflict {
         (slot.chord.clone(), paint(ink.chrome.warning, 1.0))
     } else {
@@ -402,7 +382,7 @@ pub(super) fn well(
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(m.control_radius))
+            .rounded(px(view.control_radius(cx)))
             .bg(paint(ink.window, 1.0))
             .text_color(color)
             .child(div().truncate().child(shown))
@@ -429,7 +409,7 @@ pub(super) fn icon_button(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let alpha = if action.enabled { ink.chrome.text_alpha } else { ink.chrome.subtle_alpha * 0.5 };
     let key = format!("action-{}", action.id);
     let button = div()
@@ -442,7 +422,7 @@ pub(super) fn icon_button(
         .items_center()
         .justify_center()
         .size(px(m.control + RING))
-        .rounded(px(m.control_radius))
+        .rounded(px(view.control_radius(cx)))
         .child(view.symbol(action.icon, ink.chrome.text, alpha))
         .tooltip(tip(action.help.clone(), ink.chrome));
     if !action.enabled {
@@ -461,15 +441,10 @@ pub(super) fn icon_button(
 }
 
 /// The fill and shape every button-like control shares.
-fn chip(ink: SettingsInk, m: Metrics, key: &str) -> Stateful<gpui::Div> {
-    div()
-        .id(gpui::ElementId::Name(key.to_owned().into()))
-        .flex_none()
-        .flex()
-        .flex_row()
-        .items_center()
-        .h(px(m.control + RING))
-        .px(px(Chrome::SPACE_INSET - RING))
-        .rounded(px(m.control_radius))
-        .bg(paint(ink.control, ink.control_alpha))
+fn chip(ink: SettingsInk, size: crate::controls::ControlSize, key: &str) -> Stateful<gpui::Div> {
+    shared_chip(ink.controls(), size, element_id(key))
+}
+
+fn element_id(key: &str) -> gpui::ElementId {
+    gpui::ElementId::Name(key.to_owned().into())
 }

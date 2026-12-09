@@ -158,6 +158,7 @@ mod tests {
             runs: vec![StyledRun {
                 text: (*text).to_owned(),
                 columns: text.chars().count() as u32,
+                boundaries: Vec::new(),
                 style: Style {
                     foreground: Color::Named(NamedColor::Foreground),
                     background: Color::Named(NamedColor::Background),

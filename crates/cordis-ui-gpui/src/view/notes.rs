@@ -180,7 +180,7 @@ fn card(
     width: f32,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let plugin = note.plugin.clone();
     let activation = note.activation.clone();
     let opens = !plugin.is_empty();
@@ -203,7 +203,7 @@ fn card(
     .when(opens, |line| line.cursor_pointer())
     .child(note_text(ink, note))
     .child(dismiss(view, row, id, cx));
-    menu_frame(ink, view.popover_fill())
+    menu_frame(ink, view.popover_fill(cx))
         .w(px(width))
         .h(px(note.height()))
         .child(div().size_full().p(px(Chrome::SPACE_SMALL)).child(line))
@@ -232,7 +232,7 @@ fn dismiss(
     id: u64,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     menu_action(
         ("dismiss-note", id as usize),
         "dismiss-note",

@@ -190,7 +190,7 @@ pub(super) fn tabs_menu_button(
     let row = row(placement == Placement::Horizontal);
     let bounds = Rc::new(Cell::new(None));
     let anchor = bounds.clone();
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     hit(
         "tabs-menu",
         "tabs-menu",
@@ -243,7 +243,7 @@ pub(super) fn chips(
     let mut chips = Vec::with_capacity(count);
     for index in 0..count {
         let tab = view.tabs[index].clone();
-        let ground = opening.and_then(|opening| panel_ground(view, &tab, index, opening));
+        let ground = opening.and_then(|opening| panel_ground(view, &tab, index, opening, cx));
         let chip = chip(view, &tab, index, horizontal, span, ground, cx);
         chips.push(draggable_chip(chip, index, horizontal, view, cx));
     }
@@ -259,11 +259,12 @@ fn panel_ground(
     tab: &Tab,
     index: usize,
     opening: &Opening,
+    cx: &gpui::App,
 ) -> Option<AnyElement> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let line = paint(ink.separator, ink.separator_alpha);
     if tab.selected {
-        return Some(selected_tab(opening, view.selected_tab_fill(), line).into_any_element());
+        return Some(selected_tab(opening, view.selected_tab_fill(cx), line).into_any_element());
     }
     let parted = index > 0 && !view.tabs[index - 1].selected;
     parted.then(|| {
@@ -306,16 +307,16 @@ fn chip(
         .children(ground)
         .child(tab_face(view, tab, index, horizontal, cx))
         .child(tab_control(view, horizontal, close_slot(view, index, row, tab.selected, cx)))
-        .children(tab.progress.map(|meter| meter_line(view, meter)));
+        .children(tab.progress.map(|meter| meter_line(view, meter, cx)));
     if horizontal {
         return chip
             .min_w(px(Chrome::TAB_MIN_WIDTH))
             .max_w(px(Chrome::TAB_MAX_WIDTH))
             .pl(px(Chrome::SPACE_INSET))
             .pr(px(Chrome::SPACE_INLINE))
-            .when(tab.selected && view.ink.contrast.is_some(), |chip| {
+            .when(tab.selected && view.ink(cx).contrast.is_some(), |chip| {
                 chip.child(
-                    rule(horizontal, view.ink)
+                    rule(horizontal, view.ink(cx))
                         .id("contrast-tab-rule")
                         .debug_selector(|| "contrast-tab-rule".to_owned()),
                 )
@@ -326,12 +327,12 @@ fn chip(
         .w(px(span))
         .pl(px(Chrome::SPACE_GROUP))
         .pr(px(Chrome::SPACE_SMALL))
-        .rounded(px(Chrome::ROW_RADIUS))
+        .rounded(px(view.ink(cx).radius.row))
         .when(tab.selected, |chip| {
-            chip.when(view.ink.contrast.is_none(), |chip| {
-                chip.bg(rgb(view.ink.accent).opacity(Chrome::SELECTION_OPACITY))
+            chip.when(view.ink(cx).contrast.is_none(), |chip| {
+                chip.bg(rgb(view.ink(cx).accent).opacity(Chrome::SELECTION_OPACITY))
             })
-            .child(rule(horizontal, view.ink))
+            .child(rule(horizontal, view.ink(cx)))
         })
 }
 
@@ -342,7 +343,7 @@ fn tab_face(
     horizontal: bool,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let (color, alpha) =
         if tab.selected { (ink.text, ink.text_alpha) } else { (ink.subtle, ink.subtle_alpha) };
     let row = row(horizontal);
@@ -395,7 +396,7 @@ fn tab_face(
         .when_some(
             view.tab_scroll.keyboard.as_ref().filter(|tabs| tabs.index == index),
             |face, tabs| {
-                let ring = paint(view.ink.accent, 1.0);
+                let ring = paint(view.ink(cx).accent, 1.0);
                 face.track_focus(&tabs.focus)
                     .border_t_1()
                     .border_color(gpui::transparent_black())
@@ -408,8 +409,8 @@ fn tab_face(
             .flex()
             .items_center()
             .justify_center()
-            .size(px(11.0))
-            .child(div().size(px(8.0)).rounded_full().bg(rgb(*color)))
+            .size(px(Chrome::TAB_INDICATOR))
+            .child(div().size(px(Chrome::TAB_DOT)).rounded_full().bg(rgb(*color)))
             .into_any_element()
     } else if tab.symbol.is_empty() {
         icon(view.symbols.as_deref(), Icon::Terminal, Style::Symbol, color, alpha)
@@ -447,7 +448,7 @@ fn tab_face(
     let face = if editing.is_some() {
         face
     } else {
-        chip_source(face, index, view.ink.accent).tooltip(tip(label, ink))
+        chip_source(face, index, view.ink(cx).accent).tooltip(tip(label, ink))
     };
     face.child(title).when(tab.waiting, |face| {
         let bell = icon(view.symbols.as_deref(), Icon::Bell, Style::Accessory, color, alpha);
@@ -460,18 +461,20 @@ const METER_LINE: f32 = 2.0;
 
 /// A program's progress along the chip's foot: as long as the part done,
 /// or the whole chip, faint, when it gives no measure. Red when it failed,
-/// amber while paused.
-fn meter_line(view: &ChromeView, meter: Meter) -> gpui::Div {
-    let ink = view.ink;
+/// amber while paused; files pasted on their way are an upload's colour, as
+/// the file browser draws one.
+fn meter_line(view: &ChromeView, meter: Meter, cx: &gpui::App) -> gpui::Div {
+    let ink = view.ink(cx);
     let color = match meter.tone {
         MeterTone::Working => ink.accent,
         MeterTone::Failed => ink.danger,
         MeterTone::Paused => ink.warning,
+        MeterTone::Sending => ink.presence,
     };
     let line = div().absolute().left_0().bottom_0().h(px(METER_LINE)).rounded_full();
     match meter.done {
         Some(done) => line.w(gpui::relative(f32::from(done.min(100)) / 100.0)).bg(rgb(color)),
-        None => line.w_full().bg(rgb(color).opacity(0.4)),
+        None => line.w_full().bg(rgb(color).opacity(Chrome::METER_TRACK_OPACITY)),
     }
 }
 
@@ -566,7 +569,7 @@ fn close_slot(
     selected: bool,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let slot = div()
         .id(("close", index))
         .role(Role::Button)
@@ -584,7 +587,7 @@ fn close_slot(
         .justify_center()
         .w(px(Chrome::ICON))
         .h(px(row))
-        .rounded(px(Chrome::ROW_RADIUS))
+        .rounded(px(ink.radius.row))
         .hover(|style| style.bg(rgb(ink.text).opacity(HOVER_OPACITY)))
         .child(icon(
             view.symbols.as_deref(),
@@ -609,7 +612,7 @@ pub(super) fn plus(
     row: f32,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     hit(
         "new-tab",
         "new-tab",

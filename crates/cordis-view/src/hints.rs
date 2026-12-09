@@ -156,7 +156,7 @@ fn written(row: &ScreenRow, start: u16, label: &str) -> ScreenRow {
                 last.text.push_str(&text);
                 last.columns += columns;
             }
-            _ => runs.push(StyledRun { text, columns, style }),
+            _ => runs.push(StyledRun { text, columns, style, boundaries: Vec::new() }),
         }
     }
     ScreenRow { runs }
@@ -172,6 +172,7 @@ mod tests {
                 text: text.into(),
                 columns: text.chars().count() as u32,
                 style: Style::default(),
+                boundaries: Vec::new(),
             }],
         }
     }

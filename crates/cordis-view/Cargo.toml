@@ -29,13 +29,15 @@ raw-window-handle = "0.6"
 tokio = { workspace = true }
 
 # The child surface on a Mac and an iPhone: a `CAMetalLayer` under GPUI's
-# view. On a Mac, the input method's composing text over it too. The
-# versions the desktop builds.
+# view. On a Mac, the input method's composing text over it too, and which
+# Option key a key came with. The versions the desktop builds.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+    "NSApplication",
     "NSAttributedString",
     "NSColor",
     "NSColorSpace",
+    "NSEvent",
     "NSFont",
     "NSFontDescriptor",
     "NSResponder",

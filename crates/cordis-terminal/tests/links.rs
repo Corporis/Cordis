@@ -387,6 +387,21 @@ fn a_working_directory_report_that_is_not_one_is_ignored() {
     assert_eq!(terminal.working_directory(), Some("/home/ada"));
 }
 
+/// A shell in a directory whose name is not UTF-8 (`caf%E9`, Latin-1) has
+/// moved, and the directory it left is not where it is: the terminal says
+/// it does not know, so its owner asks the far side, rather than keeping a
+/// path a relative link would be resolved against wrongly.
+#[test]
+fn a_working_directory_the_terminal_cannot_name_is_not_left_stale() {
+    let mut terminal = Terminal::new(ScreenSize::new(80, 4));
+    terminal.feed(b"\x1b]7;file://lab/home/ada\x07");
+    terminal.feed(b"\x1b]7;file://lab/home/ada/caf%E9\x07");
+    assert_eq!(terminal.working_directory(), None);
+
+    terminal.feed(b"\x1b]7;file://lab/home/ada/caf%C3%A9\x07");
+    assert_eq!(terminal.working_directory(), Some("/home/ada/café"));
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_working_directory_reports_accept_drive_and_unc_paths() {

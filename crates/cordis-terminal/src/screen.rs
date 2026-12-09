@@ -108,6 +108,8 @@ pub struct Modes {
     pub mouse_encoding: MouseEncoding,
     /// Text wraps at the right margin rather than overwriting the last column.
     pub line_wrap: bool,
+    /// How keys are encoded: legacy, modifyOtherKeys, or the Kitty protocol.
+    pub keyboard: crate::Keyboard,
 }
 
 /// A snapshot of the visible screen.

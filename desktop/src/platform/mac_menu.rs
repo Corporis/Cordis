@@ -1,10 +1,13 @@
-//! Integration with the macOS application menu and system character palette.
+//! Integration with the macOS application menu, the system character
+//! palette, and what the system adds to every app's Edit menu.
 
-use objc2::runtime::AnyObject;
+use cordis_desktop_core::tab_menu::SystemOffer;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
     NSAboutPanelOptionCredits, NSApplication, NSColor, NSEventModifierFlags, NSFont,
-    NSFontAttributeName, NSForegroundColorAttributeName, NSMenuItem,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSMenu, NSMenuItem,
 };
 use objc2_foundation::{NSAttributedString, NSDictionary, NSString};
 
@@ -34,12 +37,7 @@ pub(crate) fn about() {
 /// second one beside an item that already has the selector.
 pub(crate) fn add_character_palette() {
     let Some(marker) = MainThreadMarker::new() else { return };
-    let app = NSApplication::sharedApplication(marker);
-    let Some(edit) = app.mainMenu().and_then(|bar| {
-        bar.itemWithTitle(&NSString::from_str("Edit")).and_then(|item| item.submenu())
-    }) else {
-        return;
-    };
+    let Some(edit) = edit_menu(marker) else { return };
     let palette = sel!(orderFrontCharacterPalette:);
     if edit.itemArray().iter().any(|item| item.action() == Some(palette)) {
         return;
@@ -59,6 +57,89 @@ pub(crate) fn add_character_palette() {
     );
     edit.addItem(&NSMenuItem::separatorItem(marker));
     edit.addItem(&item);
+}
+
+fn edit_menu(marker: MainThreadMarker) -> Option<Retained<NSMenu>> {
+    NSApplication::sharedApplication(marker)
+        .mainMenu()?
+        .itemWithTitle(&NSString::from_str("Edit"))?
+        .submenu()
+}
+
+/// What the system put in the Edit menu beside the bar's own items —
+/// AutoFill ▸ Contact…, Passwords…, Credit Card…; Start Dictation…; Emoji &
+/// Symbols — for the terminal's menu. AppKit's own items, so each does
+/// exactly what it does there, to whatever has the keyboard.
+pub(crate) fn system_offers() -> Vec<SystemOffer> {
+    let Some(edit) = MainThreadMarker::new().and_then(edit_menu) else { return Vec::new() };
+    offers_in(&edit, &[])
+}
+
+/// Picks the item `system_offers` found at `path`, as the Edit menu would.
+pub(crate) fn perform_system_offer(path: &[usize]) {
+    let Some(edit) = MainThreadMarker::new().and_then(edit_menu) else { return };
+    let Some((&last, parents)) = path.split_last() else { return };
+    let mut menu = edit;
+    for &index in parents {
+        let Some(submenu) = item_at(&menu, index).and_then(|item| item.submenu()) else { return };
+        menu = submenu;
+    }
+    let Ok(index) = isize::try_from(last) else { return };
+    if item_at(&menu, last).is_some_and(|item| item.isEnabled()) {
+        menu.performActionForItemAtIndex(index);
+    }
+}
+
+fn item_at(menu: &NSMenu, index: usize) -> Option<Retained<NSMenuItem>> {
+    let index = isize::try_from(index).ok().filter(|index| *index < menu.numberOfItems())?;
+    menu.itemAtIndex(index)
+}
+
+/// A menu whose delegate fills it as it opens (AutoFill's) is filled now,
+/// as AppKit would just before showing it.
+fn fill(menu: &NSMenu) {
+    let Some(delegate) = menu.delegate() else { return };
+    let filler = sel!(menuNeedsUpdate:);
+    // SAFETY: `respondsToSelector:` takes a selector; `menuNeedsUpdate:` is
+    // `NSMenuDelegate`'s, which takes the menu and returns nothing.
+    unsafe {
+        let responds: bool = objc2::msg_send![&*delegate, respondsToSelector: filler];
+        if responds {
+            let _: () = objc2::msg_send![&*delegate, menuNeedsUpdate: menu];
+        }
+    }
+}
+
+/// The selectors GPUI gives the bar's own items (`gpui_macos::platform`).
+fn is_the_bars_own(action: Sel) -> bool {
+    [sel!(handleGPUIMenuItem:), sel!(cut:), sel!(copy:), sel!(paste:), sel!(selectAll:)]
+        .contains(&action)
+}
+
+fn offers_in(menu: &NSMenu, at: &[usize]) -> Vec<SystemOffer> {
+    fill(menu);
+    // Validates each item against whatever has the keyboard now.
+    menu.update();
+    menu.itemArray()
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !item.isSeparatorItem() && !item.isHidden())
+        .filter_map(|(index, item)| {
+            let path = [at, &[index]].concat();
+            let title = item.title().to_string();
+            if let Some(submenu) = item.submenu() {
+                let items = offers_in(&submenu, &path);
+                return (!items.is_empty()).then(|| SystemOffer {
+                    title,
+                    enabled: item.isEnabled(),
+                    path,
+                    items,
+                });
+            }
+            item.action().filter(|action| !is_the_bars_own(*action))?;
+            Some(SystemOffer { title, enabled: item.isEnabled(), path, items: Vec::new() })
+        })
+        .collect()
 }
 
 /// Cordis ▸ Hide Cordis (⌘H), AppKit's `hide:`. A summoned quick terminal

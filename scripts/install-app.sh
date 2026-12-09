@@ -10,10 +10,13 @@ Usage: ./scripts/install-app.sh [--config debug|release] [--team <TEAMID>]
 
 Build and verify Cordis, close running copies, then install and open
 /Applications/Cordis.app. An upgrade uses the installed app's signing team.
+The default is a release build: the app in /Applications is the one in use,
+and an unoptimised GPUI, text shaper and renderer make every frame several
+times dearer.
 USAGE
 }
 
-CONFIG=debug
+CONFIG=release
 TEAM="${CORDIS_TEAM:-}"
 TARGET=/Applications/Cordis.app
 DETACHED=0

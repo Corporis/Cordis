@@ -167,6 +167,28 @@ impl Attachments {
         self.list(pane).find(|item| item.plugin == plugin)?.page.as_ref()?.page()
     }
 
+    /// The inspector moved from `told` to `wanted`: the attachment leaving
+    /// hears it is hidden, the one arriving that it is shown. Returns the
+    /// one now told — none while `wanted`'s has not attached yet (a new
+    /// tab still dialling), so it is told when it does, not never.
+    pub fn show(
+        &mut self,
+        told: Option<(PaneId, String)>,
+        wanted: Option<&(PaneId, String)>,
+    ) -> Option<(PaneId, String)> {
+        if told.as_ref() == wanted {
+            return told;
+        }
+        if let Some((pane, plugin)) = &told
+            && let Some(attachment) = self.get_mut(*pane, plugin)
+        {
+            attachment.shown(false);
+        }
+        let (pane, plugin) = wanted?;
+        self.get_mut(*pane, plugin)?.shown(true);
+        Some((*pane, plugin.clone()))
+    }
+
     /// The inspector for `plugin` on `pane`. A painter's canvas wins; otherwise its panel.
     pub fn column(&mut self, pane: PaneId, plugin: &str) -> Column {
         let Some(attachment) = self.get_mut(pane, plugin) else {
@@ -467,6 +489,34 @@ mod tests {
         assert_eq!(attachments.mark(pane).unwrap().title, "a");
         let ids: Vec<_> = attachments.list(pane).map(|item| item.plugin.as_str()).collect();
         assert_eq!(ids, ["a", "b", "c"]);
+    }
+
+    /// An attachment that says when the inspector shows or hides it.
+    struct Shown(&'static str, Log);
+
+    impl Attachment for Shown {
+        fn shown(&mut self, on: bool) {
+            self.1.lock().unwrap().push(format!("{} {on}", self.0));
+        }
+    }
+
+    /// tmux opening a chosen session in a new tab: the inspector moves to
+    /// that tab while it still dials, and its attachment, arriving later,
+    /// is told it is shown — not left drawing an empty panel.
+    #[test]
+    fn an_attachment_that_arrives_under_the_open_inspector_is_told_it_is_shown() {
+        let log = Log::default();
+        let mut attachments = Attachments::default();
+        let (old, new) = ((PaneId(1), "a".to_owned()), (PaneId(2), "a".to_owned()));
+        insert(&mut attachments, old.0, "a", Box::new(Shown("old", log.clone())));
+        let told = attachments.show(None, Some(&old));
+        let told = attachments.show(told, Some(&new));
+        assert_eq!(told, None, "nothing on the new tab has heard it yet");
+        insert(&mut attachments, new.0, "a", Box::new(Shown("new", log.clone())));
+        let told = attachments.show(told, Some(&new));
+        assert_eq!(told.as_ref(), Some(&new));
+        assert_eq!(attachments.show(told, Some(&new)).as_ref(), Some(&new));
+        assert_eq!(*log.lock().unwrap(), ["old true", "old false", "new true"]);
     }
 
     struct Data;

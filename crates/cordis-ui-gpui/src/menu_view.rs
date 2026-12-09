@@ -11,17 +11,16 @@ use gpui::{AnyElement, Context, EventEmitter, MouseButton, Render, Window, div, 
 
 use crate::icons::{Style, Symbols, named_symbol};
 use crate::menu::{
-    MENU_DIVIDER, MenuText, menu_action, menu_body, menu_divider, menu_dot, menu_footer,
+    MENU_DIVIDER, MENU_ROW, MenuText, menu_action, menu_body, menu_divider, menu_dot, menu_footer,
     menu_height, menu_label, menu_line, menu_list, menu_row, menu_section,
 };
 use crate::paint::{UI_ROW, paint, tip};
 use crate::panel_view::{panel_busy, panel_mark};
-use crate::view::Ink;
 use cordis_ui::panel::{Item, Panel, PanelEvent, TextStyle};
 
+/// Drawn in the app's style ([`crate::tokens`]), as the bars under it are.
 pub struct MenuView {
     pub panel: Panel,
-    pub ink: Ink,
     pub symbols: Option<Arc<dyn Symbols>>,
 }
 
@@ -29,23 +28,25 @@ impl EventEmitter<PanelEvent> for MenuView {}
 
 /// How tall `panel` draws as a menu, its list shown up to `max_list` points.
 pub fn menu_view_height(panel: &Panel, max_list: f32) -> f32 {
-    let list = if panel.rows.is_empty() {
-        UI_ROW
-    } else {
-        panel
-            .rows
-            .iter()
-            .map(
-                |row| if matches!(row.as_slice(), [Item::Divider]) { MENU_DIVIDER } else { UI_ROW },
-            )
-            .sum()
-    };
+    let list =
+        if panel.rows.is_empty() {
+            MENU_ROW
+        } else {
+            panel
+                .rows
+                .iter()
+                .map(|row| {
+                    if matches!(row.as_slice(), [Item::Divider]) { MENU_DIVIDER } else { MENU_ROW }
+                })
+                .sum()
+        };
     menu_height(list, false, !panel.toolbar.is_empty(), max_list)
 }
 
 impl MenuView {
-    pub fn new(ink: Ink, symbols: Option<Arc<dyn Symbols>>) -> Self {
-        Self { panel: Panel::default(), ink, symbols }
+    pub fn new(symbols: Option<Arc<dyn Symbols>>, cx: &mut Context<Self>) -> Self {
+        crate::follow_style(cx);
+        Self { panel: Panel::default(), symbols }
     }
 
     /// Draws `panel` from now on.
@@ -63,7 +64,7 @@ impl MenuView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let ink = self.ink;
+        let ink = crate::tokens(cx).panel();
         let symbols = self.symbols.as_deref();
         let named = |key: String| gpui::ElementId::Name(key.into());
         match item {
@@ -135,9 +136,7 @@ impl MenuView {
                 })
                 .into_any_element()
             }
-            Item::Edit { id, initial } => {
-                crate::panel_view::panel_editor(id, initial, ink, window, cx)
-            }
+            Item::Edit { id, initial } => crate::panel_view::panel_editor(id, initial, window, cx),
             Item::Busy => panel_busy(ink),
             Item::Spacer => div().flex_1().into_any_element(),
             Item::Indent => div().flex_none().w(px(UI_ROW)).into_any_element(),
@@ -159,8 +158,9 @@ impl MenuView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ink = crate::tokens(cx).panel();
         if matches!(items, [Item::Divider]) {
-            return menu_divider(self.ink).into_any_element();
+            return menu_divider(ink).into_any_element();
         }
         let cells: Vec<AnyElement> = items
             .iter()
@@ -178,7 +178,7 @@ impl MenuView {
                     ("menu-row", index),
                     "menu-row",
                     false,
-                    self.ink,
+                    ink,
                     cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::Press(id.clone()))),
                 )
                 .debug_selector(move || format!("menu-row-{index}"))
@@ -199,12 +199,13 @@ impl MenuView {
 
 impl Render for MenuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ink = crate::tokens(cx).panel();
         let panel = self.panel.clone();
         let rows: Vec<AnyElement> = match (&panel.empty, panel.rows.is_empty()) {
             (Some(empty), true) => vec![
                 menu_line("menu-empty")
                     .justify_center()
-                    .child(menu_label(self.ink, &empty.title, MenuText::Detail))
+                    .child(menu_label(ink, &empty.title, MenuText::Detail))
                     .into_any_element(),
             ],
             _ => panel
@@ -215,7 +216,7 @@ impl Render for MenuView {
                 .collect(),
         };
         let footer = (!panel.toolbar.is_empty()).then(|| {
-            menu_footer(self.ink).children(
+            menu_footer(ink).children(
                 panel
                     .toolbar
                     .iter()
@@ -226,7 +227,7 @@ impl Render for MenuView {
         });
         menu_body(None, menu_list("menu-rows", rows), footer)
             .font_family(crate::paint::SYSTEM_FONT)
-            .text_color(paint(self.ink.text, self.ink.text_alpha))
+            .text_color(paint(ink.text, ink.text_alpha))
     }
 }
 
@@ -235,23 +236,6 @@ mod tests {
     use gpui::{TestAppContext, size};
 
     use super::*;
-
-    fn ink() -> Ink {
-        Ink {
-            text: 0xFFFFFF,
-            subtle: 0xFFFFFF,
-            separator: 0xFFFFFF,
-            accent: 0x007AFF,
-            surface: 0x1E1E1E,
-            presence: 0x30D158,
-            warning: 0xFF9F0A,
-            danger: 0xFF453A,
-            text_alpha: 0.85,
-            subtle_alpha: 0.55,
-            separator_alpha: 0.10,
-            contrast: None,
-        }
-    }
 
     fn jobs() -> Panel {
         Panel {
@@ -290,15 +274,18 @@ mod tests {
     fn a_menu_is_as_tall_as_its_rows_and_footer_until_the_cap() {
         let panel = jobs();
         let footer = cordis_ui::Chrome::SPACE_SMALL * 2.0 + cordis_ui::Chrome::HAIRLINE + UI_ROW;
-        let frame = cordis_ui::Chrome::HAIRLINE * 2.0 + cordis_ui::Chrome::SPACE_SMALL * 2.0;
-        assert_eq!(menu_view_height(&panel, 1000.0), frame + UI_ROW * 2.0 + MENU_DIVIDER + footer);
-        assert_eq!(menu_view_height(&panel, UI_ROW), frame + UI_ROW + footer);
+        let frame = cordis_ui::Chrome::HAIRLINE * 2.0 + cordis_ui::Chrome::MENU_PADDING * 2.0;
+        assert_eq!(
+            menu_view_height(&panel, 1000.0),
+            frame + MENU_ROW * 2.0 + MENU_DIVIDER + footer
+        );
+        assert_eq!(menu_view_height(&panel, MENU_ROW), frame + MENU_ROW + footer);
     }
 
     #[gpui::test]
     fn a_row_a_footer_button_and_a_row_button_each_report_their_own_id(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = MenuView::new(ink(), None);
+            let mut view = MenuView::new(None, cx);
             view.show(jobs(), cx);
             view
         });

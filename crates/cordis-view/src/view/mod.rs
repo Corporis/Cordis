@@ -231,6 +231,10 @@ pub struct TerminalView {
     native_text_pending: bool,
     /// Modifiers held for the next key: a phone's key bar has no keys to hold.
     latch: Modifiers,
+    /// The modifier keys down, as last heard: which went down or up next.
+    held: Modifiers,
+    /// Which Option keys are Meta, as the host said.
+    option_as_meta: crate::keys::OptionAsMeta,
     tip: link_tip::LinkTip,
     router: Option<InputRouter>,
     wheel_claim: Option<WheelClaim>,
@@ -304,6 +308,8 @@ impl TerminalView {
             #[cfg(windows)]
             native_text_pending: false,
             latch: Modifiers::NONE,
+            held: Modifiers::NONE,
+            option_as_meta: Default::default(),
             tip: Default::default(),
             router: None,
             wheel_claim: None,
@@ -539,7 +545,7 @@ impl TerminalView {
     /// Sends `key` with `modifiers`, as if pressed on a keyboard that has
     /// it, and whatever is latched besides.
     pub fn press_key(&mut self, key: Key, modifiers: Modifiers, cx: &mut Context<Self>) {
-        self.type_input(Input::Key { key, modifiers }, cx);
+        self.type_input(Input::chord(key, modifiers), cx);
     }
 
     /// Holds `modifiers` for the next key or typed character, or lets go of
@@ -559,8 +565,14 @@ impl TerminalView {
         self.latch
     }
 
+    /// Which Option keys are Meta from now on. Both, until a host says:
+    /// a keyboard without Option has Alt, and Alt is Meta.
+    pub fn set_option_as_meta(&mut self, meta: crate::keys::OptionAsMeta) {
+        self.option_as_meta = meta;
+    }
+
     fn type_input(&mut self, input: Input, cx: &mut Context<Self>) {
-        let input = if self.latch == Modifiers::NONE {
+        let input = if self.latch == Modifiers::NONE || !crate::keys::spends_latch(&input) {
             input
         } else {
             let input = crate::keys::latched(input, self.latch);
@@ -607,8 +619,10 @@ impl Render for TerminalView {
             .size_full()
             .cursor(cursor)
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_up(cx.listener(Self::key_up))
             .on_modifiers_changed(cx.listener(
                 |this, event: &gpui::ModifiersChangedEvent, window, cx| {
+                    this.modifier_keys(event.modifiers, window, cx);
                     this.modifiers_changed(event.modifiers, window, cx)
                 },
             ))

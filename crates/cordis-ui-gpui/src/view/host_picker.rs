@@ -13,11 +13,12 @@ use gpui::{
 };
 
 use super::{ChromeEvent, ChromeView, HostRow, Ink};
-use crate::field::{FieldEvent, FormStyle, TextField};
+use crate::field::{FieldEvent, FormStyle, Prompt, TextField};
 use crate::icons::{Icon, Style, icon};
 use crate::menu::{
-    MENU_DIVIDER, MENU_GAP, MenuText, glass_menu_indicator, menu_action, menu_body, menu_divider,
-    menu_dot, menu_footer, menu_frame, menu_height, menu_label, menu_line, menu_list, menu_row,
+    MENU_DIVIDER, MENU_GAP, MENU_ROW, MenuText, highlighted_ink, menu_action, menu_body,
+    menu_choice, menu_divider, menu_dot, menu_footer, menu_frame, menu_height, menu_label,
+    menu_line, menu_list,
 };
 use crate::paint::{UI_ROW, named, paint, tip};
 use crate::picking::{movement, navigate, reconcile};
@@ -80,18 +81,14 @@ impl ChromeView {
             manage: cx.focus_handle(),
             return_to_status: self.status_has_focus(window),
         });
-        let ink = self.chrome_ink();
         let style = FormStyle {
             placeholder: PROMPT.to_owned(),
             secure: false,
-            subtle: ink.subtle,
-            subtle_alpha: ink.subtle_alpha,
+            prompt: Prompt::Subtle,
             leading: true,
         };
         let field = cx.new(|cx| {
-            TextField::form("", style, ink.text, ink.accent, cx)
-                .with_contrast(ink.contrast)
-                .with_focused_placeholder(self.workspace.caption_buttons)
+            TextField::form("", style, cx).with_focused_placeholder(self.workspace.caption_buttons)
         });
         window.focus(&field.read(cx).focus_handle().clone(), cx);
         let events = cx.subscribe(&field, |this, _, event: &FieldEvent, cx| match event {
@@ -191,7 +188,7 @@ pub fn host_picker_frame(window_height: f32, hosts: &[HostRow]) -> Option<Rect> 
     let rows = hosts.len() as f32;
     let dividers = hosts.iter().filter(|host| host.divider_above).count() as f32;
     // Sized for every host, so a query does not move the frame the terminal leaves clear.
-    let height = menu_height(rows * UI_ROW + dividers * MENU_DIVIDER, true, true, 8.0 * UI_ROW);
+    let height = menu_height(rows * MENU_ROW + dividers * MENU_DIVIDER, true, true, 8.0 * MENU_ROW);
     let bottom = Chrome::STATUS + MENU_GAP;
     let height = height.min((window_height - bottom - Chrome::TITLEBAR).max(0.0));
     (height > 0.0).then_some(Rect {
@@ -203,7 +200,7 @@ pub fn host_picker_frame(window_height: f32, hosts: &[HostRow]) -> Option<Rect> 
 }
 
 pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let footer = picker_footer(view, cx);
     let grouped = view.picker.query.trim().is_empty();
     let rows: Vec<gpui::AnyElement> = matching(&view.hosts, &view.picker.query)
@@ -224,7 +221,7 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
     // Sits on the terminal hole, just above the host bar.
     // The terminal's surface covers this rect; `host_picker_frame` is the hole it leaves.
     let frame = host_picker_frame(view.workspace.height, &view.hosts);
-    menu_frame(ink, view.popover_fill())
+    menu_frame(ink, view.popover_fill(cx))
         .debug_selector(|| "host-picker".to_owned())
         .absolute()
         .left(px(Chrome::SPACE_INSET))
@@ -275,7 +272,7 @@ fn search_row(ink: Ink, field: &Entity<TextField>) -> gpui::Div {
 /// Under the list, as the Mac's: add on the left, manage on the right.
 fn picker_footer(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
     let keyboard = view.picker.keyboard.as_ref();
-    menu_footer(view.ink)
+    menu_footer(view.ink(cx))
         .child(picker_action(
             view,
             "add-host",
@@ -304,8 +301,8 @@ fn host_row(
     host: &HostRow,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
     let highlighted = view.picker.highlight == Some(index);
+    let ink = if highlighted { highlighted_ink(view.chrome_ink(cx)) } else { view.chrome_ink(cx) };
     let dot = menu_dot(Some(paint(if host.live { ink.presence } else { ink.danger }, 1.0)));
     let state = if host.live { "Connected" } else { "Not connected" };
     let mut description = format!("{}, {state}", host.caption);
@@ -317,7 +314,7 @@ fn host_row(
     let check = host.current.then(|| {
         icon(view.symbols.as_deref(), Icon::Check, Style::Accessory, ink.text, ink.text_alpha)
     });
-    menu_row(
+    menu_choice(
         ("host-row", index),
         "host-row",
         highlighted,
@@ -331,10 +328,14 @@ fn host_row(
     .aria_description(description)
     .aria_selected(host.current)
     .debug_selector(move || format!("host-row-{index}"))
-    .tooltip(tip(host.caption.clone(), ink))
-    .when_some(glass_menu_indicator(ink, view.glass && highlighted), |row, marker| {
-        row.relative().child(marker)
-    })
+    .tooltip(tip(host.caption.clone(), view.chrome_ink(cx)))
+    // One highlight: the pointer's row is the keyboard's too, as in a menu.
+    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+        if *hovered && this.picker.highlight != Some(index) {
+            this.picker.highlight = Some(index);
+            cx.notify();
+        }
+    }))
     .child(dot)
     .child(menu_label(ink, &host.name, MenuText::Title).flex_1())
     .children(hint)
@@ -351,7 +352,7 @@ fn picker_action(
     focus: Option<&FocusHandle>,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     menu_action(
         id,
         id,

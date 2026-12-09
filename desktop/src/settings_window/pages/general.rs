@@ -64,9 +64,39 @@ pub(super) fn appearance_page() -> Page {
         groups: vec![
             Group { header: Some("Window".into()), rows: appearance_window_rows(&prefs) },
             Group { header: Some("Terminal Text".into()), rows: appearance_terminal_rows(&prefs) },
+            Group { header: None, rows: vec![custom_style_row()] },
         ],
         ..Page::default()
     }
+}
+
+/// Edits `style.json`, made from the chosen theme the first time.
+pub(in crate::settings_window) const STYLE_EDIT: &str = "style-edit";
+/// Shows `style.json` in the Finder.
+pub(in crate::settings_window) const STYLE_SHOW: &str = "style-show";
+
+/// Custom Style: the one place a look is customised (`style.json`), with
+/// an edit and, where the platform shows files, a reveal.
+fn custom_style_row() -> Row {
+    use cordis_desktop_core::user_style;
+    use cordis_ui::{Icon, RowAction};
+    let exists = user_style::path().is_some_and(|path| path.exists());
+    let mut actions = vec![RowAction {
+        id: STYLE_EDIT.into(),
+        icon: Icon::Document,
+        help: format!("Edit {}", user_style::FILE_NAME),
+        enabled: true,
+    }];
+    if crate::platform::REVEALS_FILES {
+        actions.push(RowAction {
+            id: STYLE_SHOW.into(),
+            icon: Icon::OpenOutside,
+            help: if cfg!(windows) { "Show in File Explorer" } else { "Show in Finder" }.into(),
+            enabled: true,
+        });
+    }
+    let value = if exists { user_style::FILE_NAME.into() } else { "None".into() };
+    Row::Actions { label: "Custom Style".into(), value, actions }
 }
 
 fn appearance_picker(id: &str, label: &str, value: String) -> Row {
@@ -193,6 +223,7 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
             quick_group(shortcut, unregistered, prefs),
         ]
         .into_iter()
+        .chain(keyboard(prefs))
         .chain(other_devices(prefs))
         .chain(cfg!(windows).then(|| Group {
             header: Some("Windows Integration".into()),
@@ -211,6 +242,26 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
         .collect(),
         ..Page::default()
     }
+}
+
+/// Which Option keys are Meta. A Mac's alone: elsewhere Alt is Meta.
+fn keyboard(prefs: &Preferences) -> Option<Group> {
+    use cordis_desktop_core::option_key::PICKER;
+    let rows = vec![
+        Row::Picker {
+            id: PICKER.into(),
+            label: "Option as Meta".into(),
+            value: prefs.option_key.label().into(),
+        },
+        Row::Toggle {
+            id: "confirm-paste".into(),
+            label: "Confirm Multi-line Paste".into(),
+            symbol: None,
+            on: prefs.confirm_paste,
+            help: None,
+        },
+    ];
+    cfg!(target_os = "macos").then(|| Group { header: Some("Keyboard".into()), rows })
 }
 
 /// The tunnel hostname Handoff is also offered at.
@@ -355,6 +406,22 @@ mod tests {
             row,
             Row::Picker { id, value, .. } if id == PICKER && value == "Command Prompt"
         )));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_as_meta_shows_the_saved_choice() {
+        use cordis_desktop_core::option_key::{OptionKey, PICKER};
+        let page = general_rows("", "", &Preferences::default());
+        let shown = |page: &Page| {
+            page.groups.iter().flat_map(|group| &group.rows).find_map(|row| match row {
+                Row::Picker { id, value, .. } if id == PICKER => Some(value.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(shown(&page).as_deref(), Some("Automatic"));
+        let left = Preferences { option_key: OptionKey::Left, ..Preferences::default() };
+        assert_eq!(shown(&general_rows("", "", &left)).as_deref(), Some("Left Option"));
     }
 
     #[test]

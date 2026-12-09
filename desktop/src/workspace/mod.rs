@@ -506,7 +506,9 @@ impl Desktop {
                     symbol: mark.map(|mark| mark.symbol).unwrap_or_default(),
                     indicator,
                     waiting: attention.is_some_and(|attention| attention.waiting),
-                    progress: attention.and_then(|attention| attention::meter(attention.progress)),
+                    progress: attention.and_then(|attention| {
+                        attention::chip_meter(attention.sending, attention.progress)
+                    }),
                 }
             })
             .collect();
@@ -605,52 +607,36 @@ impl Desktop {
         });
     }
 
+    /// The chrome's ink: the app's style, as every window reads it.
     pub(crate) fn ink(&self, cx: &App) -> Ink {
-        self.chrome.read(cx).ink
+        crate::theme::current(cx).chrome
     }
 
-    /// The chrome's ink: light or dark as Settings chose or the window is,
-    /// on the theme's own background. Bars, menus, notices and the palette
-    /// are then the theme's colours, as the terminal is.
-    pub(crate) fn themed_ink(&self) -> Ink {
-        crate::platform::contrast_ink()
-            .unwrap_or_else(|| themed_ink(&self.appearance, self.window_dark))
+    /// The app's style as this window's look resolves it: light or dark as
+    /// Settings chose or the window is, on the theme's own background, the
+    /// person's `style.json` over it. Bars, menus, notices, the palette and
+    /// Settings are then the theme's colours, as the terminal is.
+    pub(crate) fn themed_tokens(&self, cx: &App) -> cordis_ui_gpui::Tokens {
+        let tokens = crate::theme::resolve(&self.terminal_appearance(), self.window_dark, cx);
+        if self.on_phone(cx) { crate::theme::on_phone(tokens) } else { tokens }
     }
 
-    /// Hands [`Self::themed_ink`] to everything the window draws with it.
+    /// Resolves the app's style and sets it ([`cordis_ui_gpui::AppTokens`]):
+    /// the one copy, which every window, menu, panel and dialog reads as it
+    /// draws. The terminals follow it (`watch_window`).
     pub(crate) fn apply_ink(&mut self, cx: &mut Context<Self>) {
-        let dark = self.appearance.scheme.is_dark(self.window_dark);
-        // A phone's chrome is the system's, as every iPhone app's is; the
-        // terminal keeps its theme.
-        let system = self.on_phone(cx).then(|| crate::platform::phone_ink(dark, false)).flatten();
-        if system.is_some() {
+        if self.on_phone(cx) {
+            let dark = self.appearance.scheme.is_dark(self.window_dark);
             crate::platform::status_bar(dark);
-        }
-        let ink = system.as_ref().map_or_else(|| self.themed_ink(), |(ink, _)| *ink);
-        let menu_ink = self.chrome.update(cx, |view, cx| {
-            if let Some((_, colors)) = system {
-                view.phone.colors = colors;
+            // A phone's bars are UIKit's, by design: not a theme's.
+            if let Some((_, colors)) = crate::platform::phone_ink(dark, false) {
+                self.chrome.update(cx, |view, cx| {
+                    view.phone.colors = colors;
+                    cx.notify();
+                });
             }
-            view.set_ink(ink, cx);
-            view.chrome_ink()
-        });
-        #[cfg(windows)]
-        cordis_ui_gpui::PanelInk::set(menu_ink, cx);
-        if let Some((palette, _)) = &self.palette {
-            palette.update(cx, |view, cx| view.set_ink(ink, cx));
         }
-        self.plugins.panel.update(cx, |view, cx| {
-            #[cfg(windows)]
-            let ink = menu_ink;
-            view.ink = ink;
-            cx.notify();
-        });
-        self.plugins.menu.update(cx, |view, cx| {
-            view.ink = menu_ink;
-            cx.notify();
-        });
-        // The terminals' selection and links take the accent, in the mode drawn.
-        self.restyle_terminals(cx);
+        cordis_ui_gpui::AppTokens::set(self.themed_tokens(cx), cx);
         cx.notify();
     }
 }
@@ -660,31 +646,4 @@ fn label_home() -> Option<String> {
     return dirs::home_dir().and_then(|path| path.into_os_string().into_string().ok());
     #[cfg(not(windows))]
     std::env::var("HOME").ok()
-}
-
-/// Light or dark as Settings chose or the window is, on that theme's background.
-pub(crate) fn themed_ink(appearance: &TerminalAppearance, window_dark: bool) -> Ink {
-    let dark = appearance.scheme.is_dark(window_dark);
-    let theme = cordis_desktop_core::appearance::colors(appearance.theme, dark);
-    Ink::for_dark(dark).on(theme.background)
-}
-
-#[cfg(test)]
-mod ink_tests {
-    use cordis_desktop_core::appearance::{SOFT_DARK, SOFT_LIGHT, Scheme, Theme};
-
-    use super::*;
-
-    #[test]
-    fn the_chrome_is_drawn_on_the_theme_in_the_mode_settings_chose() {
-        let soft = TerminalAppearance { theme: Theme::Soft, ..Default::default() };
-        let ink = themed_ink(&soft, true);
-        assert_eq!(ink.surface, SOFT_DARK.background);
-        assert_eq!(ink.text, Ink::for_dark(true).text);
-        // Settings' Light wins over a dark window.
-        let light = TerminalAppearance { scheme: Scheme::Light, ..soft };
-        let ink = themed_ink(&light, true);
-        assert_eq!(ink.surface, SOFT_LIGHT.background);
-        assert_eq!(ink.text, Ink::for_dark(false).text);
-    }
 }

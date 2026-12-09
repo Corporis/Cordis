@@ -19,6 +19,7 @@ Build:
                                              for the simulator, or with --device and a team
   --install [--config debug|release]         build, close running Cordis copies, install in
                                              /Applications and launch the installed app
+                                             (default release: the app in use is optimised)
   --provision                                ask Xcode for this team's profiles
 
 Signing (builds without a team are ad-hoc: they run, but have no iCloud sync):
@@ -69,7 +70,8 @@ SNAPSHOT_DIR=""
 ANSI_FILE=""
 ANSI_SIZE=""
 
-CONFIG=debug
+# Unset until a flag names it: a build defaults to debug, an install to release.
+CONFIG=""
 TEAM="${CORDIS_TEAM:-}"
 FUZZ_SECONDS=60
 CORPUS_NAMES=()
@@ -143,8 +145,9 @@ if [[ $DO_PROVISION -eq 1 ]]; then
 fi
 
 if [[ $DO_INSTALL -eq 1 ]]; then
-  CORDIS_TEAM="$TEAM" "$ROOT/scripts/install-app.sh" --config "$CONFIG"
+  CORDIS_TEAM="$TEAM" "$ROOT/scripts/install-app.sh" --config "${CONFIG:-release}"
 elif [[ $DO_BUILD_APP -eq 1 ]]; then
+  CONFIG="${CONFIG:-debug}"
   if [[ "$CONFIG" != debug && "$CONFIG" != release ]]; then
     echo "--config must be debug or release, got: $CONFIG" >&2
     usage >&2
@@ -155,6 +158,7 @@ elif [[ $DO_BUILD_APP -eq 1 ]]; then
 fi
 
 if [[ $DO_BUILD_IOS -eq 1 ]]; then
+  CONFIG="${CONFIG:-debug}"
   echo "== build iPhone Cordis-iOS.app ($CONFIG) =="
   CORDIS_TEAM="$TEAM" "$ROOT/scripts/build-ios-app.sh" --config "$CONFIG" ${IOS_DEVICE[@]+"${IOS_DEVICE[@]}"}
 fi

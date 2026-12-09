@@ -86,7 +86,7 @@ async fn a_local_shell_does_not_listen_over_a_port_already_here() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
 
-    let forwarded = Connection::Local.listen(port).await.expect("listen");
+    let forwarded = Connection::Local(Default::default()).listen(port).await.expect("listen");
     assert!(forwarded.already_local());
     assert_eq!(forwarded.local_port(), port);
     // The forward did not take the port: this listener still owns it.
@@ -96,7 +96,7 @@ async fn a_local_shell_does_not_listen_over_a_port_already_here() {
 
 #[tokio::test]
 async fn ports_below_1024_are_refused() {
-    let error = Connection::Local.listen(80).await.expect_err("privileged");
+    let error = Connection::Local(Default::default()).listen(80).await.expect_err("privileged");
     assert!(error.to_string().contains("1024"), "{error}");
 }
 

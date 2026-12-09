@@ -64,7 +64,10 @@ impl Render for Desktop {
             .host_open
             .then(|| cordis_ui_gpui::host_picker_frame(height, &chrome.hosts))
             .flatten();
-        let modal = window.has_active_prompt().then_some(Rect { x: 0., y: 0., width, height });
+        // A dialog covers its card, not the window: the terminals around
+        // it stay drawn. Until the card is laid out it covers nothing.
+        let prompted = window.has_active_prompt();
+        let modal = prompted.then(|| crate::dialog::card(window, cx)).flatten().map(rect_of);
         #[cfg(not(windows))]
         let covers = [
             modal,
@@ -76,6 +79,8 @@ impl Render for Desktop {
             preview,
         ];
         #[cfg(windows)]
+        let popover = crate::theme::current(cx).chrome.radius.popover;
+        #[cfg(windows)]
         let rounded = |rect, radius| SurfaceOverlay { bounds: bounds(rect), radius: px(radius) };
         #[cfg(windows)]
         let palette_overlay = palette.as_ref().map(|(_, rect)| rounded(*rect, Chrome::SPACE_GROUP));
@@ -83,7 +88,7 @@ impl Render for Desktop {
         let chrome_overlays: Vec<_> = picker
             .into_iter()
             .chain(cordis_ui_gpui::note_card_frames(width, height, &chrome.notes))
-            .map(|rect| rounded(rect, Chrome::POPOVER_RADIUS))
+            .map(|rect| rounded(rect, popover))
             .collect();
         #[cfg(windows)]
         let covers: Vec<_> = {
@@ -92,7 +97,7 @@ impl Render for Desktop {
                 palette_overlay,
                 popup.map(|(_, rect)| {
                     let radius = if self.plugins.popup_menu().is_some() {
-                        Chrome::POPOVER_RADIUS
+                        popover
                     } else {
                         PAGE_POPUP_RADIUS
                     };
@@ -106,7 +111,7 @@ impl Render for Desktop {
             .collect()
         };
         self.cover_terminals(&covers, &placed, cx);
-        if modal.is_none() {
+        if !prompted {
             self.follow_focus(window, cx);
         }
         let ink = self.ink(cx);
@@ -125,7 +130,10 @@ impl Render for Desktop {
         // over this rect. The column under it stays empty.
         #[cfg(any(target_os = "macos", windows))]
         self.place_plugin_page(
-            popup.map(|(_, rect)| page_in(rect)).or(plugin_rect).filter(|_| modal.is_none()),
+            popup
+                .map(|(_, rect)| page_in(rect))
+                .or(plugin_rect)
+                .filter(|page| !prompted || modal.is_some_and(|card| !card.intersects(*page))),
             #[cfg(target_os = "macos")]
             palette.is_some(),
             #[cfg(windows)]
@@ -136,25 +144,23 @@ impl Render for Desktop {
             #[cfg(windows)]
             crate::platform::PageLook::new(
                 ink,
-                cordis_ui_gpui::is_dark(crate::pane::effective_window_appearance(
-                    window.appearance(),
-                    cx,
-                )),
-                self.chrome.read(cx).glass,
+                crate::theme::current(cx).dark,
+                crate::theme::current(cx).glass.is_some(),
             ),
         );
         let inspector = plugin_rect.map(|rect| self.inspector(rect, cx));
         let areas: Vec<gpui::Div> =
             placed.iter().map(|placed| self.pane_area(placed, cx)).collect();
-        let terminal_backdrop = self.backdrop();
+        let terminal_backdrop = self.backdrop(cx);
         let states: Vec<gpui::AnyElement> = placed
             .iter()
             .filter_map(|placed| self.pane_state_over(placed, terminal_backdrop, ink, cx))
             .collect();
         let lines: Vec<gpui::Div> =
             dividers.iter().map(|divider| self.divider(divider, ink, cx)).collect();
-        let popup = popup
-            .map(|(anchor, rect)| self.popup(anchor, rect, self.chrome.read(cx).chrome_ink(), cx));
+        let popup = popup.map(|(anchor, rect)| {
+            self.popup(anchor, rect, self.chrome.read(cx).chrome_ink(cx), cx)
+        });
         let palette = palette.map(|(view, rect)| palette_over(view, rect, cx));
         let (backdrop, under_grid) = self.fills(ink, terminal_backdrop);
         self.root(backdrop, cx)
@@ -250,10 +256,11 @@ impl Desktop {
                     move |_, (), window, cx| {
                         let _ = desktop.update(cx, |this, cx| {
                             // GPUI places the tooltip after root layout and before painting.
-                            let tooltip = this.tooltip_bounds.take().map(|bounds| SurfaceOverlay {
-                                bounds,
-                                radius: px(Chrome::POPOVER_RADIUS),
-                            });
+                            let radius = crate::theme::current(cx).chrome.radius.popover;
+                            let tooltip = this
+                                .tooltip_bounds
+                                .take()
+                                .map(|bounds| SurfaceOverlay { bounds, radius: px(radius) });
                             for (_, pane) in this.terminals.lives() {
                                 pane.view.update(cx, |view, _| view.set_tooltip_overlay(tooltip));
                             }
@@ -292,9 +299,9 @@ impl Desktop {
         let chrome = self.chrome.read(cx);
         let column = at(rect).overflow_hidden();
         #[cfg(windows)]
-        let column = column.bg(chrome.bar_fill());
+        let column = column.bg(chrome.bar_fill(cx));
         #[cfg(not(windows))]
-        let column = if chrome.glass { column } else { column.bg(rgb(chrome.ink.surface)) };
+        let column = if chrome.glass(cx) { column } else { column.bg(rgb(chrome.ink(cx).surface)) };
         if self.plugins.page_is_up() {
             column
         } else if let Some(drawn) = self.plugins.drawn.clone() {
@@ -320,7 +327,7 @@ impl Desktop {
         });
         // A list the host draws is a menu, as the host picker is.
         if let Some(menu) = self.plugins.popup_menu() {
-            let fill = self.chrome.read(cx).popover_fill();
+            let fill = self.chrome.read(cx).popover_fill(cx);
             return cordis_ui_gpui::menu::menu_at(rect, ink, fill)
                 .id("status-plugin-popup")
                 .child(menu)
@@ -335,7 +342,7 @@ impl Desktop {
         let grip_on_left = false;
         // The transparent WebView shares the tint of the workspace's other popovers.
         #[cfg(windows)]
-        let fill = self.chrome.read(cx).popover_fill();
+        let fill = self.chrome.read(cx).popover_fill(cx);
         #[cfg(not(windows))]
         let fill = rgb(ink.surface);
         let panel = at(rect)
@@ -354,7 +361,7 @@ impl Desktop {
                 "dismiss-status-plugin",
                 "Close plugin panel",
                 div()
-                    .text_size(px(15.0))
+                    .text_size(px(Chrome::POPUP_CLOSE_GLYPH))
                     .text_color(rgb(ink.text).opacity(ink.text_alpha))
                     .child("×")
                     .into_any_element(),
@@ -367,8 +374,8 @@ impl Desktop {
             .absolute()
             .top_0()
             .h(px(PAGE_POPUP_HEADER))
-            .when(grip_on_left, |close| close.right(px(2.0)))
-            .when(!grip_on_left, |close| close.left(px(2.0))),
+            .when(grip_on_left, |close| close.right(px(Chrome::SPACE_TIGHT)))
+            .when(!grip_on_left, |close| close.left(px(Chrome::SPACE_TIGHT))),
         );
         panel.into_any_element()
     }
@@ -648,10 +655,10 @@ fn half(rect: Rect, side: Direction) -> Rect {
 fn popup_grip(rect: Rect, left: bool, ink: Ink, cx: &mut Context<Desktop>) -> impl IntoElement {
     let grip = div()
         .absolute()
-        .when(left, |grip| grip.left(px(2.0)))
-        .when(!left, |grip| grip.right(px(2.0)))
+        .when(left, |grip| grip.left(px(Chrome::SPACE_TIGHT)))
+        .when(!left, |grip| grip.right(px(Chrome::SPACE_TIGHT)))
         .top_0()
-        .w(px(22.0))
+        .w(px(Chrome::POPUP_GRIP))
         .h(px(PAGE_POPUP_HEADER))
         .id("resize-status-plugin")
         .aria_label("Resize plugin panel")
@@ -660,7 +667,7 @@ fn popup_grip(rect: Rect, left: bool, ink: Ink, cx: &mut Context<Desktop>) -> im
         } else {
             CursorStyle::ResizeUpRightDownLeft
         })
-        .text_size(px(11.0))
+        .text_size(px(Chrome::POPUP_GRIP_GLYPH))
         .text_color(rgb(ink.subtle).opacity(ink.subtle_alpha))
         .flex()
         .items_center()
@@ -750,6 +757,15 @@ fn palette_over(
                 .on_click(cx.listener(|this, _, window, cx| this.close_palette(window, cx))),
         )
         .child(at(rect).child(view))
+}
+
+fn rect_of(bounds: Bounds<Pixels>) -> Rect {
+    Rect {
+        x: bounds.origin.x.into(),
+        y: bounds.origin.y.into(),
+        width: bounds.size.width.into(),
+        height: bounds.size.height.into(),
+    }
 }
 
 fn bounds(rect: Rect) -> Bounds<Pixels> {

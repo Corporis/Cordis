@@ -228,7 +228,8 @@ impl Desktop {
         }
         crate::pane::apply_window_look(preview, Some(previous), cx);
         let opacity = crate::pane::glass(preview);
-        self.apply_glass(opacity, cx);
+        // Every window, Settings with its slider included, follows the drag.
+        cordis_ui_gpui::AppTokens::set(self.themed_tokens(cx), cx);
         // The tint can change often during a drag. Keep the current font,
         // palette and layout, and update just the terminal's transparency.
         for (_, pane) in self.terminals.lives() {
@@ -246,8 +247,6 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.appearance = appearance;
-        // The bars go clear over glass, by the decision the terminal makes.
-        self.apply_glass(crate::pane::glass(self.terminal_appearance()), cx);
         self.chrome.update(cx, |view, cx| {
             view.workspace.placement = if appearance.vertical_tabs {
                 cordis_ui::Placement::Vertical
@@ -256,38 +255,9 @@ impl Desktop {
             };
             cx.notify();
         });
-        // The terminals take the new look with the chrome's ink (`apply_ink`).
+        // The bars go clear over glass, and the terminals take the new look,
+        // from the style this resolves (`apply_ink`).
         self.apply_ink(cx);
-    }
-
-    fn apply_glass(&self, opacity: Option<f32>, cx: &mut Context<Self>) {
-        #[cfg(windows)]
-        if let Some((palette, _)) = &self.palette {
-            palette.update(cx, |view, cx| view.set_glass(opacity, cx));
-        }
-        let glass = opacity.is_some();
-        let menu_ink = self.chrome.update(cx, |view, cx| {
-            view.set_glass(opacity, cx);
-            view.chrome_ink()
-        });
-        self.plugins.panel.update(cx, |view, cx| {
-            #[cfg(windows)]
-            let ink = menu_ink;
-            #[cfg(not(windows))]
-            let ink = view.ink;
-            if view.glass != glass || view.ink != ink {
-                view.glass = glass;
-                view.ink = ink;
-                cx.notify();
-            }
-        });
-        #[cfg(windows)]
-        cordis_ui_gpui::PanelInk::set(menu_ink, cx);
-        self.plugins.menu.update(cx, |view, cx| {
-            if view.ink != menu_ink {
-                view.ink = menu_ink;
-                cx.notify();
-            }
-        });
+        self.restyle_terminals(cx);
     }
 }

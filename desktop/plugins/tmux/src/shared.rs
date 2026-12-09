@@ -8,7 +8,7 @@ use cordis_plugin::Host;
 
 use crate::clients;
 use crate::sessions::Session;
-use crate::state::Core;
+use crate::state::{Core, Resume};
 
 /// How often a host's clients and panes are read while a tmux panel on it
 /// is shown, and how often the watch wakes to see whether one is.
@@ -21,6 +21,9 @@ const SHOWN: Duration = Duration::from_secs(1);
 const HIDDEN: Duration = Duration::from_secs(30);
 /// The longest a failed read waits before the next, while shown.
 const RETRY_CAP: Duration = Duration::from_secs(15);
+/// How long a session handed to the next new tab on its host waits for it.
+/// A tab opened by hand much later is a plain shell.
+const HANDOFF: Duration = Duration::from_secs(15);
 
 /// How long the watch waits between reads: `retry` while a panel is shown,
 /// which grows after a failure, and never less than [`HIDDEN`] otherwise.
@@ -44,6 +47,8 @@ pub(crate) struct Book {
     sessions: HashMap<String, Vec<Session>>,
     pub(crate) watching: BTreeSet<String>,
     pub(crate) panes: HashMap<String, Vec<clients::PaneTarget>>,
+    /// Per host, the session a busy terminal asked a new tab to attach.
+    handoff: HashMap<String, (Resume, Instant)>,
 }
 
 impl Shared {
@@ -55,6 +60,17 @@ impl Shared {
         let mut book = self.lock();
         book.tabs.retain(|tab| tab.upgrade().is_some());
         book.tabs.push(Arc::downgrade(core));
+    }
+
+    /// The next tab opened on `host` attaches `session` on its first read.
+    pub(crate) fn hand_off(&self, host: &str, session: Resume) {
+        self.lock().handoff.insert(host.to_owned(), (session, Instant::now()));
+    }
+
+    /// What [`Self::hand_off`] left for a tab just opened on `host`, once.
+    pub(crate) fn take_handoff(&self, host: &str) -> Option<Resume> {
+        let (session, at) = self.lock().handoff.remove(host)?;
+        (at.elapsed() < HANDOFF).then_some(session)
     }
 
     pub(crate) fn remembered(&self, host: &str) -> Vec<Session> {

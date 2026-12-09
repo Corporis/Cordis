@@ -15,6 +15,7 @@
 
 #[cfg(test)]
 mod coverage;
+mod decoration;
 mod draw;
 mod fallback;
 mod figures;
@@ -29,6 +30,8 @@ mod palette;
 mod placement;
 mod platform;
 mod renderer;
+mod shaping;
+mod text_rows;
 
 #[cfg(feature = "diagnostics")]
 #[doc(hidden)]

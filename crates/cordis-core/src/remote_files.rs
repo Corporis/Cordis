@@ -48,7 +48,7 @@ impl Connection {
         let files = tokio::time::timeout(START_TIMEOUT, start)
             .await
             .map_err(|_| CordisError::TimedOut { millis: START_TIMEOUT.as_millis() as u64 })??;
-        let local = matches!(self, Connection::Local);
+        let local = matches!(self, Connection::Local(_));
         Ok(RemoteFiles { inner: files, local, _connection: self.clone() })
     }
 }
@@ -172,6 +172,23 @@ impl RemoteFiles {
     /// what was removed stays removed.
     pub async fn remove_tree(&self, path: &str, cancellation: &CancellationToken) -> Result<u64> {
         until_cancelled(cancellation, self.inner.remove_tree(path)).await
+    }
+
+    /// How many things [`Self::remove_tree`] would remove at `path`, the
+    /// directory itself included, walked without following links.
+    pub async fn count_tree(&self, path: &str, cancellation: &CancellationToken) -> Result<u64> {
+        until_cancelled(cancellation, self.inner.count_tree(path)).await
+    }
+
+    /// [`Self::remove_tree`], telling `removed` the running count after each
+    /// thing goes.
+    pub async fn remove_tree_reporting(
+        &self,
+        path: &str,
+        cancellation: &CancellationToken,
+        removed: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<u64> {
+        until_cancelled(cancellation, self.inner.remove_tree_reporting(path, removed)).await
     }
 
     /// Ends the file session. The shell is untouched.

@@ -291,17 +291,17 @@ fn shoot(
     let plugin = frame.region(Kind::Plugin).zip(shot.panel);
     let tabs = shot.tabs;
     let accessories = shot.accessories;
-    let ink = around.ink;
+    super::draw_in(cx, shot.dark);
     let window = cx
         .open_window(size(px(shot.width), px(shot.height)), move |_, cx| {
             let chrome = cx.new(|_| ChromeView {
                 host: HOST.into(),
                 accessories,
-                ..chrome_view(ink, workspace, tabs, Vec::new())
+                ..chrome_view(workspace, tabs, Vec::new())
             });
             let inspector = plugin.map(|(rect, panel)| {
                 let view = cx.new(|cx| {
-                    let mut view = PanelView::new(ink, platform::symbols());
+                    let mut view = PanelView::new(platform::symbols(), cx);
                     view.show(panel, cx);
                     view
                 });

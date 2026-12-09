@@ -49,6 +49,9 @@ pub struct SshClient {
     /// host the configuration does not name. Every invocation carries
     /// them, so the check, the master and each session agree on a socket.
     args: Vec<String>,
+    /// What the shell was given, offered again to every command on the
+    /// lease. Not part of which lease this is.
+    environment: Vec<(String, String)>,
 }
 
 /// What `ssh -G` resolves a target to: where it goes, and how it shares.
@@ -65,7 +68,12 @@ pub struct OpenSshConfig {
 
 impl SshClient {
     pub fn new(target: impl Into<String>) -> Self {
-        Self { program: Self::system_program(), target: target.into(), args: Vec::new() }
+        Self {
+            program: Self::system_program(),
+            target: target.into(),
+            args: Vec::new(),
+            environment: Vec::new(),
+        }
     }
 
     /// Which binary to exec. Tests inject a fake; production leaves the default.
@@ -230,7 +238,7 @@ impl SshClient {
     }
 
     pub async fn connect_recorded(
-        self,
+        mut self,
         term: impl Into<String>,
         environment: &[(String, String)],
         size: ScreenSize,
@@ -238,14 +246,8 @@ impl SshClient {
         history: Option<crate::history::HistoryArchive>,
         program: Option<&str>,
     ) -> Result<TerminalSession, ConnectionError> {
-        let mut command = self.options(true).term(term);
-        for (name, value) in environment {
-            // `SendEnv` adds to what the configuration sends; `SetEnv` here
-            // would replace what it sets. A server that accepts neither
-            // starts the same shell.
-            command = command.env(name, value).arg("-o").arg(format!("SendEnv={name}"));
-        }
-        let mut command = command.arg("--").arg(&self.target);
+        self.environment = environment.to_vec();
+        let mut command = self.options(true).term(term).arg("--").arg(&self.target);
         // What `ssh -t host command` runs in the shell's place.
         if let Some(program) = program {
             command = command.arg(program);
@@ -263,6 +265,7 @@ impl SshClient {
         ))
     }
 
+    /// `ssh -T <alias> <command>`, offering what the shell was given.
     pub(crate) fn exec(&self, command: &str) -> Command {
         self.options(false).arg("--").arg(&self.target).arg(command)
     }
@@ -311,6 +314,12 @@ impl SshClient {
             .arg(format!("ProxyCommand={NO_FRESH_LOGIN}"));
         for arg in &self.args {
             command = command.arg(arg);
+        }
+        for (name, value) in &self.environment {
+            // `SendEnv` adds to what the configuration sends; `SetEnv` here
+            // would replace what it sets. A server that accepts neither
+            // starts the same program.
+            command = command.env(name, value).arg("-o").arg(format!("SendEnv={name}"));
         }
         command
     }
@@ -594,6 +603,38 @@ mod tests {
         seen.unwrap_or_else(|_| panic!("ssh ran with {text:?}"));
         assert!(text.contains("probe: -tt"), "{text}");
         assert!(text.contains("-o SendEnv=TERM_PROGRAM -- lab top"), "{text}");
+    }
+
+    /// A command on the lease offers what the shell was given, the same
+    /// way, so a far-side `tmux list-sessions` reads in the shell's locale.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_leased_command_carries_the_shells_environment() {
+        use std::os::unix::fs::PermissionsExt;
+        let fake =
+            std::env::temp_dir().join(format!("cordis-fake-ssh-lease-{}", std::process::id()));
+        let script = "#!/bin/sh\necho \"$LANG: $*\"\n[ \"$1\" = -tt ] && sleep 5\nexit 0\n";
+        std::fs::write(&fake, script).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let session = SshClient::new("lab")
+            .program(fake.to_string_lossy())
+            .connect_recorded(
+                "xterm-256color",
+                &[("LANG".into(), "zh_CN.UTF-8".into())],
+                ScreenSize::new(160, 4),
+                Options::default(),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        let lease = session.connection().expect("a lease");
+        let answer = lease.execute("tmux ls").await;
+        std::fs::remove_file(&fake).unwrap();
+        session.close().await.unwrap();
+        let text = answer.expect("the fake answers").text();
+        assert!(text.starts_with("zh_CN.UTF-8: -T"), "{text}");
+        assert!(text.contains("-o SendEnv=LANG -- lab tmux ls"), "{text}");
     }
 
     /// Against a real host a key logs in to: `CORDIS_LIVE_SSH=<alias>

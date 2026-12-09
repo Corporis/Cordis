@@ -147,9 +147,42 @@ impl Files {
     /// at the first failure; what was already removed stays removed, and the
     /// error says where it stopped.
     pub async fn remove_tree(&self, path: &str) -> Result<u64> {
+        self.remove_tree_reporting(path, &|_| {}).await
+    }
+
+    /// How many things [`Self::remove_tree`] would remove at `path`: one for
+    /// a file or a link, and for a directory itself and everything under it,
+    /// walked without following links.
+    pub async fn count_tree(&self, path: &str) -> Result<u64> {
+        if self.lstat(path).await?.kind != Kind::Directory {
+            return Ok(1);
+        }
+        let mut counted = 0;
+        let mut pending = vec![path.to_owned()];
+        while let Some(directory) = pending.pop() {
+            counted += 1;
+            for entry in self.list(&directory).await? {
+                if entry.kind == Kind::Directory {
+                    pending.push(entry.path);
+                } else {
+                    counted += 1;
+                }
+            }
+        }
+        Ok(counted)
+    }
+
+    /// [`Self::remove_tree`], telling `removed` the running count after each
+    /// thing goes, so a caller can show how far it got.
+    pub async fn remove_tree_reporting(
+        &self,
+        path: &str,
+        removed_so_far: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<u64> {
         let root = self.lstat(path).await?;
         if root.kind != Kind::Directory {
             self.remove(path).await?;
+            removed_so_far(1);
             return Ok(1);
         }
 
@@ -164,6 +197,7 @@ impl Files {
                     .await
                     .map_err(|error| self.fail(error, &directory))?;
                 removed += 1;
+                removed_so_far(removed);
                 continue;
             }
             pending.push((directory.clone(), true));
@@ -176,6 +210,7 @@ impl Files {
                         .await
                         .map_err(|error| self.fail(error, &entry.path))?;
                     removed += 1;
+                    removed_so_far(removed);
                 }
             }
         }

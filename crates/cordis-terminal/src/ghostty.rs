@@ -21,8 +21,8 @@ use ghostty_vt::terminal::{Event, Mode, Options, Point, PointCoordinate, ScrollV
 use image::{ImageReader, Limits};
 
 use crate::{
-    Cell, Color, Cursor, CursorShape, HistoryRow, Modes, MouseEncoding, MouseMotion, NamedColor,
-    Palette, Position, ScreenSize, Style, Underline, Viewport,
+    Cell, Color, Cursor, CursorShape, HistoryRow, Keyboard, Modes, MouseEncoding, MouseMotion,
+    NamedColor, Palette, Position, ScreenSize, Style, Underline, Viewport,
 };
 
 /// What the images of one screen may take decoded: room for a 32-megapixel
@@ -506,8 +506,36 @@ impl Ghostty {
                 MouseEncoding::Normal
             },
             line_wrap: set(Mode::WRAPAROUND),
+            keyboard: self.keyboard(),
         }
     }
+
+    fn keyboard(&self) -> Keyboard {
+        let set = |mode| self.terminal.mode(mode).unwrap_or_default();
+        Keyboard {
+            keypad_application: set(Mode::KEYPAD_KEYS),
+            ignore_keypad_with_numlock: set(Mode::NUMLOCK_KEYPAD),
+            alt_esc_prefix: set(Mode::ALT_ESC_PREFIX),
+            backarrow: set(Mode::BACKARROW_KEY_MODE),
+            modify_other_keys: modify_other_keys(&self.terminal),
+            kitty: self.terminal.kitty_keyboard_flags().map_or(0, |flags| flags.bits()),
+        }
+    }
+}
+
+/// Whether the far side set xterm's modifyOtherKeys 2. The engine keeps
+/// that to itself — it configures an encoder from it and has no getter —
+/// so an encoder set from the terminal, Kitty off, is asked what
+/// Shift+Space sends: `CSI 27;2;32~` under the mode, a space otherwise.
+fn modify_other_keys(terminal: &ghostty_vt::Terminal) -> bool {
+    use ghostty_vt::key::{Encoder, Event, Key, KittyKeyFlags, Mods};
+    let (Ok(mut encoder), Ok(mut space)) = (Encoder::new(), Event::new()) else {
+        return false;
+    };
+    encoder.set_options_from_terminal(terminal).set_kitty_flags(KittyKeyFlags::DISABLED);
+    space.set_key(Key::Space).set_mods(Mods::SHIFT).set_utf8(Some(" "));
+    let mut sent = Vec::new();
+    encoder.encode_to_vec(&space, &mut sent).is_ok() && sent.first() == Some(&0x1b)
 }
 
 impl Display {

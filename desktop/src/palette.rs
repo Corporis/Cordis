@@ -2,9 +2,9 @@
 
 use cordis_desktop_core::split::PaneId;
 use cordis_ui::{Chrome, Rect};
-use cordis_ui_gpui::menu::{glass_menu_indicator, menu_fill};
+use cordis_ui_gpui::menu::{Layer, glass_menu_indicator, surface_fill};
 use cordis_ui_gpui::picking::{Movement, navigate_with_page_size};
-use cordis_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
+use cordis_ui_gpui::{FieldEvent, FormStyle, Prompt, TextField};
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, KeyDownEvent, Render, Role, ScrollHandle, Window,
     div, prelude::*, px, rgb,
@@ -39,9 +39,6 @@ pub(crate) struct Palette {
     matching: Vec<usize>,
     selected: Option<usize>,
     scroll: ScrollHandle,
-    /// The workspace's, so the palette is the theme's colours as its menus are.
-    ink: Ink,
-    glass: Option<f32>,
 }
 
 impl EventEmitter<Event> for Palette {}
@@ -49,13 +46,14 @@ impl EventEmitter<Event> for Palette {}
 const RESULT_HEIGHT: f32 = 30.0;
 
 pub(crate) fn bounds(width: f32, height: f32) -> Rect {
-    let width_of_panel = 480.0f32.min((width - 2.0 * Chrome::MARGIN).max(0.0));
+    let width_of_panel = Chrome::PALETTE_WIDTH.min((width - 2.0 * Chrome::MARGIN).max(0.0));
     let top = Chrome::TITLEBAR + Chrome::MARGIN;
     Rect {
         x: (width - width_of_panel) / 2.0,
         y: top,
         width: width_of_panel,
-        height: 340.0f32.min((height - top - Chrome::STATUS - Chrome::MARGIN).max(0.0)),
+        height: Chrome::PALETTE_HEIGHT
+            .min((height - top - Chrome::STATUS - Chrome::MARGIN).max(0.0)),
     }
 }
 
@@ -63,24 +61,20 @@ impl Palette {
     pub(crate) fn new(
         entries: Vec<Entry>,
         placeholder: &str,
-        ink: Ink,
-        glass: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field_ink = ink.over_windows_glass(glass.unwrap_or(1.0));
+        // The workspace's style, so the palette is the theme's colours as
+        // its menus are.
+        cordis_ui_gpui::follow_style(cx);
         let style = FormStyle {
             placeholder: placeholder.into(),
             secure: false,
-            subtle: field_ink.subtle,
-            subtle_alpha: field_ink.subtle_alpha,
+            prompt: Prompt::Subtle,
             leading: true,
         };
-        let field = cx.new(|cx| {
-            TextField::form("", style, field_ink.text, field_ink.accent, cx)
-                .with_contrast(field_ink.contrast)
-                .with_focused_placeholder(cfg!(windows))
-        });
+        let field =
+            cx.new(|cx| TextField::form("", style, cx).with_focused_placeholder(cfg!(windows)));
         let focus = field.read(cx).focus_handle().clone();
         window.focus(&focus, cx);
         cx.subscribe(&field, |this, _, event: &FieldEvent, cx| match event {
@@ -105,36 +99,11 @@ impl Palette {
             entries,
             selected,
             scroll: ScrollHandle::new(),
-            ink,
-            glass,
         }
     }
 
     fn choose(&self, index: usize, cx: &mut Context<Self>) {
         cx.emit(Event::Choose(self.entries[index].pick.clone()));
-    }
-
-    pub(crate) fn set_ink(&mut self, ink: Ink, cx: &mut Context<Self>) {
-        self.ink = ink;
-        self.retint(cx);
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn set_glass(&mut self, glass: Option<f32>, cx: &mut Context<Self>) {
-        if self.glass != glass {
-            self.glass = glass;
-            self.retint(cx);
-        }
-    }
-
-    fn foreground(&self) -> Ink {
-        self.ink.over_windows_glass(self.glass.unwrap_or(1.0))
-    }
-
-    fn retint(&self, cx: &mut Context<Self>) {
-        let ink = self.foreground();
-        self.field.update(cx, |field, cx| field.set_ink(ink, cx));
-        cx.notify();
     }
 }
 
@@ -153,7 +122,8 @@ fn matching(entries: &[Entry], query: &str) -> Vec<usize> {
 
 impl Render for Palette {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let ink = self.foreground();
+        let tokens = crate::theme::current(cx);
+        let ink = tokens.panel();
         let rows = self.matching.iter().map(|&index| {
             let entry = &self.entries[index];
             let selected = Some(index) == self.selected;
@@ -175,7 +145,7 @@ impl Render for Palette {
                 .gap(px(Chrome::SPACE_GROUP))
                 .h(px(RESULT_HEIGHT))
                 .px(px(Chrome::SPACE_GROUP))
-                .rounded(px(Chrome::ROW_RADIUS))
+                .rounded(px(ink.radius.row))
                 .when(ink.contrast.is_some(), |row| {
                     row.border_1().border_color(gpui::transparent_black()).when(!selected, |row| {
                         row.hover(move |row| row.border_color(rgb(ink.text)))
@@ -189,19 +159,19 @@ impl Render for Palette {
                         row.bg(rgb(ink.accent).opacity(Chrome::SELECTION_OPACITY))
                     })
                     .when(!cfg!(windows) || !selected, |row| {
-                        row.hover(move |row| row.bg(rgb(ink.text).opacity(0.06)))
+                        row.hover(move |row| row.bg(rgb(ink.text).opacity(Chrome::HOVER_OPACITY)))
                     })
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
                 .when_some(
-                    glass_menu_indicator(ink, selected && self.glass.is_some()),
+                    glass_menu_indicator(ink, selected && cfg!(windows) && tokens.glass.is_some()),
                     |row, marker| row.relative().child(marker),
                 )
                 .child(div().flex_1().min_w(px(0.0)).truncate().child(entry.title.clone()))
                 .when(!entry.detail.is_empty(), |row| {
                     row.child(
                         div()
-                            .max_w(px(150.0))
+                            .max_w(px(Chrome::PALETTE_DETAIL_WIDTH))
                             .truncate()
                             .text_color(detail)
                             .child(entry.detail.clone()),
@@ -221,11 +191,7 @@ impl Render for Palette {
             .rounded(px(Chrome::SPACE_GROUP))
             .border_1()
             .border_color(rgb(ink.separator).opacity(ink.separator_alpha))
-            .bg(menu_fill(
-                ink,
-                self.glass.is_some() && ink.contrast.is_none(),
-                self.glass.unwrap_or(1.0),
-            ))
+            .bg(surface_fill(&tokens, Layer::InWindow))
             .text_color(rgb(ink.text).opacity(ink.text_alpha))
             .text_size(px(Chrome::TITLE))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -252,7 +218,7 @@ impl Render for Palette {
                 div()
                     .flex_none()
                     .px(px(Chrome::SPACE_GROUP))
-                    .h(px(36.0))
+                    .h(px(Chrome::PALETTE_SEARCH))
                     .when(ink.contrast.is_some(), |search| {
                         search.border_b_1().border_color(rgb(ink.separator))
                     })
@@ -287,6 +253,10 @@ impl Render for Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "snapshot")]
+    use crate::theme::set_style;
+    #[cfg(feature = "snapshot")]
+    use cordis_ui_gpui::Ink;
 
     #[test]
     fn matching_searches_labels_and_details_without_reordering() {
@@ -302,12 +272,44 @@ mod tests {
         assert!(matching(&entries, "missing").is_empty());
     }
 
+    /// The open palette is drawn in the app's style: a theme chosen while
+    /// it is open repaints it, and what was typed stays.
+    #[cfg(feature = "snapshot")]
+    #[gpui::test]
+    fn the_open_palette_repaints_in_the_style_the_app_tokens_carry(cx: &mut gpui::TestAppContext) {
+        let classic = Ink::for_dark(true).on(0x1E1E1E);
+        let (palette, cx) = cx.add_window_view(move |window, cx| {
+            set_style(classic, None, cx);
+            Palette::new(Vec::new(), "Find a command…", window, cx)
+        });
+        cx.simulate_resize(gpui::size(px(480.0), px(340.0)));
+        cx.simulate_input("tab");
+        let filled = |cx: &mut gpui::VisualTestContext, surface: u32| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                assert_eq!(palette.read(cx).field.read(cx).text(), "tab");
+                let viewport = window.viewport_size();
+                let at = gpui::point(viewport.width / 2.0, viewport.height / 2.0)
+                    .scale(window.scale_factor());
+                window.painted_quads().iter().any(|quad| {
+                    quad.background.as_solid() == Some(rgb(surface).into())
+                        && quad.bounds.contains(&at)
+                })
+            })
+        };
+        assert!(filled(cx, classic.surface));
+        let soft = Ink::for_dark(false).on(0xF7F8FA);
+        cx.update(|_, cx| set_style(soft, None, cx));
+        assert!(filled(cx, soft.surface) && !filled(cx, classic.surface));
+    }
+
     #[cfg(all(windows, feature = "snapshot"))]
     #[gpui::test]
     fn the_open_palette_repaints_its_glass_without_losing_the_query(cx: &mut gpui::TestAppContext) {
         let ink = Ink::for_dark(true);
         let (palette, cx) = cx.add_window_view(move |window, cx| {
-            Palette::new(Vec::new(), "Find a command…", ink, Some(0.65), window, cx)
+            set_style(ink, Some(0.65), cx);
+            Palette::new(Vec::new(), "Find a command…", window, cx)
         });
         cx.simulate_resize(gpui::size(px(480.0), px(340.0)));
         cx.simulate_input("settings");
@@ -328,7 +330,7 @@ mod tests {
             });
         };
         assert_fill(cx, 0.65);
-        cx.update(|_, cx| palette.update(cx, |view, cx| view.set_glass(Some(0.8), cx)));
+        cx.update(|_, cx| set_style(ink, Some(0.8), cx));
         assert_fill(cx, 0.8);
         let contrast = cordis_ui_gpui::Contrast {
             selection: 0xD6F550,
@@ -336,7 +338,7 @@ mod tests {
             disabled: 0xBBBBBB,
         };
         let high_contrast = Ink { contrast: Some(contrast), ..ink };
-        cx.update(|_, cx| palette.update(cx, |view, cx| view.set_ink(high_contrast, cx)));
+        cx.update(|_, cx| set_style(high_contrast, Some(0.8), cx));
         assert_fill(cx, 1.0);
     }
 
@@ -353,7 +355,8 @@ mod tests {
                     pick: Pick::Command(Command::NewTab),
                 })
                 .into();
-            Palette::new(entries, "Find a command…", Ink::for_dark(true), Some(0.5), window, cx)
+            set_style(Ink::for_dark(true), Some(0.5), cx);
+            Palette::new(entries, "Find a command…", window, cx)
         });
         cx.simulate_resize(gpui::size(px(480.0), px(340.0)));
         for dark in [true, false] {
@@ -361,7 +364,8 @@ mod tests {
             for scale in [1.0, 1.25, 1.5] {
                 cx.update(|window, cx| {
                     window.set_scale_factor(scale);
-                    palette.update(cx, |palette, cx| palette.set_ink(ink, cx));
+                    set_style(ink, Some(0.5), cx);
+                    palette.update(cx, |_, cx| cx.notify());
                 });
                 cx.simulate_keystrokes("up");
                 cx.run_until_parked();
@@ -419,7 +423,8 @@ mod tests {
                     pick: Pick::Host(format!("host-{index}")),
                 })
                 .collect();
-            Palette::new(entries, "Find a command…", Ink::for_dark(true), Some(0.5), window, cx)
+            set_style(Ink::for_dark(true), Some(0.5), cx);
+            Palette::new(entries, "Find a command…", window, cx)
         });
         let chosen = std::rc::Rc::new(std::cell::RefCell::new(None));
         cx.update(|_, cx| {
@@ -470,11 +475,10 @@ mod tests {
                 detail: "Workspace".into(),
                 pick: Pick::Command(Command::NewTab),
             };
+            set_style(ink, None, cx);
             Palette::new(
                 vec![entry("Open Settings"), entry("Open Help")],
                 "Find a command…",
-                ink,
-                None,
                 window,
                 cx,
             )
@@ -487,7 +491,7 @@ mod tests {
             disabled: 0xBBBBBB,
         };
         ink.contrast = Some(contrast);
-        cx.update(|_, cx| palette.update(cx, |palette, cx| palette.set_ink(ink, cx)));
+        cx.update(|_, cx| set_style(ink, None, cx));
         cx.run_until_parked();
         let earlier = cx.debug_bounds("palette-result-0").unwrap();
         let current = cx.debug_bounds("palette-result-1").unwrap();

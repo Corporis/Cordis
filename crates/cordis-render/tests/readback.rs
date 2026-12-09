@@ -165,12 +165,12 @@ async fn the_emoji_preference_paints_latin_chinese_and_color_emoji_on_the_same_r
                 width: metrics.cells_width(*columns),
                 height: metrics.line_height,
                 text: (*text).into(),
+                columns: *columns,
+                boundaries: Vec::new(),
+                baseline: metrics.baseline(),
                 color: white,
                 bold: false,
                 italic: false,
-                underline: false,
-                underline_color: None,
-                strikethrough: false,
             })
             .collect(),
         ..DrawList::default()

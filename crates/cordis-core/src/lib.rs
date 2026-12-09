@@ -46,7 +46,7 @@ pub use connection::{Capture, Channel, Connection, ConnectionError};
 pub use dial::{Credential, Dial, DialError, Jump, Route, SkippedKey};
 pub use error::CordisError;
 pub use forward::{ForwardedPort, Forwards, Listener};
-pub use frame::{FrameUpdate, MouseTracking, ScreenFrame, ScreenRow, StyledRun, UpdatedRow};
+pub use frame::{Cells, FrameUpdate, MouseTracking, ScreenFrame, ScreenRow, StyledRun, UpdatedRow};
 pub use local::Local;
 pub use producer::{Output, Producer, ProducerError};
 pub use remote_files::RemoteFiles;

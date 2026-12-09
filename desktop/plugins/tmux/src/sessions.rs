@@ -11,6 +11,11 @@ pub(crate) const LIST_SESSIONS: &str =
     "tmux list-sessions -F '#{session_id}|#{session_attached}|#{session_name}'";
 /// Every pane's device, one a line.
 pub(crate) const PANE_TTYS: &str = "tmux list-panes -a -F '#{pane_tty}'";
+/// Lets a pane's graphics through to this terminal, a hidden pane's too:
+/// without it tmux drops Kitty image commands, and a program that draws
+/// images — Codex is one — finds `allow-passthrough` short of `all` and
+/// shows none. Set on the server, as a running option, never in a file.
+pub(crate) const PASS_IMAGES: &str = "tmux set-option -g allow-passthrough all";
 pub(crate) const LIST_WINDOWS: &str = "tmux list-windows -a -F '#{session_id}|#{window_id}|#{window_index}|#{window_active}|#{window_panes}|#{window_name}'";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -4,11 +4,12 @@
 
 use std::sync::Arc;
 
-use cordis_plugin::{FileEntry, FileKind, MenuItem, text};
+use cordis_plugin::{FileEntry, FileKind, MenuItem, TransferError, text};
 
 use crate::model::{Ask, Inner, Reach, lock};
 use crate::paths::{join, parent};
 use crate::selection::Selection;
+use crate::transfers::Direction;
 
 /// A click on a row: ⌘ chooses one more or one fewer, ⇧ a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -345,17 +346,21 @@ impl Inner {
             return;
         }
         let Some(files) = self.shelf_or_fail() else { return };
-        let mut failure = None;
+        // One row at a time, as a copy has: how far through it is, and Stop.
+        // A failure stays on its row, saying why; a Stop ends the rest too.
         for entry in &entries {
-            if let Err(error) = files.remove(entry.path.clone()).await {
-                failure = Some(error);
+            let path = entry.path.clone();
+            let removed = self
+                .transfer(&entry.name, Direction::Delete, 0, |transfer| {
+                    files.remove(path, transfer)
+                })
+                .await;
+            if removed == Err(TransferError::Stopped) {
+                break;
             }
         }
         let here = lock(&self.state).directory.clone();
         self.list(here.unwrap_or_else(|| parent(&entries[0].path))).await;
-        if let Some(error) = failure {
-            self.fail(&error);
-        }
     }
 
     /// The question the view should put next, taken once.

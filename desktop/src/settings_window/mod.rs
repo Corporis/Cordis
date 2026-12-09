@@ -19,11 +19,10 @@ mod tunnel;
 use cordis_desktop_core::library::KeyChoice;
 use cordis_desktop_core::settings::{Page as Route_, Route, Section};
 use cordis_ui::{Icon, Page, SectionRow, SettingsEvent};
-use cordis_ui_gpui::{Ink, SettingsInk, SettingsView, settings_metrics};
+use cordis_ui_gpui::{SettingsView, settings_metrics};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Subscription, TitlebarOptions, Window,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point,
-    px, size,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
 };
 
 pub(crate) use self::draft::Draft;
@@ -95,74 +94,16 @@ impl Settings {
     }
 }
 
-pub(crate) fn ink(appearance: WindowAppearance) -> SettingsInk {
-    if let Some(chrome) = platform::contrast_ink() {
-        return contrast_settings_ink(chrome);
-    }
-    let chrome = Ink::for_appearance(appearance);
-    let dark = matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark);
-    // A phone's Settings is a grouped table in the system's colours.
-    if let Some((chrome, colors)) = platform::phone_ink(dark, platform::SETTINGS_SHEET) {
-        return SettingsInk {
-            chrome,
-            window: chrome.surface,
-            group: colors.cell,
-            selection: colors.pressed,
-            selection_alpha: 1.0,
-            control: colors.fill.0,
-            control_alpha: colors.fill.1,
-            sidebar_alpha: 1.0,
-        };
-    }
-    SettingsInk {
-        chrome: Ink {
-            separator: if dark { 0x3A3A3A } else { 0xDCDCDE },
-            separator_alpha: 1.0,
-            ..chrome
-        },
-        window: chrome.surface,
-        group: if dark { 0x282828 } else { 0xFFFFFF },
-        selection: chrome.text,
-        selection_alpha: 0.10,
-        control: if dark { 0x353535 } else { 0xE7E7E9 },
-        control_alpha: 1.0,
-        sidebar_alpha: if platform::opaque_required() {
-            1.0
-        } else if dark {
-            SIDEBAR_TINT_DARK
-        } else {
-            SIDEBAR_TINT_LIGHT
-        },
-    }
-}
-
-fn contrast_settings_ink(chrome: Ink) -> SettingsInk {
-    SettingsInk {
-        chrome,
-        window: chrome.surface,
-        group: chrome.surface,
-        selection: chrome.contrast.map_or(chrome.accent, |colors| colors.selection),
-        selection_alpha: 1.0,
-        control: chrome.surface,
-        control_alpha: 1.0,
-        sidebar_alpha: 1.0,
-    }
-}
-
-/// The sidebar material's tint, as `NSVisualEffectView.Material.sidebar`
-/// draws it: dark enough that a bright desktop shows only as a hint.
-const SIDEBAR_TINT_DARK: f32 = 0.78;
-const SIDEBAR_TINT_LIGHT: f32 = 0.7;
-
 /// The badge colours, as `NSColor`'s system colours draw in dark.
 fn tint(section: Section) -> u32 {
+    use cordis_ui::ink::system;
     match section.tint() {
-        "gray" => 0x8E8E93,
-        "indigo" => 0x5E5CE6,
-        "blue" => 0x0A84FF,
-        "orange" => 0xFF9F0A,
-        "teal" => 0x40C8E0,
-        _ => 0xBF5AF2,
+        "gray" => system::GRAY,
+        "indigo" => system::INDIGO,
+        "blue" => system::BLUE,
+        "orange" => system::ORANGE,
+        "teal" => system::TEAL,
+        _ => system::PURPLE,
     }
 }
 
@@ -181,7 +122,8 @@ fn badge(section: Section) -> Icon {
 }
 
 /// The window's content before a page is shown: the sections, and this build.
-pub(crate) fn view(appearance: WindowAppearance, #[cfg(windows)] cx: &App) -> SettingsView {
+#[cfg_attr(not(windows), allow(unused_variables))]
+pub(crate) fn view(cx: &App) -> SettingsView {
     let sections = Section::ALL
         .iter()
         .map(|section| SectionRow {
@@ -191,7 +133,7 @@ pub(crate) fn view(appearance: WindowAppearance, #[cfg(windows)] cx: &App) -> Se
             hidden: !platform::shows_section(*section),
         })
         .collect();
-    let mut view = SettingsView::new(sections, ink(appearance), platform::symbols());
+    let mut view = SettingsView::new(sections, platform::symbols());
     view.version = env!("CARGO_PKG_VERSION").into();
     #[cfg(not(windows))]
     {
@@ -203,12 +145,15 @@ pub(crate) fn view(appearance: WindowAppearance, #[cfg(windows)] cx: &App) -> Se
     view
 }
 
-fn refresh_ink(view: &mut SettingsView, window: &mut Window, cx: &mut Context<SettingsView>) {
-    let appearance = crate::pane::effective_window_appearance(window.appearance(), cx);
-    view.set_ink(ink(appearance), cx);
+fn refresh_ink(_: &mut SettingsView, _: &mut Window, cx: &mut Context<SettingsView>) {
+    cx.notify();
 }
 
+/// The view, repainted whenever the app's style changes — a theme, light
+/// or dark, the glass chosen on its own Appearance page, `style.json` —
+/// which it reads as it draws.
 fn observed_view(window: &mut Window, cx: &mut Context<SettingsView>) -> SettingsView {
+    cx.observe_global_in::<cordis_ui_gpui::AppTokens>(window, refresh_ink).detach();
     cx.observe_window_appearance(window, refresh_ink).detach();
     #[cfg(windows)]
     {
@@ -221,11 +166,7 @@ fn observed_view(window: &mut Window, cx: &mut Context<SettingsView>) -> Setting
         })
         .detach();
     }
-    view(
-        crate::pane::effective_window_appearance(window.appearance(), cx),
-        #[cfg(windows)]
-        cx,
-    )
+    view(cx)
 }
 
 fn options(cx: &App) -> WindowOptions {
@@ -720,6 +661,9 @@ impl Desktop {
         match id {
             FILES_OPEN => self.open_cache(cx),
             FILES_CLEAR => self.measure_storage(true, cx),
+            pages::STYLE_EDIT | pages::STYLE_SHOW => {
+                self.open_user_style(id == pages::STYLE_SHOW, cx)
+            }
             EDITS_OPEN | STRANDED_OPEN => self.open_edit_copies(id, cx),
             _ => {
                 if let Some(item) = id.strip_prefix(DELETE_PASSWORD) {
@@ -767,6 +711,7 @@ impl Desktop {
             #[cfg(windows)]
             cordis_desktop_core::windows_shell::PICKER => self.pick_local_shell(cx),
             "close-window" => self.pick_close_window(cx),
+            cordis_desktop_core::option_key::PICKER => self.pick_option_key(cx),
             "last-tab" => self.pick_last_tab(cx),
             "mfa-device" => self.pick_approval_device(cx),
             "history-lines" => self.pick_history_lines(cx),
@@ -780,6 +725,7 @@ impl Desktop {
         match id {
             "open-local" => self.update_window_prefs(|prefs| prefs.open_local = on, cx),
             "reopen-tabs" => self.update_window_prefs(|prefs| prefs.reopen_tabs = on, cx),
+            "confirm-paste" => self.update_window_prefs(|prefs| prefs.confirm_paste = on, cx),
             "handoff" => {
                 self.update_window_prefs(|prefs| prefs.handoff = on, cx);
                 self.follow_handoff(cx);
@@ -860,68 +806,41 @@ impl Desktop {
 mod tests {
     use super::*;
 
-    #[cfg(all(windows, feature = "snapshot"))]
+    /// Settings repaints in the theme the moment the app's tokens change,
+    /// whatever the system's appearance: Classic dark, then Soft light,
+    /// then Frosted Glass.
+    #[cfg(feature = "snapshot")]
     #[gpui::test]
-    fn windows_settings_follow_the_frosted_workspaces_appearance(cx: &mut gpui::TestAppContext) {
+    fn settings_repaint_in_the_theme_the_app_tokens_carry(cx: &mut gpui::TestAppContext) {
         use cordis_desktop_core::appearance::{Scheme, Theme};
         use cordis_desktop_core::quick::TerminalAppearance;
+        use cordis_desktop_core::tokens::{System, resolve};
+        use cordis_ui_gpui::AppTokens;
 
-        let dark = TerminalAppearance {
-            scheme: Scheme::Dark,
-            theme: Theme::Frosted,
-            opacity: 65,
-            ..Default::default()
+        let system = System { glass: true, ..System::default() };
+        let look = |theme, scheme| {
+            let terminal = TerminalAppearance { theme, scheme, ..TerminalAppearance::default() };
+            resolve(&terminal, &system, None)
         };
-        cx.update(|cx| crate::pane::apply_window_look(dark, None, cx));
+        let classic = look(Theme::Classic, Scheme::Dark);
+        cx.update(|cx| AppTokens::set(classic, cx));
         let settings = cx.add_window(observed_view);
-        let light = TerminalAppearance { scheme: Scheme::Light, ..dark };
-        let system = TerminalAppearance { scheme: Scheme::System, ..dark };
-
-        cx.update(|cx| {
-            settings
-                .update(cx, |view, _, _| assert_eq!(view.ink, ink(WindowAppearance::Dark)))
-                .unwrap();
-            crate::pane::apply_window_look(light, Some(dark), cx);
-        });
-        cx.run_until_parked();
-        cx.update(|cx| {
-            settings
-                .update(cx, |view, _, _| assert_eq!(view.ink, ink(WindowAppearance::Light)))
-                .unwrap();
-            crate::pane::apply_window_look(system, Some(light), cx);
-        });
-        cx.run_until_parked();
-        cx.update(|cx| {
-            settings
-                .update(cx, |view, window, _| {
-                    assert_eq!(
-                        view.ink,
-                        ink(crate::pane::system_window_appearance(window.appearance()))
-                    );
-                })
-                .unwrap();
-        });
-    }
-
-    #[test]
-    fn settings_contrast_uses_opaque_surfaces_and_system_selection() {
-        let system = cordis_ui_gpui::Contrast {
-            selection: 0xD6F550,
-            selected_text: 0x201000,
-            disabled: 0xBBBBBB,
+        let shown = |cx: &mut gpui::TestAppContext| {
+            cx.run_until_parked();
+            settings.update(cx, |view, _, cx| view.ink(cx)).unwrap()
         };
-        let chrome = Ink { contrast: Some(system), surface: 0x0A1420, ..Ink::for_dark(true) };
-        let settings = contrast_settings_ink(chrome);
-        assert_eq!(
-            (settings.window, settings.group, settings.control),
-            (chrome.surface, chrome.surface, chrome.surface)
-        );
-        assert_eq!(
-            (settings.sidebar_alpha, settings.selection_alpha, settings.control_alpha),
-            (1.0, 1.0, 1.0)
-        );
-        assert_eq!(settings.selection, system.selection);
-        assert_eq!(settings.chrome.contrast, Some(system));
+        assert_eq!(shown(cx), classic.settings);
+
+        let soft = look(Theme::Soft, Scheme::Light);
+        cx.update(|cx| AppTokens::set(soft, cx));
+        assert_eq!(shown(cx), soft.settings);
+        assert_ne!(soft.settings.window, classic.settings.window);
+
+        let frosted = look(Theme::Frosted, Scheme::Dark);
+        cx.update(|cx| AppTokens::set(frosted, cx));
+        let glass = shown(cx);
+        assert_eq!(glass, frosted.settings);
+        assert!(glass.window_alpha < 1.0 && glass.group_alpha < 1.0);
     }
 
     #[test]

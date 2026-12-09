@@ -6,7 +6,16 @@ use gpui::{Bounds, Pixels};
 use gpui::{Modifiers, TestAppContext, px, size};
 
 use super::*;
-use crate::paint::UI_ROW;
+
+/// The app's style with `ink` for its chrome and `glass` for its window.
+pub(super) fn tokens(ink: Ink, glass: Option<f32>) -> crate::Tokens {
+    crate::Tokens { chrome: ink, glass, ..crate::Tokens::plain(true) }
+}
+
+/// Sets the app's style, as the host does when the theme changes.
+pub(super) fn set_style(ink: Ink, glass: Option<f32>, cx: &mut gpui::App) {
+    crate::AppTokens::set(tokens(ink, glass), cx);
+}
 
 pub(super) fn sample() -> ChromeView {
     ChromeView {
@@ -26,22 +35,6 @@ pub(super) fn sample() -> ChromeView {
         presence: Presence::Live,
         host_open: false,
         settings_open: false,
-        ink: Ink {
-            text: 0xFFFFFF,
-            subtle: 0xFFFFFF,
-            separator: 0xFFFFFF,
-            accent: 0x007AFF,
-            surface: 0x1E1E1E,
-            presence: 0x30D158,
-            warning: 0xFF9F0A,
-            danger: 0xFF453A,
-            text_alpha: 0.85,
-            subtle_alpha: 0.55,
-            separator_alpha: 0.10,
-            contrast: None,
-        },
-        glass: false,
-        glass_opacity: 1.0,
         symbols: None,
         mark: None,
         route: None,
@@ -86,56 +79,132 @@ fn scroll(cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, x: f3
     cx.run_until_parked();
 }
 
-#[test]
-fn over_glass_the_bars_leave_the_backdrop_showing() {
-    let opaque = sample();
-    assert_eq!(opaque.bar_fill(), paint(opaque.ink.surface, 1.0));
-    let glass = ChromeView { glass: true, glass_opacity: 0.5, ..sample() };
-    assert_eq!(glass.bar_fill().a, 0.0);
-    assert_eq!(glass.chrome_ink(), glass.ink, "Mac-style chrome keeps its usual ink");
+/// The open chrome is drawn in the app's style, read as it renders: a
+/// theme chosen while it is open repaints its bars.
+#[gpui::test]
+fn the_open_chrome_repaints_in_the_style_the_app_tokens_carry(cx: &mut TestAppContext) {
+    let classic = Ink::for_dark(true).on(0x1E1E1E);
+    let (_, cx) = cx.add_window_view(move |_, cx| {
+        set_style(classic, None, cx);
+        crate::follow_style(cx);
+        sample()
+    });
+    cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    let filled = |cx: &mut gpui::VisualTestContext, surface: u32| {
+        cx.run_until_parked();
+        cx.update(|window, _| {
+            let bar = gpui::point(px(Chrome::WINDOW_WIDTH / 2.0), px(Chrome::WINDOW_HEIGHT - 2.0))
+                .scale(window.scale_factor());
+            window.painted_quads().iter().any(|quad| {
+                quad.background.as_solid() == Some(paint(surface, 1.0).into())
+                    && quad.bounds.contains(&bar)
+            })
+        })
+    };
+    assert!(filled(cx, classic.surface));
+    let soft = Ink::for_dark(false).on(0xF7F8FA);
+    cx.update(|_, cx| set_style(soft, None, cx));
+    assert!(filled(cx, soft.surface) && !filled(cx, classic.surface));
+}
+
+#[gpui::test]
+fn over_glass_the_bars_leave_the_backdrop_showing(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let chrome = sample();
+        let ink = Ink::for_dark(true);
+        set_style(ink, None, cx);
+        assert_eq!(chrome.bar_fill(cx), paint(ink.surface, 1.0));
+        set_style(ink, Some(0.5), cx);
+        assert_eq!(chrome.bar_fill(cx).a, 0.0);
+        assert_eq!(chrome.chrome_ink(cx), ink, "Mac-style chrome keeps its usual ink");
+    });
 }
 
 #[cfg(windows)]
-#[test]
-fn windows_glass_lifts_the_bar_foreground_as_the_tint_fades() {
-    let mut glass = ChromeView {
-        workspace: Workspace::windows(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
-        glass: true,
-        glass_opacity: 0.5,
-        ..sample()
-    };
-    for dark in [true, false] {
-        glass.ink = Ink::for_dark(dark);
-        glass.glass_opacity = 0.5;
-        let translucent = glass.chrome_ink();
-        glass.glass_opacity = 0.8;
-        let tinted = glass.chrome_ink();
-        assert!(
-            translucent.text_alpha > tinted.text_alpha && tinted.text_alpha > glass.ink.text_alpha
-        );
-        assert!(
-            translucent.subtle_alpha > tinted.subtle_alpha
-                && tinted.subtle_alpha > glass.ink.subtle_alpha
-        );
-        assert!(translucent.text_alpha > translucent.subtle_alpha);
-        assert_eq!(translucent.surface, glass.ink.surface);
-        assert_eq!(translucent.separator_alpha, glass.ink.separator_alpha);
-        glass.glass_opacity = 1.0;
-        assert_eq!(glass.chrome_ink(), glass.ink);
-    }
+#[gpui::test]
+fn windows_glass_lifts_the_bar_foreground_as_the_tint_fades(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let glass = ChromeView {
+            workspace: Workspace::windows(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
+            ..sample()
+        };
+        for dark in [true, false] {
+            let ink = Ink::for_dark(dark);
+            set_style(ink, Some(0.5), cx);
+            let translucent = glass.chrome_ink(cx);
+            set_style(ink, Some(0.8), cx);
+            let tinted = glass.chrome_ink(cx);
+            assert!(
+                translucent.text_alpha > tinted.text_alpha && tinted.text_alpha > ink.text_alpha
+            );
+            assert!(
+                translucent.subtle_alpha > tinted.subtle_alpha
+                    && tinted.subtle_alpha > ink.subtle_alpha
+            );
+            assert!(translucent.text_alpha > translucent.subtle_alpha);
+            assert_eq!(translucent.surface, ink.surface);
+            assert_eq!(translucent.separator_alpha, ink.separator_alpha);
+            set_style(ink, None, cx);
+            assert_eq!(glass.chrome_ink(cx), ink);
+        }
 
-    glass.glass_opacity = 0.5;
-    glass.ink.contrast =
-        Some(Contrast { selection: 0x0080ff, selected_text: 0xffffff, disabled: 0x808080 });
-    assert_eq!(glass.chrome_ink(), glass.ink, "system contrast keeps its own ink");
+        let contrast = Ink {
+            contrast: Some(Contrast {
+                selection: 0x0080ff,
+                selected_text: 0xffffff,
+                disabled: 0x808080,
+            }),
+            ..Ink::for_dark(true)
+        };
+        set_style(contrast, Some(0.5), cx);
+        assert_eq!(glass.chrome_ink(cx), contrast, "system contrast keeps its own ink");
+    });
 }
 
-#[test]
-fn over_glass_a_popover_is_the_windows_material() {
-    let opaque = sample();
-    assert_eq!(opaque.popover_fill(), paint(opaque.ink.surface, 1.0));
-    let glass = ChromeView { glass: true, glass_opacity: 0.5, ..sample() };
-    assert_eq!(glass.popover_fill(), paint(glass.ink.surface, 0.5));
+#[gpui::test]
+fn over_glass_a_popover_is_a_card_in_the_window(cx: &mut TestAppContext) {
+    use crate::menu::{Layer, surface_fill};
+    cx.update(|cx| {
+        let chrome = sample();
+        let ink = Ink::for_dark(true);
+        set_style(ink, None, cx);
+        assert_eq!(chrome.popover_fill(cx), paint(ink.surface, 1.0));
+        set_style(ink, Some(0.5), cx);
+        assert_eq!(chrome.popover_fill(cx), surface_fill(&tokens(ink, Some(0.5)), Layer::InWindow));
+    });
+}
+
+/// The picker's rows are a menu's: one highlight in the theme's accent, which the pointer
+/// moves as the arrows do, and no second one under a pointer the keyboard left.
+#[gpui::test]
+fn the_host_picker_has_one_highlight_for_the_pointer_and_the_keys(cx: &mut TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| {
+        let mut chrome = sample();
+        let lab =
+            HostRow { name: "lab".into(), caption: "me@lab".into(), ..chrome.hosts[0].clone() };
+        chrome.hosts.push(lab);
+        chrome
+    });
+    cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    click(cx, "host");
+    let lit = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        let row = cx.debug_bounds(selector).expect("row");
+        cx.update(|window, _| {
+            let fill = paint(Ink::for_dark(true).highlight().0, 1.0);
+            let center = row.center().scale(window.scale_factor());
+            window.painted_quads().iter().any(|quad| {
+                quad.background.as_solid() == Some(fill.into()) && quad.bounds.contains(&center)
+            })
+        })
+    };
+    assert!(lit(cx, "host-row-0") && !lit(cx, "host-row-1"));
+    let second = cx.debug_bounds("host-row-1").expect("second row");
+    cx.simulate_mouse_move(second.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!lit(cx, "host-row-0") && lit(cx, "host-row-1"));
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    assert!(lit(cx, "host-row-0") && !lit(cx, "host-row-1"));
 }
 
 #[cfg(windows)]
@@ -144,8 +213,6 @@ fn the_glass_host_picker_keeps_the_keyboard_highlight_under_the_pointer(cx: &mut
     let (view, cx) = cx.add_window_view(|_, _| {
         let mut chrome = sample();
         chrome.workspace = Workspace::windows(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT);
-        chrome.glass = true;
-        chrome.glass_opacity = 0.5;
         chrome.hosts.push(HostRow {
             name: "Lab".into(),
             caption: "me@lab".into(),
@@ -160,8 +227,8 @@ fn the_glass_host_picker_keeps_the_keyboard_highlight_under_the_pointer(cx: &mut
     for dark in [true, false] {
         let ink = Ink::for_dark(dark);
         cx.update(|window, cx| {
+            set_style(ink, Some(0.5), cx);
             view.update(cx, |chrome, cx| {
-                chrome.ink = ink;
                 chrome.open_host_picker(window, cx);
             });
         });
@@ -177,27 +244,19 @@ fn the_glass_host_picker_keeps_the_keyboard_highlight_under_the_pointer(cx: &mut
                                     selected: Bounds<Pixels>,
                                     other: Bounds<Pixels>| {
                 cx.update(|window, _| {
-                    let point = selected.center().scale(scale);
-                    let fill = paint(ink.accent, Chrome::SELECTION_OPACITY);
-                    assert!(
+                    let fill = paint(ink.highlight().0, 1.0);
+                    let lit = |row: Bounds<Pixels>| {
+                        let point = row.center().scale(scale);
                         window.painted_quads().iter().any(|quad| {
                             quad.background.as_solid() == Some(fill.into())
                                 && quad.bounds.contains(&point)
                                 && quad.content_mask.bounds.contains(&point)
-                        }),
-                        "missing keyboard highlight with dark={dark} and scale={scale}"
-                    );
-                    let foreground = ink.over_windows_glass(0.5);
-                    let mark = paint(foreground.text, foreground.text_alpha);
-                    let has_mark = |row: Bounds<Pixels>| {
-                        let point = gpui::point(row.left() + px(3.0), row.center().y).scale(scale);
-                        window.painted_quads().iter().any(|quad| {
-                            quad.background.as_solid() == Some(mark.into())
-                                && quad.bounds.contains(&point)
-                                && quad.content_mask.bounds.contains(&point)
                         })
                     };
-                    assert!(has_mark(selected) && !has_mark(other));
+                    assert!(
+                        lit(selected) && !lit(other),
+                        "one keyboard highlight with dark={dark} and scale={scale}"
+                    );
                 });
             };
             expect_highlight(cx, first, second);
@@ -319,11 +378,10 @@ fn contrast_themes_mark_the_active_tab_and_status_button(cx: &mut TestAppContext
     assert!(cx.debug_bounds("contrast-selection-outline").is_none());
 
     cx.update(|_, cx| {
-        view.update(cx, |view, cx| {
-            view.ink.contrast =
-                Some(Contrast { selection: 0xD6F550, selected_text: 0x201000, disabled: 0xBBBBBB });
-            cx.notify();
-        });
+        let contrast =
+            Some(Contrast { selection: 0xD6F550, selected_text: 0x201000, disabled: 0xBBBBBB });
+        set_style(Ink { contrast, ..Ink::for_dark(true) }, None, cx);
+        view.update(cx, |_, cx| cx.notify());
     });
     cx.run_until_parked();
     let tab = cx.debug_bounds("tab-0").unwrap();
@@ -491,7 +549,7 @@ fn a_long_host_list_scrolls_without_moving_its_actions(cx: &mut TestAppContext) 
     click(cx, "host");
     let rows = cx.debug_bounds("host-picker-rows").unwrap();
     let footer = cx.debug_bounds("manage-hosts").unwrap();
-    assert_eq!(rows.size.height, px(8.0 * UI_ROW));
+    assert_eq!(rows.size.height, px(8.0 * crate::menu::MENU_ROW));
     scroll(cx, rows.center(), 0.0, -1000.0);
     assert_eq!(cx.debug_bounds("manage-hosts").unwrap(), footer);
     let last = cx.debug_bounds("host-row-31").unwrap();
@@ -1490,11 +1548,9 @@ fn notes_stack_at_the_top_right_and_open_their_plugin(cx: &mut TestAppContext) {
 fn narrow_windows_keep_long_notices_and_the_status_bar_reachable(cx: &mut TestAppContext) {
     let width = Chrome::WINDOWS_MIN_WIDTH;
     let height = Chrome::WINDOWS_MIN_HEIGHT;
-    let (view, cx) = cx.add_window_view(|_, _| ChromeView {
-        workspace: Workspace::windows(width, height),
-        glass: true,
-        glass_opacity: 0.5,
-        ..sample()
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        set_style(Ink::for_dark(true), Some(0.5), cx);
+        ChromeView { workspace: Workspace::windows(width, height), ..sample() }
     });
     cx.simulate_resize(size(px(width), px(height)));
     let seen = record(&view, cx);

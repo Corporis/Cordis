@@ -261,6 +261,44 @@ impl Touch {
     pub const CAPTION: f32 = 13.0;
     /// A key's label on the bar.
     pub const KEY_TEXT: f32 = 13.0;
+
+    /// A separator, at half a point, and how much stronger than the
+    /// chrome's separator a list's is.
+    pub const SEPARATOR: f32 = 0.5;
+    pub const SEPARATOR_STRENGTH: f32 = 2.0;
+    /// A row held down: the text colour this faint.
+    pub const PRESSED: f32 = 0.08;
+    /// A row that cannot be used, and a text button held down.
+    pub const DIMMED: f32 = 0.35;
+    /// A footer's words and a bar button that cannot be pressed: the subtle
+    /// ink at this much of its own.
+    pub const QUIET: f32 = 0.6;
+    /// What darkens the screen under an open menu.
+    pub const SCRIM: f32 = 0.3;
+    /// A menu row held down: grey this faint, as UIKit's.
+    pub const MENU_PRESSED: (u32, f32) = (0x808080, 0.2);
+    /// The gap between a row's tile and its words.
+    pub const ROW_GAP: f32 = 12.0;
+    /// A bar button's inset from its edges.
+    pub const BAR_INSET: f32 = 4.0;
+    /// Settings' footer: its inset above and below, and the app's icon.
+    pub const FOOTER_INSET: f32 = 10.0;
+    pub const FOOTER_ICON: f32 = 22.0;
+    /// The search field's capsule: its inset and corners.
+    pub const SEARCH_INSET: f32 = 8.0;
+    pub const SEARCH_RADIUS: f32 = 10.0;
+    /// A status ribbon on the bar: its width, height and corners.
+    pub const RIBBON_WIDTH: f32 = 28.0;
+    pub const RIBBON_HEIGHT: f32 = 4.0;
+    pub const RIBBON_RADIUS: f32 = 2.0;
+    /// The text field's edit menu (Cut, Copy, Paste): its height, each
+    /// item's inset, its type, how far over the field it stands, and its
+    /// least distance from the screen's edge.
+    pub const EDIT_MENU: f32 = 38.0;
+    pub const EDIT_MENU_INSET: f32 = 14.0;
+    pub const EDIT_MENU_TEXT: f32 = 15.0;
+    pub const EDIT_MENU_LIFT: f32 = 6.0;
+    pub const EDIT_MENU_MARGIN: f32 = 8.0;
 }
 
 /// Lay out a phone's screen. The bars are filled from the window's edges,

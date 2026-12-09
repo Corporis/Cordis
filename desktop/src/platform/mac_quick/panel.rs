@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use cordis_desktop_core::quick;
 use cordis_ui::Chrome;
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSFloatingWindowLevel, NSNormalWindowLevel,
     NSRunningApplication, NSScreen, NSWindow, NSWindowAnimationBehavior,
@@ -17,7 +17,7 @@ use objc2_foundation::{NSObjectProtocol, NSRect, NSString};
 
 use super::geometry::{frame_of, level_of, minimum_size, mouse_screen, ns_rect, screens};
 use super::observers::{activate_previous, clear_revealing, clear_summoning};
-use super::{Follow, Home, Quick, save_frames};
+use super::{Follow, Home, Quick, activate_app, save_frames};
 use crate::platform::mac::{later, restyle};
 
 impl Quick {
@@ -273,11 +273,10 @@ impl Quick {
             self.window.deminiaturize(None);
         }
         self.window.makeKeyAndOrderFront(None);
-        if let Some(marker) = MainThreadMarker::new() {
-            let app = NSApplication::sharedApplication(marker);
-            // SAFETY: `activate` is NSApplication's parameterless activation.
-            let _: () = unsafe { msg_send![&app, activate] };
-        }
+        // A click on the menu-bar icon makes no app active, and an app that
+        // is not active orders its window front only among its own.
+        self.window.orderFrontRegardless();
+        activate_app();
     }
 
     fn return_focus(&mut self, returns: bool) {

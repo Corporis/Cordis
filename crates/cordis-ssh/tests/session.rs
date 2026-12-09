@@ -218,6 +218,26 @@ async fn command_channels_are_independent_of_shell_lifetime() {
     assert_eq!(read_text(&mut next).await, "after shell closed");
 }
 
+/// A command channel asks for the session's environment, as the shell did:
+/// a `tmux list-sessions` run without the shell's `LANG` prints a name it
+/// cannot encode as underscores.
+#[tokio::test]
+async fn a_command_asks_for_the_sessions_environment() {
+    let (connection, observed) = connect(Policy::default()).await;
+    let prompter = support::ScriptedPrompter::new([vec![PASSWORD.to_string()]]);
+    let session = match connection.interactive(USER, &prompter).await.unwrap() {
+        Step::Authenticated(session) => session,
+        other => panic!("unexpected authentication: {other:?}"),
+    };
+    let session = session.environment(vec![("LANG".into(), "zh_CN.UTF-8".into())]);
+    let mut command = session.exec("tmux list-sessions").await.expect("refused LANG is no failure");
+    assert_eq!(read_text(&mut command).await, "tmux list-sessions");
+    assert_eq!(
+        observed.lock().unwrap().environment,
+        vec![("LANG".to_owned(), "zh_CN.UTF-8".to_owned())]
+    );
+}
+
 /// A terminal given a command runs it in the shell's place, on a pty the
 /// far side received — `ssh -t host command`.
 #[tokio::test]

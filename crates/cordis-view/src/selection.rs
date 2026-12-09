@@ -1,14 +1,12 @@
 //! Choosing text in a frame: the Mac `GridText`.
 //!
-//! A run is graphemes of one width, so a column is walked rather than
+//! A run is cells of one width, so a column is walked rather than
 //! counted in characters: the right half of a wide character is that
 //! character, and a hidden cell is a password, which never reaches the
 //! clipboard. A selection whose rows are one link (its own spans) arrives
 //! with ⌘-click links.
 
 use cordis_core::{ScreenFrame, ScreenRow};
-#[cfg(windows)]
-use unicode_segmentation::UnicodeSegmentation;
 
 /// How a drag chooses text: a character drag is the cells under the
 /// pointer; a word or a line drag, from a double or triple click, grows by
@@ -128,10 +126,10 @@ fn clusters(row: &ScreenRow) -> Vec<Cluster> {
     let mut column = 0;
     let mut result = Vec::new();
     for run in &row.runs {
-        #[cfg(windows)]
-        let glyphs: Vec<_> = run.text.graphemes(true).collect();
-        #[cfg(not(windows))]
-        let glyphs: Vec<char> = run.text.chars().collect();
+        // The terminal's own cells, not graphemes found again: a flag is two
+        // cells and a joined family one a person, and what was found would
+        // copy the wrong columns after the first.
+        let glyphs: Vec<&str> = run.cells().collect();
         let count = glyphs.len();
         if count == 0 || run.columns == 0 {
             continue;
@@ -140,7 +138,7 @@ fn clusters(row: &ScreenRow) -> Vec<Cluster> {
         for (index, glyph) in glyphs.into_iter().enumerate() {
             let width = (base + if index == count - 1 { extra } else { 0 }).max(1);
             // A hidden cell keeps its column; the character is a secret.
-            let text = if run.style.hidden { " ".to_owned() } else { glyph.to_string() };
+            let text = if run.style.hidden { " ".to_owned() } else { glyph.to_owned() };
             result.push(Cluster { text, column, width });
             column += width;
         }
@@ -225,7 +223,11 @@ mod tests {
     }
 
     fn run(text: &str, columns: u32, hidden: bool) -> StyledRun {
-        StyledRun { text: text.to_owned(), columns, style: style(hidden) }
+        StyledRun { text: text.to_owned(), columns, style: style(hidden), boundaries: Vec::new() }
+    }
+
+    fn cells(text: &str, columns: u32, boundaries: Vec<u32>) -> StyledRun {
+        StyledRun { boundaries, ..run(text, columns, false) }
     }
 
     fn row(text: &str) -> ScreenRow {
@@ -286,23 +288,46 @@ mod tests {
         assert_eq!(spans(selection, &frame), [Span { row: 0, start: 1, end: 5 }]);
     }
 
-    #[cfg(windows)]
+    /// The terminal's cells, not Unicode's graphemes: a combining mark is in
+    /// the cell of its letter, and a ZWJ sequence is a cell per person.
     #[test]
     fn combined_text_and_emoji_keep_their_own_columns() {
         let frame = screen(
             vec![ScreenRow {
-                runs: vec![run("e\u{301}x", 2, false), run("👩‍💻界", 4, false)]
+                runs: vec![
+                    cells("e\u{301}x", 2, vec![0, 3]),
+                    cells("👩\u{200D}💻界", 6, vec![0, 7, 11]),
+                ],
             }],
-            6,
+            8,
         );
-        for (column, expected, start, end) in
-            [(0, "e\u{301}", 0, 1), (1, "x", 1, 2), (3, "👩‍💻", 2, 4), (4, "界", 4, 6)]
-        {
+        for (column, expected, start, end) in [
+            (0, "e\u{301}", 0, 1),
+            (1, "x", 1, 2),
+            (3, "👩\u{200D}", 2, 4),
+            (4, "💻", 4, 6),
+            (7, "界", 6, 8),
+        ] {
             let point = Point::new(0, column);
             let selection = select(Kind::Character, point, point, &frame).unwrap();
             assert_eq!(text(&frame, selection), expected);
             assert_eq!(spans(selection, &frame), [Span { row: 0, start, end }]);
         }
+    }
+
+    #[test]
+    fn a_word_after_a_combining_mark_is_copied_from_its_own_columns() {
+        let frame = screen(
+            vec![ScreenRow {
+                runs: vec![cells("cafe\u{301} bar", 8, vec![0, 1, 2, 3, 6, 7, 8, 9])],
+            }],
+            8,
+        );
+        let selection =
+            select(Kind::Character, Point::new(0, 5), Point::new(0, 7), &frame).unwrap();
+        assert_eq!(text(&frame, selection), "bar");
+        let word = select(Kind::Word, Point::new(0, 1), Point::new(0, 1), &frame).unwrap();
+        assert_eq!(text(&frame, word), "cafe\u{301}");
     }
 
     #[test]

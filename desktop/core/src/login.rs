@@ -373,7 +373,7 @@ mod tests {
         assert_eq!(dialog.actions[0].title, "Reject");
         assert_eq!(trust("h", 22, "a", "f").title, "Trust h?");
         assert_eq!(dialog.fields.len(), 1);
-        let reply = |given: &str| crate::dialog::Reply { action: 1, values: vec![given.into()] };
+        let reply = |given: &str| crate::dialog::Reply::new(1, vec![given.into()]);
         let key = "SHA256:jS2Uw2Pj+LpBg7nf95M4x4P9lwUcS62ylTbhzR4IJKs";
         assert!(!published_differs(&reply(""), key));
         assert!(!published_differs(&reply("jS2Uw2Pj+LpBg7nf95M4x4P9lwUcS62ylTbhzR4IJKs"), key));

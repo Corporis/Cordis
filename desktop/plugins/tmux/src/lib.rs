@@ -104,6 +104,9 @@ impl Tmux {
     pub(crate) fn open(&self, tab: Tab) -> TmuxTab {
         let core = Arc::new(Core::new(tab, Arc::clone(&self.shared)));
         self.shared.register(&core);
+        if let Some(session) = self.shared.take_handoff(&core.host_id) {
+            core.lock().resume = Some(session);
+        }
         if core.has_lease() {
             self.shared.ensure_watch(Arc::clone(&core));
             core.refresh();

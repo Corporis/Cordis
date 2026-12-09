@@ -47,6 +47,8 @@ pub(crate) struct State {
     /// The saved target while the reconnect attempt owns it.
     #[cfg(windows)]
     pub(crate) resuming: Option<Resume>,
+    /// The lease whose tmux server was last told to pass images through.
+    pub(crate) images_passed: Option<u64>,
     pub(crate) shell_checked: Instant,
     pub(crate) lookup: bool,
     pub(crate) scroll: ScrollState,
@@ -112,6 +114,7 @@ impl State {
             creation: sessions::Creation::default(),
             expanded: std::collections::BTreeSet::new(),
             resume: None,
+            images_passed: None,
             #[cfg(windows)]
             resuming: None,
             shell_checked: earlier(),

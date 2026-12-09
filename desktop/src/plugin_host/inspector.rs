@@ -220,20 +220,8 @@ impl Desktop {
 
     /// Tells the attachment leaving the inspector, and the one arriving.
     fn mark_shown(&mut self, wanted: &Option<(PaneId, String)>) {
-        if *wanted == self.plugins.shown {
-            return;
-        }
-        if let Some((pane, plugin)) = self.plugins.shown.take()
-            && let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin)
-        {
-            attachment.shown(false);
-        }
-        if let Some((pane, plugin)) = wanted
-            && let Some(attachment) = self.plugins.attachments.get_mut(*pane, plugin)
-        {
-            attachment.shown(true);
-        }
-        self.plugins.shown = wanted.clone();
+        let told = self.plugins.shown.take();
+        self.plugins.shown = self.plugins.attachments.show(told, wanted.as_ref());
     }
 
     /// Puts the open plugin's inspector in the column: its view, or its panel.

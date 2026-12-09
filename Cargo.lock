@@ -1391,6 +1391,7 @@ dependencies = [
  "getrandom 0.4.3",
  "glob",
  "hmac 0.12.1",
+ "libc",
  "p256",
  "percent-encoding",
  "poly1305",
@@ -1492,11 +1493,13 @@ name = "cordis-render"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "cosmic-text",
  "glyphon",
  "objc2-core-foundation",
  "objc2-core-text",
  "raw-window-handle",
  "sha2 0.11.0",
+ "sys-locale",
  "thiserror 2.0.20",
  "tokio",
  "tracing",

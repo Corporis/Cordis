@@ -1,5 +1,5 @@
-//! Copies in flight between this machine and the far side, and the ones
-//! that failed (`Transfers`). A finished or stopped copy leaves the list:
+//! Copies in flight between this machine and the far side, removals on it,
+//! and the ones that failed (`Transfers`). A finished or stopped copy leaves the list:
 //! it is in the directory now, or open in Quick Look, and a row saying so
 //! would be decoration.
 
@@ -14,11 +14,14 @@ use crate::model::{Ask, Inner, lock};
 /// How often a running copy's row is drawn again.
 const TICK: Duration = Duration::from_millis(250);
 
-// Only the view reads a row, and only Upload… and a drop send one up.
+/// What a row is doing, which is how the view tells them apart. Only
+/// Upload… and a drop send one up; only Delete… removes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     Down,
     Up,
+    /// Removing on the far side, counted in things rather than bytes.
+    Delete,
 }
 
 struct Item {
@@ -96,10 +99,9 @@ impl Transfers {
                 id: item.id,
                 name: item.name.clone(),
                 direction: item.direction,
-                fraction: if item.total == 0 {
-                    0.0
-                } else {
-                    (item.transfer.done() as f64 / item.total as f64).min(1.0) as f32
+                fraction: match item.transfer.total().unwrap_or(item.total) {
+                    0 => 0.0,
+                    total => (item.transfer.done() as f64 / total as f64).min(1.0) as f32,
                 },
                 failure: item.failure.clone(),
             })
@@ -158,5 +160,23 @@ impl Inner {
     pub fn ask(&self, ask: Ask) {
         lock(&self.state).ask = Some(ask);
         self.host.refresh();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A removal's row is as far through as the host counted it, not by the
+    /// bytes the plugin guessed.
+    #[test]
+    fn a_removal_is_as_far_through_as_the_host_counted() {
+        let transfers = Transfers::default();
+        let (_, transfer) = transfers.start("tree".into(), Direction::Delete, 0);
+        assert_eq!(transfers.rows()[0].fraction, 0.0);
+        transfer.expect(4);
+        transfer.advance(1);
+        let row = &transfers.rows()[0];
+        assert_eq!((row.direction, row.fraction), (Direction::Delete, 0.25));
     }
 }

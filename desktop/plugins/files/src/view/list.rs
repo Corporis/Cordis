@@ -315,7 +315,7 @@ impl Render for Ghost {
         div()
             .px(px(Chrome::SPACE_INLINE))
             .py(px(Chrome::SPACE_TIGHT))
-            .rounded(px(Chrome::ROW_RADIUS))
+            .rounded(px(ink.radius.row))
             .bg(color(ink.accent, Chrome::SELECTION_OPACITY))
             .text_size(px(Chrome::DETAIL))
             .text_color(color(ink.text, ink.text_alpha))
@@ -352,10 +352,12 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
         (true, _) => Icon::Warning,
         (false, Direction::Down) => Icon::Import,
         (false, Direction::Up) => Icon::OpenOutside,
+        (false, Direction::Delete) => Icon::Trash,
     };
+    let kind = tint(row.direction, ink);
     let stop = Arc::clone(inner);
     let (id, verb) = (row.id, if failed { "Dismiss" } else { "Stop" });
-    let tint = if failed { ink.warning } else { ink.subtle };
+    let mark_tint = if failed { ink.warning } else { kind };
     let help = match (cfg!(windows), row.failure) {
         (true, Some(reason)) => format!("{}\n{reason}", row.name),
         (_, Some(reason)) => reason,
@@ -368,7 +370,7 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
         .flex()
         .items_center()
         .gap(px(Chrome::SPACE_INLINE))
-        .child(svg().path(mark.path()).size(px(Chrome::DETAIL)).text_color(color(tint, 1.0)))
+        .child(svg().path(mark.path()).size(px(Chrome::DETAIL)).text_color(color(mark_tint, 1.0)))
         .child(
             div()
                 .id(SharedString::from(format!("files-transfer-name-{id}")))
@@ -379,7 +381,7 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
                 .child(row.name.clone())
                 .tooltip(tip(help, ink)),
         )
-        .when(!failed, |line| line.child(progress(row.fraction, ink)))
+        .when(!failed, |line| line.child(progress(row.fraction, kind, ink)))
         .child(
             div()
                 .id(SharedString::from(format!("files-transfer-{id}")))
@@ -409,25 +411,48 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
         )
 }
 
-fn progress(fraction: f32, ink: Ink) -> gpui::Div {
+/// Each kind of row in its own colour, from the style's roles, so a
+/// download, an upload and a removal read apart at a glance and follow the
+/// theme and `style.json`: down is the accent, up is presence, delete is
+/// danger.
+fn tint(direction: Direction, ink: Ink) -> u32 {
+    match direction {
+        Direction::Down => ink.accent,
+        Direction::Up => ink.presence,
+        Direction::Delete => ink.danger,
+    }
+}
+
+fn progress(fraction: f32, fill: u32, ink: Ink) -> gpui::Div {
     const WIDTH: f32 = 48.0;
     div()
         .w(px(WIDTH))
-        .h(px(3.0))
-        .rounded(px(1.5))
+        .h(px(Chrome::RAIL))
+        .rounded(px(Chrome::RAIL / 2.0))
         .bg(color(ink.separator, ink.separator_alpha))
         .child(
             div()
                 .h_full()
                 .w(px(WIDTH * fraction.clamp(0.0, 1.0)))
-                .rounded(px(1.5))
-                .bg(color(ink.accent, 1.0)),
+                .rounded(px(Chrome::RAIL / 2.0))
+                .bg(color(fill, 1.0)),
         )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A download, an upload and a removal each draw in their own role's
+    /// colour, so the theme and `style.json` colour them.
+    #[test]
+    fn each_kind_of_row_draws_in_its_own_colour() {
+        let ink = Ink::for_dark(true);
+        let colours =
+            [Direction::Down, Direction::Up, Direction::Delete].map(|kind| tint(kind, ink));
+        assert_eq!(colours, [ink.accent, ink.presence, ink.danger]);
+        assert!(colours[0] != colours[1] && colours[1] != colours[2] && colours[0] != colours[2]);
+    }
 
     #[test]
     fn filenames_select_icons_even_on_remote_paths() {

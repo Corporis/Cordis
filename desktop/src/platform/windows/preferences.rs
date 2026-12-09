@@ -200,6 +200,7 @@ fn window_ink(surface: u32, text: u32, accent: u32, contrast: Contrast) -> Ink {
         text_alpha: 1.0,
         subtle_alpha: 1.0,
         separator_alpha: 1.0,
+        radius: cordis_ui::Radii::DEFAULT,
         contrast: Some(contrast),
     }
 }
@@ -250,8 +251,9 @@ mod tests {
             };
             let mode = crate::pane::system_window_appearance(fallback);
             let dark = cordis_ui_gpui::is_dark(mode);
-            let settings = crate::settings_window::ink(mode);
-            let terminal_fill = crate::pane::backdrop(terminal, dark);
+            let tokens = crate::theme::resolve_with(&terminal, dark, None);
+            let settings = tokens.settings;
+            let terminal_fill = crate::pane::backdrop(&tokens);
             APPEARANCE.set(old);
 
             assert_eq!(Some(dark), appearance.dark);

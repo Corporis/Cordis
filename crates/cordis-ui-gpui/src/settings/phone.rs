@@ -4,8 +4,8 @@
 //! bar with the way back. The page is the same groups and rows the window
 //! shows, sent as the same [`SettingsEvent`]s.
 
-use cordis_ui::Icon;
 use cordis_ui::SettingsEvent;
+use cordis_ui::{Chrome, Icon};
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, Role, Window, div, linear_color_stop,
     linear_gradient, prelude::*, px,
@@ -121,7 +121,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let edges = window.insets().effective();
     let top = if phone.sheet { 0.0 } else { f32::from(edges.top) };
     let insets = [top, f32::from(edges.right), f32::from(edges.bottom), f32::from(edges.left)];
@@ -167,7 +167,7 @@ fn screen(content: gpui::Div, fill: u32) -> gpui::Div {
 
 /// The sections, under Done and the large title.
 fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView>) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let [top, right, _, left] = insets;
     let done = bar_text("settings-done", "Done", true, view, cx, |view, cx| {
         let _ = view;
@@ -205,10 +205,13 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
                 div()
                     .absolute()
                     .top(px(0.0))
-                    .left(px(Touch::MARGIN + BADGE + 6.0 + 12.0))
+                    .left(px(Touch::MARGIN + BADGE + 6.0 + Touch::ROW_GAP))
                     .right(px(0.0))
-                    .h(px(0.5))
-                    .bg(paint(ink.chrome.separator, ink.chrome.separator_alpha * 2.0))
+                    .h(px(Touch::SEPARATOR))
+                    .bg(paint(
+                        ink.chrome.separator,
+                        ink.chrome.separator_alpha * Touch::SEPARATOR_STRENGTH,
+                    ))
             });
             div()
                 .id(("phone-section", index))
@@ -221,8 +224,8 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(12.0))
-                .active(|style| style.bg(paint(ink.chrome.text, 0.08)))
+                .gap(px(Touch::ROW_GAP))
+                .active(|style| style.bg(paint(ink.chrome.text, Touch::PRESSED)))
                 .on_click(cx.listener(move |view, _, _, cx| {
                     push(view, true);
                     cx.emit(SettingsEvent::Section(index));
@@ -257,7 +260,7 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
             top,
             right,
             left,
-            view,
+            view.ink(cx),
             Vec::new(),
             Some(TITLE.to_owned()),
             vec![done.into_any_element()],
@@ -275,13 +278,13 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
                 .pb(px(Touch::MARGIN))
                 .child(card),
         )
-        .child(footer(view, insets))
+        .child(footer(view, insets, cx))
 }
 
 /// Under the list, as the phone app's Settings ends: the app's mark, its
 /// name and this build.
-fn footer(view: &SettingsView, insets: [f32; 4]) -> gpui::Div {
-    let ink = view.ink;
+fn footer(view: &SettingsView, insets: [f32; 4], cx: &gpui::App) -> gpui::Div {
+    let ink = view.ink(cx);
     let [_, right, bottom, left] = insets;
     div()
         .flex_none()
@@ -290,13 +293,17 @@ fn footer(view: &SettingsView, insets: [f32; 4]) -> gpui::Div {
         .bg(paint(ink.group, 1.0))
         .pl(px(left + Touch::MARGIN))
         .pr(px(right + Touch::MARGIN))
-        .pt(px(10.0))
-        .pb(px(bottom.max(10.0)))
+        .pt(px(Touch::FOOTER_INSET))
+        .pb(px(bottom.max(Touch::FOOTER_INSET)))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(8.0))
-        .children(view.app_icon.clone().map(|image| gpui::img(image).flex_none().size(px(22.0))))
+        .gap(px(Chrome::SPACE_GROUP))
+        .children(
+            view.app_icon
+                .clone()
+                .map(|image| gpui::img(image).flex_none().size(px(Touch::FOOTER_ICON))),
+        )
         .child(
             div()
                 .text_size(px(Touch::CAPTION - 1.0))
@@ -307,7 +314,7 @@ fn footer(view: &SettingsView, insets: [f32; 4]) -> gpui::Div {
         .child(
             div()
                 .text_size(px(Touch::CAPTION - 2.0))
-                .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha * 0.6))
+                .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha * Touch::QUIET))
                 .child(format!("v{}", view.version)),
         )
 }
@@ -323,7 +330,7 @@ fn pages(
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> gpui::Div {
-    let fill = view.ink.window;
+    let fill = view.ink(cx).window;
     let now = Instant::now();
     view.within.frame(now);
     let slide = view.within.depth(Depth(1.0), now);
@@ -418,21 +425,28 @@ fn page(
         })
         .map(|button| super::footer_button(view, button, cx))
         .collect();
-    let footer = (!rest.is_empty())
-        .then(|| div().flex().flex_row().justify_end().gap(px(8.0)).py(px(12.0)).children(rest));
+    let footer = (!rest.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap(px(Chrome::SPACE_GROUP))
+            .py(px(Chrome::SPACE_INSET))
+            .children(rest)
+    });
     // A section's own page opens on its name and what it is for, as the
     // list's large title does; the bar's title is the inline one.
     let m = view.metrics();
-    let secondary = view.secondary();
+    let secondary = view.secondary(cx);
     let heading = (!page.back).then(|| {
         div()
             .flex_none()
             .px(px(Touch::MARGIN / 2.0))
-            .pt(px(8.0))
-            .pb(px(4.0))
+            .pt(px(Chrome::SPACE_GROUP))
+            .pb(px(Chrome::SPACE_SMALL))
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(Chrome::SPACE_TIGHT))
             .child(
                 div()
                     .text_size(px(TITLE_2))
@@ -447,7 +461,15 @@ fn page(
         .size_full()
         .flex()
         .flex_col()
-        .child(bar(top, right, left, view, vec![leading], Some(page.title.clone()), trailing))
+        .child(bar(
+            top,
+            right,
+            left,
+            view.ink(cx),
+            vec![leading],
+            Some(page.title.clone()),
+            trailing,
+        ))
         .child(
             div()
                 .id("phone-page")
@@ -473,7 +495,7 @@ fn footer_text(
     bold: bool,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let id = button.id.clone();
     let enabled = button.enabled;
     div()
@@ -484,13 +506,13 @@ fn footer_text(
         .items_center()
         .min_w(px(Touch::TARGET))
         .h(px(Touch::TARGET))
-        .px(px(4.0))
+        .px(px(Touch::BAR_INSET))
         .text_size(px(Touch::BODY))
         .font_weight(if bold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
         .text_color(if enabled {
             paint(ink.chrome.accent, 1.0)
         } else {
-            paint(ink.chrome.subtle, ink.chrome.subtle_alpha * 0.6)
+            paint(ink.chrome.subtle, ink.chrome.subtle_alpha * Touch::QUIET)
         })
         .on_click(cx.listener(move |_, _, _, cx| {
             if enabled {
@@ -506,20 +528,19 @@ fn bar(
     top: f32,
     right: f32,
     left: f32,
-    view: &SettingsView,
+    ink: crate::SettingsInk,
     leading: Vec<AnyElement>,
     title: Option<String>,
     trailing: Vec<AnyElement>,
 ) -> gpui::Div {
-    let ink = view.ink;
     let line = title.is_some().then(|| {
         div()
             .absolute()
             .bottom(px(0.0))
             .left(px(0.0))
             .right(px(0.0))
-            .h(px(0.5))
-            .bg(paint(ink.chrome.separator, ink.chrome.separator_alpha * 2.0))
+            .h(px(Touch::SEPARATOR))
+            .bg(paint(ink.chrome.separator, ink.chrome.separator_alpha * Touch::SEPARATOR_STRENGTH))
     });
     let title = title.map(|title| {
         div()
@@ -562,7 +583,7 @@ fn bar_back(
     within: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let chevron = symbol_or(
         view.symbols.as_deref(),
         "chevron.left",
@@ -580,7 +601,7 @@ fn bar_back(
             cx.notify();
         }
     })
-    .gap(px(2.0))
+    .gap(px(Chrome::SPACE_TIGHT))
     .child(chevron)
     .child(div().text_size(px(Touch::BODY)).text_color(paint(ink.chrome.accent, 1.0)).child(label))
 }
@@ -594,7 +615,7 @@ fn bar_text(
     cx: &mut Context<SettingsView>,
     press: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let button = div()
         .id(id)
         .role(Role::Button)
@@ -604,7 +625,7 @@ fn bar_text(
         .items_center()
         .min_w(px(Touch::TARGET))
         .h(px(Touch::TARGET))
-        .px(px(4.0))
+        .px(px(Touch::BAR_INSET))
         .on_click(cx.listener(move |view, _, _, cx| press(view, cx)));
     if label == "Done" || bold {
         button.child(

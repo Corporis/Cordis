@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use cordis_ui::phone::{Phone, Touch};
-use cordis_ui::{Icon, Rect};
+use cordis_ui::{Chrome, Icon, Rect};
 use gpui::{
     Bounds, ClickEvent, Context, FontWeight, IntoElement, LongPressEvent, Pixels, ScrollEvent,
     ScrollSource, TouchPhase, Window, canvas, div, prelude::*, px,
@@ -16,7 +16,7 @@ use gpui::{
 use super::super::host_picker::matching;
 use super::{ChromeEvent, ChromeView, Menu, bar_button, glyph, glyph_in, nav_bar, row};
 use crate::editing::{Op, Toward};
-use crate::field::{FieldEvent, FormStyle, TextField};
+use crate::field::{FieldEvent, FormStyle, Prompt, TextField};
 use crate::icons::{Style, spinner};
 use crate::paint::{at, paint};
 use crate::view::HostAction;
@@ -60,7 +60,7 @@ pub(super) fn bar(
     phone: Phone,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let settings = bar_button("phone-settings", "Settings", cx, |this, cx| {
         this.choose(ChromeEvent::Settings, cx);
     })
@@ -76,7 +76,7 @@ pub(super) fn bar(
         this.choose(ChromeEvent::AddHost, cx);
     })
     .child(glyph(view, "plus", Some(Icon::Plus), "+", ink.accent, 1.0));
-    nav_bar(view, rect, phone, ink.surface, false).child(
+    nav_bar(view, rect, phone, ink.surface, false, cx).child(
         row(phone)
             .child(settings)
             .children(super::lamps(view, cx))
@@ -93,14 +93,14 @@ pub(super) fn list(
     window: &Window,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let insets = view.phone().map(|phone| phone.insets).unwrap_or_default();
     let title = div()
         .flex_none()
         .h(px(Touch::LARGE_TITLE))
         .flex()
         .items_end()
-        .pb(px(2.0))
+        .pb(px(Chrome::SPACE_TIGHT))
         .text_size(px(Touch::LARGE))
         .font_weight(FontWeight::BOLD)
         .child(TITLE);
@@ -114,8 +114,8 @@ pub(super) fn list(
     let header = (!view.hosts.is_empty()).then(|| {
         div()
             .flex_none()
-            .mt(px(Touch::MARGIN + 4.0))
-            .mb(px(6.0))
+            .mt(px(Touch::MARGIN + Chrome::SPACE_SMALL))
+            .mb(px(Chrome::SPACE_INLINE))
             .px(px(Touch::MARGIN))
             .text_size(px(Touch::CAPTION))
             .text_color(paint(ink.subtle, ink.subtle_alpha))
@@ -205,7 +205,7 @@ fn stop_searching(
 /// The search field under the title, as a navigation bar's drawer keeps it:
 /// a clear button while it has text, and Cancel beside it while it is in use.
 fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let colors = view.phone.colors;
     let field = match &view.phone.search {
         Some((field, _)) => field.clone(),
@@ -213,11 +213,10 @@ fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) 
             let style = FormStyle {
                 placeholder: PROMPT.to_owned(),
                 secure: false,
-                subtle: colors.tertiary.0,
-                subtle_alpha: colors.tertiary.1 * 2.0,
+                prompt: Prompt::Fixed(colors.tertiary.0, colors.tertiary.1 * 2.0),
                 leading: true,
             };
-            let field = cx.new(|cx| TextField::form("", style, ink.text, ink.accent, cx));
+            let field = cx.new(|cx| TextField::form("", style, cx));
             let events = cx.subscribe(&field, |this, _, event: &FieldEvent, cx| {
                 if let FieldEvent::Changed(text) | FieldEvent::Submit(text) = event {
                     this.phone.query = text.clone();
@@ -256,13 +255,13 @@ fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) 
     });
     let pill = div()
         .h(px(Touch::SEARCH))
-        .px(px(8.0))
-        .rounded(px(10.0))
+        .px(px(Touch::SEARCH_INSET))
+        .rounded(px(Touch::SEARCH_RADIUS))
         .bg(paint(colors.fill.0, colors.fill.1))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(Chrome::SPACE_INLINE))
         .text_size(px(Touch::BODY))
         .child(glyph_in(
             view,
@@ -306,7 +305,7 @@ fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) 
             .items_center()
             .text_size(px(Touch::BODY))
             .text_color(paint(ink.accent, 1.0))
-            .active(|style| style.opacity(0.35))
+            .active(|style| style.opacity(Touch::DIMMED))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 stop_searching(this, true, window, cx);
             }))
@@ -342,18 +341,18 @@ fn host_row(
     last: bool,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let colors = view.phone.colors;
     let host = &view.hosts[index];
-    let (rack, words) = face(view, index);
+    let (rack, words) = face(view, index, cx);
     // The separator starts where the text does, as UIKit insets it.
     let separator = (at > 0).then(|| {
         div()
             .absolute()
             .top(px(0.0))
-            .left(px(Touch::MARGIN + Touch::HOST_TILE + 12.0))
+            .left(px(Touch::MARGIN + Touch::HOST_TILE + Touch::ROW_GAP))
             .right(px(0.0))
-            .h(px(0.5))
+            .h(px(Touch::SEPARATOR))
             .bg(paint(ink.separator, ink.separator_alpha))
     });
     // Under the finger the row follows it; let go, it settles open or shut.
@@ -373,7 +372,7 @@ fn host_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(Touch::ROW_GAP))
         .child(rack)
         .child(words);
     let identity = (shift < 0.0).then(|| {
@@ -476,8 +475,8 @@ fn host_row(
 }
 
 /// A host's rack in its tint, and its name over its address.
-fn face(view: &ChromeView, index: usize) -> (gpui::Div, gpui::Div) {
-    let ink = view.ink;
+fn face(view: &ChromeView, index: usize, cx: &gpui::App) -> (gpui::Div, gpui::Div) {
+    let ink = view.ink(cx);
     let host = &view.hosts[index];
     let dark = super::luminance(ink.surface) < 0.5;
     let rack =
@@ -497,7 +496,7 @@ fn face(view: &ChromeView, index: usize) -> (gpui::Div, gpui::Div) {
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(1.0))
+        .gap(px(Chrome::HAIRLINE))
         .child(
             div()
                 .truncate()
@@ -516,8 +515,8 @@ fn face(view: &ChromeView, index: usize) -> (gpui::Div, gpui::Div) {
 }
 
 /// The row pressed and held, lifted over the list while its menu is open.
-pub(super) fn lifted(view: &ChromeView, index: usize) -> gpui::Div {
-    let (rack, words) = face(view, index);
+pub(super) fn lifted(view: &ChromeView, index: usize, cx: &gpui::App) -> gpui::Div {
+    let (rack, words) = face(view, index, cx);
     div()
         .h(px(Touch::HOST_ROW))
         .px(px(Touch::MARGIN))
@@ -527,7 +526,7 @@ pub(super) fn lifted(view: &ChromeView, index: usize) -> gpui::Div {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(12.0))
+        .gap(px(Touch::ROW_GAP))
         .child(rack)
         .child(words)
 }

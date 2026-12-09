@@ -15,13 +15,14 @@ use cordis_view::TerminalView;
 use gpui::{Entity, Subscription};
 
 pub(crate) use self::fonts::{faces as font_faces, import as import_font};
+#[cfg(windows)]
+pub(crate) use self::look::glass;
 #[cfg(feature = "snapshot")]
 pub(crate) use self::look::style_in;
 #[cfg(windows)]
 pub(crate) use self::look::{WindowScheme, track_native_frame};
 pub(crate) use self::look::{
-    apply_window_look, backdrop, effective_window_appearance, glass, style,
-    system_window_appearance, window_background,
+    apply_window_look, backdrop, style, system_window_appearance, window_background,
 };
 
 pub struct Pane {

@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cordis_core::terminal::{Palette, Rgb};
+use cordis_ui::Style;
 use sha2::{Digest, Sha256};
 
 /// Settings ▸ Appearance ▸ Appearance: the window follows the system, or not.
@@ -106,15 +107,8 @@ impl Theme {
     }
 }
 
-/// A terminal palette as `#RRGGBB` sRGB: the sixteen ANSI colours are
-/// eight normal, then eight bright.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Colors {
-    pub background: u32,
-    pub foreground: u32,
-    pub cursor: u32,
-    pub ansi: [u32; 16],
-}
+/// A terminal palette as `#RRGGBB` sRGB (`cordis_ui::TerminalColors`).
+pub use cordis_ui::TerminalColors as Colors;
 
 /// `Palette.dark`.
 pub const DARK: Colors = Colors {
@@ -170,16 +164,21 @@ pub fn colors(theme: Theme, dark: bool) -> &'static Colors {
     }
 }
 
-impl Colors {
-    /// What the far side is told when it asks (`Palette.remoteForm`).
-    pub fn remote(&self) -> Palette {
-        let value = |hex: u32| Rgb::new((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
-        Palette {
-            foreground: value(self.foreground),
-            background: value(self.background),
-            cursor: value(self.cursor),
-            ansi: self.ansi.map(value),
-        }
+/// A built-in theme, light or dark, as the one style sheet holds it: its
+/// palette under the system's chrome roles, over `glass` when see-through
+/// (`glass`). Everything else a theme decides is derived from this.
+pub fn style(theme: Theme, dark: bool, glass: Option<f32>) -> Style {
+    Style::new(dark, *colors(theme, dark), glass)
+}
+
+/// What the far side is told when it asks (`Palette.remoteForm`).
+pub fn remote(colors: &Colors) -> Palette {
+    let value = |hex: u32| Rgb::new((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
+    Palette {
+        foreground: value(colors.foreground),
+        background: value(colors.background),
+        cursor: value(colors.cursor),
+        ansi: colors.ansi.map(value),
     }
 }
 
@@ -301,7 +300,7 @@ mod tests {
 
     #[test]
     fn the_far_side_is_told_the_drawn_colours_as_bytes() {
-        let told = SOFT_DARK.remote();
+        let told = remote(&SOFT_DARK);
         assert_eq!(told.background, Rgb::new(0x17, 0x1B, 0x22));
         assert_eq!(told.foreground, Rgb::new(0xD8, 0xDE, 0xE9));
         assert_eq!(told.ansi.len(), 16);

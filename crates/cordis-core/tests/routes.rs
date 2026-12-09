@@ -347,6 +347,24 @@ async fn a_direct_dial_still_reaches_its_own_address() {
         .expect("a direct session");
 }
 
+/// A command on the lease asks for what the shell was given, so a far-side
+/// `tmux list-sessions` reads its names in the shell's locale.
+#[tokio::test]
+async fn a_leased_command_asks_for_the_shells_environment() {
+    let (host, observed) = support::listen(accepting_the_key()).await;
+    let lang = ("LANG".to_owned(), "zh_CN.UTF-8".to_owned());
+    let session = dial(Endpoint::new(host.ip().to_string(), host.port()))
+        .environment(vec![lang.clone()])
+        .connect(key())
+        .await
+        .expect("a direct session");
+    assert_eq!(observed.lock().unwrap().environment, vec![lang.clone()], "the shell asked");
+
+    let lease = session.connection().expect("a lease");
+    lease.execute("tmux list-sessions").await.expect("the command runs");
+    assert_eq!(observed.lock().unwrap().environment, vec![lang.clone(), lang], "and the command");
+}
+
 /// Which endpoint each host key was checked for.
 struct RecordEndpoints(Arc<Mutex<Vec<String>>>);
 

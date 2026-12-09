@@ -310,11 +310,13 @@ impl Terminal {
                 Event::ProgressReport { state, progress } => {
                     self.progress = notice::progress(state, progress);
                 }
-                Event::PwdChanged(raw) => {
-                    if let Some(directory) = directory::absolute(&raw) {
+                Event::PwdChanged(raw) => match directory::absolute(&raw) {
+                    Some(directory::Reported::At(directory)) => {
                         self.directory = Some(directory);
                     }
-                }
+                    Some(directory::Reported::Unnamed) => self.directory = None,
+                    None => {}
+                },
                 Event::TitleChanged(title) if title != self.title => {
                     self.title = title;
                     self.title_changed = true;
@@ -358,7 +360,8 @@ impl Terminal {
 
     /// The directory the far side's shell last reported through `OSC 7`,
     /// ConEmu's `OSC 9 ; 9` on Windows, or iTerm's `OSC 1337 ; CurrentDir`.
-    /// `None` until the shell reports a path.
+    /// `None` until the shell reports a path, and after it reports one whose
+    /// name is not UTF-8: unknown, not the directory it left.
     ///
     /// It is the *shell's* directory. A program started from it — an agent,
     /// an editor — may have moved since, and says nothing unless it too

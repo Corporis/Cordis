@@ -18,7 +18,7 @@ mod menus;
 mod tests;
 
 use cordis_ui::phone::{Depth, Held, Phone, Screen, Touch};
-use cordis_ui::{Icon, Kind, Rect, layout};
+use cordis_ui::{Chrome, Icon, Kind, Rect, layout};
 use gpui::{
     BackGestureEvent, BackGesturePhase, ClickEvent, Context, Entity, FontWeight, IntoElement,
     Stateful, Subscription, Window, div, prelude::*, px,
@@ -272,7 +272,7 @@ pub(super) fn render(
     cx: &mut Context<ChromeView>,
 ) -> gpui::Stateful<gpui::Div> {
     let frame = layout(&view.workspace, &view.tabs);
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let now = std::time::Instant::now();
     view.phone.stack.frame(now);
     let depth = view.phone.stack.depth(Depth::of(phone.screen), now);
@@ -388,14 +388,14 @@ fn terminal_bar(
     // A search takes the bar, as it takes the host cluster on a Mac.
     if let Some(finding) = &view.finding {
         let find = super::find::find_bar(view, finding, Touch::NAV_BAR, None, cx);
-        return nav_bar(view, rect, phone, view.phone.colors.bar, true)
+        return nav_bar(view, rect, phone, view.phone.colors.bar, true, cx)
             .child(row(phone).justify_center().child(find));
     }
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let back = bar_button("phone-back", "Hosts", cx, |this, cx| {
         this.choose(ChromeEvent::Back, cx);
     })
-    .gap(px(3.0))
+    .gap(px(Chrome::SPACE_TIGHT + 1.0))
     .child(glyph(view, "chevron.left", Some(Icon::ChevronLeft), "‹", ink.accent, 1.0))
     .child(div().text_size(px(Touch::BODY)).text_color(paint(ink.accent, 1.0)).child("Hosts"));
     let lamps = lamps(view, cx);
@@ -434,7 +434,7 @@ fn terminal_bar(
     let leading = div().flex().flex_row().items_center().child(back).children(lamps);
     let trailing =
         div().flex().flex_row().items_center().children(reconnect).child(commands).children(shell);
-    nav_bar(view, rect, phone, view.phone.colors.bar, true)
+    nav_bar(view, rect, phone, view.phone.colors.bar, true, cx)
         .child(centred(rect, phone, title(view, cx)))
         .child(row(phone).child(leading).child(div().flex_1()).child(trailing))
 }
@@ -448,21 +448,25 @@ pub(super) fn lamps(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<gpui
         .filter(|(_, button)| button.status_meter && !button.hidden && !button.shell)
         .map(|(index, button)| {
             let segments: Vec<gpui::Div> = if button.segments.is_empty() {
-                let idle = button.ribbon_idle_color.unwrap_or(view.ink.subtle);
-                vec![div().flex_1().h_full().bg(paint(idle, 0.35))]
+                let idle = button.ribbon_idle_color.unwrap_or(view.ink(cx).subtle);
+                vec![div().flex_1().h_full().bg(paint(idle, Touch::DIMMED))]
             } else {
                 button
                     .segments
                     .iter()
                     .map(|(color, share)| {
-                        div().flex_none().w(px(28.0 * share)).h_full().bg(paint(*color, 1.0))
+                        div()
+                            .flex_none()
+                            .w(px(Touch::RIBBON_WIDTH * share))
+                            .h_full()
+                            .bg(paint(*color, 1.0))
                     })
                     .collect()
             };
             let ribbon = div()
-                .w(px(28.0))
-                .h(px(4.0))
-                .rounded(px(2.0))
+                .w(px(Touch::RIBBON_WIDTH))
+                .h(px(Touch::RIBBON_HEIGHT))
+                .rounded(px(Touch::RIBBON_RADIUS))
                 .overflow_hidden()
                 .flex()
                 .flex_row()
@@ -495,7 +499,7 @@ fn plugin_bar(
     phone: Phone,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let close = bar_button("phone-close-plugin", "Close", cx, |this, cx| {
         this.choose(ChromeEvent::ClosePlugin, cx);
     })
@@ -514,7 +518,7 @@ fn plugin_bar(
                 .child(name),
         )
         .into_any_element();
-    nav_bar(view, rect, phone, view.phone.colors.bar, true)
+    nav_bar(view, rect, phone, view.phone.colors.bar, true, cx)
         .child(centred(rect, phone, title))
         .child(row(phone).child(close))
 }
@@ -523,7 +527,7 @@ fn plugin_bar(
 /// field here, where the name was. While it connects, the spinner is over
 /// the terminal, not here.
 fn title(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::AnyElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     if let Some(rename) = &view.renaming {
         return div()
             .size_full()
@@ -551,7 +555,7 @@ fn title(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::AnyElement {
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(4.0))
+        .gap(px(Chrome::SPACE_SMALL))
         .max_w_full()
         .child(
             div()
@@ -582,8 +586,15 @@ fn title(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::AnyElement {
 
 /// A bar filled from the window's top edge, under the status bar. `line`:
 /// the hairline under it, which the host list's large title goes without.
-fn nav_bar(view: &ChromeView, rect: Rect, _phone: Phone, fill: u32, line: bool) -> gpui::Div {
-    let ink = view.ink;
+fn nav_bar(
+    view: &ChromeView,
+    rect: Rect,
+    _phone: Phone,
+    fill: u32,
+    line: bool,
+    cx: &gpui::App,
+) -> gpui::Div {
+    let ink = view.ink(cx);
     let line = line.then(|| hairline(rect.width, false, paint(ink.separator, ink.separator_alpha)));
     at(rect).bg(paint(fill, 1.0)).children(line)
 }
@@ -636,8 +647,8 @@ fn bar_button(
         .justify_center()
         .min_w(px(Touch::TARGET))
         .h(px(Touch::TARGET))
-        .px(px(4.0))
-        .active(|style| style.opacity(0.35))
+        .px(px(Touch::BAR_INSET))
+        .active(|style| style.opacity(Touch::DIMMED))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             press(this, cx);

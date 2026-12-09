@@ -178,7 +178,7 @@ mod tests {
     #[tokio::test]
     async fn a_command_s_output_and_status_come_back() {
         let ran = perform(
-            &Connection::Local,
+            &Connection::Local(Default::default()),
             Job::Run { command: "echo up; echo no >&2; exit 3".into() },
         )
         .await
@@ -197,19 +197,24 @@ mod tests {
         std::fs::write(&source, "kept").unwrap();
         let folder = there.to_string_lossy().into_owned();
         let sent = perform(
-            &Connection::Local,
+            &Connection::Local(Default::default()),
             Job::Upload { source: source.clone(), folder: folder.clone() },
         )
         .await
         .unwrap();
         let path = there.join("note.txt").to_string_lossy().into_owned();
         assert_eq!(sent, Answer::Sent { path: path.clone() });
-        let again = perform(&Connection::Local, Job::Upload { source, folder }).await;
+        let again =
+            perform(&Connection::Local(Default::default()), Job::Upload { source, folder }).await;
         assert!(again.is_err(), "a file already there is left alone");
 
         let into = scratch("down");
-        let fetched =
-            perform(&Connection::Local, Job::Download { path, into: into.clone() }).await.unwrap();
+        let fetched = perform(
+            &Connection::Local(Default::default()),
+            Job::Download { path, into: into.clone() },
+        )
+        .await
+        .unwrap();
         assert_eq!(fetched, Answer::Fetched { file: into.join("note.txt") });
         assert_eq!(std::fs::read_to_string(into.join("note.txt")).unwrap(), "kept");
         for dir in [here, there, into] {

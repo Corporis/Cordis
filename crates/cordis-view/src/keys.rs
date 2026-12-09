@@ -1,10 +1,32 @@
 //! A key as a toolkit names it, to what the terminal is sent.
 //!
-//! The rules: a control
-//! chord is built from the base letter, Option is Meta, and Command is the
-//! application's. The engine encodes the result against the far side's modes.
+//! The rules: a control chord is built from the base letter; Option is
+//! Meta where the host says it is, and otherwise types what the layout puts
+//! on it; Command is the application's. The engine encodes the result
+//! against the far side's modes.
 
-use cordis_core::terminal::{Input, Key, Modifiers};
+use cordis_core::terminal::{Input, Key, KeyAction, KeyEvent, Modifiers};
+
+/// Which Option keys are Meta — send ESC and the key — rather than typing
+/// the layout's character. A German Mac types `@` with Option+L, and needs
+/// Option for it; a US one types `¬`, and is better served by Meta. The
+/// host decides; a keyboard with no Option has Alt, which is Meta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OptionAsMeta {
+    pub left: bool,
+    pub right: bool,
+}
+
+impl OptionAsMeta {
+    pub const NEITHER: Self = Self { left: false, right: false };
+    pub const BOTH: Self = Self { left: true, right: true };
+}
+
+impl Default for OptionAsMeta {
+    fn default() -> Self {
+        Self::BOTH
+    }
+}
 
 /// The parts of a keystroke the mapping reads. `key` is the name of the key
 /// without modifiers, as GPUI names it; `key_char` is the text the layout
@@ -15,22 +37,100 @@ pub struct Stroke<'a> {
     pub key_char: Option<&'a str>,
     pub shift: bool,
     pub alt: bool,
+    /// Which Option keys are down, where the platform says; neither is not
+    /// knowing.
+    pub left_alt: bool,
+    pub right_alt: bool,
     pub control: bool,
     /// Command on a Mac, Windows on Windows.
     pub platform: bool,
+    pub action: KeyAction,
 }
 
-/// `None` is a key the terminal does not take: an application shortcut, or
-/// a key with no text and no name.
-pub fn input(stroke: Stroke<'_>) -> Option<Input> {
+impl Stroke<'_> {
+    /// Whether the Option held is Meta under `meta`. Not knowing which is
+    /// held, either side being Meta makes it so.
+    fn meta(&self, meta: OptionAsMeta) -> bool {
+        if !self.alt {
+            return false;
+        }
+        if !self.left_alt && !self.right_alt {
+            return meta.left || meta.right;
+        }
+        (self.left_alt && meta.left) || (self.right_alt && meta.right)
+    }
+}
+
+/// `None` is a key the terminal does not take here: an application
+/// shortcut, a key with no text and no name, or a character Option types,
+/// which the input method delivers — dead keys composed — as text.
+pub fn input(stroke: Stroke<'_>, option: OptionAsMeta) -> Option<Input> {
     if stroke.platform {
         return None;
     }
-    let modifiers = Modifiers { shift: stroke.shift, alt: stroke.alt, control: stroke.control };
-    Some(match named(stroke.key) {
-        Some(key) => Input::Key { key, modifiers },
-        None => Input::typed(&text(stroke)?, modifiers),
+    let meta = stroke.meta(option);
+    if let Some(key) = named(stroke.key) {
+        let modifiers = Modifiers { shift: stroke.shift, alt: stroke.alt, control: stroke.control };
+        return Some(Input::Key(KeyEvent {
+            action: stroke.action,
+            ..KeyEvent::new(key, modifiers)
+        }));
+    }
+    if stroke.alt && !meta && !stroke.control {
+        return None;
+    }
+    let modifiers = Modifiers { shift: stroke.shift, alt: meta, control: stroke.control };
+    let base = match stroke.key {
+        "space" => " ",
+        other => other,
+    };
+    let unshifted = single(base);
+    // A chord and Meta both want the key, not what the layout made of it —
+    // Shift still makes a letter a capital.
+    let event = if stroke.control || meta {
+        let c = unshifted?;
+        let capital = stroke.shift && c.is_lowercase();
+        let c = if capital { c.to_uppercase().next().unwrap_or(c) } else { c };
+        KeyEvent {
+            consumed: Modifiers { shift: capital, ..Modifiers::NONE },
+            unshifted: Some(unshifted?),
+            action: stroke.action,
+            ..KeyEvent::new(Key::Char(c), modifiers)
+        }
+    } else {
+        let text = stroke.key_char.filter(|text| !text.is_empty()).unwrap_or(base);
+        let Some(c) = single(text) else {
+            // A grapheme of several scalars is composed text, not a key,
+            // and has no release to report.
+            return (stroke.action != KeyAction::Release && stroke.key_char == Some(text))
+                .then(|| Input::Text(text.to_owned()));
+        };
+        KeyEvent {
+            consumed: Modifiers { shift: stroke.shift, ..Modifiers::NONE },
+            unshifted,
+            action: stroke.action,
+            ..KeyEvent::new(Key::Char(c), modifiers)
+        }
+    };
+    Some(Input::Key(event))
+}
+
+/// The modifier keys that went down or came up between `before` and
+/// `after`, each reported with what is held once it has: a program that
+/// asked for every key hears them; for any other they send nothing.
+pub fn modifier_keys(before: Modifiers, after: Modifiers) -> Vec<Input> {
+    [
+        (Key::Shift, before.shift, after.shift),
+        (Key::Control, before.control, after.control),
+        (Key::Alt, before.alt, after.alt),
+    ]
+    .into_iter()
+    .filter(|(_, was, is)| was != is)
+    .map(|(key, _, down)| {
+        let action = if down { KeyAction::Press } else { KeyAction::Release };
+        Input::Key(KeyEvent { action, ..KeyEvent::new(key, after) })
     })
+    .collect()
 }
 
 /// `input` with `latch` held as well: a key the bar over a phone's keyboard
@@ -38,30 +138,31 @@ pub fn input(stroke: Stroke<'_>) -> Option<Input> {
 /// several characters is sent as it is, and spends it all the same.
 pub fn latched(input: Input, latch: Modifiers) -> Input {
     match input {
-        Input::Key { key, modifiers } => Input::Key {
-            key,
-            modifiers: Modifiers {
-                shift: modifiers.shift || latch.shift,
-                alt: modifiers.alt || latch.alt,
-                control: modifiers.control || latch.control,
-            },
-        },
+        Input::Key(event) => {
+            Input::Key(KeyEvent { modifiers: event.modifiers.union(latch), ..event })
+        }
         other => other,
     }
 }
 
-fn text(stroke: Stroke<'_>) -> Option<String> {
-    let base = match stroke.key {
-        "space" => " ",
-        other => other,
-    };
-    // A chord and Option-as-Meta both want the letter, not what the layout made of it.
-    let text = if stroke.control || stroke.alt {
-        base
-    } else {
-        stroke.key_char.filter(|text| !text.is_empty()).unwrap_or(base)
-    };
-    (text.chars().count() == 1 || stroke.key_char == Some(text)).then(|| text.to_owned())
+/// Whether `input` is one that spends a latch: a key going down, or text.
+/// A key coming up, or a modifier on its own, is not the key it was armed for.
+pub fn spends_latch(input: &Input) -> bool {
+    match input {
+        Input::Key(event) => {
+            event.action != KeyAction::Release
+                && !matches!(event.key, Key::Shift | Key::Control | Key::Alt)
+        }
+        _ => true,
+    }
+}
+
+fn single(text: &str) -> Option<char> {
+    let mut scalars = text.chars();
+    match (scalars.next(), scalars.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    }
 }
 
 fn named(key: &str) -> Option<Key> {
@@ -91,88 +192,4 @@ fn named(key: &str) -> Option<Key> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_latch_holds_its_modifier_for_a_typed_letter() {
-        let typed = latched(Input::typed("c", Modifiers::NONE), Modifiers::control());
-        assert_eq!(typed, Input::Key { key: Key::Char('c'), modifiers: Modifiers::control() });
-        let arrow = Input::Key { key: Key::Left, modifiers: Modifiers::shift() };
-        let held = latched(arrow, Modifiers::alt());
-        let both = Modifiers { shift: true, alt: true, control: false };
-        assert_eq!(held, Input::Key { key: Key::Left, modifiers: both });
-        // Composed text is not a key: it goes as it came.
-        let text = Input::typed("日本", Modifiers::NONE);
-        assert_eq!(latched(text.clone(), Modifiers::control()), text);
-    }
-
-    fn key(stroke: Stroke<'_>) -> (Key, Modifiers) {
-        match input(stroke) {
-            Some(Input::Key { key, modifiers }) => (key, modifiers),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn char(text: &str) -> Key {
-        let mut scalars = text.chars();
-        let (Some(c), None) = (scalars.next(), scalars.next()) else { panic!("{text:?}") };
-        Key::Char(c)
-    }
-
-    #[test]
-    fn typed_text_is_what_the_layout_produced() {
-        let stroke = Stroke { key: "a", key_char: Some("A"), shift: true, ..Default::default() };
-        assert_eq!(key(stroke).0, char("A"));
-        let stroke = Stroke { key: "space", key_char: Some(" "), ..Default::default() };
-        assert_eq!(key(stroke).0, char(" "));
-    }
-
-    #[test]
-    fn a_control_chord_is_the_base_letter() {
-        let stroke =
-            Stroke { key: "c", key_char: Some("\u{3}"), control: true, ..Default::default() };
-        let (press, modifiers) = key(stroke);
-        assert_eq!(press, char("c"));
-        assert!(modifiers.control);
-    }
-
-    #[test]
-    fn option_is_meta() {
-        let stroke = Stroke { key: "b", key_char: Some("∫"), alt: true, ..Default::default() };
-        let (press, modifiers) = key(stroke);
-        assert_eq!(press, char("b"));
-        assert!(modifiers.alt);
-    }
-
-    #[test]
-    fn named_keys_keep_their_modifiers() {
-        let stroke = Stroke { key: "left", shift: true, ..Default::default() };
-        assert_eq!(key(stroke), (Key::Left, Modifiers { shift: true, ..Default::default() }));
-        assert_eq!(key(Stroke { key: "f12", ..Default::default() }).0, Key::Function(12));
-        assert_eq!(key(Stroke { key: "enter", ..Default::default() }).0, Key::Enter);
-    }
-
-    #[test]
-    fn command_belongs_to_the_application() {
-        assert!(
-            input(Stroke { key: "c", key_char: Some("c"), platform: true, ..Default::default() })
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn a_nameless_key_without_text_is_dropped() {
-        assert!(input(Stroke { key: "f99", ..Default::default() }).is_none());
-        assert!(input(Stroke { key: "capslock", ..Default::default() }).is_none());
-    }
-
-    #[test]
-    fn composed_text_longer_than_a_character_passes() {
-        let stroke = Stroke { key: "e", key_char: Some("é"), ..Default::default() };
-        assert_eq!(key(stroke).0, char("é"));
-        // A grapheme of several scalars is the text itself, not a key.
-        let stroke = Stroke { key: "1", key_char: Some("👍🏽"), ..Default::default() };
-        assert_eq!(input(stroke), Some(Input::Text("👍🏽".into())));
-    }
-}
+mod tests;

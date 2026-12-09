@@ -80,6 +80,9 @@ fn catalogue() -> &'static Mutex<Catalogue> {
         db.load_system_fonts();
         #[cfg(target_os = "ios")]
         crate::ios_fonts::load(&mut db);
+        // The system's faces as well as imported ones: an iPhone's PingFang
+        // has no outline this renderer draws, and kept it would be chosen.
+        drop_undrawable_faces(&mut db);
         normalize_monospace_metadata(&mut db);
         #[cfg(target_os = "macos")]
         db.set_monospace_family("Menlo");
@@ -153,9 +156,11 @@ fn content_digest(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// A font system over `db` for this process's reader: cosmic-text's own Han
+/// fallback picks Japanese, Traditional or Simplified forms by the locale.
 fn font_system(db: &fontdb::Database) -> FontSystem {
     FontSystem::new_with_locale_and_db_and_fallback(
-        "en-US".into(),
+        crate::fallback::Han::preferred().locale().into(),
         db.clone(),
         crate::fallback::platform(),
     )
@@ -383,6 +388,16 @@ mod tests {
         let mut drawable = database_of(&tables);
         drop_undrawable_faces(&mut drawable);
         assert!(!drawable.is_empty(), "outlines present");
+    }
+
+    /// No face the catalogue offers fallback is one it cannot draw.
+    #[test]
+    fn the_catalogue_holds_only_faces_it_can_draw() {
+        let catalogue = lock_catalogue();
+        let mut copy = catalogue.db.clone();
+        let before = copy.len();
+        drop_undrawable_faces(&mut copy);
+        assert_eq!(copy.len(), before);
     }
 
     /// A tab shown for the first time finds the faces another tab already

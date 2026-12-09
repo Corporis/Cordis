@@ -27,6 +27,7 @@ pub mod locale;
 pub mod login;
 pub mod network;
 pub mod openssh;
+pub mod option_key;
 pub mod plugin_return;
 pub mod plugins;
 pub mod public_address;
@@ -40,7 +41,9 @@ pub mod status_bar;
 pub mod storage;
 pub mod sync;
 pub mod tab_menu;
+pub mod tokens;
 pub mod totp;
+pub mod user_style;
 pub mod web_plugins;
 #[cfg(windows)]
 pub mod windows_shell;

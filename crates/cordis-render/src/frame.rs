@@ -127,6 +127,40 @@ pub struct Run {
     /// is one grapheme over two columns.
     pub columns: u32,
     pub style: RunStyle,
+    /// Where each cell's text begins in `text`, in bytes, the first at 0;
+    /// empty when every cell is one character. Glyphs are placed by these
+    /// cells: the terminal's, not graphemes found again ([`Run::cells`]).
+    pub boundaries: Vec<u32>,
+}
+
+impl Run {
+    /// The byte range of each cell's text, left to right.
+    pub fn cells(&self) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        cells(&self.text, &self.boundaries)
+    }
+}
+
+/// The byte range of each cell of `text` ([`Run::boundaries`]). Boundaries
+/// that do not fall between characters end the cells there.
+pub(crate) fn cells<'a>(
+    text: &'a str,
+    boundaries: &'a [u32],
+) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+    let mut index = 0;
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let rest = text.get(at..).filter(|rest| !rest.is_empty())?;
+        let end = if boundaries.is_empty() {
+            at + rest.chars().next().map_or(0, char::len_utf8)
+        } else {
+            index += 1;
+            boundaries.get(index).map_or(text.len(), |end| *end as usize)
+        };
+        text.get(at..end)?;
+        let cell = at..end;
+        at = end;
+        Some(cell)
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +222,7 @@ impl Frame {
                         text: " ".repeat(columns as usize),
                         columns,
                         style: RunStyle::default(),
+                        boundaries: Vec::new(),
                     }],
                 })
                 .collect(),

@@ -68,6 +68,8 @@ swift test --package-path apple # the Apple services
 
 On macOS, `--install` builds and verifies the app, closes running copies, then
 replaces and opens `/Applications/Cordis.app`. Upgrades reuse its signing team.
+It builds release unless `--config debug` says otherwise: an unoptimised GPUI,
+shaper and renderer make every frame several times dearer.
 For a first team-signed installation, provision the Cordis bundle IDs and iCloud
 container with `./scripts/cordis.sh --provision --team <TEAMID>`, then pass
 `--team <TEAMID>` to the installer.
@@ -97,8 +99,9 @@ one is showing, so it fills that window. The Dock and
 the menu-bar icon open the window there; only the shortcut summons it onto the
 pointer's display. Hiding keeps terminals and splits running. The shortcut
 works while another app is active and can be changed under **Settings → Key
-Bindings → Toggle Quick Terminal** (two bindings are supported). Right-click
-the menu-bar icon for Show Main Window and Quit Cordis. **Settings → General
+Bindings → Toggle Quick Terminal** (two bindings are supported). A click on
+the menu-bar icon brings the main window in front of whatever app is; a
+right-click offers Show Main Window, Settings… and Quit Cordis. **Settings → General
 → When the Window Closes** chooses what the close button does. Quit ends
 Cordis, and still asks when a terminal is live. Hide keeps the sessions,
 removes the Dock icon, and leaves the menu-bar icon.

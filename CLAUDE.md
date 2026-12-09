@@ -137,7 +137,7 @@ Commits go straight to dev and master. A CI job is one `check.py --job <name>`.
 ./scripts/cordis.sh --check                       # cargo clippy --workspace --all-targets -- -D warnings
 ./scripts/cordis.sh --test                        # cargo test --workspace
 ./scripts/cordis.sh --build-app                   # macOS Cordis.app
-./scripts/cordis.sh --build-app --install         # and replace /Applications/Cordis.app: a running one is killed, the new one opened
+./scripts/cordis.sh --install                     # release, replacing /Applications/Cordis.app: a running one is killed, the new one opened
 ./scripts/cordis.sh --build-ios                   # build/Cordis-iOS.app for the simulator; --device --team <TEAMID> for an iPhone
 ./scripts/cordis.sh --snapshot build/snapshot     # Settings, chrome, inspector → PNGs + tokens.json, no window
 
@@ -311,7 +311,9 @@ typed. A remote shell's tty is looked up on its connection, as the Mac
 redial is another shell on another tty, though an OpenSSH lease has the same
 id. The attach line is typed only at a prompt that is *seen*
 (`Surface::shell_waits`, or the far side's `ps` on its tty). Not knowing —
-no tty yet, no answer — types nothing. The app never
+no tty yet, no answer — types nothing. A shell with a program in front of
+it — an agent started outside tmux — opens the chosen session in a new tab
+beside it, which attaches at its own prompt. The app never
 learns what a session is. Scrolling an attached pane back is tmux's own
 copy mode, which the plugin enters and drives; that history is tmux's.
 A reconnect dials the address its host's name led to last time, checked
@@ -325,6 +327,10 @@ Files are SFTP over the same lease: the `sftp` subsystem
 on a remote session, `ssh -s` through a ControlMaster, and this machine's own
 `sftp-server` locally — one client, `cordis-files`, over any byte stream.
 Transfers land whole or not at all, and nothing is replaced unless asked.
+A download, an upload and a removal are each a row while they run — how
+far through, in the style's accent, presence and danger, with Stop; a
+removal is counted on the far side first. Files pasted into a terminal fill
+its tab's foot in the upload's colour as they go.
 The browser is a tab plugin kept in the inspector, and a
 path printed in the terminal opens with ⌘-click, as every terminal link
 does: the terminal finds the shape, the plugin checks it exists. A
@@ -372,7 +378,9 @@ device. The listener is on this side of the lease — a direct-tcpip channel,
 already here — and the inspector lists them.
 
 A program can draw images with Kitty graphics, through tmux's Unicode
-placeholders too. `TerminalSession::fit` tells the far side the size of a
+placeholders too: the tmux plugin sets a running server's
+`allow-passthrough` to `all`, without which tmux drops them and Codex
+draws none. `TerminalSession::fit` tells the far side the size of a
 cell in pixels, which such programs need. SSH asks for `TERM_PROGRAM` as a
 local shell gets it; a server sets it only if its `AcceptEnv` allows. Sixel
 and iTerm2's OSC 1337 are not drawn: libghostty-vt does not decode them.
@@ -412,6 +420,19 @@ extension (`apple/Extensions/FileProvider`, its Rust `desktop/file-provider`)
 reads a snapshot of the hosts the desktop keeps in the app's keychain group
 and asks nothing; what would need a question says to open Cordis
 (`Decisions/0037`).
+
+The app draws from one style sheet: `cordis_ui::Style` (the chrome's
+roles, the terminal's colours, selection, glass, veil and corners), resolved
+into `Tokens` by `desktop/core/src/tokens.rs` and kept in one GPUI global,
+`AppTokens`, which every window — workspace, Settings, dialogs, menus, the
+palette, plugin panels, Files — reads as it draws and observes, so a theme
+chosen in Settings repaints everything at once; metrics are named in
+`cordis_ui::Chrome`, a phone's in `Touch`. A person's own look is one file,
+`style.json` beside `window.json` (`desktop/core/src/user_style.rs`): a
+partial override, per scheme if wanted, made from the chosen theme by
+Settings ▸ Appearance ▸ Custom Style, watched and applied on save; what it
+gets wrong is said once in a dialog and the rest applies, and a contrast
+theme still wins.
 
 A consumer can hand its palette down, and the engine answers the far side's
 colour queries from it. Cells still report colour *names* —

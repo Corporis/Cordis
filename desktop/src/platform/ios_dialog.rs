@@ -192,7 +192,7 @@ fn pressed(
             })
             .unwrap_or_default();
         if let Some(sender) = answer.borrow_mut().take() {
-            let _ = sender.send(Some(Reply { action: index, values }));
+            let _ = sender.send(Some(Reply::new(index, values)));
         }
     })
 }

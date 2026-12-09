@@ -44,6 +44,21 @@ impl Desktop {
         }
     }
 
+    /// How much of the files pasted into `id` has reached the far side, in
+    /// percent; `None` once they have, or failed.
+    pub(super) fn sending_progress(
+        &mut self,
+        id: PaneId,
+        done: Option<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(record) = self.terminals.get_mut(id) else { return };
+        if record.attention.sending != done {
+            record.attention.sending = done;
+            self.sync_tab_chips(cx);
+        }
+    }
+
     /// The Live Activities brought up to date: the plugins at work and the
     /// terminals whose programs say how far they are.
     pub(crate) fn publish_living(&mut self, cx: &mut Context<Self>) {
@@ -62,6 +77,7 @@ impl Desktop {
                     MeterTone::Working => ACCENT,
                     MeterTone::Failed => DANGER,
                     MeterTone::Paused => WARNING,
+                    MeterTone::Sending => PRESENCE,
                 };
                 let title = self.title_of(id).unwrap_or_else(|| self.host_name(id));
                 Some(cordis_desktop_core::live::terminal(id.0, &title, done, tint))
@@ -216,9 +232,7 @@ impl Desktop {
 
 /// The system's blue, red and orange: a Live Activity's tint for work
 /// going, failed or paused, as the tab's line colours it.
-const ACCENT: u32 = 0x0A84FF;
-const DANGER: u32 = 0xFF453A;
-const WARNING: u32 = 0xFF9F0A;
+use cordis_ui::ink::system::{BLUE as ACCENT, GREEN as PRESENCE, ORANGE as WARNING, RED as DANGER};
 
 /// A command that ran this long, finished while nobody watched, is said.
 const LONG_COMMAND: std::time::Duration = std::time::Duration::from_secs(10);
@@ -251,6 +265,14 @@ pub(super) fn dock_label(all: impl Iterator<Item = Progress>) -> Option<String> 
         }
     }
     least.map(|done| format!("{done}%"))
+}
+
+/// What a chip's foot shows: files being pasted, while they go, else its
+/// program's progress.
+pub(super) fn chip_meter(sending: Option<u8>, progress: Option<Progress>) -> Option<Meter> {
+    sending
+        .map(|done| Meter { done: Some(done), tone: MeterTone::Sending })
+        .or_else(|| meter(progress))
 }
 
 /// A program's progress as its chip draws it.
@@ -289,6 +311,12 @@ mod tests {
     #[test]
     fn progress_is_drawn_in_its_tone() {
         assert_eq!(meter(None), None);
+        // A paste on its way takes the chip's foot over its program's progress.
+        assert_eq!(
+            chip_meter(Some(30), Some(Progress::Part(80))),
+            Some(Meter { done: Some(30), tone: MeterTone::Sending })
+        );
+        assert_eq!(chip_meter(None, Some(Progress::Part(80))), meter(Some(Progress::Part(80))));
         assert_eq!(
             meter(Some(Progress::Part(40))),
             Some(Meter { done: Some(40), tone: MeterTone::Working })

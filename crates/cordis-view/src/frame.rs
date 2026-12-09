@@ -43,7 +43,12 @@ fn row(row: ScreenRow) -> Row {
 }
 
 fn run(run: StyledRun) -> Run {
-    Run { text: run.text, columns: run.columns, style: style(run.style) }
+    Run {
+        text: run.text,
+        columns: run.columns,
+        style: style(run.style),
+        boundaries: run.boundaries,
+    }
 }
 
 fn style(style: Style) -> RunStyle {

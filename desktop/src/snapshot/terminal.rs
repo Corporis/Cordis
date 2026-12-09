@@ -134,13 +134,13 @@ impl Painter {
 /// How a terminal is drawn with the default appearance, in the renderer's
 /// own face: what a new install draws, read from no settings.
 pub(super) fn style(dark: bool) -> TerminalStyle {
-    let accent = super::ink(dark).accent;
-    crate::pane::style_in(super::terminal_appearance(), dark, accent, Fonts::default())
+    let appearance = super::terminal_appearance();
+    crate::pane::style_in(appearance, &super::tokens_for(&appearance, dark), Fonts::default())
 }
 
 /// The palette's background under the terminals.
 pub(super) fn backdrop(dark: bool) -> u32 {
-    crate::pane::backdrop(super::terminal_appearance(), dark).0
+    crate::pane::backdrop(&super::tokens_for(&super::terminal_appearance(), dark)).0
 }
 
 /// A screen of `grid` with `bytes` fed to it, as a shell's output arrives.

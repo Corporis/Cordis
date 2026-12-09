@@ -120,7 +120,9 @@ impl Core {
     pub(crate) async fn reload(self: &Arc<Self>, lease: Arc<dyn Lease>) -> Result<(), String> {
         match sessions::load(lease.as_ref()).await {
             Ok(listed) => {
+                let running = !listed.is_empty();
                 self.store(listed);
+                self.pass_images(lease.as_ref(), running).await;
                 self.note_own_client(lease).await;
                 Ok(())
             }
@@ -129,6 +131,22 @@ impl Core {
                 Err(error)
             }
             Err(sessions::LoadFail::Failed(error)) => Err(error),
+        }
+    }
+
+    /// Once a connection, while its server runs: a server started again
+    /// forgets the option, so an empty list asks again next time.
+    async fn pass_images(&self, lease: &dyn Lease, running: bool) {
+        let id = lease.id();
+        if !running {
+            self.lock().images_passed = None;
+            return;
+        }
+        if self.lock().images_passed == Some(id) {
+            return;
+        }
+        if sessions::capture(lease, sessions::PASS_IMAGES).await.is_ok() {
+            self.lock().images_passed = Some(id);
         }
     }
 
@@ -173,6 +191,8 @@ impl Core {
         }
     }
 
+    /// A session another tab shows is switched to by bringing that tab
+    /// forward. The inspector stays open: it follows the tab in front.
     pub(crate) fn choose(self: &Arc<Self>, session: Session, window: Option<u32>) {
         if let Some(holder) = self.shared.owner(&self.host_id, &session.id)
             && !Arc::ptr_eq(&holder, self)
@@ -181,7 +201,6 @@ impl Core {
             if window.is_some() {
                 holder.choose(session, window);
             }
-            self.surface.dismiss();
             return;
         }
         if self.shell_is(&session.id) && window.is_none() {
@@ -196,9 +215,29 @@ impl Core {
         }
         let core = Arc::clone(self);
         self.host.spawn(Box::pin(async move {
-            let result = core.open_session(session, window).await;
+            let result = core.open_chosen(session, window).await;
             core.finish(result);
         }));
+    }
+
+    /// The session chosen in the list, in this terminal — or, with a
+    /// program in front of its shell, in a new one beside it. An agent
+    /// started straight from the shell would read a typed attach as a
+    /// request; the new tab attaches at its own prompt, on its first read,
+    /// as a redialled one comes back to its session.
+    pub(crate) async fn open_chosen(
+        &self,
+        session: Session,
+        window: Option<u32>,
+    ) -> Result<(), String> {
+        match self.open_session(session.clone(), window).await {
+            Err(error) if error == PROGRAM_IN_FRONT && !self.is_closed() => {
+                self.shared.hand_off(&self.host_id, Resume { id: session.id, name: session.name });
+                self.surface.new_shell();
+                Ok(())
+            }
+            done => done,
+        }
     }
 
     pub(crate) fn claim_terminal(self: &Arc<Self>, terminal: &str) -> bool {
@@ -511,7 +550,7 @@ mod tests {
         first.core.set_shell("$1");
         second.core.choose(info("$1", "dev"), None);
         assert!(first_surface.focused.load(Ordering::SeqCst));
-        assert!(second_surface.dismissed.load(Ordering::SeqCst));
+        assert!(!second_surface.dismissed.load(Ordering::SeqCst), "the inspector stays open");
         assert!(!second_surface.focused.load(Ordering::SeqCst));
         assert_eq!(first.core.shell_session().as_deref(), Some("$1"));
         assert!(second.core.lock().error.is_none());
@@ -639,6 +678,50 @@ mod tests {
         assert!(surface.lines.lock().unwrap().is_empty());
     }
 
+    /// Claude Code started straight from the tab's shell, outside tmux: the
+    /// chosen session opens in a new tab beside it, which attaches at its
+    /// own prompt on its first read. Nothing is typed into the agent.
+    #[test]
+    fn a_session_chosen_over_a_program_opens_in_a_new_tab() {
+        let host = Arc::new(FakeHost::default());
+        let lease = redialled();
+        lease.respond(clients::LIST, "");
+        let surface = Blank::shared();
+        *surface.tty.lock().unwrap() = Some("/dev/pts/200".into());
+        *surface.waits.lock().unwrap() = Some(false);
+        let (plugin, tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
+        let result =
+            cordis_plugin::testing::block_on(tab.core.open_chosen(info("$1", "dev"), None));
+        assert_eq!(result, Ok(()));
+        assert!(surface.lines.lock().unwrap().is_empty(), "the agent reads nothing");
+        assert_eq!(surface.new_shells.load(Ordering::SeqCst), 1);
+
+        let beside = Blank::at_prompt();
+        let new = plugin.open(Tab {
+            host_id: "lab".into(),
+            host_label: "lab".into(),
+            lease: Some(lease.clone()),
+            host: host.clone(),
+            surface: beside.clone(),
+            files: None,
+        });
+        assert_eq!(cordis_plugin::testing::block_on(new.core.sync(lease.clone())), Ok(()));
+        assert_eq!(*beside.lines.lock().unwrap(), ["tmux attach-session -t 'dev'"]);
+
+        // Once: the next tab on the host is a plain shell.
+        let later = Blank::at_prompt();
+        let plain = plugin.open(Tab {
+            host_id: "lab".into(),
+            host_label: "lab".into(),
+            lease: Some(lease.clone()),
+            host: host.clone(),
+            surface: later.clone(),
+            files: None,
+        });
+        assert_eq!(cordis_plugin::testing::block_on(plain.core.sync(lease)), Ok(()));
+        assert!(later.lines.lock().unwrap().is_empty());
+    }
+
     /// Claude Code inside tmux: the tab's own terminal is a client, so the
     /// session is switched, and nothing is typed into what runs there.
     #[test]
@@ -695,6 +778,27 @@ mod tests {
         tab.core.forget_shell();
         assert_eq!(cordis_plugin::testing::block_on(tab.core.sync(lease)), Ok(()));
         assert_eq!(surface.lines.lock().unwrap().len(), 1);
+    }
+
+    /// A running server is told once a connection to pass images through,
+    /// so Codex and other Kitty-graphics programs draw inside tmux.
+    #[test]
+    fn a_running_server_passes_images_through_once_a_connection() {
+        let host = Arc::new(FakeHost::default());
+        let lease = redialled();
+        let (_, tab) = crate::fixtures::opened("lab", &host, Some(lease.clone()), Blank::shared());
+        let passes =
+            || lease.commands().iter().filter(|command| *command == sessions::PASS_IMAGES).count();
+        for _ in 0..2 {
+            let _ = cordis_plugin::testing::block_on(tab.core.reload(lease.clone()));
+        }
+        assert_eq!(passes(), 1);
+        // A server that went away forgets it; the one started next is told again.
+        lease.respond(sessions::LIST_SESSIONS, "");
+        let _ = cordis_plugin::testing::block_on(tab.core.reload(lease.clone()));
+        lease.respond(sessions::LIST_SESSIONS, "$1|0|dev\n");
+        let _ = cordis_plugin::testing::block_on(tab.core.reload(lease.clone()));
+        assert_eq!(passes(), 2);
     }
 
     #[test]

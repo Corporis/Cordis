@@ -17,10 +17,12 @@ mod chrome;
 mod form;
 mod frame;
 mod icon;
+pub mod ink;
 mod line;
 pub mod pane;
 pub mod panel;
 pub mod phone;
+pub mod style;
 
 pub use chrome::Chrome;
 pub use form::{Footer, Group, Page, Row, RowAction, SectionRow, SettingsEvent, Slot, Tone};
@@ -29,7 +31,9 @@ pub use frame::{
     Workspace, layout,
 };
 pub use icon::Icon;
+pub use ink::{Contrast, Ink, SettingsInk};
 pub use line::Line;
+pub use style::{Radii, Style, TerminalColors, Tokens};
 
 /// The boundary in executable form, beside the `cargo tree` check.
 pub const BOUNDARY: &str = "cordis-ui lays out shared chrome as data, leaves the terminal and plugin surfaces empty, and leaves painting, the window and platform services to others";

@@ -148,6 +148,25 @@ pub(super) fn content_view(window: &gpui::Window) -> Result<&NSView, String> {
     Ok(unsafe { appkit.ns_view.cast().as_ref() })
 }
 
+/// Rounds `window`'s corners to `radius`, its blur included. GPUI's blur is
+/// a view filling the window's square; a menu is a rounded card, and the
+/// square's corners would show the blur where the card is not.
+pub fn round_corners(window: &gpui::Window, radius: f32) {
+    let Some(native) = content_view(window).ok().and_then(|view| view.window()) else { return };
+    let Some(view) = native.contentView() else { return };
+    // SAFETY: `NSView` and `CALayer` messages on the window's own content
+    // view and its layer, on the main thread, where GPUI opens windows.
+    unsafe {
+        let _: () = objc2::msg_send![&*view, setWantsLayer: true];
+        let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
+        if layer.is_null() {
+            return;
+        }
+        let _: () = objc2::msg_send![layer, setCornerRadius: f64::from(radius)];
+        let _: () = objc2::msg_send![layer, setMasksToBounds: true];
+    }
+}
+
 /// Gives `window` a new display link, as GPUI does when the window changes
 /// screen: the old link is stopped and one is attached to the layer again.
 /// GPUI draws only on its link's updates, so a link that stopped calling

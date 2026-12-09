@@ -7,6 +7,7 @@ mod scan;
 mod table;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cordis_plugin::ui::{Empty, Item, TextStyle, Tone};
@@ -26,21 +27,25 @@ type Tables = Arc<Mutex<HashMap<String, (Arc<Table>, usize)>>>;
 #[derive(Default)]
 pub struct Ports {
     tables: Tables,
+    /// Numbers each terminal, for its host's table to tell their sessions apart.
+    terminals: AtomicUsize,
 }
 
 impl Ports {
-    /// The table for `tab`'s host, made on its first terminal.
-    fn retain(&self, tab: &Tab, polling: bool) -> Arc<Table> {
+    /// The table for `tab`'s host, made on its first terminal, with this
+    /// terminal's session offered to it; and the terminal's number.
+    fn retain(&self, tab: &Tab, polling: bool) -> (Arc<Table>, usize) {
+        let terminal = self.terminals.fetch_add(1, Ordering::Relaxed);
         let mut tables = self.tables.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (table, count) = tables.entry(tab.host_id.clone()).or_insert_with(|| {
-            let table = Arc::new(Table::new(Arc::clone(&tab.host), tab.lease.clone()));
-            if polling {
-                table.start_polling();
-            }
-            (table, 0)
-        });
+        let (table, count) = tables
+            .entry(tab.host_id.clone())
+            .or_insert_with(|| (Arc::new(Table::new(Arc::clone(&tab.host))), 0));
         *count += 1;
-        Arc::clone(table)
+        table.offer(terminal, tab.lease.clone());
+        if polling {
+            table.start_polling();
+        }
+        (Arc::clone(table), terminal)
     }
 }
 
@@ -74,8 +79,9 @@ impl Plugin for Ports {
     }
 
     fn attach(&self, tab: Tab) -> Box<dyn Attachment> {
-        let table = self.retain(&tab, true);
+        let (table, terminal) = self.retain(&tab, true);
         Box::new(PortsTab {
+            terminal,
             host_id: tab.host_id,
             host: tab.host,
             table,
@@ -120,6 +126,7 @@ impl Plugin for Ports {
 }
 
 struct PortsTab {
+    terminal: usize,
     host_id: String,
     host: Arc<dyn Host>,
     table: Arc<Table>,
@@ -213,7 +220,8 @@ impl Attachment for PortsTab {
     }
 
     fn connection_changed(&mut self, lease: Option<Arc<dyn Lease>>) {
-        self.run(move |table| Box::pin(async move { table.adopt(lease).await }));
+        let terminal = self.terminal;
+        self.run(move |table| Box::pin(async move { table.adopt(terminal, lease).await }));
     }
 
     fn close(&mut self) {
@@ -221,6 +229,7 @@ impl Attachment for PortsTab {
             return;
         }
         self.shown(false);
+        self.table.offer(self.terminal, None);
         release(&self.tables, &self.host_id);
     }
 }
@@ -287,8 +296,8 @@ mod tests {
     fn two_terminals_on_one_host_bind_a_port_once() {
         let (host, lease) = (automatic(), FakeLease::with(1, "8000\tmolab"));
         let ports = Ports::default();
-        let first = ports.retain(&tab(&host, &lease), false);
-        let second = ports.retain(&tab(&host, &lease), false);
+        let first = ports.retain(&tab(&host, &lease), false).0;
+        let second = ports.retain(&tab(&host, &lease), false).0;
         assert!(Arc::ptr_eq(&first, &second));
         block_on(first.scan_once());
         assert_eq!(lease.forwards(), [8000]);
@@ -302,7 +311,7 @@ mod tests {
         let ports = Ports::default();
         let mut first = ports.attach(tab(&host, &lease));
         let mut second = ports.attach(tab(&host, &lease));
-        let table = ports.retain(&tab(&host, &lease), false);
+        let table = ports.retain(&tab(&host, &lease), false).0;
         block_on(table.scan_once());
         release(&ports.tables, "A");
         first.close();
@@ -314,7 +323,7 @@ mod tests {
     #[test]
     fn a_port_missing_twice_is_dropped_and_a_closed_one_stays_closed() {
         let (host, lease) = (automatic(), FakeLease::with(1, "8000\tmolab\n9000\tother"));
-        let table = Ports::default().retain(&tab(&host, &lease), false);
+        let table = Ports::default().retain(&tab(&host, &lease), false).0;
         let ports = |table: &Table| table.shown().rows.iter().map(|r| r.port).collect::<Vec<_>>();
         block_on(table.scan_once());
         table.close(9000);
@@ -336,15 +345,32 @@ mod tests {
     #[test]
     fn a_redial_drops_the_old_forwards() {
         let (host, lease) = (automatic(), FakeLease::with(1, "8000\tmolab"));
-        let table = Ports::default().retain(&tab(&host, &lease), false);
+        let (table, terminal) = Ports::default().retain(&tab(&host, &lease), false);
         block_on(table.scan_once());
         let next = FakeLease::with(2, "8000\tmolab");
-        block_on(table.adopt(Some(next.clone() as Arc<dyn Lease>)));
+        block_on(table.adopt(terminal, Some(next.clone() as Arc<dyn Lease>)));
         assert_eq!(lease.stops(), [8000]);
         assert_eq!(next.forwards(), [8000]);
         // The same session again keeps its listeners.
-        block_on(table.adopt(Some(next.clone() as Arc<dyn Lease>)));
+        block_on(table.adopt(terminal, Some(next.clone() as Arc<dyn Lease>)));
         assert_eq!(next.stops(), Vec::<u16>::new());
+    }
+
+    /// Another terminal on the host logging in, or going away, leaves the
+    /// listeners and the scan on the session they are on.
+    #[test]
+    fn another_terminal_on_the_host_does_not_take_the_ports() {
+        let (host, lease) = (automatic(), FakeLease::with(1, "8000\tmolab"));
+        let ports = Ports::default();
+        let (table, _) = ports.retain(&tab(&host, &lease), false);
+        let other = FakeLease::with(2, "8000\tmolab");
+        let (_, second) = ports.retain(&tab(&host, &other), false);
+        block_on(table.scan_once());
+        block_on(table.adopt(second, None));
+        block_on(table.scan_once());
+        assert_eq!(table.shown().problem, None);
+        assert_eq!((lease.forwards(), lease.stops()), (vec![8000], vec![]));
+        assert_eq!(other.forwards(), Vec::<u16>::new());
     }
 
     #[test]
@@ -355,7 +381,7 @@ mod tests {
         let lease = FakeLease::with(1, "8000\tmolab\n9000\tother");
         let ports = Ports::default();
         let mut attached = ports.attach(tab(&host, &lease));
-        let table = ports.retain(&tab(&host, &lease), false);
+        let table = ports.retain(&tab(&host, &lease), false).0;
         block_on(table.scan_once());
         assert_eq!(lease.forwards(), Vec::<u16>::new());
         let panel = attached.inspector();
@@ -385,7 +411,7 @@ mod tests {
         let panel = attached.inspector();
         assert!(panel.rows.is_empty());
         assert_eq!(panel.toolbar, [Item::button("refresh", "arrow.clockwise", "Refresh")]);
-        let table = ports.retain(&tab(&host, &lease), false);
+        let table = ports.retain(&tab(&host, &lease), false).0;
         block_on(table.scan_once());
         let panel = attached.inspector();
         let ids: Vec<String> = panel.rows[0]

@@ -135,9 +135,8 @@ impl Render for FilesView {
 
 impl FilesView {
     fn new(inner: Arc<Inner>, cx: &mut Context<Self>) -> Self {
-        cx.observe_global::<cordis_ui_gpui::PanelContrast>(Self::retint_fields).detach();
-        #[cfg(windows)]
-        cx.observe_global::<cordis_ui_gpui::PanelInk>(Self::retint_fields).detach();
+        // Drawn in the app's style, which its fields read for themselves.
+        cordis_ui_gpui::follow_style(cx);
         Self {
             inner,
             focus: cx.focus_handle(),
@@ -149,14 +148,6 @@ impl FilesView {
             #[cfg(windows)]
             breadcrumbs: header::Breadcrumbs::default(),
         }
-    }
-
-    fn retint_fields(&mut self, cx: &mut Context<Self>) {
-        let ink = cordis_ui_gpui::panel_ink_for_appearance(cx.window_appearance(), cx);
-        for editing in self.find.iter().chain(self.rename.iter().map(|(_, item)| item)) {
-            editing.field.update(cx, |field, cx| field.set_ink(ink, cx));
-        }
-        cx.notify();
     }
 
     #[cfg(windows)]
@@ -365,7 +356,7 @@ fn warning(id: &'static str, problem: &str, ink: Ink) -> gpui::AnyElement {
                 gpui::svg()
                     .path(cordis_ui::Icon::Warning.path())
                     .size(px(Chrome::DETAIL))
-                    .mt(px(2.0))
+                    .mt(px(Chrome::SPACE_TIGHT))
                     .flex_none()
                     .text_color(color(ink.warning, 1.0)),
             )
@@ -424,7 +415,7 @@ fn preview_pane(preview: &str, ink: Ink) -> gpui::Div {
     div()
         .flex()
         .flex_col()
-        .max_h(px(160.0))
+        .max_h(px(Chrome::PREVIEW_MAX_HEIGHT))
         .when(cfg!(windows), |preview| preview.min_h(px(0.0)))
         .child(hairline(ink))
         .child(
@@ -455,7 +446,10 @@ mod tests {
 
     #[gpui::test]
     fn windows_files_retints_the_focused_search_with_the_workspace(cx: &mut TestAppContext) {
-        use cordis_ui_gpui::{Contrast, PanelContrast, PanelInk};
+        use cordis_ui_gpui::{AppTokens, Contrast, Tokens};
+        let set = |ink: Ink, cx: &mut gpui::App| {
+            AppTokens::set(Tokens { chrome: ink, glass: None, ..Tokens::plain(true) }, cx)
+        };
 
         let dark = Ink { text: 0xe9f3ff, ..Ink::for_dark(true) }.over_windows_glass(0.5);
         let light = Ink { text: 0x263040, ..Ink::for_dark(false) }.over_windows_glass(0.65);
@@ -474,7 +468,7 @@ mod tests {
             Arc::new(Inner::new(Arc::new(FakeHost::default()), Blank::shared(), Some(shelf)));
         block_on(inner.list("/files".into()));
         inner.begin_find();
-        cx.update(|cx| PanelInk::set(dark, cx));
+        cx.update(|cx| set(dark, cx));
         let (view, cx) = cx.add_window_view(|_, cx| FilesView::new(Arc::clone(&inner), cx));
         cx.simulate_resize(gpui::size(px(Chrome::INSPECTOR_MIN), px(260.0)));
         cx.run_until_parked();
@@ -500,14 +494,11 @@ mod tests {
             });
         };
         expect(cx, dark);
-        cx.update(|_, cx| PanelInk::set(light, cx));
+        cx.update(|_, cx| set(light, cx));
         expect(cx, light);
-        cx.update(|_, cx| {
-            cx.set_global(PanelContrast(Some(contrast)));
-            PanelInk::set(dark, cx);
-        });
+        cx.update(|_, cx| set(contrast, cx));
         expect(cx, contrast);
-        cx.update(|_, cx| cx.set_global(PanelContrast(None)));
+        cx.update(|_, cx| set(dark, cx));
         expect(cx, dark);
     }
 

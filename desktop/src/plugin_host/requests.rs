@@ -45,20 +45,17 @@ pub(super) enum Request {
         plugin: String,
     },
     Confirm {
-        plugin: String,
         title: String,
         verb: String,
         reply: oneshot::Sender<bool>,
     },
     Choose {
-        plugin: String,
         /// The title, the verbs, and the way out.
         question: (String, Vec<String>, String),
         reply: oneshot::Sender<Option<usize>>,
     },
     /// The title, the verb, and what the field starts as.
     AskText {
-        plugin: String,
         question: (String, String, String),
         reply: oneshot::Sender<Option<String>>,
     },
@@ -189,15 +186,11 @@ pub(super) async fn answer(
         Request::Edit { action, reply } => edit::answer_edit(this, cx, action, reply),
         Request::Dismiss { plugin } => inspector::answer_dismiss(this, cx, plugin),
         Request::Show { plugin } => inspector::answer_show(this, cx, plugin),
-        Request::Confirm { plugin, title, verb, reply } => {
-            host::answer_confirm(this, cx, plugin, title, verb, reply)
+        Request::Confirm { title, verb, reply } => {
+            host::answer_confirm(this, cx, title, verb, reply)
         }
-        Request::Choose { plugin, question, reply } => {
-            host::answer_choose(this, cx, plugin, question, reply)
-        }
-        Request::AskText { plugin, question, reply } => {
-            host::answer_text(this, cx, plugin, question, reply)
-        }
+        Request::Choose { question, reply } => host::answer_choose(this, cx, question, reply),
+        Request::AskText { question, reply } => host::answer_text(this, cx, question, reply),
         Request::Menu { items, position, reply } => menu(cx, items, position, reply),
         Request::NewShell(pane) => routing::answer_new_shell(this, cx, pane),
         Request::FindShellTty(pane) => super::shell_tty::answer_find(this, cx, pane),

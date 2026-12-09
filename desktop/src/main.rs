@@ -41,6 +41,7 @@ mod settings_window;
 mod shared_hosts;
 #[cfg(feature = "snapshot")]
 mod snapshot;
+mod theme;
 mod workspace;
 
 fn main() {
@@ -49,6 +50,7 @@ fn main() {
     if let Some(status) = cordis_desktop_core::askpass::from_environment() {
         std::process::exit(status);
     }
+    settle_locale();
     #[cfg(windows)]
     let ssh_link = match platform::ssh_link_argument(std::env::args().skip(1)) {
         Ok(link) => link,
@@ -112,6 +114,25 @@ fn main() {
     ) {
         eprintln!("cordis-desktop: {error}");
         std::process::exit(1);
+    }
+}
+
+/// Makes this process's locale the one every shell is given
+/// (`cordis_desktop_core::locale::settled`): `LANG` set to it, and `LC_ALL`
+/// and any category a host cannot use taken out. Everything started from
+/// here inherits the process's environment — the local shell, `ssh` and the
+/// commands beside them — and an inherited `LC_ALL=C` or `LC_CTYPE=UTF-8`
+/// would outrank the `LANG` they are handed.
+fn settle_locale() {
+    let Some(settled) = cordis_desktop_core::locale::settled() else { return };
+    // SAFETY: called first thing in `main`, before anything that could start
+    // a thread — no runtime, no window, no plugin — so no other thread can
+    // be reading the environment while it changes.
+    unsafe {
+        std::env::set_var("LANG", &settled.lang);
+        for name in &settled.remove {
+            std::env::remove_var(name);
+        }
     }
 }
 

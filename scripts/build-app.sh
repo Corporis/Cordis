@@ -91,6 +91,10 @@ fi
 
 embed_services_intents macOS macosx arm64-apple-macos26.0 "$APP/Contents/Resources"
 
+# The licence of the font the renderer compiles in (Symbols Nerd Font Mono:
+# MIT, and its icon sets' CC BY 4.0 and OFL), which travel with the binary.
+cp crates/cordis-render/fonts/SymbolsNerdFontMono-LICENSE.md "$APP/Contents/Resources/"
+
 partial="$stage/asset-info.plist"
 xcrun actool "$PWD/apple/Assets.xcassets" "$PWD/apple/AppIcon.icon" \
   --compile "$APP/Contents/Resources" \
@@ -175,6 +179,7 @@ fi
 plutil -lint "$APP/Contents/Info.plist"
 test -s "$APP/Contents/Resources/AppIcon.icns"
 test -s "$APP/Contents/Resources/Assets.car"
+test -s "$APP/Contents/Resources/SymbolsNerdFontMono-LICENSE.md"
 codesign --verify --deep --strict "$APP"
 
 if [[ -e "$destination" || -L "$destination" ]]; then

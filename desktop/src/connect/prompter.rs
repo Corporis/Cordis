@@ -285,10 +285,7 @@ mod prompter_tests {
                 let question = inbox.recv().await.unwrap();
                 assert_eq!(question.dialog.message.as_deref(), Some(MANUALLY));
                 question.shown.send(()).unwrap();
-                question
-                    .answer
-                    .send(Some(Reply { action: 1, values: vec!["654321".into()] }))
-                    .unwrap();
+                question.answer.send(Some(Reply::new(1, vec!["654321".into()]))).unwrap();
             };
             tokio::join!(prompter.answer(&asked), shown).0
         });
@@ -309,7 +306,7 @@ mod prompter_tests {
                 let question = inbox.recv().await.unwrap();
                 assert_eq!(question.dialog.message.as_deref(), Some(UNREACHABLE));
                 question.shown.send(()).unwrap();
-                let reply = Reply { action: 1, values: vec!["123456".into()] };
+                let reply = Reply::new(1, vec!["123456".into()]);
                 question.answer.send(Some(reply)).unwrap();
             };
             tokio::join!(prompter.answer(&asked), shown).0

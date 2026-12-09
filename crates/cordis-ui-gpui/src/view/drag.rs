@@ -117,7 +117,7 @@ pub(super) fn draggable_chip(
     view: &ChromeView,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let mark = view.drop_mark(index, cx).map(|before| drop_line(horizontal, before, view));
+    let mark = view.drop_mark(index, cx).map(|before| drop_line(horizontal, before, view, cx));
     chip.on_drag_move(cx.listener(move |this, event: &DragMoveEvent<DraggedChip>, _, cx| {
         this.drag_over_chip(index, horizontal, event, cx)
     }))
@@ -135,8 +135,8 @@ pub(super) fn chip_source(
 }
 
 /// A reorder is a line on the near side (`TabDrag.mark`).
-fn drop_line(horizontal: bool, before: bool, view: &ChromeView) -> gpui::Div {
-    let line = div().absolute().bg(paint(view.ink.accent, 1.0));
+fn drop_line(horizontal: bool, before: bool, view: &ChromeView, cx: &gpui::App) -> gpui::Div {
+    let line = div().absolute().bg(paint(view.ink(cx).accent, 1.0));
     match (horizontal, before) {
         (true, true) => line.left_0().top_0().bottom_0().w(px(Chrome::RULE)),
         (true, false) => line.right_0().top_0().bottom_0().w(px(Chrome::RULE)),

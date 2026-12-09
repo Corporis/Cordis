@@ -431,10 +431,7 @@ impl Desktop {
             Command::QuickSwitch => (self.switch_entries(), "Find a terminal or host…"),
             _ => (self.command_entries(cx), "Find a command…"),
         };
-        let ink = self.ink(cx);
-        let chrome = self.chrome.read(cx);
-        let glass = (cfg!(windows) && chrome.glass).then_some(chrome.glass_opacity);
-        let palette = cx.new(|cx| Palette::new(entries, placeholder, ink, glass, window, cx));
+        let palette = cx.new(|cx| Palette::new(entries, placeholder, window, cx));
         let events = cx.subscribe_in(&palette, window, |this, _, event, window, cx| {
             this.palette_event(event, window, cx);
         });

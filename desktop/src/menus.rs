@@ -9,7 +9,6 @@ use cordis_desktop_core::tab_menu::{self, Choice, Menu, Terminals};
 use cordis_view::links;
 use gpui::{ClipboardItem, Context, Pixels, Point, Window};
 
-#[cfg(not(any(windows, target_os = "macos")))]
 use crate::platform;
 use crate::plugin_host::FileLink;
 use crate::workspace::Desktop;
@@ -107,19 +106,26 @@ impl Desktop {
             .and_then(|link| link.file.as_ref())
             .map(|file| self.file_offers(id, &file.pointed))
             .unwrap_or_default();
-        let commands = self.command_offers(id);
-        let menu = tab_menu::terminal_menu(&self.workspaces, id, self, web, &files, &commands);
-        #[cfg(windows)]
-        let menu = menu.with_terminal_editing(
-            self.terminals.live(id).is_some_and(|pane| pane.view.read(cx).copy().is_some()),
-            self.is_live(id) && cx.read_from_clipboard().is_some(),
-            web,
-        );
         if self.on_phone(cx) {
+            let menu = tab_menu::phone_menu(&self.workspaces, id, self, web, &files);
             self.show_phone_menu(PhoneMenu { menu, id, link }, window, cx);
-        } else {
-            self.show_menu(menu, id, link, at, window, cx);
+            return;
         }
+        let commands = self.command_offers(id);
+        let system = platform::system_offers();
+        let offers = tab_menu::TerminalOffers {
+            selection: self
+                .terminals
+                .live(id)
+                .is_some_and(|pane| pane.view.read(cx).copy().is_some()),
+            clipboard: self.is_live(id) && cx.read_from_clipboard().is_some(),
+            web,
+            files: &files,
+            commands: &commands,
+            system: &system,
+        };
+        let menu = tab_menu::terminal_menu(&self.workspaces, id, self, &offers);
+        self.show_menu(menu, id, link, at, window, cx);
     }
 
     /// The menu as a phone draws it, where the finger is: select, copy and
@@ -214,6 +220,14 @@ impl Desktop {
             let Some(choice) = answer.and_then(|answer| menu.choice(answer)) else {
                 return;
             };
+            // The system's own item, picked once the menu has given the
+            // keyboard back to the terminal it was opened on.
+            if let Choice::System(index) = choice {
+                if let Some(path) = menu.system(index) {
+                    let _ = this.update(cx, |_, _| platform::perform_system_offer(path));
+                }
+                return;
+            }
             let picked = match choice {
                 Choice::Plugin(index) => menu.plugin(index),
                 Choice::Link(index) => menu.file(index),
@@ -288,6 +302,8 @@ impl Desktop {
                     self.open_printed_path(id, file, Some(picked));
                 }
             }
+            // Picked where the menu answered (`show_menu`).
+            Choice::System(_) => {}
         }
         self.sync(cx);
     }
@@ -313,7 +329,8 @@ fn phone_sections(menu: &Menu) -> Vec<Vec<MenuItem>> {
                     | Choice::NewTerminal
                     | Choice::CopySelection
                     | Choice::Paste
-                    | Choice::Plugin(_) => {
+                    | Choice::Plugin(_)
+                    | Choice::System(_) => {
                         continue;
                     }
                     Choice::NewTab => ("New Terminal".to_owned(), Some("plus"), false),
@@ -359,16 +376,11 @@ mod phone_tests {
     }
 
     #[test]
-    fn a_phone_menu_has_no_splits_no_submenus_no_plugin_commands_and_one_new_terminal() {
+    fn a_phone_menu_is_new_rename_and_close() {
         let state = cordis_desktop_core::workspaces::Workspaces::default()
             .adopting(PaneId(1), None)
             .splitting(PaneId(1), PaneId(2), cordis_desktop_core::split::Direction::Right);
-        let refresh = tab_menu::CommandOffer {
-            plugin: "files".into(),
-            id: "refresh".into(),
-            title: "Refresh".into(),
-        };
-        let menu = tab_menu::terminal_menu(&state, PaneId(1), &Two, false, &[], &[refresh]);
+        let menu = tab_menu::phone_menu(&state, PaneId(1), &Two, false, &[]);
         let sections = phone_sections(&menu);
         let titles: Vec<&str> = sections.iter().flatten().map(|item| item.title.as_str()).collect();
         assert_eq!(titles, ["New Terminal", "Rename Terminal", "Close Terminal"]);

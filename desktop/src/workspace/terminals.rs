@@ -9,7 +9,7 @@ use cordis_core::TerminalSession;
 use cordis_core::terminal::{Input, Link};
 use cordis_desktop_core::split::PaneId;
 use cordis_plugin::WheelClaim;
-use cordis_ui_gpui::Ink;
+use cordis_view::keys::OptionAsMeta;
 use cordis_view::{ChildSurface, TerminalEvent, TerminalStyle, TerminalView, Wheel, WheelRoute};
 use gpui::{App, AppContext, ClipboardItem, Context, Focusable, IntoElement, Window};
 
@@ -29,7 +29,9 @@ impl Desktop {
         let style = self.terminal_style(cx);
         let view = cx.new(|cx| TerminalView::new(session.clone(), surface, style, cx));
         let desktop = cx.entity().downgrade();
+        let option = option_as_meta(cx);
         view.update(cx, |view, _| {
+            view.set_option_as_meta(option);
             let typed = desktop.clone();
             view.route_input(move |input, cx| {
                 if let Err(error) = typed.update(cx, |this, _| this.send_to(id, input)) {
@@ -43,13 +45,13 @@ impl Desktop {
                 claimed.map_or(WheelRoute::Pass, route)
             });
             let link_tip = move |hint: &str, _: &mut Window, cx: &mut App| {
-                let ink = desktop
-                    .upgrade()
-                    .map_or_else(|| Ink::for_dark(true), |this| this.read(cx).ink(cx));
-                cordis_ui_gpui::tip_card(ink, hint).into_any_element()
+                cordis_ui_gpui::tip_card(crate::theme::current(cx).chrome, hint).into_any_element()
             };
             #[cfg(windows)]
-            view.set_rounded_link_tip(gpui::px(cordis_ui::Chrome::POPOVER_RADIUS), link_tip);
+            view.set_rounded_link_tip(
+                gpui::px(crate::theme::current(cx).chrome.radius.popover),
+                link_tip,
+            );
             #[cfg(not(windows))]
             view.set_link_tip(link_tip);
         });
@@ -219,12 +221,14 @@ impl Desktop {
         });
     }
 
-    /// How every terminal is drawn now.
+    /// How every terminal is drawn now: in the app's style.
     pub(crate) fn terminal_style(&self, cx: &App) -> TerminalStyle {
-        crate::pane::style(self.terminal_appearance(), self.window_dark, self.ink(cx).accent)
+        crate::pane::style(self.terminal_appearance(), &crate::theme::current(cx))
     }
 
-    /// Settings, the window's light or dark, or the chrome's accent changed.
+    /// The app's style changed: a theme, light or dark, the accent, or
+    /// `style.json`. A terminal view is the SDK's, which reads no global of
+    /// the app's, so its style is handed to it.
     pub(crate) fn restyle_terminals(&mut self, cx: &mut Context<Self>) {
         let style = self.terminal_style(cx);
         for (_, pane) in self.terminals.lives() {
@@ -232,9 +236,18 @@ impl Desktop {
         }
     }
 
+    /// Settings ▸ General ▸ Option as Meta changed, or the keyboard layout
+    /// Automatic reads it against did.
+    pub(crate) fn apply_option_key(&mut self, cx: &mut Context<Self>) {
+        let option = option_as_meta(cx);
+        for (_, pane) in self.terminals.lives() {
+            pane.view.update(cx, |view, _| view.set_option_as_meta(option));
+        }
+    }
+
     /// The palette's background under the terminals, and how opaque.
-    pub(crate) fn backdrop(&self) -> (u32, f32) {
-        crate::pane::backdrop(self.terminal_appearance(), self.window_dark)
+    pub(crate) fn backdrop(&self, cx: &App) -> (u32, f32) {
+        crate::pane::backdrop(&crate::theme::current(cx))
     }
 
     /// Whether the keyboard is the workspace's: the window's own focus or a
@@ -274,6 +287,18 @@ fn route(claim: WheelClaim) -> WheelRoute {
         WheelClaim::Taken => WheelRoute::Taken,
         WheelClaim::Report => WheelRoute::Report,
     }
+}
+
+/// Which Option keys every terminal takes for Meta now: the setting, read
+/// against the keyboard layout in use. Only a Mac has Option; elsewhere Alt
+/// is Meta.
+fn option_as_meta(cx: &App) -> OptionAsMeta {
+    if !cfg!(target_os = "macos") {
+        return OptionAsMeta::BOTH;
+    }
+    let setting = cordis_desktop_core::quick::Preferences::load().option_key;
+    let (left, right) = setting.meta(cx.keyboard_layout().id());
+    OptionAsMeta { left, right }
 }
 
 #[cfg(test)]

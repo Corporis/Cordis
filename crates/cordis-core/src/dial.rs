@@ -286,7 +286,7 @@ impl Dial {
     }
 
     /// Variables asked of the far side for the shell, which sets the ones
-    /// its server accepts.
+    /// its server accepts — and for every command run on the lease after.
     pub fn environment(mut self, environment: Vec<(String, String)>) -> Self {
         self.environment = environment;
         self
@@ -359,7 +359,8 @@ impl Dial {
         }
         let route = std::mem::take(&mut self.route);
         let connection = self.reach(route).await?;
-        Ok(Arc::new(login_prepared(connection, &self.user, offers, skipped).await?))
+        let session = login_prepared(connection, &self.user, offers, skipped).await?;
+        Ok(Arc::new(session.environment(std::mem::take(&mut self.environment))))
     }
 
     /// The destination, unauthenticated, by one route.

@@ -3,7 +3,7 @@
 //! the session — its mark and its name — in place of the screen.
 
 use cordis_ui::pane::{PaneState, state_frame};
-use cordis_ui::{Icon, Rect};
+use cordis_ui::{Chrome, Icon, Rect};
 use gpui::{AnyElement, FontWeight, IntoElement, Rgba, div, prelude::*, px};
 
 use crate::icons::{Style, Symbols, icon, spinner};
@@ -37,7 +37,7 @@ pub fn pane_state_with_fill(
     let frame = at(state_frame(state, pane)).flex().items_center().justify_center();
     match state {
         PaneState::Busy => frame
-            .rounded(px(12.0))
+            .rounded(px(Chrome::CARD_RADIUS))
             .bg(fill)
             .shadow_md()
             .child(spinner(ink.subtle, ink.subtle_alpha))
@@ -45,7 +45,7 @@ pub fn pane_state_with_fill(
         PaneState::Ended => frame
             .bg(fill)
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(Chrome::SPACE_GROUP))
             .child(icon(symbols, Icon::Ended, Style::Tile, ink.subtle, ink.subtle_alpha))
             .child(
                 div()

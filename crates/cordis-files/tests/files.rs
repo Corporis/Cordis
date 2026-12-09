@@ -316,10 +316,18 @@ async fn removing_a_tree_never_follows_a_link_out_of_it() {
     std::os::unix::fs::symlink(scratch.path("outside"), scratch.path("tree/deeper/escape"))
         .unwrap();
 
-    let removed = files.remove_tree(&scratch.remote("tree")).await.unwrap();
+    // Counted as removed: three files, one link, three directories with the root.
+    assert_eq!(files.count_tree(&scratch.remote("tree")).await.unwrap(), 7);
+    let reported = std::sync::Mutex::new(Vec::new());
+    let removed = files
+        .remove_tree_reporting(&scratch.remote("tree"), &|count| {
+            reported.lock().unwrap().push(count)
+        })
+        .await
+        .unwrap();
 
-    // Three files, one link, three directories counting the root.
     assert_eq!(removed, 7);
+    assert_eq!(*reported.lock().unwrap(), (1..=7).collect::<Vec<u64>>());
     assert_eq!(scratch.names(""), ["outside"]);
     assert_eq!(std::fs::read(scratch.path("outside/keep")).unwrap(), b"precious");
 }

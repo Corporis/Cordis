@@ -96,6 +96,24 @@ fn delete_asks_with_a_title_and_a_verb_and_cancel_keeps_the_file() {
     assert_eq!(names(&tab), ["b.txt"]);
 }
 
+/// A removal is a row as a copy is: gone when it lands, and one that fails
+/// stays on its row, under the trash, saying why.
+#[test]
+fn a_failed_delete_stays_on_its_row_saying_why() {
+    let (tab, host, _, shelf) = open_on(&["a.txt"]);
+    host.allow.store(true, Ordering::SeqCst);
+    let missing = entry("/home/a", "gone.txt", FileKind::File, 3);
+    block_on(tab.inner.act(RowAction::Delete, vec![missing]));
+    let rows = tab.inner.transfers.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].direction, crate::transfers::Direction::Delete);
+    assert!(rows[0].failure.as_deref().is_some_and(|why| why.contains("does not exist")));
+    let a = entry("/home/a", "a.txt", FileKind::File, 3);
+    block_on(tab.inner.act(RowAction::Delete, vec![a]));
+    assert!(!shelf.has("/home/a/a.txt"));
+    assert_eq!(tab.inner.transfers.rows().len(), 1, "a landed removal leaves no row");
+}
+
 #[test]
 fn a_rename_keeps_the_directory_and_never_replaces() {
     let (tab, _, _, shelf) = open_on(&["a.txt", "b.txt"]);

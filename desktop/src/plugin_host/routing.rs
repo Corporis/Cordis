@@ -331,6 +331,11 @@ impl Desktop {
             .commands(pane)
             .into_iter()
             .map(|(plugin, offer)| cordis_desktop_core::tab_menu::CommandOffer {
+                name: self
+                    .plugins
+                    .registry
+                    .find(&plugin)
+                    .map_or_else(|| plugin.clone(), |found| found.metadata().name),
                 plugin,
                 id: offer.id,
                 title: offer.title,

@@ -11,6 +11,13 @@
 //!
 //! Curves and diagonals — rounded corners, `╱`, Powerline's triangles — are
 //! sampled per pixel and drawn as pixels of partial coverage.
+//!
+//! Braille, the sextants and eighth blocks of Symbols for Legacy Computing,
+//! and Powerline's diagonal separators are drawn here too, as Ghostty draws
+//! them: a spinner or a plot made of them is a picture, and a picture made
+//! of glyphs from three fallback faces does not line up. The rest of Legacy
+//! Computing's mosaics and Powerline's flames and waves are left to the
+//! font.
 
 use crate::draw::{BgRect, Rgba};
 
@@ -35,7 +42,14 @@ impl CellBox {
 
 /// Whether `character` is drawn here rather than by a font.
 pub(crate) fn is_figure(character: char) -> bool {
-    matches!(character, '\u{2500}'..='\u{259F}' | '\u{E0B0}'..='\u{E0B7}')
+    matches!(
+        character,
+        '\u{2500}'..='\u{259F}'
+            | '\u{2800}'..='\u{28FF}'
+            | '\u{E0B0}'..='\u{E0BF}'
+            | '\u{1FB00}'..='\u{1FB3B}'
+            | '\u{1FB70}'..='\u{1FB8B}'
+    )
 }
 
 /// Draws `character` into `cell` with lines `light` pixels thick. False is a
@@ -60,6 +74,10 @@ pub(crate) fn draw(
         0x2571..=0x2573 => pen.diagonals(code),
         0x2574..=0x257F => pen.lines(table(HALVES, code - 0x2574)),
         0x2580..=0x259F => pen.block(code),
+        0x2800..=0x28FF => pen.braille(code),
+        0x1FB00..=0x1FB3B => pen.sextant(code),
+        0x1FB70..=0x1FB8B => pen.eighths(code),
+        0xE0B8..=0xE0BF => pen.diagonal_separator(code),
         _ => pen.powerline(code),
     }
     true
@@ -175,8 +193,51 @@ impl Pen<'_> {
 
     /// Each arm runs from the centre to its edge. Toward the centre it stops
     /// where the arms across it begin, so a corner closes and a double line
-    /// leaves the gaps of `╬` open.
+    /// leaves the gaps of `╬` open. Arms overlap where they meet; what is
+    /// painted is their union, each pixel once, or a translucent line would
+    /// be darker at every joint.
     fn lines(mut self, arms: [Weight; 4]) {
+        let mut strokes = Vec::new();
+        self.arms(arms, &mut strokes);
+        self.union(&strokes);
+    }
+
+    /// Paints the union of `strokes` (left, top, right, bottom): each row of
+    /// pixels as its covered stretches, rows alike merged into one rect.
+    fn union(&mut self, strokes: &[(i32, i32, i32, i32)]) {
+        let CellBox { left, top, right, bottom } = self.cell;
+        let stretches = |y: i32| -> Vec<(i32, i32)> {
+            let mut row: Vec<(i32, i32)> = strokes
+                .iter()
+                .filter(|stroke| stroke.1 <= y && y < stroke.3)
+                .map(|stroke| (stroke.0.max(left), stroke.2.min(right)))
+                .filter(|(from, to)| from < to)
+                .collect();
+            row.sort_unstable();
+            let mut merged: Vec<(i32, i32)> = Vec::new();
+            for (from, to) in row {
+                match merged.last_mut() {
+                    Some(last) if from <= last.1 => last.1 = last.1.max(to),
+                    _ => merged.push((from, to)),
+                }
+            }
+            merged
+        };
+        let mut y = top;
+        while y < bottom {
+            let row = stretches(y);
+            let mut end = y + 1;
+            while end < bottom && stretches(end) == row {
+                end += 1;
+            }
+            for (from, to) in row {
+                self.fill(from, y, to, end, 1.0);
+            }
+            y = end;
+        }
+    }
+
+    fn arms(&self, arms: [Weight; 4], strokes: &mut Vec<(i32, i32, i32, i32)>) {
         let [up, right, down, left] = arms;
         let present = |weight: Weight, across: Across| (weight != Weight::None).then_some(across);
         let ups = present(up, self.vertical(up));
@@ -216,11 +277,11 @@ impl Pen<'_> {
                     }
                 };
                 let (from, to) = if toward_end { (stop, edge) } else { (edge, stop) };
-                if horizontal {
-                    self.fill(from, low, to, high, 1.0);
+                strokes.push(if horizontal {
+                    (from, low, to, high)
                 } else {
-                    self.fill(low, from, high, to, 1.0);
-                }
+                    (low, from, high, to)
+                });
             }
         }
     }
@@ -345,6 +406,112 @@ impl Pen<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Two columns of four dots: dots 1–3 down the left, 4–6 down the
+    /// right, then 7 and 8 under them. Square, alike, and centred in their
+    /// eighth of the cell.
+    fn braille(mut self, code: u32) {
+        let CellBox { left, top, .. } = self.cell;
+        let (width, height) = (self.cell.width(), self.cell.height());
+        let dot = (width / 4).min(height / 8).max(1);
+        let x = |column: i32| left + (width * column) / 2 + (width / 2 - dot) / 2;
+        let y = |row: i32| top + (height * row) / 4 + (height / 4 - dot) / 2;
+        let places = [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2), (0, 3), (1, 3)];
+        for (bit, (column, row)) in places.into_iter().enumerate() {
+            if code & (1 << bit) != 0 {
+                let (x, y) = (x(column), y(row));
+                self.fill(x, y, x + dot, y + dot, 1.0);
+            }
+        }
+    }
+
+    /// U+1FB00–1FB3B: two columns of three blocks, every pattern but the
+    /// four that already have characters (none, all, and the halves).
+    fn sextant(mut self, code: u32) {
+        let CellBox { left, top, right, bottom } = self.cell;
+        let mut pattern = code - 0x1FB00 + 1;
+        for taken in [0b01_0101, 0b10_1010] {
+            if pattern >= taken {
+                pattern += 1;
+            }
+        }
+        let middle = left + self.cell.width() / 2;
+        let rows = [top, top + self.cell.height() / 3, top + self.cell.height() * 2 / 3, bottom];
+        for bit in 0..6 {
+            if pattern & (1 << bit) != 0 {
+                let (row, column) = (bit / 2, bit % 2);
+                let (x0, x1) = if column == 0 { (left, middle) } else { (middle, right) };
+                self.fill(x0, rows[row as usize], x1, rows[row as usize + 1], 1.0);
+            }
+        }
+    }
+
+    /// U+1FB70–1FB8B: one-eighth bars at every column and row, their
+    /// corners, and the quarter to seven-eighth blocks from the top and the
+    /// right that U+2580's set lacks.
+    fn eighths(mut self, code: u32) {
+        let CellBox { left, top, right, bottom } = self.cell;
+        let (width, height) = (self.cell.width(), self.cell.height());
+        let across = |eighths: i32| left + (width * eighths + 4) / 8;
+        let down = |eighths: i32| top + (height * eighths + 4) / 8;
+        let column =
+            |pen: &mut Self, at: i32| pen.fill(across(at), top, across(at + 1), bottom, 1.0);
+        let row = |pen: &mut Self, at: i32| pen.fill(left, down(at), right, down(at + 1), 1.0);
+        match code {
+            0x1FB70..=0x1FB75 => column(&mut self, (code - 0x1FB70) as i32 + 1),
+            0x1FB76..=0x1FB7B => row(&mut self, (code - 0x1FB76) as i32 + 1),
+            0x1FB7C..=0x1FB7F => {
+                let (vertical, horizontal) = match code {
+                    0x1FB7C => (0, 7),
+                    0x1FB7D => (0, 0),
+                    0x1FB7E => (7, 0),
+                    _ => (7, 7),
+                };
+                let mut strokes = vec![
+                    (across(vertical), top, across(vertical + 1), bottom),
+                    (left, down(horizontal), right, down(horizontal + 1)),
+                ];
+                strokes.dedup();
+                self.union(&strokes);
+            }
+            0x1FB80 => {
+                row(&mut self, 0);
+                row(&mut self, 7);
+            }
+            0x1FB81 => {
+                for at in [0, 2, 4, 7] {
+                    row(&mut self, at);
+                }
+            }
+            0x1FB82..=0x1FB86 => {
+                let eighths = [2, 3, 5, 6, 7][(code - 0x1FB82) as usize];
+                self.fill(left, top, right, down(eighths), 1.0);
+            }
+            _ => {
+                let eighths = [2, 3, 5, 6, 7][(code - 0x1FB87) as usize];
+                self.fill(across(8 - eighths), top, right, bottom, 1.0);
+            }
+        }
+    }
+
+    /// U+E0B8–E0BF: the triangles either side of the cell's diagonals, and
+    /// the diagonals alone as lines.
+    fn diagonal_separator(mut self, code: u32) {
+        let CellBox { left, top, right, bottom } = self.cell;
+        let (l, t, r, b) = (left as f32, top as f32, right as f32, bottom as f32);
+        let (width, height) = (r - l, b - t);
+        let half = self.light as f32 / 2.0;
+        match code {
+            // Below the falling diagonal, below the rising one, above the
+            // rising one, above the falling one.
+            0xE0B8 => self.sampled(|x, y| (y - t) / height >= (x - l) / width),
+            0xE0BA => self.sampled(|x, y| (y - t) / height >= (r - x) / width),
+            0xE0BC => self.sampled(|x, y| (y - t) / height <= (r - x) / width),
+            0xE0BE => self.sampled(|x, y| (y - t) / height <= (x - l) / width),
+            0xE0B9 | 0xE0BF => self.sampled(|x, y| distance_to_line(x, y, (l, t), (r, b)) <= half),
+            _ => self.sampled(|x, y| distance_to_line(x, y, (r, t), (l, b)) <= half),
         }
     }
 
@@ -492,6 +659,23 @@ mod tests {
         assert!(!painted(&cross, left_line, middle), "the left line stops at the upper one");
     }
 
+    /// No pixel is painted twice, where arms meet or anywhere else: a faint
+    /// line would be darker there.
+    #[test]
+    fn arms_that_meet_paint_each_pixel_once() {
+        for code in 0x2500..=0x257F {
+            let character = char::from_u32(code).unwrap();
+            let rects = drawn(character, cell(0, 0));
+            for (index, a) in rects.iter().enumerate() {
+                for b in &rects[index + 1..] {
+                    let across = a.x < b.x + b.width && b.x < a.x + a.width;
+                    let down = a.y < b.y + b.height && b.y < a.y + a.height;
+                    assert!(!(across && down), "{character} paints {a:?} and {b:?} both");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_full_block_fills_exactly_its_cell() {
         let block = drawn('█', cell(2, 1));
@@ -527,15 +711,68 @@ mod tests {
 
     #[test]
     fn every_character_in_the_ranges_draws_and_others_do_not() {
-        for code in (0x2500..=0x259F).chain(0xE0B0..=0xE0B7) {
+        let ranges = (0x2500..=0x259F)
+            .chain(0x2801..=0x28FF)
+            .chain(0xE0B0..=0xE0BF)
+            .chain(0x1FB00..=0x1FB3B)
+            .chain(0x1FB70..=0x1FB8B);
+        for code in ranges {
             let character = char::from_u32(code).unwrap();
             let mut out = Vec::new();
             assert!(draw(character, cell(0, 0), 2, INK, &mut out), "{code:X}");
             assert!(!out.is_empty(), "{code:X} paints");
+            for rect in &out {
+                assert!(rect.x >= 0.0 && rect.x + rect.width <= 16.0, "{code:X} across");
+                assert!(rect.y >= 0.0 && rect.y + rect.height <= 31.0, "{code:X} down");
+            }
         }
         let mut out = Vec::new();
+        assert!(draw('\u{2800}', cell(0, 0), 2, INK, &mut out), "a blank pattern is drawn");
         assert!(!draw('a', cell(0, 0), 2, INK, &mut out));
-        assert!(!draw('\u{E0B8}', cell(0, 0), 2, INK, &mut out));
+        assert!(!draw('\u{E0C0}', cell(0, 0), 2, INK, &mut out));
         assert!(out.is_empty());
+    }
+
+    /// Braille is two columns of four dots, numbered down the left first.
+    #[test]
+    fn braille_dots_sit_in_two_columns_of_four() {
+        let full = drawn('\u{28FF}', cell(0, 0));
+        assert_eq!(full.len(), 8, "eight dots");
+        let one = drawn('\u{2801}', cell(0, 0));
+        assert_eq!(one.len(), 1);
+        assert!(one[0].x < 8.0 && one[0].y < 31.0 / 4.0, "dot 1 is the top left");
+        let eight = drawn('\u{2880}', cell(0, 0));
+        assert!(eight[0].x >= 8.0 && eight[0].y >= 31.0 * 3.0 / 4.0, "dot 8 the bottom right");
+        let widths: Vec<f32> = full.iter().map(|dot| dot.width).collect();
+        assert!(widths.iter().all(|width| *width == widths[0]), "dots alike: {widths:?}");
+    }
+
+    /// A sextant is a third of the cell's height and half its width.
+    #[test]
+    fn sextants_and_eighths_fill_their_part_of_the_cell() {
+        let first = drawn('\u{1FB00}', cell(0, 0));
+        assert_eq!(first.len(), 1);
+        let BgRect { x, y, width, height, .. } = first[0];
+        assert_eq!((x, y, width), (0.0, 0.0, 8.0));
+        assert!((height - 31.0 / 3.0).abs() <= 1.0);
+        // The last sextant is all but the top left.
+        let last = drawn('\u{1FB3B}', cell(0, 0));
+        assert!(!painted(&last, 2, 2) && painted(&last, 12, 2) && painted(&last, 2, 28));
+        let quarter = drawn('\u{1FB82}', cell(0, 0));
+        assert_eq!((quarter[0].y, quarter[0].height), (0.0, 8.0), "the upper quarter");
+        let right = drawn('\u{1FB87}', cell(0, 0));
+        assert_eq!((right[0].x, right[0].width), (12.0, 4.0), "the right quarter");
+    }
+
+    /// Powerline's extra separators are the cell's diagonals and the
+    /// triangles either side of them.
+    #[test]
+    fn powerline_extras_are_corner_triangles_and_diagonals() {
+        let lower_left = drawn('\u{E0B8}', cell(0, 0));
+        assert!(painted(&lower_left, 1, 29) && !painted(&lower_left, 14, 2));
+        let upper_right = drawn('\u{E0BE}', cell(0, 0));
+        assert!(painted(&upper_right, 14, 2) && !painted(&upper_right, 1, 29));
+        let slash = drawn('\u{E0BB}', cell(0, 0));
+        assert!(!painted(&slash, 1, 1) && !painted(&slash, 14, 29));
     }
 }

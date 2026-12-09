@@ -30,6 +30,47 @@ pub struct StyledRun {
     /// a monospaced grid needs the column count to place the next run.
     pub columns: u32,
     pub style: Style,
+    /// Where each cell's text begins in `text`, in bytes, the first at 0.
+    /// Empty when every cell holds one character, which is nearly every
+    /// run: a combining mark, a joiner or a variation selector is what
+    /// puts more than one in a cell. A frontend places text by these, not
+    /// by segmenting it again: the terminal's cells are not Unicode's
+    /// graphemes ([`StyledRun::cells`]).
+    pub boundaries: Vec<u32>,
+}
+
+impl StyledRun {
+    /// The text of each cell, left to right. Each covers `columns / count`
+    /// columns.
+    pub fn cells(&self) -> Cells<'_> {
+        Cells { text: &self.text, boundaries: &self.boundaries, index: 0, at: 0 }
+    }
+}
+
+/// The cells of a run ([`StyledRun::cells`]).
+#[derive(Debug, Clone)]
+pub struct Cells<'a> {
+    text: &'a str,
+    boundaries: &'a [u32],
+    index: usize,
+    at: usize,
+}
+
+impl<'a> Iterator for Cells<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let rest = self.text.get(self.at..).filter(|rest| !rest.is_empty())?;
+        let end = if self.boundaries.is_empty() {
+            self.at + rest.chars().next().map_or(0, char::len_utf8)
+        } else {
+            self.index += 1;
+            self.boundaries.get(self.index).map_or(self.text.len(), |end| *end as usize)
+        };
+        let cell = self.text.get(self.at..end)?;
+        self.at = end;
+        Some(cell)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +266,15 @@ fn row_of(cells: &[Cell]) -> ScreenRow {
             // Extending in place rather than rebuilding: a full row of plain
             // text is one allocation that grows, not eighty.
             Some(run) if run.style == cell.style && width == cell.width => {
+                let start = run.text.len() as u32;
+                if !run.boundaries.is_empty() {
+                    run.boundaries.push(start);
+                } else if !one_character(&cell.text) {
+                    // The first cell of more than one: the cells before it
+                    // were a character each.
+                    run.boundaries = run.text.char_indices().map(|(at, _)| at as u32).collect();
+                    run.boundaries.push(start);
+                }
                 run.text.push_str(&cell.text);
                 run.columns += cell.width as u32;
             }
@@ -234,10 +284,16 @@ fn row_of(cells: &[Cell]) -> ScreenRow {
                     text: cell.text.clone(),
                     columns: cell.width as u32,
                     style: cell.style,
+                    boundaries: if one_character(&cell.text) { Vec::new() } else { vec![0] },
                 })
             }
         }
     }
 
     ScreenRow { runs }
+}
+
+fn one_character(text: &str) -> bool {
+    let mut characters = text.chars();
+    characters.next().is_some() && characters.next().is_none()
 }

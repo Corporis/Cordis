@@ -117,7 +117,7 @@ mod tests {
         let result = Rc::new(RefCell::new(None));
         let completed = Rc::clone(&result);
         gpui_platform::application().run(move |cx| {
-            cx.set_global(cordis_ui_gpui::PanelContrast(None));
+            cordis_ui_gpui::AppTokens::set(cordis_ui_gpui::Tokens::plain(true), cx);
             let dark = TerminalAppearance { scheme: Scheme::Dark, ..Default::default() };
             let light = TerminalAppearance { scheme: Scheme::Light, ..dark };
             apply_window_look(dark, None, cx);

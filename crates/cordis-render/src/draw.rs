@@ -45,9 +45,11 @@ pub struct BgRect {
 
 /// One attributed string placed on the grid.
 ///
-/// `width` is the box the run covers (`columns × cell_width`), not the
-/// string's own advance. The backend spaces the glyphs into that box — that
-/// is what keeps the eightieth column where the cursor is.
+/// `width` is the box the run covers (`columns × cell_width`, cut at the
+/// last visible column), not the string's own advance. The backend places
+/// each cell's glyphs at that cell — that is what keeps the eightieth column
+/// where the cursor is. Underlines and strikes are not here: the layout
+/// draws them on the grid ([`DrawList::figures`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextRun {
     pub font_size: f32,
@@ -57,19 +59,21 @@ pub struct TextRun {
     pub width: f32,
     pub height: f32,
     pub text: String,
+    /// How many columns all of `text` covers, the clipped ones included.
+    pub columns: u32,
+    /// Where each cell's text begins in `text`, in bytes; empty when every
+    /// cell is one character ([`crate::Run::boundaries`]).
+    pub boundaries: Vec<u32>,
+    /// From the top of the row to the baseline every fragment of it shares.
+    pub baseline: f32,
     pub color: Rgba,
     pub bold: bool,
     pub italic: bool,
-    pub underline: bool,
-    /// Underline colour when it differs from the text; `None` means the text
-    /// colour, which is what every terminal does by default.
-    pub underline_color: Option<Rgba>,
-    pub strikethrough: bool,
 }
 
-/// The caret, as a box. The glyph underneath stays readable inside a block
-/// caret because the box is drawn with alpha, not painted opaque and then
-/// re-drawn.
+/// The caret, as a box. A block is painted opaque under the glyphs, and the
+/// character in it is drawn again in a colour that reads on it, as Ghostty
+/// and kitty draw theirs; a beam or an underline is painted over them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CursorQuad {
     pub x: f32,
@@ -166,11 +170,11 @@ pub struct DrawList {
     pub rects: Vec<BgRect>,
     /// Glyphs, top-to-bottom, left-to-right within a row.
     pub texts: Vec<TextRun>,
-    /// Box drawing, blocks and Powerline separators, drawn on the grid
-    /// rather than from a font, in the glyphs' layer.
+    /// Box drawing, blocks, Powerline separators, underlines and strikes,
+    /// drawn on the grid rather than from a font, in the glyphs' layer.
     pub figures: Vec<BgRect>,
     pub images: Vec<ImageQuad>,
-    /// At most one caret, after the text so a block sits over its glyph.
+    /// At most one caret: a block under the glyphs, the others over them.
     pub cursor: Option<CursorQuad>,
     /// How much of the page lies over everything else: a screen faded as
     /// the last of a session that went away. 0 shows it as it is.

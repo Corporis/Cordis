@@ -403,30 +403,20 @@ impl TerminalSession {
     /// never encoded against half of a mode change — and the key goes on the
     /// same queue as every other write, so keys keep their order.
     pub fn send(&self, input: &Input) -> Result<(), SessionError> {
+        let modes = *self.shared.modes.lock().expect("modes lock poisoned");
+        let bytes = input.encode(modes);
+        if bytes.is_empty() {
+            // A key with no encoding is not an error — F21 exists on keyboards
+            // and on no terminal, and a key coming up is news only to a
+            // program that asked to hear it. Nor is it typing: the view
+            // stays where it was scrolled.
+            return Ok(());
+        }
         // Typing returns to the live screen, the way every terminal does.
         // A keystroke whose echo lands somewhere off-screen reads as a
         // terminal that ignored it — so this belongs here, above the
         // engine, rather than being left for each frontend to remember.
         self.shared.request_live();
-        let modes = *self.shared.modes.lock().expect("modes lock poisoned");
-        #[cfg(windows)]
-        let bytes = match input {
-            Input::Paste(text)
-                if matches!(&self.connection, Some(Connection::Local))
-                    && !modes.bracketed_paste
-                    && text.contains('\n') =>
-            {
-                conpty_paste(text)
-            }
-            _ => input.encode(modes),
-        };
-        #[cfg(not(windows))]
-        let bytes = input.encode(modes);
-        if bytes.is_empty() {
-            // A key with no encoding is not an error — F21 exists on keyboards
-            // and on no terminal.
-            return Ok(());
-        }
         self.write(bytes)
     }
 
@@ -537,22 +527,6 @@ impl TerminalSession {
             None => Ok(()),
         }
     }
-}
-
-/// A Windows console receives Return as CR. Send LF and CRLF as one Return
-/// each, preserving lone CR and the original UTF-8 bytes.
-#[cfg(windows)]
-fn conpty_paste(text: &str) -> Vec<u8> {
-    let mut source = text.bytes().peekable();
-    let mut bytes = Vec::with_capacity(text.len());
-    while let Some(byte) = source.next() {
-        match byte {
-            b'\r' if source.peek() == Some(&b'\n') => {}
-            b'\n' => bytes.push(b'\r'),
-            _ => bytes.push(byte),
-        }
-    }
-    bytes
 }
 
 /// `window`'s size made the program's again before it types, when another

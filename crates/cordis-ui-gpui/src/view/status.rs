@@ -109,8 +109,9 @@ fn keyboard_button(
     view: &ChromeView,
     control: Control,
     button: Stateful<gpui::Div>,
+    cx: &gpui::App,
 ) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     button.when_some(view.status_ribbons.keyboard.handles.get(&control), |button, handle| {
         button
             .track_focus(handle)
@@ -125,7 +126,7 @@ pub(super) fn status(
     window: &mut Window,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let windows = view.workspace.caption_buttons;
     let buttons: Vec<_> = view
         .accessories
@@ -255,7 +256,7 @@ pub(super) fn status(
             div()
                 .relative()
                 .flex_none()
-                .child(keyboard_button(view, Control::More, more))
+                .child(keyboard_button(view, Control::More, more, cx))
                 .child(probe),
         );
     }
@@ -269,10 +270,10 @@ pub(super) fn status(
             rect.height,
             cx,
         );
-        row = row.child(keyboard_button(view, Control::Settings, settings));
+        row = row.child(keyboard_button(view, Control::Settings, settings, cx));
     }
     bar(rect.y, rect.width, rect.height)
-        .bg(view.bar_fill())
+        .bg(view.bar_fill(cx))
         .child(hairline(rect.width, true, paint(ink.separator, ink.separator_alpha)))
         .child(row)
         .when(windows, |bar| bar.child(follow_open_anchor(view, cx)))
@@ -318,7 +319,7 @@ fn action(
     height: f32,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let width = if view.workspace.caption_buttons { height } else { Chrome::ICON };
     hit(
         id,
@@ -350,8 +351,9 @@ fn lit_mark(
     mark: Icon,
     view: &ChromeView,
     height: f32,
+    cx: &gpui::App,
 ) -> gpui::AnyElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     div()
         .id(id)
         .flex()
@@ -376,15 +378,15 @@ fn status_mark(
     height: f32,
     cx: &mut Context<ChromeView>,
 ) -> gpui::AnyElement {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let symbols = view.symbols.as_deref();
     match mark {
         Mark::Connecting => spinner(ink.subtle, ink.subtle_alpha),
         Mark::Asking => icon(symbols, Icon::Key, Style::Symbol, ink.subtle, ink.subtle_alpha),
         Mark::Ended => icon(symbols, Icon::Ended, Style::Symbol, ink.subtle, ink.subtle_alpha),
-        Mark::Guarded => lit_mark("guarded", "Secure Keyboard Entry", Icon::Lock, view, height),
+        Mark::Guarded => lit_mark("guarded", "Secure Keyboard Entry", Icon::Lock, view, height, cx),
         Mark::Broadcasting => {
-            lit_mark("broadcasting", "Broadcasting Input", Icon::Broadcast, view, height)
+            lit_mark("broadcasting", "Broadcasting Input", Icon::Broadcast, view, height, cx)
         }
         Mark::Reconnect | Mark::Disconnected => keyboard_button(
             view,
@@ -412,6 +414,7 @@ fn status_mark(
             } else {
                 icon(symbols, Icon::Reconnect, Style::Symbol, ink.warning, 1.0)
             }),
+            cx,
         )
         .into_any_element(),
     }
@@ -423,7 +426,7 @@ fn host_button(
     name_width: Option<f32>,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let cluster = hit(
         "host",
         "host",
@@ -479,7 +482,7 @@ fn host_button(
                 )
                 .when_some(name_width, |label, width| label.w(px(width)).truncate()),
             )
-            .children(view.route.as_ref().map(|route| route_mark(view, route)))
+            .children(view.route.as_ref().map(|route| route_mark(view, route, cx)))
     };
     let painted = view.picker.cluster.clone();
     keyboard_button(
@@ -510,6 +513,7 @@ fn host_button(
                 .left_0()
                 .size_full(),
             ),
+        cx,
     )
 }
 
@@ -537,8 +541,8 @@ fn host_button_width(view: &ChromeView, name_width: f32) -> f32 {
 /// The way there, when it was not the address: a mark, and the route in
 /// its tooltip. Quiet, like the chevron beside it — information, not a
 /// warning; the connection is up.
-fn route_mark(view: &ChromeView, route: &str) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+fn route_mark(view: &ChromeView, route: &str, cx: &gpui::App) -> Stateful<gpui::Div> {
+    let ink = view.chrome_ink(cx);
     div()
         .id("host-route")
         .debug_selector(|| "host-route".to_owned())
@@ -593,7 +597,7 @@ impl<'a> StatusButton<'a> {
         height: f32,
         cx: &mut Context<ChromeView>,
     ) -> Stateful<gpui::Div> {
-        let ink = view.chrome_ink();
+        let ink = view.chrome_ink(cx);
         let Self { index, accessory, width, ribbon_width, thickness, weight, time, .. } = self;
         let anchor = std::rc::Rc::new(std::cell::Cell::new(None));
         let button = accessory_hit(view, index, accessory, anchor.clone(), width, height, cx)
@@ -697,7 +701,7 @@ fn accessory_hit(
     height: f32,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let status_meter_button = accessory.status_meter;
     keyboard_button(
         view,
@@ -727,6 +731,7 @@ fn accessory_hit(
         .w(px(width))
         .h(px(height))
         .tooltip(tip(accessory.name.clone(), ink)),
+        cx,
     )
 }
 
@@ -787,8 +792,10 @@ fn status_meter(
     let bar =
         div().relative().flex().w(px(width)).h(px(thickness)).rounded_full().overflow_hidden();
     if total <= 0.0 {
-        let color = rgb(accessory.ribbon_idle_color.unwrap_or(0x8e8e93));
-        return bar.child(div().size_full().rounded_full().bg(color.opacity(0.55)));
+        let color = rgb(accessory.ribbon_idle_color.unwrap_or(cordis_ui::ink::system::GRAY));
+        return bar.child(
+            div().size_full().rounded_full().bg(color.opacity(Chrome::RIBBON_IDLE_OPACITY)),
+        );
     }
 
     let segments = pulsed_segments(accessory, time);
@@ -861,8 +868,8 @@ fn sweep(width: f32) -> impl IntoElement {
     use std::time::Duration;
 
     let half = width * 0.18;
-    let glow = rgb(0xffffff).opacity(0.13);
-    let clear = rgb(0xffffff).opacity(0.0);
+    let glow = rgb(cordis_ui::ink::system::WHITE).opacity(Chrome::RIBBON_SWEEP_OPACITY);
+    let clear = rgb(cordis_ui::ink::system::WHITE).opacity(0.0);
     div()
         .id("ribbon-sweep")
         .absolute()

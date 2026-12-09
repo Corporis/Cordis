@@ -122,7 +122,8 @@ impl Command {
         (&self.program, &self.arguments, self.directory.as_ref(), &self.term)
     }
 
-    pub(crate) fn environment(&self) -> &[(String, String)] {
+    /// The variables set for the program, in the order they were given.
+    pub fn environment(&self) -> &[(String, String)] {
         &self.environment
     }
 }

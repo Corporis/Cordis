@@ -176,9 +176,19 @@ impl FileShelf for FakeShelf {
         Box::pin(async move { result })
     }
 
-    fn remove(&self, path: String) -> BoxFuture<Result<(), String>> {
+    fn remove(
+        &self,
+        path: String,
+        transfer: Arc<Transfer>,
+    ) -> BoxFuture<Result<(), TransferError>> {
         self.note(format!("remove {path}"));
-        let result = self.take(&path).map(|_| ()).ok_or_else(|| format!("{path} does not exist"));
+        let result = self
+            .take(&path)
+            .map(|_| {
+                transfer.expect(1);
+                transfer.advance(1);
+            })
+            .ok_or_else(|| TransferError::Failed(format!("{path} does not exist")));
         self.dirs.lock().unwrap().retain(|directory, _| {
             directory != &path && !directory.starts_with(&format!("{path}/"))
         });
@@ -312,7 +322,7 @@ mod tests {
         shelf.put("/home/a", FakeShelf::entry("/home/a", "src", FileKind::Directory, 0));
         block_on(shelf.rename("/home/a/src".into(), "/home/a/lib".into())).unwrap();
         assert!(shelf.has("/home/a/lib") && !shelf.has("/home/a/src"));
-        block_on(shelf.remove("/home/a/lib".into())).unwrap();
+        block_on(shelf.remove("/home/a/lib".into(), Arc::new(Transfer::new()))).unwrap();
         assert!(block_on(shelf.list("/home/a".into())).unwrap().is_empty());
     }
 }

@@ -1,6 +1,6 @@
 //! The menu-bar icon: its button, its right-click menu and their target.
 
-use cordis_desktop_core::quick;
+use cordis_desktop_core::quick::{self, StatusAction};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -10,7 +10,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
-use super::{ArmedMenu, Quick, reveal, try_with_mut, with_mut};
+use super::{ArmedMenu, Quick, activate_app, reveal, try_with_mut, with_mut};
 use crate::platform::mac::later;
 use crate::platform::{Command, push_command};
 
@@ -32,6 +32,13 @@ define_class!(
         #[unsafe(method(menuShow:))]
         fn menu_show(&self, _sender: &AnyObject) {
             reveal();
+        }
+
+        #[unsafe(method(menuSettings:))]
+        fn menu_settings(&self, _sender: &AnyObject) {
+            // The menu leaves another app in front: Settings opens over it.
+            activate_app();
+            push_command(Command::Settings);
         }
 
         #[unsafe(method(menuQuit:))]
@@ -117,18 +124,22 @@ impl Quick {
     fn status_menu(&self, marker: MainThreadMarker) -> Retained<NSMenu> {
         let menu = NSMenu::new(marker);
         menu.setAutoenablesItems(false);
-        let title = if self.shown() { "Return to Main Window" } else { "Show Main Window" };
-        let show = menu_item(title, sel!(menuShow:), marker);
-        let quit = menu_item("Quit Cordis", sel!(menuQuit:), marker);
         let target: &AnyObject = &self.status_target;
-        // SAFETY: the target outlives the menu, which closes before this returns to the run loop's caller.
-        unsafe {
-            show.setTarget(Some(target));
-            quit.setTarget(Some(target));
+        for row in quick::status_menu(self.shown()) {
+            let Some((action, title)) = row else {
+                menu.addItem(&NSMenuItem::separatorItem(marker));
+                continue;
+            };
+            let action = match action {
+                StatusAction::ShowMain => sel!(menuShow:),
+                StatusAction::Settings => sel!(menuSettings:),
+                StatusAction::Quit => sel!(menuQuit:),
+            };
+            let item = menu_item(title, action, marker);
+            // SAFETY: the target outlives the menu, which closes before this returns to the run loop's caller.
+            unsafe { item.setTarget(Some(target)) };
+            menu.addItem(&item);
         }
-        menu.addItem(&show);
-        menu.addItem(&NSMenuItem::separatorItem(marker));
-        menu.addItem(&quit);
         menu
     }
 }

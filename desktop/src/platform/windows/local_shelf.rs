@@ -97,8 +97,18 @@ impl FileShelf for LocalShelf {
         })
     }
 
-    fn remove(&self, path: String) -> BoxFuture<Result<(), String>> {
-        self.work(move || describe(&path, native_path(&path).and_then(|path| remove(&path))))
+    fn remove(
+        &self,
+        path: String,
+        transfer: Arc<Transfer>,
+    ) -> BoxFuture<Result<(), TransferError>> {
+        self.work(move || {
+            let native = native_path(&path).map_err(|error| transfer_error(&path, error))?;
+            remove(&native, &transfer).map_err(|error| match error {
+                Removal::Stopped => TransferError::Stopped,
+                Removal::Failed(error) => transfer_error(&path, error),
+            })
+        })
     }
 
     fn save(
@@ -326,20 +336,75 @@ fn file_entry(name: String, path: String, metadata: &Metadata, list_link: bool) 
     FileEntry { name, path, kind, size: metadata.len(), hidden }
 }
 
-fn remove(path: &Path) -> io::Result<()> {
-    if path.parent().is_none() {
-        return Err(io::Error::other("A drive cannot be removed here."));
+enum Removal {
+    Stopped,
+    Failed(io::Error),
+}
+
+impl From<io::Error> for Removal {
+    fn from(error: io::Error) -> Self {
+        Self::Failed(error)
     }
+}
+
+/// A directory to walk into: not a link or a junction, which go as themselves.
+fn is_walked(path: &Path) -> io::Result<bool> {
     let attributes = fs::symlink_metadata(path)?.file_attributes();
-    if attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+    Ok(attributes & FILE_ATTRIBUTE_DIRECTORY != 0 && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+}
+
+/// One thing gone: a file, a link or a junction, or an emptied directory.
+fn remove_one(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0 {
         fs::remove_file(path)
-    } else if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        fs::remove_dir(path)
     } else {
-        // On Windows the standard library removes symlinks and junctions
-        // inside this directory without following them.
-        fs::remove_dir_all(path)
+        fs::remove_dir(path)
     }
+}
+
+/// How many things [`remove`] takes at `path`, the directory itself included.
+fn count(path: &Path) -> io::Result<u64> {
+    let mut counted = 0;
+    let mut pending = vec![path.to_owned()];
+    while let Some(next) = pending.pop() {
+        counted += 1;
+        if is_walked(&next)? {
+            for entry in fs::read_dir(&next)? {
+                pending.push(entry?.path());
+            }
+        }
+    }
+    Ok(counted)
+}
+
+/// Removes `path` and what is under it, counted first so `transfer` says how
+/// far it got; links and junctions go as themselves, never followed. A Stop
+/// ends the walk; what went stays gone.
+fn remove(path: &Path, transfer: &Transfer) -> Result<(), Removal> {
+    if path.parent().is_none() {
+        return Err(io::Error::other("A drive cannot be removed here.").into());
+    }
+    transfer.expect(count(path)?);
+    let mut removed = 0;
+    // Post-order without recursion: a directory is visited once to list it
+    // and again, after its children, to remove it.
+    let mut pending = vec![(path.to_owned(), false)];
+    while let Some((next, listed)) = pending.pop() {
+        if transfer.is_stopped() {
+            return Err(Removal::Stopped);
+        }
+        if !listed && is_walked(&next)? {
+            pending.push((next.clone(), true));
+            for entry in fs::read_dir(&next)? {
+                pending.push((entry?.path(), false));
+            }
+            continue;
+        }
+        remove_one(&next)?;
+        removed += 1;
+        transfer.advance(removed);
+    }
+    Ok(())
 }
 
 fn resolved_parent(path: &Path) -> io::Result<PathBuf> {
@@ -547,8 +612,11 @@ mod tests {
         let renamed = format!("{downloads}/renamed.txt");
         shelf.rename(target, renamed.clone()).await.unwrap();
         assert_eq!(shelf.stat(renamed).await.unwrap().kind, FileKind::File);
-        shelf.remove(downloads).await.unwrap();
+        let removal = Arc::new(Transfer::new());
+        shelf.remove(downloads, removal.clone()).await.unwrap();
         assert!(!destination.exists());
+        // The folder and its two files: counted, then gone one by one.
+        assert_eq!((removal.total(), removal.done()), (Some(3), 3));
         assert!(source.exists());
         live.send_replace(None);
         assert!(!shelf.connected());

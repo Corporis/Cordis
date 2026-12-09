@@ -702,8 +702,11 @@ pub trait FileShelf: Send + Sync {
     fn rename(&self, from: String, to: String) -> BoxFuture<Result<(), String>>;
 
     /// Removes `path`: a directory with everything in it, a link as a link,
-    /// never what it points at.
-    fn remove(&self, path: String) -> BoxFuture<Result<(), String>>;
+    /// never what it points at. `transfer` hears how many things it will
+    /// take ([`Transfer::expect`]) and how many are gone, and carries Stop;
+    /// what was removed before a Stop stays removed.
+    fn remove(&self, path: String, transfer: Arc<Transfer>)
+    -> BoxFuture<Result<(), TransferError>>;
 
     /// Copies `path` into the local `directory`, under its own name or the
     /// first free `name 2`…, replacing nothing. The string is the local

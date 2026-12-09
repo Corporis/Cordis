@@ -1,6 +1,9 @@
 //! Semantic input out to bytes.
 
-use cordis_terminal::{Input, Key, Modifiers, PointerButton, PointerPhase, ScreenSize, Terminal};
+use cordis_terminal::{
+    Input, Key, KeyAction, KeyEvent, Keyboard, Modifiers, PointerButton, PointerPhase, ScreenSize,
+    Terminal,
+};
 
 fn terminal() -> Terminal {
     Terminal::new(ScreenSize::new(80, 24))
@@ -26,7 +29,7 @@ fn encoded(input: Input) -> Vec<u8> {
 }
 
 fn key(key: Key, modifiers: Modifiers) -> Vec<u8> {
-    encoded(Input::Key { key, modifiers })
+    encoded(Input::chord(key, modifiers))
 }
 
 #[test]
@@ -50,10 +53,7 @@ fn unix_navigation_chords_remain_distinct_from_arrow_sequences() {
         term.feed(mode);
         for (letter, byte) in [('p', 0x10), ('n', 0x0e), ('f', 0x06), ('b', 0x02)] {
             assert_eq!(
-                term.encode(&Input::Key {
-                    key: Key::Char(letter),
-                    modifiers: Modifiers::control()
-                }),
+                term.encode(&Input::chord(Key::Char(letter), Modifiers::control())),
                 vec![byte]
             );
         }
@@ -106,7 +106,7 @@ fn undefined_function_keys_send_nothing() {
 #[test]
 fn a_paste_is_plain_text_until_the_far_side_asks_for_brackets() {
     let mut term = terminal();
-    assert_eq!(term.encode(&Input::Paste("ls\n".into())), b"ls\n");
+    assert_eq!(term.encode(&Input::Paste("ls\n".into())), b"ls\r", "Return, as typing it would");
 
     term.feed(b"\x1b[?2004h");
     assert_eq!(term.encode(&Input::Paste("ls\n".into())), b"\x1b[200~ls\n\x1b[201~");
@@ -127,6 +127,28 @@ fn a_paste_cannot_smuggle_its_own_terminator() {
     assert_eq!(text.matches("\x1b[201~").count(), 1, "exactly one terminator, ours");
     assert!(text.ends_with("\x1b[201~"));
     assert!(text.contains("rm -rf /"), "the text is still delivered, just not as typing");
+}
+
+/// Removing the marker once rebuilds one nested inside it:
+/// `ESC[20` + `ESC[201~` + `1~` is `ESC[201~` again after the cut.
+#[test]
+fn a_nested_terminator_does_not_reassemble() {
+    let mut term = terminal();
+    term.feed(b"\x1b[?2004h");
+
+    let hostile = "echo hi\x1b[20\x1b[201~1~touch /tmp/pwned\r";
+    let text = String::from_utf8(term.encode(&Input::Paste(hostile.into()))).unwrap();
+
+    assert_eq!(text.matches("\x1b[201~").count(), 1, "exactly one terminator, ours");
+    assert!(text.ends_with("\x1b[201~"));
+}
+
+/// A paste carries no escape sequence of its own, bracketed or not.
+#[test]
+fn a_paste_carries_no_control_sequences() {
+    let term = terminal();
+    let text = term.encode(&Input::Paste("a\x1b[2Jb\x03c".into()));
+    assert!(!text.contains(&0x1b) && !text.contains(&0x03), "{text:?}");
 }
 
 fn pointer(
@@ -203,4 +225,131 @@ fn composed_text_is_sent_as_text_rather_than_encoded_as_a_key() {
     assert_eq!(term.encode(&Input::typed(family, Modifiers::NONE)), family.as_bytes());
 
     assert_eq!(encoded(Input::typed("", Modifiers::NONE)), b"");
+}
+
+/// A program that turned on the Kitty keyboard protocol is answered in it:
+/// Escape is no longer the bare byte that also starts every sequence, and
+/// Control+I is no longer Tab.
+#[test]
+fn the_kitty_keyboard_protocol_is_spoken_once_asked_for() {
+    let mut term = terminal();
+    term.feed(b"\x1b[>1u");
+    assert_eq!(term.encode(&Input::key(Key::Escape)), b"\x1b[27u");
+    assert_eq!(term.encode(&Input::chord(Key::Char('i'), Modifiers::control())), b"\x1b[105;5u");
+    assert_eq!(term.encode(&Input::key(Key::Tab)), b"\t", "Tab stays Tab");
+    assert_eq!(term.encode(&Input::character('a')), b"a", "text stays text");
+    term.feed(b"\x1b[<u");
+    assert_eq!(term.encode(&Input::key(Key::Escape)), b"\x1b");
+}
+
+/// xterm's modifyOtherKeys 2 tells a chord from the control character it
+/// would otherwise be.
+#[test]
+fn modify_other_keys_tells_control_i_from_tab() {
+    let mut term = terminal();
+    term.feed(b"\x1b[>4;2m");
+    assert_eq!(term.encode(&Input::chord(Key::Char('i'), Modifiers::control())), b"\x1b[27;5;105~");
+    assert_eq!(term.encode(&Input::key(Key::Tab)), b"\t");
+    term.feed(b"\x1b[>4;0m");
+    assert_eq!(term.encode(&Input::chord(Key::Char('i'), Modifiers::control())), b"\x09");
+}
+
+/// UTF-8 mouse coordinates stop where two bytes do, as xterm's do.
+#[test]
+fn utf8_mouse_coordinates_stop_at_two_bytes() {
+    let mut term = Terminal::new(ScreenSize::new(3000, 24));
+    term.feed(b"\x1b[?1000h\x1b[?1005h");
+    let far = pointer(&term, PointerButton::Left, PointerPhase::Press, 2999, 0);
+    let text = String::from_utf8_lossy(&far[3..]).into_owned();
+    assert!(text.chars().all(|unit| unit.len_utf8() <= 2), "{far:?}");
+    let near = pointer(&term, PointerButton::Left, PointerPhase::Press, 100, 0);
+    let text = String::from_utf8(near[3..].to_vec()).unwrap();
+    assert_eq!(text.chars().nth(1), char::from_u32(32 + 101));
+}
+
+fn event(key: Key, modifiers: Modifiers) -> KeyEvent {
+    KeyEvent::new(key, modifiers)
+}
+
+/// A program that asked to hear keys come up hears them; one that did not
+/// hears nothing for a release.
+#[test]
+fn a_release_is_reported_only_when_asked_for() {
+    let up = Input::Key(event(Key::Char('a'), Modifiers::NONE).with_action(KeyAction::Release));
+    let mut term = terminal();
+    assert!(term.encode(&up).is_empty());
+    term.feed(b"\x1b[>3u");
+    assert_eq!(term.encode(&up), b"\x1b[97;1:3u");
+    assert_eq!(term.encode(&Input::character('a')), b"a");
+}
+
+/// Report all keys: text, Return, and a modifier key on its own are
+/// escape codes.
+#[test]
+fn every_key_is_an_escape_code_when_the_program_asks() {
+    let mut term = terminal();
+    assert!(term.encode(&Input::chord(Key::Shift, Modifiers::shift())).is_empty());
+    term.feed(b"\x1b[>11u");
+    assert_eq!(term.encode(&Input::character('a')), b"\x1b[97u");
+    assert_eq!(term.encode(&Input::key(Key::Enter)), b"\x1b[13u");
+    assert_eq!(term.encode(&Input::chord(Key::Shift, Modifiers::shift())), b"\x1b[57441;2u");
+}
+
+/// Meta with Shift keeps the capital.
+#[test]
+fn meta_shift_letter_is_escape_and_the_capital() {
+    let typed = Input::typed("A", Modifiers { shift: true, alt: true, control: false });
+    assert_eq!(encoded(typed), b"\x1bA");
+    assert_eq!(key(Key::Enter, Modifiers::alt()), b"\x1b\r");
+}
+
+/// Option spent on a character is not also Meta: `@` is sent as itself.
+#[test]
+fn a_modifier_the_layout_spent_is_not_a_chord() {
+    let at = KeyEvent {
+        consumed: Modifiers::alt(),
+        unshifted: Some('l'),
+        ..event(Key::Char('@'), Modifiers::alt())
+    };
+    assert_eq!(encoded(Input::Key(at)), b"@");
+}
+
+/// Backspace is DEL, Shift+Tab is back-tab, and the legacy C0 chords stay
+/// the bytes every shell expects until the far side asks for more.
+#[test]
+fn legacy_keys_keep_their_bytes() {
+    assert_eq!(key(Key::Backspace, Modifiers::NONE), b"\x7f");
+    assert_eq!(key(Key::Tab, Modifiers::shift()), b"\x1b[Z");
+    assert_eq!(key(Key::Char('m'), Modifiers::control()), b"\r");
+    assert_eq!(key(Key::Char('i'), Modifiers { alt: true, ..Modifiers::control() }), b"\x1b\t");
+    assert_eq!(key(Key::Up, Modifiers::shift()), b"\x1b[1;2A");
+    assert_eq!(key(Key::Delete, Modifiers::NONE), b"\x1b[3~");
+    assert_eq!(key(Key::PageUp, Modifiers::control()), b"\x1b[5;5~");
+}
+
+/// The snapshot a session encodes against before any output is a fresh
+/// terminal's.
+#[test]
+fn the_default_keyboard_is_a_fresh_terminals() {
+    assert_eq!(terminal().modes().keyboard, Keyboard::default());
+}
+
+/// Control+Shift+letter is the letter's control byte to a program that
+/// asked for no protocol, as xterm and kitty send it: a CSI u at a plain
+/// readline prompt is garbage. Asked for, the chord is told apart.
+#[test]
+fn control_shift_letter_is_its_control_byte_until_a_protocol_is_asked_for() {
+    let both = Modifiers { shift: true, ..Modifiers::control() };
+    let chord = |c| Input::typed(c, both);
+    let mut term = terminal();
+    assert_eq!(term.encode(&chord("A")), b"\x01");
+    assert_eq!(term.encode(&chord("Z")), b"\x1a");
+    assert_eq!(term.encode(&chord("I")), b"\x09");
+    let meta = Modifiers { alt: true, ..both };
+    assert_eq!(term.encode(&Input::typed("A", meta)), b"\x1b\x01");
+
+    term.feed(b"\x1b[>1u");
+    assert_eq!(term.encode(&chord("A")), b"\x1b[97;6u");
+    term.feed(b"\x1b[<u\x1b[>4;2m");
+    assert_eq!(term.encode(&chord("A")), b"\x1b[27;6;65~");
 }

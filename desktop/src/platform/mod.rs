@@ -102,8 +102,13 @@ pub use mac::exclude_from_backup;
 #[cfg(target_os = "macos")]
 pub use mac::{
     answer_terminate, foreground_command, install_quit_guard, opaque_required, place_window,
-    repair_window, restart_frames, shell_waits,
+    repair_window, restart_frames, round_corners, shell_waits,
 };
+
+/// Windows rounds a pop-up's corners itself (DWM); elsewhere there is no
+/// blur to round.
+#[cfg(not(target_os = "macos"))]
+pub fn round_corners(_window: &gpui::Window, _radius: f32) {}
 #[cfg(target_os = "macos")]
 pub(crate) use mac::{
     companion_service, companion_settings, open_external, open_folder, open_no_follow, reveal_file,
@@ -167,7 +172,9 @@ pub use crate::dialog::{ask, dismiss};
 #[cfg(target_os = "macos")]
 pub use mac_columns::{column_width, keep_column_width};
 #[cfg(target_os = "macos")]
-pub(crate) use mac_menu::{about, add_character_palette, hide_app};
+pub(crate) use mac_menu::{
+    about, add_character_palette, hide_app, perform_system_offer, system_offers,
+};
 #[cfg(target_os = "macos")]
 pub use mac_titlebar::titlebar_double_click;
 
@@ -287,7 +294,8 @@ pub fn symbols() -> Option<std::sync::Arc<dyn cordis_ui_gpui::Symbols>> {
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{
-    answer_terminate, install_quit_guard, place_window, repair_window, restart_frames,
+    answer_terminate, install_quit_guard, perform_system_offer, place_window, repair_window,
+    restart_frames, system_offers,
 };
 #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 pub use unsupported::{ask, dismiss};
@@ -383,6 +391,9 @@ pub enum Command {
     #[cfg(target_os = "macos")]
     Reopen(Option<String>),
     Quit,
+    /// The menu-bar icon's Settings… row.
+    #[cfg(target_os = "macos")]
+    Settings,
     #[cfg(windows)]
     AppearanceChanged,
     #[cfg(any(target_os = "macos", windows))]

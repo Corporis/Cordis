@@ -138,6 +138,23 @@ impl Desktop {
     }
 
     /// Shows `folder` in the file manager, or names it if it cannot be shown.
+    /// `style.json`, made from the chosen theme when it is not there yet:
+    /// opened in its editor, or shown in the Finder. A save repaints every
+    /// window (`theme::reload_user_style`).
+    pub(super) fn open_user_style(&self, reveal: bool, cx: &mut Context<Self>) {
+        const STYLE_FAILED: &str = "Could Not Open style.json";
+        let path = match crate::theme::user_style_file() {
+            Ok(path) => path,
+            Err(error) => return self.settings_notice(STYLE_FAILED, &error.to_string(), cx),
+        };
+        if !reveal {
+            cx.open_with_system(&path);
+        } else if !platform::reveal_file(&path.to_string_lossy()) {
+            let reason = format!("{} could not be shown.", path.display());
+            self.settings_notice(STYLE_FAILED, &reason, cx);
+        }
+    }
+
     fn open_folder(&self, folder: &std::path::Path, cx: &mut Context<Self>) {
         if !platform::open_folder(folder) {
             let reason = format!("{} could not be shown.", folder.display());

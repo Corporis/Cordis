@@ -13,8 +13,9 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::draw::{Rgba, TextRun};
-use crate::renderer::{build_buffer, wide_face};
+use crate::draw::TextRun;
+use crate::shaping::tests::{Drawn, drawn, text_run};
+use crate::shaping::wide_face;
 
 /// One line of each, and how many columns a character of it covers.
 const SAMPLES: &[(&str, &str, u32)] = &[
@@ -37,55 +38,43 @@ const SAMPLES: &[(&str, &str, u32)] = &[
     ("Emoji sequences", "👍🏽👨‍👩‍👧‍👦🇸🇪", 2),
 ];
 
+/// One sample a grapheme a cell: what a terminal in grapheme mode gives.
 fn run(text: &str, columns: u32) -> TextRun {
-    let cell = 16.0;
-    let count = text.graphemes(true).count() as f32;
-    TextRun {
-        font_size: 26.0,
-        cell_width: cell,
-        x: 0.0,
-        y: 0.0,
-        width: cell * columns as f32 * count,
-        height: 31.2,
-        text: text.to_owned(),
-        color: Rgba::new(1.0, 1.0, 1.0, 1.0),
-        bold: false,
-        italic: false,
-        underline: false,
-        underline_color: None,
-        strikethrough: false,
-    }
+    let boundaries = text.grapheme_indices(true).map(|(at, _)| at as u32).collect();
+    text_run(text, boundaries, columns, 16.0)
+}
+
+/// What each glyph of `text` was drawn in, as `(cluster, face)`.
+fn shaped(text: &str, columns: u32) -> (Vec<Drawn>, glyphon::FontSystem) {
+    let mut fonts = crate::fonts::snapshot();
+    let wide = wide_face(&fonts, "", "");
+    let drawn = drawn(&mut fonts, &run(text, columns), "", &wide);
+    (drawn, fonts)
 }
 
 #[test]
 fn the_platform_draws_every_script_and_symbol_a_terminal_shows() {
-    let mut fonts = crate::fonts::snapshot();
-    let wide = wide_face(&fonts, "", "");
     let mut boxes = Vec::new();
     for (name, text, columns) in SAMPLES {
-        let buffer = build_buffer(&mut fonts, &run(text, *columns), "", &wide);
-        let mut faces = Vec::new();
-        for line in buffer.layout_runs() {
-            let mut last_cluster = None;
-            for glyph in line.glyphs {
-                let character = &line.text[glyph.start..glyph.end];
-                let face = fonts
-                    .db()
-                    .face(glyph.font_id)
-                    .map_or_else(|| "?".to_owned(), |face| face.post_script_name.clone());
-                if glyph.glyph_id == 0 && !character.trim().is_empty() {
-                    boxes.push(format!("{name}: {character:?} in {face}"));
-                }
-                // A cluster of several glyphs is one character to read.
-                if last_cluster.replace((glyph.start, glyph.end)) == Some((glyph.start, glyph.end))
-                {
-                    continue;
-                }
-                if faces.last().is_none_or(|(last, _): &(String, String)| *last != face) {
-                    faces.push((face, String::new()));
-                }
-                faces.last_mut().expect("pushed").1.push_str(character);
+        let (drawn, fonts) = shaped(text, *columns);
+        let mut faces: Vec<(String, String)> = Vec::new();
+        let mut last_cluster = None;
+        for glyph in &drawn {
+            let face = fonts
+                .db()
+                .face(glyph.font)
+                .map_or_else(|| "?".to_owned(), |face| face.post_script_name.clone());
+            if glyph.glyph == 0 && !glyph.text.trim().is_empty() {
+                boxes.push(format!("{name}: {:?} in {face}", glyph.text));
             }
+            // A cluster of several glyphs is one character to read.
+            if last_cluster.replace(glyph.cells.clone()) == Some(glyph.cells.clone()) {
+                continue;
+            }
+            if faces.last().is_none_or(|(last, _)| *last != face) {
+                faces.push((face, String::new()));
+            }
+            faces.last_mut().expect("pushed").1.push_str(&glyph.text);
         }
         let faces: Vec<String> =
             faces.into_iter().map(|(face, text)| format!("{face} «{text}»")).collect();
@@ -96,22 +85,15 @@ fn the_platform_draws_every_script_and_symbol_a_terminal_shows() {
 
 /// The faces each character of `text` is drawn from, at `columns` a character.
 fn faces(text: &str, columns: u32) -> Vec<(String, String)> {
-    let mut fonts = crate::fonts::snapshot();
-    let wide = wide_face(&fonts, "", "");
-    let buffer = build_buffer(&mut fonts, &run(text, columns), "", &wide);
-    buffer
-        .layout_runs()
-        .flat_map(|line| {
-            line.glyphs
-                .iter()
-                .map(|glyph| {
-                    let face = fonts
-                        .db()
-                        .face(glyph.font_id)
-                        .map_or_else(String::new, |face| face.post_script_name.clone());
-                    (line.text[glyph.start..glyph.end].to_owned(), face)
-                })
-                .collect::<Vec<_>>()
+    let (drawn, fonts) = shaped(text, columns);
+    drawn
+        .into_iter()
+        .map(|glyph| {
+            let face = fonts
+                .db()
+                .face(glyph.font)
+                .map_or_else(String::new, |face| face.post_script_name.clone());
+            (glyph.text, face)
         })
         .collect()
 }

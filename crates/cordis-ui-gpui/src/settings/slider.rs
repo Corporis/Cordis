@@ -11,7 +11,7 @@ use gpui::{
     MouseUpEvent, Pixels, Role, canvas, div, prelude::*, px, relative,
 };
 
-use super::{RING, SettingsView};
+use super::{RING, SettingsPaint, SettingsView};
 use crate::paint::paint;
 
 const TRACK_WIDTH: f32 = 144.0;
@@ -32,7 +32,7 @@ pub(super) fn percentage(
         _ => value.clamp(min, max),
     };
     let fraction = f32::from(shown.saturating_sub(min)) / f32::from(max.saturating_sub(min).max(1));
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let metrics = view.metrics();
     let (active, _) = ink.highlight();
     let track = paint(ink.chrome.text, if ink.chrome.contrast.is_some() { 1.0 } else { 0.18 });
@@ -53,7 +53,7 @@ pub(super) fn percentage(
     let rail = div()
         .relative()
         .w_full()
-        .h(px(3.0))
+        .h(px(Chrome::RAIL))
         .rounded_full()
         .bg(track)
         .child(
@@ -126,7 +126,7 @@ pub(super) fn percentage(
         .track_focus(&focus)
         .border(px(RING))
         .border_color(gpui::transparent_black())
-        .rounded(px(metrics.control_radius))
+        .rounded(px(view.control_radius(cx)))
         .focus_visible(move |style| style.border_color(ring))
         .flex()
         .items_center()
@@ -192,9 +192,9 @@ pub(super) fn percentage(
     div().flex().items_center().gap(px(Chrome::SPACE_GROUP)).min_w(px(0.0)).child(slider).child(
         div()
             .flex_none()
-            .w(px(40.0))
+            .w(px(Chrome::SLIDER_VALUE_WIDTH))
             .text_right()
-            .text_color(view.secondary())
+            .text_color(view.secondary(cx))
             .child(format!("{shown}%")),
     )
 }

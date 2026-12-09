@@ -65,6 +65,9 @@ pub struct Dialog {
     pub fields: Vec<Field>,
     /// In reading order.
     pub actions: Vec<Action>,
+    /// A checkbox under the question — "Don't ask again", as an alert's
+    /// suppression button — by its label; `None` is none.
+    pub suppression: Option<String>,
 }
 
 impl Action {
@@ -79,11 +82,20 @@ impl Action {
     }
 }
 
-/// What a person chose: the action, and one value per field.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What a person chose: the action, one value per field, and whether the
+/// dialog's suppression checkbox was ticked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reply {
     pub action: usize,
     pub values: Vec<String>,
+    pub suppressed: bool,
+}
+
+impl Reply {
+    /// `action` chosen with `values` typed, the checkbox left alone.
+    pub fn new(action: usize, values: Vec<String>) -> Self {
+        Self { action, values, suppressed: false }
+    }
 }
 
 impl Dialog {
@@ -93,13 +105,19 @@ impl Dialog {
         fields: Vec<Field>,
         actions: Vec<Action>,
     ) -> Self {
-        Self { title: title.into(), message, detail: None, fields, actions }
+        Self { title: title.into(), message, detail: None, fields, actions, suppression: None }
     }
 
     /// With a diff shown under the question; an empty one is none.
     pub fn with_detail(self, detail: impl Into<String>) -> Self {
         let detail = detail.into();
         Self { detail: (!detail.is_empty()).then_some(detail), ..self }
+    }
+
+    /// With a checkbox under the question: ticked, the reply says so
+    /// whichever button answers.
+    pub fn with_suppression(self, label: impl Into<String>) -> Self {
+        Self { suppression: Some(label.into()), ..self }
     }
 
     /// Whether `reply` chose a verb rather than the way out.
@@ -124,6 +142,7 @@ impl Dialog {
                 Action { title: "Cancel".into(), role: Role::Cancel, shortcuts: Vec::new() },
                 Action { title: verb.into(), role, shortcuts },
             ],
+            suppression: None,
         }
     }
 
@@ -137,6 +156,7 @@ impl Dialog {
             detail: None,
             fields: Vec::new(),
             actions: vec![Action::cancel(NOTICE_DISMISS)],
+            suppression: None,
         }
     }
 
@@ -164,6 +184,42 @@ impl Dialog {
         let rest = (0..self.actions.len())
             .filter(|index| Some(*index) != primary && Some(*index) != cancel);
         primary.into_iter().chain(cancel).chain(rest).collect()
+    }
+
+    /// How an alert drawn here lays its buttons out (macOS 27): one or two
+    /// side by side, Cancel leading and the primary trailing; three or more
+    /// stacked, the primary on top and Cancel at the bottom.
+    pub fn buttons(&self) -> Buttons {
+        let mut order = self.button_order();
+        if order.len() <= 2 {
+            order.reverse();
+            return Buttons::Row(order);
+        }
+        if let Some(cancel) = self.cancel_action()
+            && let Some(at) = order.iter().position(|index| *index == cancel)
+        {
+            order.remove(at);
+            order.push(cancel);
+        }
+        Buttons::Stack(order)
+    }
+}
+
+/// An alert's buttons, by index into its actions, in the order drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Buttons {
+    /// Side by side, leading to trailing, equally wide.
+    Row(Vec<usize>),
+    /// One over another, top to bottom, each the alert's width.
+    Stack(Vec<usize>),
+}
+
+impl Buttons {
+    /// The buttons in the order drawn, leading to trailing or top to bottom.
+    pub fn order(&self) -> &[usize] {
+        match self {
+            Self::Row(order) | Self::Stack(order) => order,
+        }
     }
 }
 
@@ -205,8 +261,33 @@ mod tests {
         assert_eq!(dialog.cancel_action(), Some(0));
         assert_eq!(dialog.default_action(), None);
         assert_eq!(dialog.button_order(), [0]);
-        assert!(!dialog.affirms(&Reply { action: 0, values: Vec::new() }));
+        assert!(!dialog.affirms(&Reply::new(0, Vec::new())));
         assert_eq!(Dialog::notice("Done", "").message, None);
+    }
+
+    #[test]
+    fn two_buttons_put_cancel_leading_and_the_verb_trailing() {
+        let close = Dialog::confirm("Close vim?", None, "Close", Role::Destructive, Vec::new());
+        assert_eq!(close.buttons(), Buttons::Row(vec![0, 1]));
+        let import = Dialog::confirm("Import?", None, "Import", Role::Confirm, Vec::new());
+        assert_eq!(import.buttons(), Buttons::Row(vec![0, 1]));
+        assert_eq!(Dialog::notice("Done", "").buttons(), Buttons::Row(vec![0]));
+    }
+
+    #[test]
+    fn three_buttons_stack_with_the_primary_on_top_and_cancel_last() {
+        let dialog = Dialog::new(
+            "Unsaved changes",
+            None,
+            Vec::new(),
+            vec![
+                Action::cancel("Cancel"),
+                Action { title: "Discard".into(), role: Role::Destructive, shortcuts: Vec::new() },
+                Action::confirm("Save"),
+            ],
+        );
+        assert_eq!(dialog.buttons(), Buttons::Stack(vec![2, 1, 0]));
+        assert_eq!(dialog.buttons().order(), [2, 1, 0]);
     }
 
     #[test]

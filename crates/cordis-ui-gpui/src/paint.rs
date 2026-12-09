@@ -5,7 +5,7 @@ use gpui::{
     Window, div, prelude::*, px, rgb,
 };
 
-use crate::menu::{MenuText, menu_fill, menu_surface, menu_text};
+use crate::menu::{MenuText, menu_surface, menu_text};
 use crate::view::Ink;
 use cordis_ui::{Chrome, Rect};
 
@@ -64,7 +64,7 @@ impl Render for Tip {
 /// A tooltip's card, for a host that places one itself: what a hovered
 /// terminal link says it does.
 pub fn tip_card(ink: Ink, text: &str) -> gpui::Div {
-    menu_surface(ink, menu_fill(ink, false, 1.0))
+    menu_surface(ink, paint(ink.surface, 1.0))
         .font_family(SYSTEM_FONT)
         .max_w(px(TIP_WIDTH))
         .px(px(Chrome::SPACE_GROUP))
@@ -97,7 +97,7 @@ pub(crate) fn hit(
         .role(Role::Button)
         .debug_selector(move || selector.to_owned())
         .on_click(click)
-        .rounded(px(Chrome::ROW_RADIUS));
+        .rounded(px(ink.radius.row));
     if ink.contrast.is_some() {
         el = el.border_1().border_color(gpui::transparent_black());
         el = if selected {
@@ -126,7 +126,7 @@ pub fn selection_outline(ink: Ink) -> Option<Stateful<gpui::Div>> {
             .bottom_0()
             .border_1()
             .border_color(rgb(ink.accent))
-            .rounded(px(Chrome::ROW_RADIUS))
+            .rounded(px(ink.radius.row))
     })
 }
 
@@ -189,11 +189,11 @@ pub(crate) fn detail_width(text: &str, window: &Window) -> f32 {
 pub(crate) const TITLE_LINE: f32 = 16.0;
 pub(crate) const DETAIL_LINE: f32 = 14.0;
 /// How much a hovered control is washed.
-pub(crate) const HOVER_OPACITY: f32 = 0.06;
+pub(crate) const HOVER_OPACITY: f32 = Chrome::HOVER_OPACITY;
 /// A row's height on a Mac.
-pub(crate) const UI_ROW: f32 = 22.0;
+pub(crate) const UI_ROW: f32 = Chrome::UI_ROW;
 /// GPUI's portable name for the platform UI font: SF on a Mac, Segoe on Windows.
-pub(crate) const SYSTEM_FONT: &str = ".SystemUIFont";
+pub const SYSTEM_FONT: &str = ".SystemUIFont";
 /// A monospaced face for paths, ports, fingerprints, and previews.
 #[cfg(windows)]
 pub const MONO_FONT: &str = "Consolas";

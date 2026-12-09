@@ -94,15 +94,23 @@ impl Capture {
 ///
 /// Cloneable, and cheap to clone, because it is a *lease* rather than a
 /// resource: the remote arm shares one authenticated session, and the local
-/// arm holds nothing at all — the right to start a process on this computer
-/// was not granted by anybody and cannot be lost.
+/// arm holds nothing but the variables its shell was given — the right to
+/// start a process on this computer was not granted by anybody and cannot be
+/// lost.
+///
+/// A command run on the lease gets the environment its session's shell was
+/// given — on this machine set on the process, on the far side asked for as
+/// the shell's were (`SendEnv`, `env` requests). The consumer chose those
+/// variables; a command beside the shell that read its output in another
+/// locale would mangle what the shell shows correctly (a tmux session named
+/// 开发 listed as `____`).
 #[derive(Clone)]
 pub enum Connection {
     /// The authenticated session the shell was opened on. A second command
     /// is a channel, which costs a round trip rather than a handshake.
     Remote(Arc<Session>),
-    /// This machine.
-    Local,
+    /// This machine, and what is set on each command started here.
+    Local(Arc<[(String, String)]>),
     /// An OpenSSH client, typically attached to a ControlMaster another
     /// process already authenticated. A second command is another `ssh`
     /// invocation, which the master serves without a handshake.
@@ -118,7 +126,7 @@ impl Connection {
     pub fn address(&self) -> Option<std::net::IpAddr> {
         match self {
             Self::Remote(session) => session.address(),
-            Self::Local | Self::OpenSsh(_) => None,
+            Self::Local(_) | Self::OpenSsh(_) => None,
         }
     }
 
@@ -168,9 +176,11 @@ impl Connection {
                 }
                 Ok(capture)
             }
-            Self::Local => {
-                let captured =
-                    shell_command(command).capture(limit).await.map_err(ConnectionError::new)?;
+            Self::Local(environment) => {
+                let captured = shell_command(command, environment)
+                    .capture(limit)
+                    .await
+                    .map_err(ConnectionError::new)?;
                 Ok(Capture {
                     status: captured.status,
                     stdout: captured.stdout,
@@ -200,7 +210,7 @@ impl Connection {
                 .await
                 .map(|shell| Channel::Remote(Some(shell)))
                 .map_err(ConnectionError::new),
-            Self::Local => Stream::start(&shell_command(command))
+            Self::Local(environment) => Stream::start(&shell_command(command, environment))
                 .map(|stream| Channel::Local(Box::new(stream)))
                 .map_err(ConnectionError::new),
             Self::OpenSsh(client) => Stream::start(&client.exec(command))
@@ -226,7 +236,7 @@ impl Connection {
                 .await
                 .map(|shell| Channel::Remote(Some(shell)))
                 .map_err(ConnectionError::new),
-            Self::Local => {
+            Self::Local(_) => {
                 let server = local_sftp_server()
                     .ok_or_else(|| ConnectionError::new("no sftp-server on this machine"))?;
                 // At home, as `sshd` starts it. Left alone it would start
@@ -294,9 +304,9 @@ impl Connection {
                     history,
                 ))
             }
-            Self::Local => Local::running(environment.iter().fold(
-                command.map_or_else(cordis_local::Command::login_shell, shell_command),
-                |shell, (key, value)| shell.env(key, value),
+            Self::Local(_) => Local::running(command.map_or_else(
+                || with_environment(Command::login_shell(), environment),
+                |command| shell_command(command, environment),
             ))
             .term(term)
             .size(size)
@@ -330,8 +340,15 @@ impl Connection {
 /// environment is what `ssh host command` gets, the one every SSH tool sees
 /// and the person configures on that host. A login profile per command would
 /// slow every poll and let a profile's banner into output that is parsed.
-fn shell_command(command: &str) -> Command {
-    Command::through_shell(command)
+/// Both arms add the environment the session's shell was given: set here,
+/// asked for there.
+fn shell_command(command: &str, environment: &[(String, String)]) -> Command {
+    with_environment(Command::through_shell(command), environment)
+}
+
+/// `command`, with each of `environment` set on it.
+fn with_environment(command: Command, environment: &[(String, String)]) -> Command {
+    environment.iter().fold(command, |command, (key, value)| command.env(key, value))
 }
 
 /// Where OpenSSH installs its SFTP server: macOS first, then the Linux

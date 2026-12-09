@@ -22,8 +22,8 @@ use std::ptr::NonNull;
 use std::time::Instant;
 
 use cordis_desktop_core::quick::{self, Preferences};
-use objc2::MainThreadMarker;
 use objc2::rc::Retained;
+use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
     NSApplication, NSMenu, NSPanel, NSRunningApplication, NSStatusBarButton, NSStatusItem,
     NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowLevel,
@@ -207,6 +207,16 @@ pub fn attach(title: &str) {
 
 pub fn reveal() {
     with_mut(Quick::show_as_main);
+}
+
+/// Cordis in front of whatever app is. The cooperative `activate` is the
+/// front app's to refuse, and it refuses one that follows a click on the
+/// menu-bar icon: the window was shown and stayed behind it.
+fn activate_app() {
+    let Some(marker) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(marker);
+    // SAFETY: `activateIgnoringOtherApps:` takes a BOOL and returns nothing.
+    let _: () = unsafe { msg_send![&app, activateIgnoringOtherApps: true] };
 }
 
 /// The Dock was clicked while another window of ours was up, which GPUI

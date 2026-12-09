@@ -71,7 +71,10 @@ struct State {
     rows: Vec<PortRow>,
     scanning: bool,
     problem: Option<String>,
+    /// The session the listeners are on: one of `offered`.
     lease: Option<Arc<dyn Lease>>,
+    /// Each terminal's session on this host, by the terminal's number.
+    offered: Vec<(usize, Arc<dyn Lease>)>,
     dismissed: BTreeSet<u16>,
     closed: bool,
     /// The poll loop is running.
@@ -89,8 +92,8 @@ pub struct Table {
 }
 
 impl Table {
-    pub fn new(host: Arc<dyn Host>, lease: Option<Arc<dyn Lease>>) -> Self {
-        let state = State { lease, interval: Cadence::QUICKEST, ..State::default() };
+    pub fn new(host: Arc<dyn Host>) -> Self {
+        let state = State { interval: Cadence::QUICKEST, ..State::default() };
         Self { host, state: Mutex::new(state) }
     }
 
@@ -167,26 +170,37 @@ impl Table {
         state.viewers = state.viewers.saturating_sub(1);
     }
 
-    /// A redial is a new lease. The same id keeps the lease that owns the
-    /// listeners; replacing it would drop them.
-    pub async fn adopt(&self, next: Option<Arc<dyn Lease>>) {
-        {
-            let mut state = self.state();
-            let same = match (&state.lease, &next) {
-                (Some(old), Some(new)) => old.id() == new.id(),
-                (None, None) => true,
-                _ => false,
-            };
-            if same {
-                return;
-            }
-            Self::stop_forwarded(&state);
-            state.rows.clear();
-            state.dismissed.clear();
-            state.lease = next;
+    /// Terminal `terminal` has `lease` now, or none. The table stays on the
+    /// session its listeners are on while any terminal still has it; only
+    /// when none does is another taken, and that one scanned. A redial is a
+    /// new session, so it drops the old listeners.
+    pub async fn adopt(&self, terminal: usize, lease: Option<Arc<dyn Lease>>) {
+        if self.offer(terminal, lease) {
+            self.host.refresh();
+            self.scan_once().await;
         }
-        self.host.refresh();
-        self.scan_once().await;
+    }
+
+    /// `adopt` without the scan: whether the session in use changed.
+    pub fn offer(&self, terminal: usize, lease: Option<Arc<dyn Lease>>) -> bool {
+        let mut state = self.state();
+        state.offered.retain(|(held, _)| *held != terminal);
+        state.offered.extend(lease.map(|lease| (terminal, lease)));
+        let current = state.lease.as_ref().map(|lease| lease.id());
+        let next = state
+            .offered
+            .iter()
+            .find(|(_, lease)| Some(lease.id()) == current)
+            .or_else(|| state.offered.first())
+            .map(|(_, lease)| Arc::clone(lease));
+        if next.as_ref().map(|lease| lease.id()) == current {
+            return false;
+        }
+        Self::stop_forwarded(&state);
+        state.rows.clear();
+        state.dismissed.clear();
+        state.lease = next;
+        true
     }
 
     /// Whether the list changed. A failed scan changes nothing.

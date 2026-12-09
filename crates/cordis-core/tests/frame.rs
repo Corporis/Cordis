@@ -109,3 +109,39 @@ fn a_change_of_width_starts_a_new_run() {
     assert_eq!(runs[1].columns, 4, "two wide characters, two columns each");
     assert!(runs[2].text.starts_with("cd"), "narrow text resumes: {:?}", runs[2].text);
 }
+
+/// What the terminal put in each cell, as the frontend reads it back. A
+/// cell is not a grapheme: with grapheme clustering off, a flag is two
+/// cells, a ZWJ family one cell per person, and `नमस्ते` four cells where
+/// Unicode sees three graphemes. A frontend that re-segments the text
+/// places everything after the first disagreement in the wrong column.
+#[test]
+fn a_run_names_the_text_of_each_of_its_cells() {
+    let screen = frame(40, 2, "cafe\u{301} bar".as_bytes());
+    let run = &screen.lines[0].runs[0];
+    let cells: Vec<&str> = run.cells().take(8).collect();
+    assert_eq!(cells, ["c", "a", "f", "e\u{301}", " ", "b", "a", "r"]);
+
+    for text in ["\u{1F1EF}\u{1F1F5}日本", "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}中", "नमस्ते"]
+    {
+        let screen = frame(40, 2, text.as_bytes());
+        let mut columns = 0;
+        let mut joined = String::new();
+        for run in &screen.lines[0].runs {
+            let cells: Vec<&str> = run.cells().collect();
+            assert!(!cells.is_empty(), "{text}: {run:?}");
+            assert_eq!(run.columns % cells.len() as u32, 0, "{text}: uniform cells {run:?}");
+            columns += run.columns;
+            joined.extend(cells);
+        }
+        assert_eq!(joined.trim_end(), text, "the cells are the text, in order");
+        assert_eq!(columns, 40);
+    }
+}
+
+/// Plain text pays for no boundaries: one character a cell is the default.
+#[test]
+fn a_run_of_one_character_cells_carries_no_boundaries() {
+    let screen = frame(10, 1, b"hello");
+    assert!(screen.lines[0].runs.iter().all(|run| run.boundaries.is_empty()));
+}

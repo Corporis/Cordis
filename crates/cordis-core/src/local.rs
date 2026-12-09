@@ -79,6 +79,7 @@ impl Local {
     pub async fn open(self) -> Result<TerminalSession, LocalError> {
         #[cfg(windows)]
         let program = self.command.program_name().to_owned();
+        let environment = self.command.environment().into();
         let shell = Shell::open(self.command, WindowSize::new(self.size.columns, self.size.rows))?;
         // Local, not absent. Nothing was authenticated and nothing is being
         // held open — but a second command can be run here just as it can on
@@ -90,7 +91,7 @@ impl Local {
             shell,
             self.size,
             self.options,
-            Some(crate::Connection::Local),
+            Some(crate::Connection::Local(environment)),
             terminal_name,
             process_id,
             self.history,

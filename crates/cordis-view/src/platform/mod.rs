@@ -4,6 +4,8 @@
 mod apple;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_preedit;
+#[cfg(target_os = "macos")]
+mod mac_keys;
 #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 mod unsupported;
 #[cfg(windows)]
@@ -54,6 +56,16 @@ pub(crate) fn keyboard_language() -> Option<String> {
 #[cfg(not(target_os = "ios"))]
 pub(crate) fn keyboard_language() -> Option<String> {
     None
+}
+
+/// Which Option (Alt) keys are down, left and right, in the key being
+/// handled, where this platform says; neither where it does not.
+#[cfg(target_os = "macos")]
+pub(crate) use mac_keys::option_sides;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn option_sides() -> (bool, bool) {
+    (false, false)
 }
 
 #[cfg(test)]

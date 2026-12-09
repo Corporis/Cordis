@@ -5,7 +5,7 @@
 //! On the main thread, as the Mac platform must be, so not a test.
 //!
 //! What is drawn is the app's own: the chrome on the default theme's
-//! background (`themed_ink`), and sample hosts that name nobody's machine.
+//! background (`crate::theme`), and sample hosts that name nobody's machine.
 //! Beside the PNGs, `tokens.json` is the chrome's colours and metrics as the
 //! code has them, for a design file to be checked against. Nothing here
 //! reads this Mac's hosts, keys or settings unless `CORDIS_SNAPSHOT_LIBRARY`
@@ -14,6 +14,11 @@
 //! The workspace is also drawn at work (`scenes`): terminals with sample
 //! output in them, drawn by the app's own engine and renderer
 //! (`terminal`), in a split tab beside the tmux panel, and a hovered path.
+//! What floats over it is drawn too (`popups`): a dialog of each shape, and
+//! context menus — one with a submenu cascading beside it — in the chrome's
+//! ink, either appearance, and a dialog over another theme. Settings, a
+//! dialog and a menu are drawn once more under each theme (`themes`), all
+//! from the app's tokens as Settings ▸ Appearance sets them.
 //!
 //! `CORDIS_SNAPSHOT_ANSI=<file> CORDIS_SNAPSHOT_ANSI_SIZE=<columns>x<rows>`
 //! draws that file's terminal bytes instead — a `tmux capture-pane -e -p`,
@@ -45,9 +50,11 @@ use crate::settings_extensions::{extension, extensions_page};
 use crate::settings_window::{Draft, page, view};
 
 mod ansi;
+mod popups;
 mod samples;
 mod scenes;
 mod terminal;
+mod themes;
 
 /// Tall enough for the sample's rows and some empty list under them.
 const INSPECTOR_HEIGHT: f32 = 240.0;
@@ -84,6 +91,8 @@ pub(crate) fn pages(out: PathBuf) {
         pages.push(("authorize", host.pushed(Route_::Authorize(id)), None));
     }
     let mut cx = headless();
+    // Settings draws from the app's tokens, as the app sets them.
+    cx.update(|cx| cordis_ui_gpui::AppTokens::set(tokens_for(&terminal_appearance(), true), cx));
     let mut drawn: Vec<(&str, Section, Page)> = pages
         .into_iter()
         .map(|(name, route, draft)| {
@@ -100,11 +109,7 @@ pub(crate) fn pages(out: PathBuf) {
         let window = cx
             .open_window(bounds, |_, cx| {
                 cx.new(|cx| {
-                    let mut view = view(
-                        gpui::WindowAppearance::Dark,
-                        #[cfg(windows)]
-                        cx,
-                    );
+                    let mut view = view(cx);
                     view.selected = index;
                     view.show(page, cx);
                     view
@@ -118,6 +123,8 @@ pub(crate) fn pages(out: PathBuf) {
     workspace(&mut cx, &out);
     inspector(&mut cx, &out);
     scenes::draw(&mut cx, &out);
+    popups::draw(&mut cx, &out);
+    themes::draw(&mut cx, &out);
     tokens(&out);
 }
 
@@ -166,18 +173,52 @@ impl Render for Bare {
     }
 }
 
+/// The appearance drawn: the default, or `CORDIS_SNAPSHOT_THEME`'s theme
+/// and `CORDIS_SNAPSHOT_SCHEME`'s light or dark.
 fn terminal_appearance() -> TerminalAppearance {
     let mut appearance = TerminalAppearance::default();
     if let Ok(theme) = std::env::var("CORDIS_SNAPSHOT_THEME") {
         appearance.theme = cordis_desktop_core::appearance::Theme::parse(&theme);
     }
+    if let Ok(scheme) = std::env::var("CORDIS_SNAPSHOT_SCHEME") {
+        appearance.scheme = cordis_desktop_core::appearance::Scheme::parse(&scheme);
+    }
     appearance
+}
+
+/// A style file to draw under, named by `CORDIS_SNAPSHOT_STYLE`: never
+/// this Mac's own `style.json`. What it gets wrong is said, and left out.
+fn user_style() -> Option<cordis_desktop_core::user_style::UserStyle> {
+    let path = std::env::var_os("CORDIS_SNAPSHOT_STYLE")?;
+    let text = std::fs::read_to_string(&path).expect("CORDIS_SNAPSHOT_STYLE");
+    let (style, issues) = cordis_desktop_core::user_style::parse(&text).expect("style.json");
+    for issue in issues {
+        eprintln!("snapshot: {}: {issue}", std::path::Path::new(&path).display());
+    }
+    Some(style)
+}
+
+/// The app's tokens for `terminal` on a system that is dark or not, as
+/// the app resolves them (`crate::theme`) but reading nothing of this
+/// Mac's: no contrast theme, transparency allowed, and only the style file
+/// `CORDIS_SNAPSHOT_STYLE` names.
+fn tokens_for(terminal: &TerminalAppearance, dark: bool) -> cordis_ui_gpui::Tokens {
+    use cordis_desktop_core::tokens::{System, resolve};
+    let system = System { dark, contrast: None, opaque: false, glass: platform::GLASS };
+    resolve(terminal, &system, user_style().as_ref())
+}
+
+/// Sets the app's style to the drawn appearance, dark or not, as the
+/// workspace sets it: what every window drawn next reads.
+fn draw_in(cx: &mut HeadlessAppContext, dark: bool) {
+    let tokens = tokens_for(&terminal_appearance(), dark);
+    cx.update(|cx| cordis_ui_gpui::AppTokens::set(tokens, cx));
 }
 
 /// The chrome's ink in either appearance, as the app draws it with its
 /// default terminal appearance.
 fn ink(dark: bool) -> cordis_ui_gpui::Ink {
-    crate::workspace::themed_ink(&terminal_appearance(), dark)
+    tokens_for(&terminal_appearance(), dark).chrome
 }
 
 fn appearance(dark: bool) -> gpui::WindowAppearance {
@@ -316,8 +357,9 @@ fn inspector(cx: &mut HeadlessAppContext, out: &std::path::Path) {
             let window = cx
                 .open_window(bounds, |window, cx| {
                     let dark = cordis_ui_gpui::is_dark(window.appearance());
+                    cordis_ui_gpui::AppTokens::set(tokens_for(&terminal_appearance(), dark), cx);
                     let view = cx.new(|cx| {
-                        let mut view = PanelView::new(ink(dark), platform::symbols());
+                        let mut view = PanelView::new(platform::symbols(), cx);
                         view.show(panel, cx);
                         view
                     });
@@ -411,10 +453,10 @@ fn chrome(
     height: f32,
 ) {
     let bounds = size(px(Chrome::WINDOW_WIDTH), px(height));
-    let ink = ink(cordis_ui_gpui::is_dark(appearance));
+    draw_in(cx, cordis_ui_gpui::is_dark(appearance));
     let workspace = cordis_ui::Workspace::mac(Chrome::WINDOW_WIDTH, height);
     let window = cx
-        .open_window(bounds, |_, cx| cx.new(|_| chrome_view(ink, workspace, tabs, hosts)))
+        .open_window(bounds, |_, cx| cx.new(|_| chrome_view(workspace, tabs, hosts)))
         .expect("window");
     capture(cx, window.into(), &out.join(format!("{name}.png")), |_, _| {});
 }
@@ -422,7 +464,6 @@ fn chrome(
 /// The chrome over `workspace` on `localhost`, live, with `tabs`; the host
 /// picker is open when there are hosts to pick.
 fn chrome_view(
-    ink: cordis_ui_gpui::Ink,
     workspace: cordis_ui::Workspace,
     tabs: Vec<cordis_ui::Tab>,
     hosts: Vec<cordis_ui_gpui::HostRow>,
@@ -437,9 +478,6 @@ fn chrome_view(
         hosts,
         presence: cordis_ui_gpui::Presence::Live,
         settings_open: false,
-        ink,
-        glass: false,
-        glass_opacity: 1.0,
         symbols: platform::symbols(),
         mark: None,
         route: None,
@@ -458,6 +496,7 @@ fn chrome_view(
 /// from a screenshot.
 fn tokens(out: &std::path::Path) {
     use cordis_desktop_core::appearance::{self, Theme};
+    use cordis_ui_gpui::controls::{ControlInk, ControlSize};
     let hex = |value: u32| format!("#{value:06X}");
     // An f32 opacity, as written in the code rather than its binary neighbour.
     let alpha = |value: f32| (f64::from(value) * 1000.0).round() / 1000.0;
@@ -474,6 +513,42 @@ fn tokens(out: &std::path::Path) {
             "danger": hex(ink.danger),
         })
     };
+    let controls = |dark: bool| {
+        let c = ControlInk::on_surface(crate::snapshot::ink(dark));
+        let (highlight, on_highlight) = c.highlight();
+        serde_json::json!({
+            "field": hex(c.field), "button": [hex(c.control), alpha(c.control_alpha)],
+            "defaultButton": [hex(highlight), hex(on_highlight)],
+            "destructiveText": hex(c.chrome.danger),
+        })
+    };
+    // Each theme's whole token set, light and dark: the chrome's ink and
+    // Settings' ink derived from it, and the glass.
+    let themed = |theme: Theme, dark: bool| {
+        let terminal = TerminalAppearance { theme, ..TerminalAppearance::default() };
+        let tokens = tokens_for(&terminal, dark);
+        let chrome = tokens.chrome;
+        let s = tokens.settings;
+        serde_json::json!({
+            "chrome": {
+                "text": [hex(chrome.text), alpha(chrome.text_alpha)],
+                "subtle": [hex(chrome.subtle), alpha(chrome.subtle_alpha)],
+                "separator": [hex(chrome.separator), alpha(chrome.separator_alpha)],
+                "accent": hex(chrome.accent),
+                "surface": hex(chrome.surface),
+            },
+            "settings": {
+                "window": [hex(s.window), alpha(s.window_alpha)],
+                "group": [hex(s.group), alpha(s.group_alpha)],
+                "control": [hex(s.control), alpha(s.control_alpha)],
+                "separator": [hex(s.chrome.separator), alpha(s.chrome.separator_alpha)],
+                "selection": [hex(s.selection), alpha(s.selection_alpha)],
+                "sidebar": alpha(s.sidebar_alpha),
+            },
+            "glass": tokens.glass.map(alpha),
+        })
+    };
+    let per_theme = |theme: Theme| serde_json::json!({ "dark": themed(theme, true), "light": themed(theme, false) });
     let theme = |theme: Theme, dark: bool| {
         let colors = appearance::colors(theme, dark);
         serde_json::json!({
@@ -483,8 +558,25 @@ fn tokens(out: &std::path::Path) {
             "ansi": colors.ansi.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
         })
     };
+    // The style drawn — theme, scheme and style file — in `style.json`'s
+    // own words: what a person's file would say to draw the same.
+    let style = {
+        let face = |dark| {
+            let terminal =
+                TerminalAppearance { scheme: Default::default(), ..terminal_appearance() };
+            tokens_for(&terminal, dark).style
+        };
+        let text = cordis_desktop_core::user_style::template(&face(false), &face(true));
+        serde_json::from_str::<serde_json::Value>(&text).expect("the style's own words")
+    };
     let tokens = serde_json::json!({
+        "style": style,
         "ink": { "dark": ink(true), "light": ink(false) },
+        "tokens": {
+            "classic": per_theme(Theme::Classic),
+            "soft": per_theme(Theme::Soft),
+            "frosted": per_theme(Theme::Frosted),
+        },
         "themes": {
             "soft": { "dark": theme(Theme::Soft, true), "light": theme(Theme::Soft, false) },
             "classic": { "dark": theme(Theme::Classic, true), "light": theme(Theme::Classic, false) },
@@ -507,6 +599,26 @@ fn tokens(out: &std::path::Path) {
                       Chrome::SPACE_GROUP, Chrome::SPACE_INSET],
         },
         "settings": { "window": [settings_metrics::WIDTH, settings_metrics::HEIGHT] },
+        "controls": {
+            "mac": [ControlSize::MAC.height, ControlSize::MAC.radius],
+            "phone": [ControlSize::PHONE.height, ControlSize::PHONE.radius],
+            "ring": cordis_ui_gpui::controls::RING,
+            "buttonMinWidth": cordis_ui_gpui::controls::BUTTON_MIN_WIDTH,
+            "dark": controls(true), "light": controls(false),
+        },
+        "dialog": {
+            "width": Chrome::DIALOG_WIDTH, "icon": Chrome::DIALOG_ICON,
+            "inset": Chrome::DIALOG_INSET, "radius": Chrome::POPOVER_RADIUS,
+        },
+        "menu": {
+            "radius": Chrome::POPOVER_RADIUS, "padding": Chrome::MENU_PADDING, "row": Chrome::MENU_ROW,
+            "text": Chrome::MENU_TEXT, "inset": [Chrome::MENU_TEXT_INSET, Chrome::MENU_TRAILING_INSET],
+            "highlight": [Chrome::MENU_HIGHLIGHT_INSET, Chrome::MENU_HIGHLIGHT_RADIUS],
+            "separator": [Chrome::MENU_SEPARATOR, Chrome::MENU_SEPARATOR_INSET],
+            "columns": { "check": Chrome::MENU_CHECK, "submenu": Chrome::MENU_SUBMENU,
+                         "shortcutGap": Chrome::MENU_SHORTCUT_GAP },
+            "cascadeOverlap": Chrome::MENU_CASCADE_OVERLAP,
+        },
     });
     let text = serde_json::to_string_pretty(&tokens).expect("tokens");
     std::fs::write(out.join("tokens.json"), text + "\n").expect("tokens.json");

@@ -182,6 +182,8 @@ pub enum MeterTone {
     Working,
     Failed,
     Paused,
+    /// Files pasted into the terminal, on their way to where its shell runs.
+    Sending,
 }
 
 impl Tab {

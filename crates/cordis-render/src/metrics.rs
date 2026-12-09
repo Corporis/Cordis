@@ -14,7 +14,8 @@ pub struct FontMetrics {
     pub size: f32,
     /// Integer cell width. Columns are this far apart, always.
     pub cell_width: f32,
-    /// Row pitch, rounded up so a line box always fits its glyphs.
+    /// Row pitch: the primary face's ascent, descent and line gap, rounded
+    /// to whole pixels, so a row edge is a pixel edge.
     pub line_height: f32,
     /// What one column costs the font, before it is spaced to `cell_width`.
     narrow_advance: f32,
@@ -23,6 +24,38 @@ pub struct FontMetrics {
     /// and assuming twice the Latin one misplaces every character after the
     /// first.
     wide_advance: f32,
+    /// Where the row's text, its underline and its strike sit, from the
+    /// top of the row, in whole pixels.
+    lines: Lines,
+}
+
+/// The primary face's lines across a row, from its top, in whole pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Lines {
+    pub(crate) baseline: f32,
+    /// The top of an underline, and how thick it is.
+    pub(crate) underline: f32,
+    pub(crate) underline_thickness: f32,
+    /// The top of a strike, and how thick it is.
+    pub(crate) strike: f32,
+    pub(crate) strike_thickness: f32,
+}
+
+impl Lines {
+    /// What a face that says nothing gets: the baseline at four fifths of
+    /// the row, the underline just under it, the strike through the middle
+    /// of a lower-case letter.
+    fn assumed(size: f32, line_height: f32) -> Self {
+        let thickness = (size / 14.0).round().max(1.0);
+        let baseline = (line_height * 0.8).round();
+        Self {
+            baseline,
+            underline: (baseline + (size * 0.08).round().max(1.0)).min(line_height - thickness),
+            underline_thickness: thickness,
+            strike: (baseline - (size * 0.3).round()).max(0.0),
+            strike_thickness: thickness,
+        }
+    }
 }
 
 impl FontMetrics {
@@ -40,7 +73,55 @@ impl FontMetrics {
         // Nearest, not up: rounding up added most of a point per column at
         // 13pt, and the text then had to be stretched by that much to keep up.
         let cell_width = narrow_advance.round().max(1.0);
-        Self { size, cell_width, line_height: line_height.max(1.0), narrow_advance, wide_advance }
+        let line_height = line_height.round().max(1.0);
+        Self {
+            size,
+            cell_width,
+            line_height,
+            narrow_advance,
+            wide_advance,
+            lines: Lines::assumed(size, line_height),
+        }
+    }
+
+    /// Metrics whose rows come from a face's own vertical metrics, in pixels
+    /// at `size`: its ascent and descent, its line gap, and its underline
+    /// and strike as (top below the baseline, thickness) pairs where it
+    /// gives them. The text sits in the middle of the row.
+    pub(crate) fn from_face(
+        size: f32,
+        (narrow_advance, wide_advance): (f32, f32),
+        (ascent, descent, gap): (f32, f32, f32),
+        underline: Option<(f32, f32)>,
+        strike: Option<(f32, f32)>,
+    ) -> Self {
+        let mut metrics =
+            Self::from_advances(size, narrow_advance, wide_advance, ascent + descent + gap);
+        let height = metrics.line_height;
+        let baseline = ((height - ascent - descent) / 2.0 + ascent).round().clamp(1.0, height);
+        let assumed = Lines::assumed(size, height);
+        let line = |given: Option<(f32, f32)>, fallback: (f32, f32)| {
+            let (offset, thickness) = given.unwrap_or(fallback);
+            let thickness = thickness.round().clamp(1.0, height);
+            ((baseline + offset).round().clamp(0.0, height - thickness), thickness)
+        };
+        let (underline, underline_thickness) =
+            line(underline, (assumed.underline - assumed.baseline, assumed.underline_thickness));
+        let (strike, strike_thickness) =
+            line(strike, (assumed.strike - assumed.baseline, assumed.strike_thickness));
+        metrics.lines =
+            Lines { baseline, underline, underline_thickness, strike, strike_thickness };
+        metrics
+    }
+
+    pub(crate) fn lines(&self) -> Lines {
+        self.lines
+    }
+
+    /// From a row's top to its baseline, in whole pixels: what a
+    /// [`crate::TextRun`] is drawn on.
+    pub fn baseline(&self) -> f32 {
+        self.lines.baseline
     }
 
     /// The font's own advance for a one-column and a two-column character.

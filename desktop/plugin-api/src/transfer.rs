@@ -12,6 +12,9 @@ type Stop = Box<dyn FnOnce() + Send>;
 #[derive(Default)]
 pub struct Transfer {
     done: AtomicU64,
+    /// What the host found it has to do, when only it can know: how many
+    /// things a removal takes. Zero until then.
+    total: AtomicU64,
     stopped: AtomicBool,
     stop: Mutex<Option<Stop>>,
 }
@@ -29,6 +32,17 @@ impl Transfer {
     /// The bytes copied so far.
     pub fn done(&self) -> u64 {
         self.done.load(Ordering::SeqCst)
+    }
+
+    /// The host found the work is `total` long: a removal counts the
+    /// things under what it removes before it starts.
+    pub fn expect(&self, total: u64) {
+        self.total.store(total, Ordering::SeqCst);
+    }
+
+    /// What [`Self::expect`] said, if it has.
+    pub fn total(&self) -> Option<u64> {
+        Some(self.total.load(Ordering::SeqCst)).filter(|total| *total > 0)
     }
 
     /// The person's Stop. What [`Self::when_stopped`] left runs now.

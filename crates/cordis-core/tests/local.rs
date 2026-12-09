@@ -160,6 +160,28 @@ async fn a_local_session_leases_a_connection_of_its_own() {
     assert_eq!(captured.text(), "hello");
 }
 
+/// A command run beside the shell gets the variables the shell was given:
+/// an app the Finder opened has no `LANG`, and `tmux list-sessions` without
+/// one prints a session named 开发 as `____`.
+#[tokio::test]
+async fn a_leased_command_runs_with_the_shells_environment() {
+    let session =
+        Local::running(Command::new("/bin/sh").arg("-c").arg("exit 0").env("CORDIS_PROBE", "开发"))
+            .open()
+            .await
+            .expect("a local shell");
+    let connection = session.connection().expect("a local session leases a connection");
+
+    let captured =
+        connection.execute("printf %s \"$CORDIS_PROBE\"").await.expect("the command should run");
+    assert_eq!(captured.text(), "开发");
+
+    let mut channel = connection.open("printf %s \"$CORDIS_PROBE\"").await.expect("it starts");
+    let read = channel.read().await.expect("it answers").expect("and not at its end");
+    assert_eq!(String::from_utf8_lossy(&read), "开发");
+    channel.close().await;
+}
+
 /// What a control protocol needs, and the reason it is not a [`Producer`]:
 /// no pseudo-terminal, so nothing is echoed back and no line ending is
 /// rewritten on the way through.

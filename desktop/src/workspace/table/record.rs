@@ -46,6 +46,8 @@ pub(crate) struct Attention {
     /// chip says so, and further bells are not notified again.
     pub(crate) waiting: bool,
     pub(crate) progress: Option<cordis_core::terminal::Progress>,
+    /// Files pasted here on their way to the far side: the percent sent.
+    pub(crate) sending: Option<u8>,
 }
 
 impl Terminal {

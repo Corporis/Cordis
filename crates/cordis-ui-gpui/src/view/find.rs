@@ -7,7 +7,7 @@ use gpui::{ClickEvent, Context, Entity, Stateful, Subscription, Window, div, pre
 
 use super::{ChromeEvent, ChromeView};
 use crate::editing::Op;
-use crate::field::{FieldEvent, FormStyle, TextField};
+use crate::field::{FieldEvent, FormStyle, Prompt, TextField};
 use crate::icons::{Style, icon};
 use crate::paint::{detail_width, hit, named, tip};
 
@@ -80,18 +80,16 @@ impl ChromeView {
             });
             return;
         }
-        let ink = self.ink;
         // A search's field: it reports as it is typed, and stays when the
         // terminal takes the keyboard back.
         let style = FormStyle {
             placeholder: String::new(),
             secure: false,
-            subtle: ink.subtle,
-            subtle_alpha: ink.subtle_alpha,
+            prompt: Prompt::Subtle,
             leading: true,
         };
         let field = cx.new(|cx| {
-            let mut field = TextField::form(seed, style, ink.text, ink.accent, cx);
+            let mut field = TextField::form(seed, style, cx);
             field.apply(Op::SelectAll, cx);
             field
         });
@@ -140,7 +138,7 @@ pub(super) fn find_bar(
     layout: Option<FindLayout>,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     let symbols = view.symbols.as_deref();
     let count = finding.count_label();
     let button_width = layout.map_or(Chrome::ICON, |layout| layout.button);
@@ -189,6 +187,7 @@ pub(super) fn find_bar(
                 cx.emit(ChromeEvent::FindEnded);
                 cx.notify();
             }),
+            cx,
         ))
 }
 
@@ -211,6 +210,7 @@ fn step(
             cx.stop_propagation();
             cx.emit(ChromeEvent::FindStep { older });
         }),
+        cx,
     )
 }
 
@@ -221,8 +221,9 @@ fn button(
     name: &'static str,
     (width, height): (f32, f32),
     click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
 ) -> Stateful<gpui::Div> {
-    let ink = view.chrome_ink();
+    let ink = view.chrome_ink(cx);
     hit(id, id, false, ink, click)
         .aria_label(name)
         .tooltip(tip(name, ink))

@@ -32,7 +32,13 @@ impl Placement {
     /// stays on a pixel edge. Across, spare pixels split around the inset.
     /// Down, the grid rests on the bottom edge.
     pub fn origin(&self, grid_width: f32, grid_height: f32) -> (f32, f32) {
-        (centred(self.width, grid_width, self.inset), rested(self.height, grid_height))
+        // A margin given in points is a fraction of a pixel at most scales,
+        // and so is a row: rounded here, a figure drawn in whole pixels on
+        // the grid and the cell background beside it cover the same pixels.
+        (
+            centred(self.width, grid_width, self.inset).round(),
+            rested(self.height, grid_height).round(),
+        )
     }
 }
 
@@ -201,6 +207,15 @@ mod tests {
         assert_eq!(rested(10.0, 20.0), 0.0);
         let placement = Placement { inset: 10.0, width: 120.0, height: 40.0 };
         assert_eq!(placement.origin(100.0, 20.0), (10.0, 20.0));
+    }
+
+    /// A margin of 3.5 points and rows of a fractional height still put
+    /// the grid's corner on a pixel.
+    #[test]
+    fn the_grid_starts_on_a_whole_pixel() {
+        let placement = Placement { inset: 3.5, width: 200.0, height: 260.0 };
+        let (x, y) = placement.origin(192.0, 7.0 * 31.2);
+        assert_eq!((x, y), (x.round(), y.round()));
     }
 
     #[test]

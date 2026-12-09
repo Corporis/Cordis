@@ -23,7 +23,7 @@ pub(super) fn row(
         }
         Row::Value { label, value } => labelled(view, label)
             .child(
-                div().min_w(px(0.0)).text_color(view.secondary()).truncate().child(value.clone()),
+                div().min_w(px(0.0)).text_color(view.secondary(cx)).truncate().child(value.clone()),
             )
             .into_any_element(),
         Row::Press { id, label, value } => {
@@ -37,7 +37,7 @@ pub(super) fn row(
                 .child(
                     div()
                         .min_w(px(0.0))
-                        .text_color(view.secondary())
+                        .text_color(view.secondary(cx))
                         .truncate()
                         .child(value.clone()),
                 )
@@ -91,9 +91,10 @@ pub(super) fn row(
         }
         Row::Shortcut { title, slots, reset } => shortcut(view, title, slots, reset.as_deref(), cx),
         // Notes are drawn under the card; one that reaches here stands alone.
-        Row::Note { text, tone } => {
-            line(view.metrics()).text_color(view.tone(*tone)).child(text.clone()).into_any_element()
-        }
+        Row::Note { text, tone } => line(view.metrics())
+            .text_color(view.tone(*tone, cx))
+            .child(text.clone())
+            .into_any_element(),
     }
 }
 
@@ -116,7 +117,7 @@ fn link(
     help: Option<&str>,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let key = format!("link-{id}");
     let focus = view.focus_handle(&key, cx);
     let event = link_event(id);
@@ -132,7 +133,11 @@ fn link(
             let (rgb, alpha) = ink.chrome.tone(tone);
             view.symbol(which, rgb, alpha)
         }))
-        .child(view.symbol(Icon::ChevronRight, ink.chrome.subtle, ink.chrome.subtle_alpha * 0.8))
+        .child(view.symbol(
+            Icon::ChevronRight,
+            ink.chrome.subtle,
+            ink.chrome.subtle_alpha * Chrome::MARK_OPACITY,
+        ))
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(click.clone())));
     if let Some(help) = help {
         link = link.tooltip(tip(help.to_owned(), ink.chrome));
@@ -150,7 +155,9 @@ fn actions_row(
     let buttons: Vec<AnyElement> =
         actions.iter().map(|action| icon_button(view, action, cx)).collect();
     labelled(view, label)
-        .child(div().min_w(px(0.0)).text_color(view.secondary()).truncate().child(value.to_owned()))
+        .child(
+            div().min_w(px(0.0)).text_color(view.secondary(cx)).truncate().child(value.to_owned()),
+        )
         .child(div().flex_none().flex().flex_row().children(buttons))
         .into_any_element()
 }
@@ -180,7 +187,7 @@ fn detail_row(
                     div()
                         .font_family(MONO_FONT)
                         .text_size(px(Chrome::DETAIL))
-                        .text_color(view.secondary())
+                        .text_color(view.secondary(cx))
                         .child(detail.to_owned()),
                 ),
         )
@@ -198,7 +205,7 @@ fn toggle(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let m = view.metrics();
-    let ink = view.ink;
+    let ink = view.ink(cx);
     let key = format!("toggle-{id}");
     let focus = view.focus_handle(&key, cx);
     let event = SettingsEvent::Toggled(id.to_owned(), !on);

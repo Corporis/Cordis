@@ -108,6 +108,9 @@ link=()
 [[ -n "$DEVICE" ]] || link=(-- -C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$entitlements")
 IPHONEOS_DEPLOYMENT_TARGET="$MINIMUM" cargo rustc "${flags[@]}" ${link[@]+"${link[@]}"}
 cp "${CARGO_TARGET_DIR:-target}/$target/$CONFIG/cordis-desktop" "$APP/cordis-desktop"
+# The licence of the font the renderer compiles in (Symbols Nerd Font Mono:
+# MIT, and its icon sets' CC BY 4.0 and OFL), which travel with the binary.
+cp crates/cordis-render/fonts/SymbolsNerdFontMono-LICENSE.md "$APP/"
 
 # The Apple services (`apple/`): the same Swift library the Mac loads, built
 # for this platform, in the flat bundle's Frameworks.
@@ -232,6 +235,7 @@ fi
 
 plutil -lint "$APP/Info.plist"
 test -s "$APP/Assets.car"
+test -s "$APP/SymbolsNerdFontMono-LICENSE.md"
 codesign --verify --deep --strict "$APP"
 
 destination="$output_dir/Cordis-iOS.app"

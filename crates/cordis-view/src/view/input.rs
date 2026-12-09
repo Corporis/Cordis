@@ -7,10 +7,10 @@
 
 use std::ops::Range;
 
-use cordis_core::terminal::{Input, Key, Modifiers};
+use cordis_core::terminal::{Input, Key, KeyAction, Modifiers};
 use gpui::{
-    Bounds, Context, EntityInputHandler, KeyDownEvent, Keystroke, Pixels, UTF16Selection, Window,
-    point, px, size,
+    Bounds, Context, EntityInputHandler, KeyDownEvent, KeyUpEvent, Keystroke, Pixels,
+    UTF16Selection, Window, point, px, size,
 };
 
 use super::TerminalView;
@@ -31,9 +31,42 @@ impl TerminalView {
         if route_native_text(event, prefers_native_text(event), &mut self.native_text_pending) {
             return;
         }
-        if let Some(input) = keys::input(stroke(&event.keystroke)) {
+        let action = if event.is_held { KeyAction::Repeat } else { KeyAction::Press };
+        if let Some(input) = keys::input(stroke(&event.keystroke, action), self.option_as_meta) {
             self.type_input(input, cx);
             cx.stop_propagation();
+        }
+    }
+
+    /// A key coming up: news only to a program that asked the Kitty
+    /// protocol to report releases, and nothing on the wire otherwise.
+    pub(super) fn key_up(
+        &mut self,
+        event: &KeyUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stroke = stroke(&event.keystroke, KeyAction::Release);
+        if let Some(input) = keys::input(stroke, self.option_as_meta) {
+            self.type_input(input, cx);
+        }
+    }
+
+    /// A modifier key going down or up, while this view has the keyboard:
+    /// a key of its own to a program that asked for every key.
+    pub(super) fn modifier_keys(
+        &mut self,
+        held: gpui::Modifiers,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Modifiers { shift: held.shift, alt: held.alt, control: held.control };
+        let before = std::mem::replace(&mut self.held, now);
+        if !self.focus.is_focused(window) {
+            return;
+        }
+        for input in keys::modifier_keys(before, now) {
+            self.type_input(input, cx);
         }
     }
 
@@ -292,15 +325,20 @@ impl EntityInputHandler for TerminalView {
 }
 
 /// The key as the terminal encodes it.
-fn stroke(keystroke: &Keystroke) -> Stroke<'_> {
+fn stroke(keystroke: &Keystroke, action: KeyAction) -> Stroke<'_> {
     let modifiers = keystroke.modifiers;
+    let (left_alt, right_alt) =
+        if modifiers.alt { crate::platform::option_sides() } else { (false, false) };
     Stroke {
         key: &keystroke.key,
         key_char: keystroke.key_char.as_deref(),
         shift: modifiers.shift,
         alt: modifiers.alt,
+        left_alt,
+        right_alt,
         control: modifiers.control,
         platform: modifiers.platform,
+        action,
     }
 }
 
@@ -373,10 +411,12 @@ mod tests {
 
     #[test]
     fn a_keystroke_maps_as_the_terminal_encodes_it() {
+        let meta = keys::OptionAsMeta::BOTH;
         let keystroke = Keystroke::parse("ctrl-c").unwrap();
-        let input = keys::input(stroke(&keystroke)).unwrap();
-        assert!(matches!(input, Input::Key { modifiers: Modifiers { control: true, .. }, .. }));
-        assert!(keys::input(stroke(&Keystroke::parse("cmd-v").unwrap())).is_none());
+        let input = keys::input(stroke(&keystroke, KeyAction::Press), meta).unwrap();
+        assert!(matches!(input, Input::Key(event) if event.modifiers.control));
+        let paste = Keystroke::parse("cmd-v").unwrap();
+        assert!(keys::input(stroke(&paste, KeyAction::Press), meta).is_none());
     }
 
     #[cfg(windows)]

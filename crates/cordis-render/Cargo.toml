@@ -21,6 +21,11 @@ diagnostics = []
 [dependencies]
 wgpu = { workspace = true }
 glyphon = { workspace = true }
+# The copy glyphon brings, with its word cache on: each word is shaped once
+# for the font system every renderer shares, its fallback faces with it. A
+# character the primary face lacks otherwise sends every row that holds it
+# through a search of every installed face, each time the row changes.
+cosmic-text = { version = "0.19", default-features = false, features = ["shape-run-cache"] }
 bytemuck = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
@@ -30,6 +35,9 @@ unicode-segmentation = "1.12"
 unicode-script = "0.5"
 sha2 = "0.11"
 ttf-parser = "0.25"
+# The reader's languages, which Han forms are drawn for. Already in the graph
+# through cosmic-text.
+sys-locale = "0.3"
 
 # An iPhone's fonts are found through CoreText (`ios_fonts`): fontdb looks
 # for them where Linux keeps its own.

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use cordis_ui::{Chrome, Workspace};
-use cordis_ui_gpui::{Assets, ChromeView, Ink};
+use cordis_ui_gpui::{Assets, ChromeView};
 use gpui::{
     App, Bounds, Context, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind,
     WindowOptions, point, prelude::*, px, size,
@@ -67,18 +67,24 @@ pub fn run(
         // The scene delegate exists by now: an export to the running app.
         platform::catch_activities();
         let _ = platform::apple_service(&serde_json::json!({"action":"state"}));
-        crate::pane::apply_window_look(
-            cordis_desktop_core::quick::Preferences::load().terminal,
-            None,
-            cx,
-        );
+        let terminal = cordis_desktop_core::quick::Preferences::load().terminal;
+        crate::pane::apply_window_look(terminal, None, cx);
+        // The person's style file, and the app's style before any window
+        // exists: what the first window, and anything opened before the
+        // workspace resolves its own, draw in.
+        let problem = crate::theme::reload_user_style(cx);
+        let system = crate::pane::system_window_appearance(cx.window_appearance());
+        let tokens = crate::theme::resolve(&terminal, cordis_ui_gpui::is_dark(system), cx);
+        cordis_ui_gpui::AppTokens::set(tokens, cx);
         // A plugin that paints its own inspector draws the panels' symbols.
         cx.set_global(cordis_ui_gpui::PanelSymbols(platform::symbols()));
-        cx.set_global(cordis_ui_gpui::PanelContrast(platform::contrast_ink()));
         // A field keeps a composing keyboard's candidates, as the terminal does.
         cx.set_global(cordis_ui_gpui::Keyboard { composes: cordis_view::composing_keyboard });
         let opened = cx.open_window(options(cx), |window, cx| {
-            let chrome = cx.new(|_| chrome_view(window));
+            let chrome = cx.new(|cx| {
+                cordis_ui_gpui::follow_style(cx);
+                chrome_view()
+            });
             cx.new(|cx| {
                 Desktop::new(
                     chrome,
@@ -100,6 +106,9 @@ pub fn run(
             }
         };
         opened_window(handle, cx);
+        if let Some(dialog) = problem {
+            let _ = handle.update(cx, |this, _, cx| this.tell(dialog, cx));
+        }
         #[cfg(windows)]
         if let Some(destination) = ssh_destination {
             platform::push_command(platform::Command::OpenDestination(destination));
@@ -108,12 +117,8 @@ pub fn run(
     Ok(())
 }
 
-/// The chrome as a new window first draws it.
-fn chrome_view(window: &Window) -> ChromeView {
-    let ink = platform::contrast_ink().unwrap_or_else(|| {
-        Ink::for_appearance(crate::pane::system_window_appearance(window.appearance()))
-    });
-    let glass = crate::pane::glass(cordis_desktop_core::quick::Preferences::load().terminal);
+/// The chrome as a new window first draws it, in the app's `ink`.
+fn chrome_view() -> ChromeView {
     let workspace = if cfg!(windows) { Workspace::windows } else { Workspace::mac };
     ChromeView {
         status_ribbons: Default::default(),
@@ -128,9 +133,6 @@ fn chrome_view(window: &Window) -> ChromeView {
         presence: cordis_ui_gpui::Presence::Idle,
         host_open: false,
         settings_open: false,
-        ink,
-        glass: glass.is_some(),
-        glass_opacity: glass.unwrap_or(1.0),
         symbols: platform::symbols(),
         mark: None,
         route: None,
@@ -185,6 +187,15 @@ fn opened_window(handle: WindowHandle<Desktop>, cx: &mut App) {
 /// The red button and a terminate both ask here. Hide orders the window out,
 /// so closing it does not quit the process. Quit asks before `cx.quit()`.
 fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
+    #[cfg(target_os = "macos")]
+    {
+        // Option as Meta's Automatic follows the layout.
+        let desktop = cx.entity().downgrade();
+        cx.on_keyboard_layout_change(move |cx| {
+            let _ = desktop.update(cx, |this, cx| this.apply_option_key(cx));
+        })
+        .detach();
+    }
     #[cfg(windows)]
     {
         platform::track_workspace(window, cx);
@@ -248,8 +259,40 @@ fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
         this.sync_plugins(cx);
     })
     .detach();
+    // The app's style is the one copy every window reads; a terminal view
+    // is the SDK's and reads no global of the app's, so it is handed its
+    // style whenever that changes.
+    cx.observe_global::<cordis_ui_gpui::AppTokens>(|this, cx| {
+        this.restyle_terminals(cx);
+        cx.notify();
+    })
+    .detach();
+    cx.observe_global::<crate::theme::UserStyleFile>(|this, cx| this.apply_ink(cx)).detach();
     listen_for_commands(window, cx);
     poll_apple(window, cx);
+    watch_user_style(window, cx);
+}
+
+/// How often `style.json` is looked at: a save shows within this.
+const USER_STYLE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// `style.json` is read again whenever it is saved, and the app repaints
+/// in it; what could not be applied is said once, over this window.
+fn watch_user_style(window: &mut Window, cx: &mut Context<Desktop>) {
+    cx.spawn_in(window, async move |this, cx| {
+        loop {
+            cx.background_executor().timer(USER_STYLE_POLL).await;
+            let alive = this.update(cx, |this, cx| {
+                if let Some(dialog) = crate::theme::reload_user_style(cx) {
+                    this.tell(dialog, cx);
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 /// What the platform asks of the window: quit, a Handoff offer tapped, a notification clicked.
@@ -269,16 +312,13 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                     }
                 }
                 platform::Command::Quit => this.request_quit(window, cx),
+                #[cfg(target_os = "macos")]
+                platform::Command::Settings => this.open_settings(None, cx),
                 #[cfg(windows)]
                 platform::Command::AppearanceChanged => {
                     let opaque_before = platform::opaque_required();
-                    let contrast_before = platform::contrast_ink();
                     if !platform::refresh_appearance() {
                         return;
-                    }
-                    let contrast = platform::contrast_ink();
-                    if contrast != contrast_before {
-                        cx.set_global(cordis_ui_gpui::PanelContrast(contrast));
                     }
                     let appearance = crate::pane::system_window_appearance(window.appearance());
                     this.window_dark = cordis_ui_gpui::is_dark(appearance);
@@ -461,6 +501,8 @@ fn windows_options(
 #[cfg(all(test, windows, feature = "snapshot"))]
 mod tests {
     use super::*;
+    use crate::theme::set_style;
+    use cordis_ui_gpui::Ink;
     use gpui::{Entity, WindowBackgroundAppearance, div, rgb};
 
     #[test]
@@ -487,8 +529,8 @@ mod tests {
                 div()
                     .relative()
                     .size_full()
-                    .bg(rgb(chrome.ink.surface)
-                        .opacity(self.fixed_opacity.unwrap_or(chrome.glass_opacity)))
+                    .bg(rgb(chrome.ink(cx).surface)
+                        .opacity(self.fixed_opacity.unwrap_or(chrome.glass_opacity(cx))))
                     .child(self.chrome.clone())
             }
         }
@@ -512,8 +554,9 @@ mod tests {
                         ..Default::default()
                     },
                     |window, cx| {
-                        let chrome = cx.new(|_| {
-                            let mut view = chrome_view(window);
+                        let chrome = cx.new(|cx| {
+                            cordis_ui_gpui::follow_style(cx);
+                            let mut view = chrome_view();
                             view.workspace = Workspace::windows(620.0, 340.0);
                             view.tabs = vec![cordis_ui::Tab::new("Terminal").selected()];
                             view
@@ -535,16 +578,15 @@ mod tests {
                 ] {
                     window
                         .update(cx, |page, window, cx| {
+                            use cordis_desktop_core::appearance::{Theme, colors};
+                            let ink =
+                                Ink::for_dark(dark).on(colors(Theme::Frosted, dark).background);
+                            set_style(ink, (opacity < 1.0).then_some(opacity), cx);
                             page.chrome.update(cx, |chrome, cx| {
-                                use cordis_desktop_core::appearance::{Theme, colors};
-                                chrome.ink =
-                                    Ink::for_dark(dark).on(colors(Theme::Frosted, dark).background);
                                 chrome.tabs = vec![
                                     cordis_ui::Tab::new("Terminal 1").selected(),
                                     cordis_ui::Tab::new("Build logs"),
                                 ];
-                                chrome.glass = opacity < 1.0;
-                                chrome.glass_opacity = opacity;
                                 cx.notify();
                             });
                             window.set_background_appearance(background);
@@ -572,10 +614,8 @@ mod tests {
                 for (selected, delta) in [(0, -70.0), (5, 70.0)] {
                     window
                         .update(cx, |page, window, cx| {
+                            set_style(Ink::for_dark(true), Some(0.5), cx);
                             page.chrome.update(cx, |chrome, cx| {
-                                chrome.ink = Ink::for_dark(true);
-                                chrome.glass = true;
-                                chrome.glass_opacity = 0.5;
                                 chrome.tabs = (0..6)
                                     .map(|index| {
                                         let mut tab = cordis_ui::Tab::new(format!(
@@ -689,9 +729,8 @@ mod tests {
                         window
                             .update(cx, |page, _, cx| {
                                 page.fixed_opacity = Some(0.5);
+                                set_style(Ink::for_dark(dark), Some(opacity), cx);
                                 page.chrome.update(cx, |chrome, cx| {
-                                    chrome.ink = Ink::for_dark(dark);
-                                    chrome.glass_opacity = opacity;
                                     chrome.tabs = vec![
                                         cordis_ui::Tab::new("A").selected(),
                                         cordis_ui::Tab::new("Review"),

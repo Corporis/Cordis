@@ -309,7 +309,7 @@ mod tests {
                         let _ = cx.update(|window, _| window.remove_window());
                     }).detach();
                     cx.new(|cx| {
-                        let mut settings = crate::settings_window::view(window.appearance(), cx);
+                        let mut settings = crate::settings_window::view(cx);
                         settings.show(opacity_page(60), cx);
                         cx.subscribe(&cx.entity(), move |settings, _, event, cx| {
                             if let SettingsEvent::SetPercentage(id, value) = event

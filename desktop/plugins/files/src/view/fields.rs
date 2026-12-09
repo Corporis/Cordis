@@ -1,7 +1,7 @@
 //! The two fields the browser opens: a row's new name, and find.
 
 use cordis_plugin::text;
-use cordis_ui_gpui::{FieldEvent, FormStyle, Ink, TextField};
+use cordis_ui_gpui::{FieldEvent, FormStyle, Prompt, TextField};
 use gpui::{AppContext as _, Context, Window};
 
 use super::{Editing, FilesView};
@@ -16,16 +16,15 @@ impl FilesView {
     }
 
     pub(super) fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ink = cordis_ui_gpui::panel_ink(window, cx);
         let face = self.inner.face();
-        self.sync_rename(&face, ink, window, cx);
-        self.sync_find(&face, ink, window, cx);
+        self.sync_rename(&face, window, cx);
+        self.sync_find(&face, window, cx);
         cx.notify();
     }
 
     /// A rename opens a field on its row, focused with the name selected.
     /// Return or leaving it renames; Escape leaves the name as it was.
-    fn sync_rename(&mut self, face: &Face, ink: Ink, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_rename(&mut self, face: &Face, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = face.renaming.as_deref();
         if self.rename.as_ref().map(|(path, _)| path.as_str()) == wanted {
             return;
@@ -49,9 +48,7 @@ impl FilesView {
             .entry(&path)
             .map(|entry| text::display(&entry.name))
             .unwrap_or_default();
-        let field = cx.new(|cx| {
-            TextField::new(&name, ink.text, ink.accent, window, cx).with_contrast(ink.contrast)
-        });
+        let field = cx.new(|cx| TextField::new(&name, window, cx));
         let renamed = path.clone();
         let events = cx.subscribe(&field, move |this, _, event: &FieldEvent, _| match event {
             FieldEvent::Submit(name) => this.inner.rename(renamed.clone(), name.clone()),
@@ -63,7 +60,7 @@ impl FilesView {
 
     /// Find opens over the path and takes the keyboard each time it is
     /// asked for; closing it gives the keyboard back to the list.
-    fn sync_find(&mut self, face: &Face, ink: Ink, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_find(&mut self, face: &Face, window: &mut Window, cx: &mut Context<Self>) {
         let Some(query) = face.query.as_deref() else {
             if self.find.take().is_some() {
                 window.focus(&self.focus, cx);
@@ -74,14 +71,11 @@ impl FilesView {
             let style = FormStyle {
                 placeholder: if cfg!(windows) { "Find files…".into() } else { String::new() },
                 secure: false,
-                subtle: ink.subtle,
-                subtle_alpha: ink.subtle_alpha,
+                prompt: Prompt::Subtle,
                 leading: true,
             };
             let field = cx.new(|cx| {
-                TextField::form(query, style, ink.text, ink.accent, cx)
-                    .with_contrast(ink.contrast)
-                    .with_focused_placeholder(cfg!(windows))
+                TextField::form(query, style, cx).with_focused_placeholder(cfg!(windows))
             });
             let events = cx.subscribe(&field, |this, _, event: &FieldEvent, _| match event {
                 FieldEvent::Changed(text) => this.inner.set_query(text),

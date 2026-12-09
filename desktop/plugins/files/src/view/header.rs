@@ -106,7 +106,8 @@ pub(super) fn toolbar(
 }
 
 fn up_glyph(enabled: bool, ink: Ink) -> gpui::Svg {
-    let alpha = if enabled { ink.subtle_alpha } else { ink.subtle_alpha * 0.4 };
+    let alpha =
+        if enabled { ink.subtle_alpha } else { ink.subtle_alpha * Chrome::DISABLED_OPACITY };
     glyph(Icon::ChevronDown)
         .with_transformation(Transformation::rotate(radians(PI)))
         .text_color(color(ink.subtle, alpha))
@@ -146,7 +147,7 @@ pub(super) fn middle(
         Some(field) => div()
             .flex()
             .items_center()
-            .h(px(22.0))
+            .h(px(Chrome::UI_ROW))
             .px(px(Chrome::SPACE_INLINE))
             .capture_key_down(cx.listener(FilesView::find_key_down))
             .gap(px(Chrome::SPACE_TIGHT))
@@ -203,7 +204,7 @@ fn crumbs(
         .flex_none()
         .flex()
         .items_center()
-        .h(px(22.0))
+        .h(px(Chrome::UI_ROW))
         .when(!cfg!(windows), |bar| bar.px(px(Chrome::SPACE_INLINE)))
         .overflow_x_scroll()
         .text_color(color(ink.subtle, ink.subtle_alpha));
@@ -236,7 +237,7 @@ fn crumbs(
                     separator.child(
                         svg()
                             .path(Icon::ChevronRight.path())
-                            .size(px(9.0))
+                            .size(px(Chrome::CRUMB_CHEVRON))
                             .text_color(color(ink.subtle, ink.subtle_alpha)),
                     )
                 } else {
