@@ -21,3 +21,10 @@ pub(crate) fn registry() -> Registry {
     }
     registry
 }
+
+/// The file browser by itself, for a snapshot to mount over a sample
+/// directory: asked for here, so the scene that draws it names no plugin.
+#[cfg(feature = "snapshot")]
+pub(crate) fn file_browser() -> Arc<dyn cordis_plugin::Plugin> {
+    Arc::new(cordis_plugin_files::plugin())
+}
