@@ -32,10 +32,12 @@ pub(crate) struct Drawn {
     pub(crate) cells: Range<usize>,
     pub(crate) font: fontdb::ID,
     pub(crate) glyph: u16,
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) font_size: f32,
     pub(crate) left: f32,
     pub(crate) right: f32,
     /// Where its piece's baseline is, from the row's top.
+    #[cfg(any(target_os = "macos", windows))]
     pub(crate) baseline: f32,
 }
 
@@ -58,9 +60,11 @@ pub(crate) fn drawn(
                     cells: cell_of(start)..cell_of(end - 1) + 1,
                     font: glyph.font_id,
                     glyph: glyph.glyph_id,
+                    #[cfg(any(target_os = "macos", windows))]
                     font_size: glyph.font_size,
                     left: piece.left + glyph.x,
                     right: piece.left + glyph.x + glyph.w,
+                    #[cfg(any(target_os = "macos", windows))]
                     baseline: piece.baseline.unwrap_or(run.baseline),
                 });
             }
