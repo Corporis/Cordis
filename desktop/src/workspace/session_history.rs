@@ -59,6 +59,18 @@ impl History {
 impl Desktop {
     /// What the terminal's next shell starts with: its history's
     /// directory and archive, and the command it was opened to run.
+    /// What `id`'s next remote shell starts with: its history, and a marker
+    /// no other shell has (`shell_tty::MARKER`), kept to find its tty by.
+    pub(crate) fn remote_launch(&mut self, id: PaneId) -> Option<Launch> {
+        let marker = cordis_desktop_core::shell_tty::new_marker();
+        let terminal = self.terminals.get_mut(id)?;
+        terminal.marker = Some(marker.clone());
+        let launch = self.history_launch(id).unwrap_or_else(|| {
+            Launch::new(None, None, self.history.lines, self.history.problem.clone())
+        });
+        Some(launch.marked(marker))
+    }
+
     pub(crate) fn history_launch(&mut self, id: PaneId) -> Option<Launch> {
         let command = self.terminals.get(id).and_then(|terminal| terminal.command.clone());
         let launch = self.recorded_launch(id);
@@ -106,6 +118,7 @@ impl Desktop {
     }
 
     pub(crate) fn persist_history(&mut self) {
+        let _doing = cordis_desktop_core::stall::doing("history");
         #[cfg(windows)]
         if self.plugins.shutting_down {
             return;

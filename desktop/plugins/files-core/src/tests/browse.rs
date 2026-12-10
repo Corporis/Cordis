@@ -239,6 +239,28 @@ fn a_relative_path_is_looked_for_in_the_terminal_s_directory_and_a_miss_is_said_
     assert_eq!(surface.noted.lock().unwrap().len(), 1);
 }
 
+/// A file opened from a link — previewed, or edited — is also shown in
+/// the browser: its folder listed, it selected. Back returns.
+#[test]
+fn a_file_opened_from_a_link_is_shown_in_its_folder() {
+    let (tab, _, _, shelf) = open_on(&["notes.txt"]);
+    shelf.put("/work/results", entry("/work/results", "run.log", FileKind::File, 3));
+    shelf.put("/work/results", entry("/work/results", "other.log", FileKind::File, 3));
+    shelf.body("/work/results/run.log", b"log");
+    let pointed = Pointed { path: "results/run.log".into(), directory: Some("/work".into()) };
+    for action in ["open", "edit"] {
+        block_on(tab.inner.list("/home/a".into()));
+        block_on(tab.inner.perform_now(action, &pointed));
+        assert_eq!(tab.inner.face().directory.as_deref(), Some("/work/results"), "{action}");
+        let selected: Vec<_> =
+            rows(&tab).into_iter().filter(|row| row.selected).map(|row| row.name).collect();
+        assert_eq!(selected, ["run.log"], "{action}");
+        assert!(tab.inner.face().can_go_back, "{action}");
+    }
+    // The preview is still shown once the folder is listed.
+    assert_eq!(tab.inner.face().preview.as_deref(), Some("log"));
+}
+
 /// A path printed by a shell on this machine is shown in Finder or File
 /// Explorer as it is; the inspector does not open for it.
 #[test]

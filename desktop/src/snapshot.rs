@@ -398,15 +398,15 @@ fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
     };
     let hosts = || {
         vec![
-            row(0, "localhost", true, true, false),
+            row(0, "lab", true, true, false),
             row(1, "build", true, false, false),
             row(2, "staging", false, false, true),
-            row(3, "lab", false, false, false),
+            row(3, "gpu", false, false, false),
         ]
     };
     for dark in [true, false] {
         let name = if dark { "picker-dark" } else { "picker-light" };
-        let tabs = vec![Tab::new("localhost").selected()];
+        let tabs = vec![Tab::new("zsh").selected()];
         chrome(cx, out, name, appearance(dark), tabs, hosts(), Chrome::WINDOW_HEIGHT);
     }
 }
@@ -461,7 +461,7 @@ fn chrome(
     capture(cx, window.into(), &out.join(format!("{name}.png")), |_, _| {});
 }
 
-/// The chrome over `workspace` on `localhost`, live, with `tabs`; the host
+/// The chrome over `workspace` on `lab`, live, with `tabs`; the host
 /// picker is open when there are hosts to pick.
 fn chrome_view(
     workspace: cordis_ui::Workspace,
@@ -473,7 +473,7 @@ fn chrome_view(
         workspace,
         tabs,
         tab_scroll: Default::default(),
-        host: "localhost".into(),
+        host: "lab".into(),
         host_open: !hosts.is_empty(),
         hosts,
         presence: cordis_ui_gpui::Presence::Live,
@@ -485,6 +485,7 @@ fn chrome_view(
         finding: None,
         accessories: Vec::new(),
         picker: Default::default(),
+        picker_window: false,
         dragging: Default::default(),
         notes: Default::default(),
         phone: Default::default(),

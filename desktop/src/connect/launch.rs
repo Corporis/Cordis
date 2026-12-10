@@ -14,6 +14,9 @@ pub(crate) struct Launch {
     pub(crate) command: Option<String>,
     archive: Option<PathBuf>,
     lines: Option<u64>,
+    /// This terminal's own value of `shell_tty::MARKER`, which a remote
+    /// shell is started with: how its tty is found among siblings.
+    pub(crate) marker: Option<String>,
     /// Where an archive that would not open is reported.
     problem: Arc<Mutex<Option<String>>>,
 }
@@ -25,7 +28,12 @@ impl Launch {
         lines: Option<u64>,
         problem: Arc<Mutex<Option<String>>>,
     ) -> Self {
-        Self { directory, command: None, archive, lines, problem }
+        Self { directory, command: None, archive, lines, problem, marker: None }
+    }
+
+    /// The same launch, its shell started with `marker`.
+    pub(crate) fn marked(self, marker: String) -> Self {
+        Self { marker: Some(marker), ..self }
     }
 
     /// The archive, opened; `None` without one, or when it would not open,

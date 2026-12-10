@@ -34,9 +34,8 @@ impl Desktop {
         let keystroke = &event.keystroke;
         // The host picker can invoke its displayed shortcuts while its search has focus.
         if !self.has_keyboard(window, cx) {
-            let command = self.bindings.lookup(keystroke);
             #[cfg(windows)]
-            if command == Some(Command::WindowMenu) {
+            if self.bindings.lookup(keystroke) == Some(Command::WindowMenu) {
                 if !event.is_held {
                     platform::show_window_menu(window);
                 }
@@ -44,12 +43,8 @@ impl Desktop {
                 return;
             }
             if self.chrome.read(cx).host_picker_has_focus(window, cx)
-                && let Some(command @ Command::Host(_)) = command
-                && self
-                    .plugin_chord(self.shown(), &crate::commands::key_binding(&event.keystroke))
-                    .is_none()
+                && self.picker_shortcut(keystroke, window, cx)
             {
-                self.perform(command, window, cx);
                 cx.stop_propagation();
             }
             return;
@@ -149,6 +144,24 @@ impl Desktop {
         true
     }
 
+    /// A key typed in the host picker's search: a host's shortcut, shown
+    /// on its row, picks that host. `false` for any other key.
+    pub(crate) fn picker_shortcut(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(command @ Command::Host(_)) = self.bindings.lookup(keystroke) else {
+            return false;
+        };
+        if self.plugin_chord(self.shown(), &crate::commands::key_binding(keystroke)).is_some() {
+            return false;
+        }
+        self.perform(command, window, cx);
+        true
+    }
+
     pub(crate) fn perform(
         &mut self,
         command: Command,
@@ -193,6 +206,7 @@ impl Desktop {
             TextActualSize => self.step_text_size(None, cx),
             Broadcast => self.toggle_broadcast(),
             QuickSelect => self.quick_select(cx),
+            KeepInBackground => self.keep_in_background(cx),
             Settings | ManageHosts | ChangeHost | ConnectSsh | ConnectTunnel | Host(_)
             | Palette | QuickSwitch | QuickTerminal | OpenPath => {
                 self.perform_chrome(command, window, cx)

@@ -242,8 +242,21 @@ password asked before dialling is a dialog too, not a sheet.
 
 A session reads from a `Producer` rather than from SSH, so
 `cordis-local` gives the same `TerminalSession` over a shell on this machine.
-The app lists `localhost` as an ordinary host and opens one at launch; there is
-no kind field, and there should not be one.
+On Windows the app lists `localhost` as an ordinary host and opens one at
+launch; there is no kind field, and there should not be one. A Mac lists
+none, as a phone does (`platform::LOCAL_SHELL`): the Mac app ships through
+the App Store, sandboxed, and a shell there could run none of the person's
+own tools.
+
+The sandbox keeps the Mac app out of the person's home folder, whose path
+comes from the password database, never `$HOME`, which is the container
+(`desktop/core/src/home.rs`). Launch asks for it once — a dialog, then an
+open panel at the home folder — and keeps it as a security-scoped bookmark,
+resolved at every launch (`desktop/core/src/folder_grants.rs`,
+`desktop/src/platform/mac_folders.rs`); a folder a plugin has chosen is kept
+the same way. A no ends quietly: `~/.ssh` is not read, the built-in client
+logs in, and Settings ▸ Identities ▸ SSH Config can still ask. What the app
+keeps for itself stays in the container.
 
 A session also leases a `Connection` — the right to run *another* command where
 its shell is running. SSH answers with a second channel and
@@ -256,7 +269,7 @@ one-time-code seed are equals, and all three travel with that library: what
 one device keeps, the others log in with, and letting go of one here lets go
 of it everywhere. A host with no key gets one from Create SSH Key, and that
 key syncs too. Each secret stays in its device's keychain; the host's record
-carries it — the password and seed as encrypted fields — and nothing logs
+carries it — all three as CloudKit encrypted fields, which only that Apple ID's devices read — and nothing logs
 it. A deleted host takes its secrets out of the keychain; one the keychain
 will not let go of is said in a dialog and tried again with the next change.
 The desktop is the library's one writer (`Decisions/0029`): on a Mac the
@@ -306,8 +319,13 @@ program on the far side rather than a pane drawn here: attaching gives the
 tab's own shell `tmux attach-session`, and the terminal shows what tmux
 draws, its status line and splits included. A tab that is already a client
 — whatever runs inside tmux — is switched with `switch-client`; nothing is
-typed. A remote shell's tty is looked up on its connection, as the Mac
-`ShellTTY` did (`desktop/core/src/shell_tty.rs`), and is that session's alone: a
+typed. A switch made in tmux shows at once: the plugin sets hooks on the
+server that signal a channel a command on the lease waits on
+(`desktop/plugins/tmux/src/listen.rs`), and reads the server's state every
+second only where that cannot be done. A remote shell's tty is looked up
+on its connection, as the Mac `ShellTTY` did
+(`desktop/core/src/shell_tty.rs`) — first by the `LC_CORDIS_SESSION` mark
+each terminal's shell is started with, then by its size — and is that session's alone: a
 redial is another shell on another tty, though an OpenSSH lease has the same
 id. The attach line is typed only at a prompt that is *seen*
 (`Surface::shell_waits`, or the far side's `ps` on its tty). Not knowing —
@@ -395,9 +413,9 @@ taps it is asked whether to connect, and is then a second window on that
 terminal. The Mac is never a host in the library: the phone lists it for
 the run while a terminal is on it (`desktop/core/src/handoff.rs`,
 `desktop/src/handoff.rs`).
-Away from the Mac's network the offer carries its tailnet name, read from
-`tailscale status`, and the tunnel named under Other Devices, which the
-phone falls back to when no address answers (`Decisions/0034`).
+Away from the Mac's network the offer carries the tunnel named under Other
+Devices, which the phone falls back to when the Mac's name does not answer
+(`Decisions/0034`); the sandbox cannot ask Tailscale for a tailnet name.
 
 On a phone a plugin whose light sweeps is a Live Activity
 (`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap

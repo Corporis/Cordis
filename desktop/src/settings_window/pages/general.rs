@@ -195,30 +195,36 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
         groups: vec![
             Group {
                 header: Some("Window".into()),
-                rows: vec![
-                    toggle("open-local", "Open a Local Terminal at Launch", prefs.open_local),
-                    #[cfg(windows)]
-                    Row::Picker {
-                        id: cordis_desktop_core::windows_shell::PICKER.into(),
-                        label: "Local Shell".into(),
-                        value: if prefs.local_shell.available() {
-                            prefs.local_shell.label().into()
-                        } else {
-                            format!("{} (unavailable)", prefs.local_shell.label())
+                // A Mac's sandbox runs no shell of its own (`LOCAL_SHELL`).
+                rows: crate::platform::LOCAL_SHELL
+                    .then(|| {
+                        toggle("open-local", "Open a Local Terminal at Launch", prefs.open_local)
+                    })
+                    .into_iter()
+                    .chain([
+                        #[cfg(windows)]
+                        Row::Picker {
+                            id: cordis_desktop_core::windows_shell::PICKER.into(),
+                            label: "Local Shell".into(),
+                            value: if prefs.local_shell.available() {
+                                prefs.local_shell.label().into()
+                            } else {
+                                format!("{} (unavailable)", prefs.local_shell.label())
+                            },
                         },
-                    },
-                    toggle("always-on-top", "Keep Window on Top", prefs.always_on_top),
-                    Row::Picker {
-                        id: "close-window".into(),
-                        label: "Closing the Window".into(),
-                        value: close_label(prefs.close).into(),
-                    },
-                    Row::Picker {
-                        id: "last-tab".into(),
-                        label: "Closing the Last Tab".into(),
-                        value: last_tab_label(prefs.quit_after_last_tab).into(),
-                    },
-                ],
+                        toggle("always-on-top", "Keep Window on Top", prefs.always_on_top),
+                        Row::Picker {
+                            id: "close-window".into(),
+                            label: "Closing the Window".into(),
+                            value: close_label(prefs.close).into(),
+                        },
+                        Row::Picker {
+                            id: "last-tab".into(),
+                            label: "Closing the Last Tab".into(),
+                            value: last_tab_label(prefs.quit_after_last_tab).into(),
+                        },
+                    ])
+                    .collect(),
             },
             quick_group(shortcut, unregistered, prefs),
         ]
@@ -277,7 +283,7 @@ fn other_devices(prefs: &Preferences) -> Option<Group> {
         on: prefs.handoff,
         help: None,
     }];
-    // Off the Mac's network, a phone tries its tailnet name, then this.
+    // Off the Mac's network, a phone tries this.
     if prefs.handoff {
         rows.push(Row::Field {
             id: HANDOFF_TUNNEL.into(),

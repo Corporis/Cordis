@@ -339,7 +339,8 @@ impl Desktop {
 
     /// `HostEditor.adoptKey`: the key itself is kept, not the path.
     pub(super) fn pick_key(&mut self, cx: &mut Context<Self>) {
-        let start = dirs::home_dir().map(|home| home.join(".ssh")).unwrap_or_default();
+        let start =
+            cordis_desktop_core::home::folder().map(|home| home.join(".ssh")).unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_file(&start) else { return };
             let read = std::fs::read_to_string(&path).map_err(|error| error.to_string());

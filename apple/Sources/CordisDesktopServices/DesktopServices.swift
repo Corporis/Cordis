@@ -202,11 +202,6 @@ private final class DesktopServices {
       return opened
     case "editApplications":
       return NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.compactMap(\.bundleIdentifier)
-    case "focusExternalTerminal":
-      guard let host = request["host"] as? String, host.lowercased() == LocalMachine.name,
-        let terminal = request["terminal"] as? String
-      else { return false }
-      return ExternalTerminal.focus(device: terminal)
     case "advertise":
       try advertise(request)
     case "carbonKey":
@@ -221,6 +216,8 @@ private final class DesktopServices {
     case "liveActivities":
       let activities = request["activities"] as? [[String: Any]] ?? []
       PluginLive.show(activities)
+    case "continuedWork":
+      return ContinuedWork.show(request["work"] as? [[String: Any]] ?? [])
     #endif
     case "library":
       try adopt(request)

@@ -121,6 +121,7 @@ impl Desktop {
             return;
         };
         let (id, lease) = (session.id(), connection.lease_id());
+        let marker = self.terminals.get(pane).and_then(|terminal| terminal.marker.clone());
         // Another terminal's shell on this connection is not this one's,
         // whatever its size.
         let taken: Vec<String> = self
@@ -145,23 +146,32 @@ impl Desktop {
             tokio::time::sleep(SETTLE).await;
             // The first layout resizes the shell after attachment.
             let size = session.size();
-            let tty = find(&connection, (size.columns, size.rows), &taken, reserved).await;
+            let mark = marker.as_deref();
+            let tty = find(&connection, mark, (size.columns, size.rows), &taken, reserved).await;
             ttys.found(pane, id, tty);
         });
     }
 }
 
-/// `ShellTTY.find`: the sibling pty of this size that is no other
-/// terminal's, and without the plugins' panes when size cannot tell. `None` is "not
+/// `ShellTTY.find`: the shell started with `marker`, when the server kept
+/// it; otherwise the sibling pty of this size that is no other terminal's,
+/// and without the plugins' panes when size cannot tell. `None` is "not
 /// known", never a guess.
 async fn find(
     connection: &Connection,
+    marker: Option<&str>,
     (columns, rows): (u16, u16),
     taken: &[String],
     reserved: Vec<BoxFuture<Option<Vec<String>>>>,
 ) -> Option<String> {
-    let listed = connection.execute(shell_tty::LIST_COMMAND).await.ok()?;
-    let found = shell_tty::candidates(&String::from_utf8_lossy(&listed.stdout));
+    let command = marker.and_then(shell_tty::marked_command);
+    let listed =
+        connection.execute(command.as_deref().unwrap_or(shell_tty::LIST_COMMAND)).await.ok()?;
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    if let Some(tty) = shell_tty::marked(&listed) {
+        return Some(tty);
+    }
+    let found = shell_tty::candidates(&listed);
     let found = shell_tty::excluding(&found, taken);
     let mut sizes = Vec::new();
     if let Some(command) = shell_tty::size_command(&found)

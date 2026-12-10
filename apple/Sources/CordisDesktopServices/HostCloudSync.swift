@@ -9,8 +9,8 @@ let syncLog = Logger(subsystem: "Cordis", category: "sync")
 
 /// CloudKit carries the library for this Apple ID: the host, and the private
 /// key, password and one-time-code seed that log into it. Keychain
-/// identifiers stay out of the record. The password and seed are encrypted
-/// fields; none of the three is ever logged.
+/// identifiers stay out of the record. All three are encrypted fields, which
+/// only this Apple ID's devices can read; none of them is ever logged.
 ///
 /// What arrives is handed to the desktop, the library's one writer
 /// (Decisions/0029); what goes up is the desktop's outbox, sent as it is.
@@ -320,7 +320,7 @@ final class HostCloudSync: CKSyncEngineDelegate {
       "deleted": (record["deleted"] as? Int64 ?? 0) != 0,
       "systemFields": Self.systemFields(record).base64EncodedString(),
     ]
-    if let key = record["privateKey"] as? Data { change["privateKey"] = String(data: key, encoding: .utf8) ?? "" }
+    change["privateKey"] = Self.privateKey(in: record)
     change["password"] = Self.secret("password", in: record)
     change["code"] = Self.secret("code", in: record)
     return change
@@ -328,9 +328,30 @@ final class HostCloudSync: CKSyncEngineDelegate {
 
   /// An encrypted field as text: `nil` when the record does not carry it,
   /// `""` when it withdraws it.
-  private static func secret(_ key: String, in record: CKRecord) -> String? {
+  static func secret(_ key: String, in record: CKRecord) -> String? {
     guard let data = record.encryptedValues[key] as? Data else { return nil }
     return String(data: data, encoding: .utf8) ?? ""
+  }
+
+  /// The encrypted field the private key is in. CloudKit will not make a
+  /// plain field encrypted, nor have one name be both, so it is not
+  /// `privateKey`: records written before carry the key in that plain
+  /// field, which is read until the record is next written.
+  static let keyField = "key"
+  static let plainKeyField = "privateKey"
+
+  static func privateKey(in record: CKRecord) -> String? {
+    if let key = secret(keyField, in: record) { return key }
+    guard let plain = record[plainKeyField] as? Data else { return nil }
+    return String(data: plain, encoding: .utf8) ?? ""
+  }
+
+  /// Puts `key` in the record's encrypted field, or, when there is no new
+  /// one, moves a plain one there: the record keeps no key in the clear.
+  static func carry(privateKey key: String?, into record: CKRecord) {
+    guard let key = key ?? privateKey(in: record) else { return }
+    record[plainKeyField] = nil
+    record.encryptedValues[keyField] = Data(key.utf8)
   }
 
   nonisolated func nextRecordZoneChangeBatch(_ context: CKSyncEngine.SendChangesContext,
@@ -354,7 +375,7 @@ final class HostCloudSync: CKSyncEngineDelegate {
         } else { record = CKRecord(recordType: "CordisHost", recordID: id) }
         record["profile"] = Data(entry.profile.utf8)
         record["deleted"] = Int64(entry.deleted ? 1 : 0)
-        if let key = entry.privateKey { record["privateKey"] = Data(key.utf8) }
+        Self.carry(privateKey: entry.privateKey, into: record)
         if let password = entry.password { record.encryptedValues["password"] = Data(password.utf8) }
         if let code = entry.code { record.encryptedValues["code"] = Data(code.utf8) }
         return record

@@ -341,6 +341,13 @@ pub trait Attachment: Send {
         None
     }
 
+    /// Where the program in front of this terminal is working, when this
+    /// attachment knows better than the shell — the pane tmux shows.
+    /// Asked when a plugin asks [`Surface::working_directory`].
+    fn working_directory(&self) -> Option<BoxFuture<Option<String>>> {
+        None
+    }
+
     /// A chosen [`LinkAction`], by the id it carried.
     fn open_link(
         &mut self,
@@ -536,8 +543,15 @@ pub trait Host: Send + Sync {
     }
 
     /// Asks for a folder on this machine, then keeps its path under `key`,
-    /// as [`Host::set`] would. A cancel keeps what was there.
+    /// as [`Host::set`] would, and the host keeps the right to reach it at
+    /// the next launch. A cancel keeps what was there.
     fn choose_folder(&self, _key: &str) {}
+
+    /// The person's home folder on this machine, for naming a local path
+    /// (`~/Downloads`). Not `$HOME`: a sandboxed app's is its container.
+    fn home_folder(&self) -> Option<String> {
+        None
+    }
 
     /// Whether [`Host::quick_look`] can show files here.
     fn can_quick_look(&self) -> bool {
@@ -778,6 +792,18 @@ pub trait Lease: Send + Sync {
 
     /// Runs `command` without a terminal. Output and time are bounded.
     fn execute(&self, command: String) -> BoxFuture<Result<Output, String>>;
+
+    /// [`execute`](Self::execute) for a command that waits on the far side
+    /// for something to happen, given up to `longest` rather than the time
+    /// an answer takes. The command must end itself sooner: one given up
+    /// on may go on running there.
+    fn execute_waiting(
+        &self,
+        command: String,
+        _longest: Duration,
+    ) -> BoxFuture<Result<Output, String>> {
+        self.execute(command)
+    }
 
     /// Listens on `127.0.0.1` here for `port` there. Again for the same
     /// port is the same listener.

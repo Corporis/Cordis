@@ -61,9 +61,11 @@ impl Engine {
 }
 
 /// The client that logs in now: Settings ▸ Network's choice, or OpenSSH
-/// when nothing is chosen and this machine has it.
+/// when nothing is chosen and this machine has it. Never OpenSSH while the
+/// home folder may not be read: its configuration, keys and sockets are in
+/// `~/.ssh`.
 pub fn current() -> Engine {
-    if cfg!(windows) {
+    if cfg!(windows) || crate::home::reachable().is_none() {
         return Engine::BuiltIn;
     }
     let saved = crate::network::Network::load().ssh;

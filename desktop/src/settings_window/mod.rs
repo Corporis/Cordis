@@ -406,8 +406,9 @@ impl Desktop {
             let mut page =
                 pages::network_page(&network, &pages::in_use(&network), &cloudflare, &known);
             let program = cordis_core::SshClient::system_program();
-            let openssh =
-                cordis_desktop_core::openssh::available(&program).then_some(program.as_str());
+            let openssh = (cordis_desktop_core::home::reachable().is_some()
+                && cordis_desktop_core::openssh::available(&program))
+            .then_some(program.as_str());
             page.groups.insert(0, pages::ssh_group(&network, openssh));
             return page;
         }
@@ -746,6 +747,7 @@ impl Desktop {
             "cancel" => self.settings_pop(cx),
             "save" => self.save_draft(cx),
             "import" => self.import_config_from_settings(cx),
+            crate::home_access::ALLOW => self.allow_home(cx),
             #[cfg(windows)]
             "ssh-links" => {
                 if let Err(error) = platform::open_ssh_link_settings() {

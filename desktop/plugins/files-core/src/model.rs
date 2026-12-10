@@ -677,9 +677,16 @@ impl Inner {
         match id {
             "download" => self.download(vec![entry]).await,
             "reveal" => self.reveal(entry).await,
-            "edit" if entry.kind == FileKind::File => self.edit(entry).await,
             _ if entry.kind == FileKind::Directory => self.reveal(entry).await,
-            _ => self.look(entry).await,
+            // Opened or previewed, the file is shown in its folder too.
+            "edit" if entry.kind == FileKind::File => {
+                self.reveal(entry.clone()).await;
+                self.edit(entry).await;
+            }
+            _ => {
+                self.reveal(entry.clone()).await;
+                self.look(entry).await;
+            }
         }
     }
 

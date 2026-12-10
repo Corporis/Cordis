@@ -1,7 +1,8 @@
 //! The Apple services (`apple/`), loaded from the library the app build
 //! embeds: one JSON entry point, on a Mac and an iPhone alike. A Mac's
-//! bundle keeps it in `Contents/Frameworks`, an iPhone's flat bundle in
-//! `Frameworks` beside the executable.
+//! bundle keeps it in `Contents/Frameworks` as a dylib; an iPhone's flat
+//! bundle keeps it in `Frameworks` beside the executable as a framework,
+//! the only form the App Store takes a library in there.
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -45,12 +46,12 @@ pub(super) fn symbol(name: &CStr) -> Option<*mut c_void> {
 fn library() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok()?;
     let folder = executable.parent()?;
-    let frameworks = if cfg!(target_os = "ios") {
-        folder.join("Frameworks")
+    if cfg!(target_os = "ios") {
+        let framework = folder.join("Frameworks/CordisDesktopServices.framework");
+        Some(framework.join("CordisDesktopServices"))
     } else {
-        folder.parent()?.join("Frameworks")
-    };
-    Some(frameworks.join("libCordisDesktopServices.dylib"))
+        Some(folder.parent()?.join("Frameworks/libCordisDesktopServices.dylib"))
+    }
 }
 
 fn load() -> Option<Services> {

@@ -443,7 +443,7 @@ fn wildcard(pattern: &str, text: &str) -> bool {
 
 /// `~/.ssh/id_ed25519` is a path a person can read; this app has to open it.
 pub fn expand_tilde(path: &str) -> String {
-    let Some(home) = dirs::home_dir() else { return path.to_owned() };
+    let Some(home) = crate::home::folder() else { return path.to_owned() };
     if path == "~" {
         home.to_string_lossy().into_owned()
     } else if let Some(rest) = path.strip_prefix("~/") {
@@ -458,7 +458,7 @@ pub fn abbreviate(path: &str) -> String {
     if path == "~" || path.starts_with("~/") {
         return path.to_owned();
     }
-    let Some(home) = dirs::home_dir() else { return path.to_owned() };
+    let Some(home) = crate::home::folder() else { return path.to_owned() };
     let home = home.to_string_lossy().trim_end_matches('/').to_owned();
     if path == home {
         return "~".to_owned();

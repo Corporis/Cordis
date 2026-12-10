@@ -56,8 +56,8 @@ embed_credential_provider() {
     <key>CFBundleIdentifier</key><string>$CORDIS_PROVIDER_ID</string>
     <key>CFBundleExecutable</key><string>CredentialProvider</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
-    <key>CFBundleShortVersionString</key><string>0.0.0</string>
-    <key>CFBundleVersion</key><string>0</string>
+$(bundle_version_keys)
+$(toolchain_keys "$sdk")
     $minimum
     <key>NSExtension</key>
     <dict>
@@ -75,6 +75,9 @@ embed_credential_provider() {
 </dict>
 </plist>
 PLIST
+  local resources="$contents"
+  [[ "$platform" != macos ]] || resources="$contents/Resources"
+  write_privacy_manifest "$resources" || { rm -rf "$appex"; return 1; }
 
   local application="com.apple.application-identifier" debug="com.apple.security.get-task-allow" sandbox=""
   if [[ "$platform" == ios ]]; then

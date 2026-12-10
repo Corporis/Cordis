@@ -405,15 +405,21 @@ impl Core {
                 self.adopt(chosen);
                 return Ok(());
             }
-            self.hold();
             let command = commands::switch_client(tty, &chosen.id).ok_or(commands::REJECTED)?;
-            sessions::capture(lease.as_ref(), &command).await?;
+            // Shown as chosen at once: the switch is one more round trip,
+            // and the client it moves is known to be this terminal's.
+            self.hold();
+            self.note_shell(Some(tty.to_owned()), Some(chosen.id.clone()));
+            self.adopt(chosen);
+            if let Err(error) = sessions::capture(lease.as_ref(), &command).await {
+                self.hold();
+                self.note_shell(Some(tty.to_owned()), Some(current));
+                return Err(error);
+            }
             if self.is_closed() {
                 return Ok(());
             }
             self.hold();
-            self.note_shell(Some(tty.to_owned()), Some(chosen.id.clone()));
-            self.adopt(chosen);
             if let Some(window) = window {
                 sessions::capture(lease.as_ref(), &commands::select_window(window)).await?;
             }
@@ -500,6 +506,36 @@ mod tests {
     use super::*;
     use crate::fixtures::{info, opened};
     use crate::{Tmux, TmuxTab};
+
+    /// A switch is shown as soon as the client is known to be this
+    /// terminal's; one tmux refuses goes back to what the client shows.
+    #[test]
+    fn a_refused_switch_shows_the_session_the_client_still_has() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let (_, tab) = opened("lab", &host, Some(lease.clone()), Blank::shared());
+        let tty = "/dev/ttys004";
+        let chosen =
+            Session { id: "$2".into(), name: "build".into(), attached: true, windows: vec![] };
+        let switch = commands::switch_client(tty, "$2").unwrap();
+        lease.respond(clients::LIST, "/dev/ttys004|$1\n");
+        let leased: Arc<dyn Lease> = lease.clone();
+
+        lease.fail(&switch, "can't find session: $2");
+        let refused =
+            cordis_plugin::testing::block_on(tab.core.open_on(&leased, tty, &chosen, None));
+        assert_eq!(refused, Err("can't find session: $2".into()));
+        assert_eq!(tab.core.shell_session().as_deref(), Some("$1"));
+
+        let lease = FakeLease::new();
+        lease.respond(clients::LIST, "/dev/ttys004|$1\n");
+        let leased: Arc<dyn Lease> = lease.clone();
+        let switched =
+            cordis_plugin::testing::block_on(tab.core.open_on(&leased, tty, &chosen, None));
+        assert_eq!(switched, Ok(()));
+        assert_eq!(tab.core.shell_session().as_deref(), Some("$2"));
+        assert_eq!(lease.commands(), [clients::LIST, switch.as_str()]);
+    }
 
     /// A terminal that connects attaches its plugins with the lease in hand:
     /// the list is read then, not when the panel is first shown.

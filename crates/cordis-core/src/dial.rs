@@ -172,9 +172,11 @@ impl Route {
 const REACH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// How often a login's link is probed, and how many probes may go
-/// unanswered before it is dead: what both SSH clients are told.
-pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
-pub(crate) const KEEPALIVE_MISSES: usize = 3;
+/// unanswered before it is dead: what both SSH clients are told. A link
+/// that died quietly holds its terminals without output until then, so
+/// this is how long a person waits to be told: half a minute or so.
+pub(crate) const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+pub(crate) const KEEPALIVE_MISSES: usize = 2;
 
 /// How to reach a host and what to become once there.
 ///

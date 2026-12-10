@@ -59,6 +59,10 @@ signing_profile() {
       # The team's wildcard serves a bundle that needs no capability.
       [[ "$granted" == "$team.$bundle" || ( "$needs" == none && "$granted" == "$team.*" ) ]] || continue
       /usr/libexec/PlistBuddy -c "Print :Platform" "$plist" 2>/dev/null | grep -qx " *$wanted" || continue
+      # A development profile, which lists the devices it runs on: an App
+      # Store one, which an export leaves in the same store, lists none and
+      # names a certificate this keychain does not hold.
+      /usr/libexec/PlistBuddy -c "Print :ProvisionedDevices" "$plist" >/dev/null 2>&1 || continue
       if [[ "$needs" == *icloud* ]]; then
         /usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.icloud-container-identifiers" "$plist" 2>/dev/null \
           | grep -qx " *$CORDIS_CLOUD_CONTAINER" || continue
@@ -134,17 +138,61 @@ connected_device() {
   return 1
 }
 
+# mac_sandbox_entitlements <app group>
+#
+# The App Sandbox the Mac app runs in, team-signed or ad hoc alike, so what
+# passes here passes in the Mac App Store build (Decisions/0038): out to the
+# network as a client (SSH, SFTP, iCloud) and as a server (Handoff's port
+# 2223); the person's own ~/.ssh and download folder only once they have
+# chosen them in an open panel, kept as app-scoped bookmarks; ~/Downloads,
+# where a download lands unless they chose elsewhere; and an app group,
+# whose name is the only one a sandboxed app may register a Mach port
+# under — the port a second launch hands its link to (mac_instance.rs).
+mac_sandbox_entitlements() {
+  cat <<PLIST
+    <key>com.apple.security.application-groups</key><array><string>$1</string></array>
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.network.client</key><true/>
+    <key>com.apple.security.network.server</key><true/>
+    <key>com.apple.security.files.user-selected.read-write</key><true/>
+    <key>com.apple.security.files.bookmarks.app-scope</key><true/>
+    <key>com.apple.security.files.downloads.read-write</key><true/>
+PLIST
+}
+
+# mac_helper_entitlements <output>
+#
+# An executable the Mac app starts, inside the app's sandbox: a sandboxed
+# child must be signed to inherit it, with nothing else beside.
+mac_helper_entitlements() {
+  cat > "$1" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key><true/>
+    <key>com.apple.security.inherit</key><true/>
+</dict>
+</plist>
+PLIST
+}
+
 # signing_entitlements <macos|ios> <team> <output> [autofill]
 #
 # What Xcode would sign a development build with, and no more. The CloudKit
 # environment is left to the profile, which makes a development build talk to
 # the development database — the one that accepts a schema as records arrive.
-# `autofill` when the bundle carries the credential provider extension.
+# `autofill` when the bundle carries the credential provider extension. An
+# App Store export re-signs it for distribution: the production database and
+# no get-task-allow (scripts/archive.sh).
 signing_entitlements() {
-  local platform="$1" team="$2" output="$3" autofill="" application debug
+  local platform="$1" team="$2" output="$3" autofill="" application debug sandbox=""
   [[ "${4:-}" != autofill ]] || autofill="<key>$AUTOFILL_ENTITLEMENT</key><true/>"
   case "$platform" in
-    macos) application="com.apple.application-identifier"; debug="com.apple.security.get-task-allow" ;;
+    macos)
+      application="com.apple.application-identifier"; debug="com.apple.security.get-task-allow"
+      sandbox=$(mac_sandbox_entitlements "$team.$CORDIS_BUNDLE_ID")
+      ;;
     ios) application="application-identifier"; debug="get-task-allow" ;;
     *) echo "unknown platform: $platform" >&2; return 2 ;;
   esac
@@ -160,6 +208,7 @@ signing_entitlements() {
     <key>com.apple.developer.icloud-services</key>
     <array><string>CloudKit</string></array>
     $autofill
+$sandbox
     <key>$debug</key><true/>
 </dict>
 </plist>

@@ -27,7 +27,7 @@ use cordis_terminal::{Options, ScreenSize};
 use crate::error::CordisError;
 use crate::local::Local;
 use crate::session::TerminalSession;
-use crate::ssh_client::SshClient;
+use crate::ssh_client::{ROUND_TRIP_BUDGET, SshClient, UNANSWERED_PORT};
 
 /// How much a command run for its answer may produce before it is refused.
 const ANSWER_LIMIT: usize = 1024 * 1024;
@@ -127,6 +127,40 @@ impl Connection {
         match self {
             Self::Remote(session) => session.address(),
             Self::Local(_) | Self::OpenSsh(_) => None,
+        }
+    }
+
+    /// Whether the link still carries a request to the far side and back,
+    /// within a few seconds. A link that died quietly — a laptop asleep, a
+    /// network changed — goes on looking open, and holds every session on
+    /// it without output, until its keepalive gives up on it: `false` is
+    /// that, a request held without a reply. One already closed fails at
+    /// once and says so elsewhere. This machine always answers.
+    pub async fn answers(&self) -> bool {
+        match self {
+            // Refused at once by a server that is there, allowed to forward
+            // or not; a listener there answers just the same.
+            Self::Remote(session) => tokio::time::timeout(
+                ROUND_TRIP_BUDGET,
+                session.direct_tcpip("127.0.0.1", UNANSWERED_PORT),
+            )
+            .await
+            .is_ok(),
+            Self::Local(_) => true,
+            Self::OpenSsh(client) => client.answers().await,
+        }
+    }
+
+    /// Ends the link under every session on it, and each ends as lost:
+    /// what is done with one that no longer [`answers`](Self::answers),
+    /// rather than waiting for its keepalive. This machine's is not a link.
+    pub async fn sever(&self) {
+        match self {
+            Self::Remote(session) => {
+                let _ = tokio::time::timeout(ROUND_TRIP_BUDGET, session.abandon()).await;
+            }
+            Self::Local(_) => {}
+            Self::OpenSsh(client) => client.end_master().await,
         }
     }
 
@@ -283,6 +317,12 @@ impl Connection {
         history: Option<crate::history::HistoryArchive>,
         command: Option<&str>,
     ) -> Result<TerminalSession, ConnectionError> {
+        // A link that died quietly would take the shell and show nothing
+        // until its keepalive gave up. Refused here, the consumer logs in
+        // afresh, and that login replaces it.
+        if !self.answers().await {
+            return Err(ConnectionError::new("the connection does not answer"));
+        }
         match self {
             Self::Remote(session) => {
                 let shell = session

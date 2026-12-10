@@ -44,6 +44,7 @@ pub fn phone_ink(dark: bool, elevated: bool) -> (Ink, PhoneColors) {
         text_alpha,
         subtle_alpha,
         separator_alpha,
+        radius: cordis_ui::Radii::DEFAULT,
         contrast: None,
     };
     let colors = PhoneColors {

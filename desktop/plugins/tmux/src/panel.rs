@@ -211,13 +211,14 @@ mod tests {
 
     #[test]
     /// Hidden, the inspector draws nothing; the list was already being read
-    /// in the background since the tab opened (the watch, then the read).
+    /// in the background since the tab opened (the watch, its listener, then
+    /// the read).
     fn the_inspector_draws_nothing_until_it_is_shown() {
         let host = Arc::new(FakeHost::default());
         let lease = FakeLease::new();
         let (_, mut tab) = opened("lab", &host, Some(Arc::clone(&lease)), Blank::shared());
         assert_eq!(tab.inspector(), Panel::default());
-        assert_eq!(host.spawned.load(Ordering::SeqCst), 2);
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 3);
         tab.shown(true);
         assert!(lease.commands().is_empty());
         assert!(tab.inspector().rows.iter().any(|row| {

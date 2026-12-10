@@ -23,7 +23,7 @@ rustls-platform-verifier = "0.7"
 # A proxy's answer to CONNECT. Already in the graph through tungstenite.
 httparse = "1.10"
 url = "2"
-base64 = "0.22"
+base64 = "0.23"
 
 # Crypto follows cordis-ssh: aws-lc-rs where it builds from cargo alone,
 # ring on Windows until that gate is measured again.

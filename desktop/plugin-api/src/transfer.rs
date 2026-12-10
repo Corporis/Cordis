@@ -12,8 +12,9 @@ type Stop = Box<dyn FnOnce() + Send>;
 #[derive(Default)]
 pub struct Transfer {
     done: AtomicU64,
-    /// What the host found it has to do, when only it can know: how many
-    /// things a removal takes. Zero until then.
+    /// What the work is in all: a copy's size, as the plugin knows it, or
+    /// how many things a removal takes, which only the host can know. Zero
+    /// until either says.
     total: AtomicU64,
     stopped: AtomicBool,
     stop: Mutex<Option<Stop>>,
@@ -34,8 +35,8 @@ impl Transfer {
         self.done.load(Ordering::SeqCst)
     }
 
-    /// The host found the work is `total` long: a removal counts the
-    /// things under what it removes before it starts.
+    /// The work is `total` long: a copy's size, or the things under what a
+    /// removal takes, which the host counts before it starts.
     pub fn expect(&self, total: u64) {
         self.total.store(total, Ordering::SeqCst);
     }

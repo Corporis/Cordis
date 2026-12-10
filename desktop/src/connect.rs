@@ -45,14 +45,18 @@ pub const TERM: &str = "xterm-256color";
 /// graphics backend, so that clients such as Codex enable Kitty graphics,
 /// and the person's language as a UTF-8 locale
 /// (`cordis_desktop_core::locale`). `TERM` still describes the text
-/// capabilities.
-pub(crate) fn environment() -> Vec<(String, String)> {
+/// capabilities. A remote shell's launch adds its marker
+/// (`cordis_desktop_core::shell_tty::MARKER`).
+pub(crate) fn environment(launch: Option<&Launch>) -> Vec<(String, String)> {
     let mut environment = vec![
         ("TERM_PROGRAM".into(), "cordis-ghostty".into()),
         ("COLORTERM".into(), "truecolor".into()),
     ];
     if let Some(lang) = cordis_desktop_core::locale::lang() {
         environment.push(("LANG".into(), lang));
+    }
+    if let Some(marker) = launch.and_then(|launch| launch.marker.clone()) {
+        environment.push((cordis_desktop_core::shell_tty::MARKER.into(), marker));
     }
     environment
 }
@@ -157,7 +161,7 @@ pub fn expired_certificate(host: &Host) -> Option<String> {
 /// The key files offered, by name: the bound `IdentityFile`, or the default
 /// identities for a host that logs in as `ssh` does.
 pub fn key_files(host: &Host) -> Vec<(String, PathBuf)> {
-    let Some(home) = dirs::home_dir() else { return Vec::new() };
+    let Some(home) = cordis_desktop_core::home::folder() else { return Vec::new() };
     let files = match &host.key_path {
         Some(path) => vec![match path.strip_prefix("~/") {
             Some(rest) => home.join(rest),
@@ -224,7 +228,7 @@ pub(crate) fn shell(launch: Option<Launch>) -> Local {
         None => cordis_core::local_shell::Command::login_shell(),
     };
     let command =
-        environment().into_iter().fold(shell, |shell, (key, value)| shell.env(key, value));
+        environment(None).into_iter().fold(shell, |shell, (key, value)| shell.env(key, value));
     let local = Local::running(command)
         .term(TERM)
         .size(first_size())
@@ -374,7 +378,7 @@ async fn built_in(login: Login) -> Result<Dialled, Failure> {
                 .verifier(offer.trust.clone())
                 .route(selected)
                 .term(TERM)
-                .environment(environment())
+                .environment(environment(login.history.as_ref()))
                 .size(first_size())
                 .options(options())
                 .history(history)
@@ -554,9 +558,10 @@ pub(crate) async fn on_lease(
     launch: Option<Launch>,
 ) -> Result<Arc<TerminalSession>, String> {
     let command = launch.as_ref().and_then(|launch| launch.command.clone());
+    let environment = environment(launch.as_ref());
     let history = launch.and_then(Launch::archive);
     connection
-        .shell_recorded(TERM, &environment(), first_size(), options(), history, command.as_deref())
+        .shell_recorded(TERM, &environment, first_size(), options(), history, command.as_deref())
         .await
         .map(Arc::new)
         .map_err(|error| error.to_string())
@@ -585,5 +590,26 @@ mod pin_tests {
         let nodes = Host { hostname: "lumi.csc.fi, uan02.lumi".into(), ..host };
         assert_eq!(pinned(&nodes.at("lumi.csc.fi"), Some(&pin)), Some(address));
         assert_eq!(pinned(&nodes.at("uan02.lumi"), Some(&pin)), None);
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use std::sync::{Arc, Mutex};
+
+    use cordis_desktop_core::shell_tty::{MARKER, new_marker};
+
+    use super::*;
+
+    /// A remote shell is started with its own marker, by which its tty is
+    /// found; a shell here, which names its own pty, with none.
+    #[test]
+    fn a_remote_shell_carries_its_own_marker() {
+        let marker = new_marker();
+        let launch =
+            Launch::new(None, None, None, Arc::new(Mutex::new(None))).marked(marker.clone());
+        let marked = environment(Some(&launch));
+        assert!(marked.contains(&(MARKER.to_owned(), marker)), "{marked:?}");
+        assert!(!environment(None).iter().any(|(name, _)| name == MARKER));
     }
 }

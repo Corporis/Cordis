@@ -34,8 +34,6 @@ pub(crate) struct Serving {
     login: Option<LoginKey>,
     /// The host key a device checks, `SHA256:…`.
     fingerprint: String,
-    /// This Mac's tailnet name, as Tailscale gave it when serving began.
-    tailnet: Option<String>,
     /// One entry per device attached, so two on one terminal count twice.
     taken: Vec<PaneId>,
     /// Which start this is: a listener that arrives after Handoff was turned
@@ -101,11 +99,9 @@ impl Desktop {
                 }
                 Err(_) => return,
             };
-            let tailnet = tailnet_name().await;
             let kept = this.update(cx, |this, cx| match &mut this.devices {
                 Some(serving) if serving.generation == generation => {
                     serving.server = Some(server);
-                    serving.tailnet = tailnet;
                     this.sync(cx);
                     true
                 }
@@ -161,6 +157,7 @@ impl Desktop {
     /// advertised otherwise. Asked on every `sync`,
     /// and handed on only when it changed.
     pub(crate) fn advertise_terminal(&mut self) {
+        let _doing = cordis_desktop_core::stall::doing("handoff");
         if self.devices.is_none() {
             return;
         }
@@ -179,7 +176,6 @@ impl Desktop {
         let machine = self.local_machine()?.to_owned();
         let tunnel = Some(Preferences::load().handoff_tunnel).filter(|tunnel| !tunnel.is_empty());
         Some(Offer {
-            addresses: serving.tailnet.iter().cloned().collect(),
             tunnel,
             name: self.computer_name().unwrap_or_else(|| machine.trim_end_matches(".local").into()),
             machine,
@@ -266,43 +262,13 @@ fn keep_login(offer: &Offer, account: &str) -> Result<(), String> {
 fn pin(offer: &Offer) -> Result<(), String> {
     let Some(path) = known_hosts::pins_path() else { return Ok(()) };
     let pins = known_hosts::load_pins(&path).map_err(|error| error.to_string())?;
-    for address in offer.addresses() {
-        let endpoint = known_hosts::endpoint(&address, offer.port);
-        for old in known_hosts::pins(&pins) {
-            let same = old.algorithm == "ssh-ed25519" && old.fingerprint == offer.host_key;
-            if old.endpoint == endpoint && !same {
-                known_hosts::forget(&path, &old).map_err(|error| error.to_string())?;
-            }
-        }
-        known_hosts::remember(&path, &address, offer.port, "ssh-ed25519", &offer.host_key)
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-/// Where the Tailscale command line is: on the path, or inside the app.
-const TAILSCALE: [&str; 3] = [
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-    "/opt/homebrew/bin/tailscale",
-    "/usr/local/bin/tailscale",
-];
-
-/// This Mac's tailnet name, asked of the Tailscale client here and never
-/// of a server; `None` without Tailscale, or while it is not connected.
-async fn tailnet_name() -> Option<String> {
-    for program in TAILSCALE.iter().filter(|program| std::path::Path::new(program).is_file()) {
-        let asked = tokio::process::Command::new(program)
-            .args(["status", "--json"])
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let Ok(Ok(output)) = tokio::time::timeout(std::time::Duration::from_secs(3), asked).await
-        else {
-            continue;
-        };
-        if output.status.success() {
-            return handoff::tailnet_name(&String::from_utf8_lossy(&output.stdout));
+    let endpoint = known_hosts::endpoint(&offer.machine, offer.port);
+    for old in known_hosts::pins(&pins) {
+        let same = old.algorithm == "ssh-ed25519" && old.fingerprint == offer.host_key;
+        if old.endpoint == endpoint && !same {
+            known_hosts::forget(&path, &old).map_err(|error| error.to_string())?;
         }
     }
-    None
+    known_hosts::remember(&path, &offer.machine, offer.port, "ssh-ed25519", &offer.host_key)
+        .map_err(|error| error.to_string())
 }

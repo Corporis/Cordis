@@ -88,7 +88,16 @@ fn identities_page(library: Option<&Library>) -> Page {
 fn config_group(library: Option<&Library>, hosts: &[Host]) -> Group {
     let location = cordis_desktop_core::config_import::location();
     let path = location.as_ref().map(|p| abbreviate(&p.to_string_lossy())).unwrap_or_default();
-    let mut rows = vec![if library.is_some() {
+    let mut rows = vec![if location.is_none() {
+        // A Mac's sandbox, until the person chooses their home folder.
+        Row::Command {
+            label: "~/.ssh/config".into(),
+            value: String::new(),
+            id: crate::home_access::ALLOW.into(),
+            title: "Allow Access…".into(),
+            destructive: false,
+        }
+    } else if library.is_some() {
         Row::Command {
             label: path,
             value: String::new(),

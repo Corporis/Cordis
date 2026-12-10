@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::hosts::{Host, LOCAL_ID};
-use crate::library::Library;
+use crate::library::{Library, hex};
 use crate::split::{Direction, PaneId, Split};
 
 const CLOSED_LIMIT: usize = 20;
@@ -49,7 +49,7 @@ impl Target {
         Some(Self {
             host: host.to_owned(),
             scope: scope.to_owned(),
-            profile: format!("{:x}", Sha256::digest(profile.to_string().as_bytes())),
+            profile: hex(&Sha256::digest(profile.to_string().as_bytes())),
         })
     }
 }

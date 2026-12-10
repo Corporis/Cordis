@@ -37,7 +37,8 @@ impl Desktop {
     pub(super) fn pick_ssh_client(&mut self, cx: &mut Context<Self>) {
         use cordis_desktop_core::openssh::{self, Engine};
         let network = Network::load();
-        let available = openssh::available(&cordis_core::SshClient::system_program());
+        let available = cordis_desktop_core::home::reachable().is_some()
+            && openssh::available(&cordis_core::SshClient::system_program());
         let current = Engine::chosen(network.ssh, available);
         let entries = Engine::ALL
             .iter()

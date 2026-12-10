@@ -71,6 +71,7 @@ pub(crate) struct Plugins {
     /// The panel the host draws, when the open plugin did not paint its own.
     pub(crate) panel: Entity<PanelView>,
     /// The list a plugin's status contribution hands the host, drawn as a menu.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) menu: Entity<MenuView>,
     /// The plugin's own view, when the open inspector is one it painted.
     pub(crate) drawn: Option<AnyView>,

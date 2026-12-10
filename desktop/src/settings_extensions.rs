@@ -453,7 +453,7 @@ impl Desktop {
 
     /// Settings ▸ Extensions ▸ Install: a package directory, copied in and registered.
     pub(crate) fn pick_installed_plugin(&mut self, cx: &mut Context<Self>) {
-        let start = dirs::home_dir().unwrap_or_default();
+        let start = cordis_desktop_core::home::folder().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_directory(&start) else { return };
             // A package is up to 32 MiB to check and copy: not on the window's thread.
@@ -549,7 +549,7 @@ impl Desktop {
     /// Picks a replacement for this installation; choosing another id changes nothing.
     pub(crate) fn pick_plugin_update(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
-        let start = dirs::home_dir().unwrap_or_default();
+        let start = cordis_desktop_core::home::folder().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_directory(&start) else { return };
             let updated = match cordis_desktop_core::web_plugins::directory() {

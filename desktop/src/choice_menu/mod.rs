@@ -125,7 +125,7 @@ fn rect(bounds: Bounds<Pixels>) -> Rect {
 
 /// A menu's window: a pop-up that keeps the keyboard only when `focus` —
 /// a submenu leaves it with the menu it cascades from.
-fn options(
+pub(crate) fn options(
     bounds: Bounds<Pixels>,
     display: Option<DisplayId>,
     focus: bool,

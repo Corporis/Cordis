@@ -44,5 +44,5 @@ pub use view::note_card_frames;
 pub use view::{
     AccessoryButton, ChromeEvent, ChromeView, Contrast, Dragging, HostAction, HostRow, Ink, Mark,
     MenuItem, Note, Notes, PhoneChrome, PhoneColors, PhoneCommand, Pick, Picker, Presence, Rename,
-    TerminalChoice, TerminalGroup, host_picker_frame, is_dark, notes_frame,
+    TerminalChoice, TerminalGroup, host_picker_frame, host_picker_in_window, is_dark, notes_frame,
 };

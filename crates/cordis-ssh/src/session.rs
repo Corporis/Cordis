@@ -350,9 +350,16 @@ impl Connection {
         key: russh::keys::PrivateKey,
         certificate: russh::keys::Certificate,
     ) -> Result<Step, SshError> {
+        let best_hash = self
+            .handle
+            .best_supported_rsa_hash()
+            .await
+            .map_err(|e| self.farewell.explain(e))?
+            .flatten();
+        let key = russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key), best_hash);
         let result = self
             .handle
-            .authenticate_openssh_cert(user, Arc::new(key), certificate)
+            .authenticate_openssh_cert(user, key, certificate)
             .await
             .map_err(|e| self.farewell.explain(e))?;
         self.concluded(result)
@@ -706,6 +713,13 @@ impl Session {
         channel.request_subsystem(true, name).await?;
         confirm(&mut channel, &format!("the {name} subsystem")).await?;
         Ok(Shell { channel, size: WindowSize::default() })
+    }
+
+    /// Ends the session for everyone holding it, as [`disconnect`](Self::disconnect)
+    /// does for its owner: every channel on it ends. What is done with a
+    /// link found dead, rather than waiting for its keepalive.
+    pub async fn abandon(&self) {
+        let _ = self.handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
     }
 
     /// Ends the session, telling the server why.

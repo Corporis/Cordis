@@ -39,7 +39,7 @@ impl Registration {
     /// What `ssh` is started with so it asks here: the relay, forced even
     /// with no display, and which login it asks for.
     pub(crate) fn environment(&self) -> Result<Vec<(String, String)>, String> {
-        let relay = std::env::current_exe().map_err(|error| error.to_string())?;
+        let relay = relay()?;
         Ok(vec![
             ("SSH_ASKPASS".into(), relay.to_string_lossy().into_owned()),
             ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
@@ -47,6 +47,19 @@ impl Registration {
             (askpass::TOKEN.into(), self.token.clone()),
         ])
     }
+}
+
+/// The relay `ssh` runs: the bundle's `cordis-askpass` beside this
+/// executable, which a sandboxed app needs (`cordis-askpass.rs`); this
+/// executable itself where there is none, as `cargo run` and Windows are.
+fn relay() -> Result<std::path::PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let helper = executable.with_file_name(if cfg!(windows) {
+        "cordis-askpass.exe"
+    } else {
+        "cordis-askpass"
+    });
+    Ok(if helper.is_file() { helper } else { executable })
 }
 
 impl Drop for Registration {

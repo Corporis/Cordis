@@ -13,7 +13,7 @@
 //!   may queue it, rather than straight to the session.
 //! - [`TerminalView::claim_wheel`]: the host may take a wheel, or have it
 //!   reported to the program, before the view scrolls its history.
-//! - [`TerminalView::set_covered`]: what the host draws over the view. The
+//! - [`TerminalView::set_overlays`]: what the host draws over the view. The
 //!   native surface covers GPUI's drawing, so it leaves a hole there.
 //! - [`TerminalView::set_link_tip`]: how the hint over a link looks.
 //! - [`TerminalView::show_note`]: a word by the press, in the hint's card,
@@ -406,21 +406,17 @@ impl TerminalView {
         self.wheel_claim = Some(Box::new(claim));
     }
 
-    /// What the host draws over this view, in window points: the surface
-    /// leaves a hole there, and a link under it is not hovered. Applied
-    /// when the view is next laid out.
-    pub fn set_covered(&mut self, covered: Option<Bounds<Pixels>>) {
-        self.covered.clear();
-        #[cfg(windows)]
-        let covered = covered.map(SurfaceOverlay::from);
-        self.covered.extend(covered);
-    }
-
-    /// What the host paints above this terminal. Windows subtracts the union
-    /// of these rectangles from its native surface.
-    #[cfg(windows)]
+    /// What the host paints above this terminal, in window points: the
+    /// surface leaves a hole under each, and a link under one is not hovered.
+    /// Applied when the view is next laid out.
     pub fn set_overlays(&mut self, overlays: impl IntoIterator<Item = Bounds<Pixels>>) {
+        #[cfg(windows)]
         self.set_surface_overlays(overlays.into_iter().map(SurfaceOverlay::from));
+        #[cfg(not(windows))]
+        {
+            self.covered.clear();
+            self.covered.extend(overlays);
+        }
     }
 
     /// What the Windows surface leaves open beneath the host's overlays.

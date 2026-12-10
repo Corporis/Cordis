@@ -112,6 +112,7 @@ impl Desktop {
             Arc::new(crate::files_shelf::SessionFiles {
                 connection,
                 on_this_machine,
+                in_flight: Arc::clone(&self.background.in_flight),
                 #[cfg(any(target_os = "macos", windows))]
                 editor,
             })

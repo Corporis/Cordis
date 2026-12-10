@@ -20,6 +20,7 @@ use tokio::runtime::Runtime;
 use crate::palette::Palette;
 
 mod attention;
+mod background;
 mod cache_sweep;
 mod chrome_input;
 mod clipboard;
@@ -79,6 +80,8 @@ pub(crate) struct Desktop {
     /// Hosts whose connection went while the app was away: their terminals
     /// reconnect when it is back in front, without asking.
     pub(crate) lost_away: std::collections::HashSet<String>,
+    /// What a phone keeps running while the app is away, and when it was.
+    pub(crate) background: cordis_desktop_core::background::Background,
     /// Logins kept a while after their last terminal closed, by host.
     pub(crate) kept: std::collections::HashMap<String, crate::hosting::kept::Kept>,
     /// The keyboard is guarded: the terminal in front waits at a password
@@ -110,6 +113,9 @@ pub(crate) struct Desktop {
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
+    /// The host picker's own window, while it is open over the terminals.
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) picker_window: Option<crate::picker_window::Shown>,
     #[cfg(windows)]
     pub(crate) tooltip_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) bindings: crate::commands::Bindings,
@@ -160,6 +166,7 @@ impl Desktop {
             refused: Default::default(),
             lost_asking: std::collections::HashSet::new(),
             lost_away: std::collections::HashSet::new(),
+            background: Default::default(),
             kept: std::collections::HashMap::new(),
             guarding: false,
             broadcasting: std::collections::HashSet::new(),
@@ -176,6 +183,8 @@ impl Desktop {
             drag: None,
             focus,
             palette: None,
+            #[cfg(any(target_os = "macos", windows))]
+            picker_window: None,
             #[cfg(windows)]
             tooltip_bounds: None,
             bindings: crate::commands::Bindings::for_app(bindings, cx),
@@ -270,19 +279,22 @@ impl Desktop {
                 cordis_desktop_core::dialog::Dialog::notice(crate::host_library::UNOPENED, problem);
             self.tell(dialog, cx);
         }
-        self.offer_import(cx);
+        self.reach_home(window, cx);
         self.follow_handoff(cx);
         self.sweep_cache_on_a_timer(window, cx);
         self.expire_kept_on_a_timer(window, cx);
+        self.watch_links_on_a_timer(window, cx);
         #[cfg(target_os = "ios")]
         crate::platform::install_pinch(window);
         cx.observe_window_activation(window, |this, window, cx| {
+            crate::stall_watch::set_active(window.is_window_active());
+            let _doing = cordis_desktop_core::stall::doing("window activation");
             this.foreground = window.is_window_active();
             #[cfg(windows)]
             if !this.foreground {
                 this.cancel_plugin_popup_resize(cx);
             }
-            this.keep_sessions();
+            this.note_foreground();
             this.mark_seen();
             this.reconnect_lost_away(window, cx);
             this.sync(cx);
@@ -292,6 +304,7 @@ impl Desktop {
     }
 
     fn chrome_event(&mut self, event: ChromeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let _doing = cordis_desktop_core::stall::doing("chrome event");
         #[cfg(windows)]
         if event == ChromeEvent::AppMenu {
             self.open_application_menu(window, cx);
@@ -423,6 +436,7 @@ impl Desktop {
     /// The one place the chips are worked out (`TerminalLabels`) and handed
     /// to the chrome, which is a separate view and draws from its own copy.
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
+        let _doing = cordis_desktop_core::stall::doing("sync");
         // Every refresh of the list ends here, whoever read it.
         self.release_continued();
         self.leave_missing_hosts();
@@ -432,12 +446,12 @@ impl Desktop {
         #[cfg(not(windows))]
         self.persist_history();
         self.name_terminals(cx);
-        self.keep_sessions();
+        self.keep_working(cx);
         let (mark, presence) = self.status();
         let route = self.route_shown();
         let (rows, ids) = self.host_rows();
         self.picker_ids = ids;
-        let host = self.current_host().display_name();
+        let host = self.listed_current().map(|host| host.display_name()).unwrap_or_default();
         let (commands, new_terminal) = self.phone_commands(mark);
         let groups = self.terminal_groups();
         let syncing = self.syncing();
@@ -642,8 +656,5 @@ impl Desktop {
 }
 
 fn label_home() -> Option<String> {
-    #[cfg(windows)]
-    return dirs::home_dir().and_then(|path| path.into_os_string().into_string().ok());
-    #[cfg(not(windows))]
-    std::env::var("HOME").ok()
+    cordis_desktop_core::home::folder().and_then(|path| path.into_os_string().into_string().ok())
 }

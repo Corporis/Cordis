@@ -235,6 +235,18 @@ impl Core {
         found
     }
 
+    /// Where the pane tmux shows in this terminal is working: the active
+    /// pane of the session its shell is a client of — asked by its tty
+    /// when that is known, since the client may have switched sessions.
+    pub(crate) async fn active_directory(&self, lease: &dyn Lease) -> Option<String> {
+        let session = match self.surface.tty() {
+            Some(tty) => client_of(lease, &tty).await.ok()??,
+            None => self.shell_session()?,
+        };
+        let entries = pane_directories(lease, &session).await?;
+        entries.into_iter().find(|entry| entry.pane.active).map(|entry| entry.directory)
+    }
+
     pub(crate) async fn scroll_pane(&self, pane: &str, held: wheel::Held) {
         let Some(built) = wheel::scroll_command(pane, held.lines) else { return };
         if let Some(rest) = held.lines.checked_sub(built.applied)
@@ -341,6 +353,35 @@ mod tests {
         let state = tab.core.lock();
         assert!(state.lookup, "a stale client is asked about");
         assert_eq!(state.scroll.notches.lines(), -3, "and the wheel is held until it answers");
+    }
+
+    /// The file browser's "where the terminal works", inside tmux: the
+    /// pane tmux shows, not where the shell was when it started tmux.
+    #[test]
+    fn the_working_directory_is_the_active_tmux_pane_s() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let surface = Blank::shared();
+        let (_, tab) = opened("lab", &host, Some(lease.clone()), surface.clone());
+        let layout =
+            "%0|0|0|30|9|0|0|0|0|0|9|top|on|/left\n%1|31|0|49|9|0|0|0|1|0|9|top|on|/right pane\n";
+        let directory = || block_on(tab.working_directory().unwrap());
+        lease.respond(&wheel::directories_command("$1").unwrap(), layout);
+
+        // By its tty: the session its client shows now.
+        lease.respond(clients::LIST, "/dev/ttys004|$1\n");
+        *surface.tty.lock().unwrap() = Some("/dev/ttys004".into());
+        assert_eq!(directory().as_deref(), Some("/right pane"));
+
+        // A shell that is no tmux client: tmux knows nothing of it.
+        lease.respond(clients::LIST, "/dev/ttys009|$1\n");
+        assert_eq!(directory(), None);
+
+        // No tty yet: the session its shell was last seen a client of.
+        *surface.tty.lock().unwrap() = None;
+        assert_eq!(directory(), None);
+        tab.core.lock().shell_session = Some("$1".into());
+        assert_eq!(directory().as_deref(), Some("/right pane"));
     }
 
     #[test]

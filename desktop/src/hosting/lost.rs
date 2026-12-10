@@ -5,9 +5,14 @@
 //! per host at a time, so a sleep that drops ten tabs asks once — and its
 //! Reconnect brings back every terminal of that host that is down. One that
 //! went while the app was away — a phone in a pocket — is not asked about:
-//! its host's terminals reconnect when the app is back in front.
+//! its host's terminals reconnect when the app is back in front. A phone
+//! suspends the app while it is away, so a connection the time away took
+//! is often only found gone once the app is back: one lost just after the
+//! return reconnects the same way (`background::Away`), as does one whose
+//! link was found dead after a sleep or a network change (`watch`).
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cordis_core::{Ending, TerminalSession};
 use cordis_desktop_core::hosts::Host;
@@ -17,6 +22,10 @@ use gpui::{Context, Window};
 
 use super::Stage;
 use crate::workspace::{Desktop, Terminals};
+
+/// How long the terminals found gone just after a return are gathered, so
+/// a host's are reconnected on one login.
+const GATHER: Duration = Duration::from_millis(500);
 
 impl Desktop {
     /// The status bar's Reconnect ("Restart" here): the same terminal again.
@@ -97,6 +106,12 @@ impl Desktop {
                 Some(host) if !self.foreground => {
                     self.lost_away.insert(host);
                 }
+                // Lost to the time away, found just after the return; or
+                // ended here because its link stopped answering (`watch`).
+                Some(host) if self.lost_to_suspension() || self.lost_away.contains(&host) => {
+                    self.lost_away.insert(host);
+                    self.reconnect_lost_away_soon(window, cx);
+                }
                 _ => self.ask_lost(id, reason, window, cx),
             }
         }
@@ -147,6 +162,19 @@ impl Desktop {
         for host in hosts {
             self.reconnect_host(&host, window, cx);
         }
+    }
+
+    /// Whether a connection lost now was taken by the app's suspension.
+    fn lost_to_suspension(&self) -> bool {
+        crate::platform::KEEPS_IN_BACKGROUND && self.background.away.took(Instant::now())
+    }
+
+    fn reconnect_lost_away_soon(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(GATHER).await;
+            let _ = this.update_in(cx, |this, window, cx| this.reconnect_lost_away(window, cx));
+        })
+        .detach();
     }
 
     /// Every terminal of `host` that is down, on one login.

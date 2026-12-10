@@ -140,7 +140,7 @@ impl Desktop {
     ) {
         self.terminals.set_stage(id, Stage::Connecting);
         self.note_dialled(id, &host);
-        let history = self.history_launch(id);
+        let history = self.remote_launch(id);
         let runtime = self.runtime.clone();
         cx.spawn_in(window, async move |this, cx| {
             let session = runtime
@@ -205,7 +205,7 @@ impl Desktop {
         };
         self.terminals.set_stage(dial.id, Stage::Connecting);
         self.note_dialled(dial.id, &dial.host);
-        let history = self.history_launch(dial.id);
+        let history = self.remote_launch(dial.id);
         self.sync(cx);
         let surface = ChildSurface::attach(window);
         let asker = self.asker(Some(dial.id));

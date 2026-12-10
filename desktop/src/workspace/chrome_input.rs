@@ -191,7 +191,7 @@ impl Desktop {
         }
         self.open_at_launch = None;
         let open_local = cordis_desktop_core::quick::Preferences::load().open_local;
-        if open_local && self.workspaces.pages().is_empty() {
+        if open_local && crate::platform::LOCAL_SHELL && self.workspaces.pages().is_empty() {
             self.open(None, window, cx);
         }
     }

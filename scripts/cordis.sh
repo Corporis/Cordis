@@ -21,6 +21,9 @@ Build:
                                              /Applications and launch the installed app
                                              (default release: the app in use is optimised)
   --provision                                ask Xcode for this team's profiles
+  --archive macos|ios [--upload]             release build, archived and exported for the
+                                             App Store (build/archive), or uploaded to it;
+                                             needs a team (docs/app-store.md)
 
 Signing (builds without a team are ad-hoc: they run, but have no iCloud sync):
   --team <TEAMID>         Apple developer team to sign with (or CORDIS_TEAM)
@@ -49,6 +52,7 @@ Examples:
   ./scripts/cordis.sh --build-app --config release --install
   ./scripts/cordis.sh --build-ios
   ./scripts/cordis.sh --provision --team ABCDE12345
+  ./scripts/cordis.sh --archive ios --upload --team ABCDE12345
   ./scripts/cordis.sh --fuzz 60
   ./scripts/cordis.sh --check
   ./scripts/cordis.sh --record-corpus shell vim
@@ -62,6 +66,8 @@ DO_BUILD_IOS=0
 IOS_DEVICE=()
 DO_INSTALL=0
 DO_PROVISION=0
+ARCHIVE_PLATFORM=""
+ARCHIVE_UPLOAD=()
 DO_FUZZ=0
 DO_RECORD_CORPUS=0
 DO_CHECK=0
@@ -83,6 +89,8 @@ while [[ $# -gt 0 ]]; do
     --device) IOS_DEVICE=(--device) ;;
     --config) CONFIG="${2:?--config needs a value}"; shift ;;
     --provision) DO_PROVISION=1 ;;
+    --archive) ARCHIVE_PLATFORM="${2:?--archive needs macos or ios}"; shift ;;
+    --upload) ARCHIVE_UPLOAD=(--upload) ;;
     --install) DO_INSTALL=1 ;;
     --team)
       [[ -n "${2:-}" ]] || { echo "--team needs a value" >&2; usage >&2; exit 2; }
@@ -133,7 +141,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ $DO_BUILD_APP -eq 0 && $DO_BUILD_IOS -eq 0 && $DO_INSTALL -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
-  && $DO_RECORD_CORPUS -eq 0 && $DO_CHECK -eq 0 && $DO_TEST -eq 0 && -z "$SNAPSHOT_DIR" ]]; then
+  && $DO_RECORD_CORPUS -eq 0 && $DO_CHECK -eq 0 && $DO_TEST -eq 0 && -z "$SNAPSHOT_DIR" \
+  && -z "$ARCHIVE_PLATFORM" ]]; then
   usage
   exit 2
 fi
@@ -161,6 +170,11 @@ if [[ $DO_BUILD_IOS -eq 1 ]]; then
   CONFIG="${CONFIG:-debug}"
   echo "== build iPhone Cordis-iOS.app ($CONFIG) =="
   CORDIS_TEAM="$TEAM" "$ROOT/scripts/build-ios-app.sh" --config "$CONFIG" ${IOS_DEVICE[@]+"${IOS_DEVICE[@]}"}
+fi
+
+if [[ -n "$ARCHIVE_PLATFORM" ]]; then
+  echo "== App Store archive ($ARCHIVE_PLATFORM) =="
+  CORDIS_TEAM="$TEAM" "$ROOT/scripts/archive.sh" --platform "$ARCHIVE_PLATFORM" ${ARCHIVE_UPLOAD[@]+"${ARCHIVE_UPLOAD[@]}"}
 fi
 
 if [[ $DO_FUZZ -eq 1 ]]; then

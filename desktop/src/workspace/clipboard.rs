@@ -17,10 +17,12 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use cordis_core::files::Error as FileError;
 use cordis_core::terminal::Input;
+use cordis_desktop_core::background::Direction;
 use cordis_desktop_core::split::PaneId;
+use cordis_plugin::Transfer;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Image, ImageFormat, Keystroke, Window};
 
 use super::Desktop;
@@ -201,30 +203,35 @@ impl Desktop {
         }
         let Some(connection) = self.plugins.file_connection(pane) else { return };
         let name = name.unwrap_or_else(cache::folder_name);
-        // The tab's foot shows how much has gone, in an upload's colour.
+        // The tab's foot shows how much has gone, in an upload's colour; a
+        // phone keeps it going while the app is away, and its Stop there
+        // ends it quietly, as the person's own no.
         let total: u64 =
             sources.iter().filter_map(|path| fs::metadata(path).ok()).map(|meta| meta.len()).sum();
-        let done = Arc::new(AtomicU64::new(0));
-        let report = Arc::clone(&done);
+        let transfer = Arc::new(Transfer::new());
+        transfer.expect(total);
+        let running = self.background.in_flight.track(&transfer, Direction::Up);
+        let (report, cancellation) = crate::files_shelf::reporting(&transfer);
         let sent = self.runtime.spawn(async move {
-            let files = connection.files().await?;
-            let sent = move |bytes| report.store(bytes, Ordering::Relaxed);
-            cache::send_pasted(&files, &name, &sources, sent)
-                .await
-                .map_err(|error| error.to_string())
+            let _running = running;
+            let files = connection.files().await.map_err(Some)?;
+            cache::send_pasted(&files, &name, &sources, report, &cancellation).await.map_err(
+                |error| (!matches!(error, FileError::Cancelled)).then(|| error.to_string()),
+            )
         });
         cx.spawn_in(window, async move |this, cx| {
             while !sent.is_finished() {
-                let percent = sending_percent(done.load(Ordering::Relaxed), total);
+                let percent = sending_percent(transfer.done(), total);
                 let _ = this.update(cx, |this, cx| this.sending_progress(pane, Some(percent), cx));
                 cx.background_executor().timer(SENDING_TICK).await;
             }
-            let sent = sent.await.unwrap_or_else(|error| Err(error.to_string()));
+            let sent = sent.await.unwrap_or_else(|error| Err(Some(error.to_string())));
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending_progress(pane, None, cx);
                 match sent {
                     Ok(paths) => this.paste_paths(pane, &paths),
-                    Err(error) => this.notice("Could Not Paste", &error, window),
+                    Err(Some(error)) => this.notice("Could Not Paste", &error, window),
+                    Err(None) => {}
                 }
             });
         })

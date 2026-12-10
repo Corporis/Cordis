@@ -75,6 +75,7 @@ impl Desktop {
     /// changes and shortcuts they were handed, and their state. `false`
     /// when there are no services to ask.
     pub(crate) fn poll_apple(&mut self, cx: &mut Context<Self>) -> bool {
+        let _doing = cordis_desktop_core::stall::doing("apple services");
         let state = match platform::apple_service(&json!({"action":"state"})) {
             None => return false,
             Some(Err(error)) => {

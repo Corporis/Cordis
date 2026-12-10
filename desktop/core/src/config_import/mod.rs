@@ -55,9 +55,9 @@ impl Read {
     }
 }
 
-/// `~/.ssh/config`.
+/// `~/.ssh/config`, while the home folder may be read.
 pub fn location() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".ssh").join("config"))
+    crate::home::reachable().map(|home| home.join(".ssh").join("config"))
 }
 
 /// `NSUserName`: who `ssh` logs in as when a stanza names no `User`.

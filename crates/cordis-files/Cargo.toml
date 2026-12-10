@@ -10,7 +10,7 @@ description = "Files where a session's shell is running, over SFTP on any duplex
 # SFTP is composed, not written (spec §5).
 # `russh` is only its dev-dependency: the client speaks over any ordered
 # duplex stream, which is what keeps this crate transport-independent.
-russh-sftp = "3"
+russh-sftp = "4"
 tokio = { workspace = true, features = ["io-util", "fs"] }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }

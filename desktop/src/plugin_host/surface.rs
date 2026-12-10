@@ -128,13 +128,26 @@ impl Surface for SessionSurface {
         shell_directory(self.session.borrow().as_deref()?)
     }
 
+    /// The pane tmux shows, when an attachment knows it; otherwise where
+    /// the shell, or the program in front of it, is working.
     fn working_directory(&self) -> BoxFuture<Option<String>> {
         let Some(session) = self.session.borrow().clone() else {
             return Box::pin(async { None });
         };
         // Asks for a remote shell's tty when it is not known yet.
         let _ = self.tty();
-        Box::pin(terminal_directory(session, Arc::clone(&self.ttys), self.pane))
+        let (reply, attached) = oneshot::channel();
+        // Not sent, the reply is dropped and the shell answers.
+        let _ = self.request(Request::AttachedDirectory { pane: self.pane, reply });
+        let shell = terminal_directory(session, Arc::clone(&self.ttys), self.pane);
+        Box::pin(async move {
+            if let Ok(Some(attached)) = attached.await
+                && let Some(directory) = attached.await
+            {
+                return Some(directory);
+            }
+            shell.await
+        })
     }
 
     fn mouse(&self) -> bool {
@@ -231,6 +244,21 @@ impl Lease for SessionLease {
         let connection = self.connection.clone();
         Box::pin(async move {
             let output = connection.execute(&command).await.map_err(|error| error.to_string())?;
+            Ok(Output { status: output.status, stdout: output.stdout, stderr: output.stderr })
+        })
+    }
+
+    fn execute_waiting(
+        &self,
+        command: String,
+        longest: Duration,
+    ) -> BoxFuture<Result<Output, String>> {
+        let connection = self.connection.clone();
+        Box::pin(async move {
+            let output = connection
+                .execute_within(&command, longest)
+                .await
+                .map_err(|error| error.to_string())?;
             Ok(Output { status: output.status, stdout: output.stdout, stderr: output.stderr })
         })
     }

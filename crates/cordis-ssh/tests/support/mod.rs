@@ -196,12 +196,12 @@ impl Handler for FakeHost {
     async fn auth_publickey_offered(
         &mut self,
         _: &str,
-        offered: &russh::keys::ssh_key::PublicKey,
+        offered: russh::server::PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
         self.observed.lock().unwrap().public_key_offers += 1;
         // With a user CA trusted, any key may be offered: whether it holds is
         // its certificate's question, asked once it has signed.
-        if self.authorizes(offered) || self.policy.trusts_user_ca.is_some() {
+        if self.authorizes(offered.public_key) || self.policy.trusts_user_ca.is_some() {
             Ok(Auth::Accept)
         } else {
             Ok(Auth::Reject { proceed_with_methods: only_interactive(), partial_success: false })
@@ -224,11 +224,11 @@ impl Handler for FakeHost {
     async fn auth_publickey(
         &mut self,
         _: &str,
-        offered: &russh::keys::ssh_key::PublicKey,
+        offered: russh::server::VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
         self.observed.lock().unwrap().public_key_attempts += 1;
 
-        if !self.authorizes(offered) {
+        if !self.authorizes(offered.public_key) {
             return Ok(Auth::Reject {
                 proceed_with_methods: only_interactive(),
                 partial_success: false,

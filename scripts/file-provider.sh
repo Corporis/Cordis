@@ -91,8 +91,8 @@ PLIST
     <key>CFBundleIdentifier</key><string>$CORDIS_FILES_ID</string>
     <key>CFBundleExecutable</key><string>CordisFiles</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+$(bundle_version_keys)
+$(toolchain_keys "$sdk")
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     $minimum
     <key>NSExtension</key>
@@ -104,6 +104,9 @@ PLIST
 </dict>
 </plist>
 PLIST
+  local resources="$contents"
+  [[ "$sdk" != macosx ]] || resources="$contents/Resources"
+  write_privacy_manifest "$resources" || { rm -rf "$appex" "$entitlements"; return 1; }
 
   if [[ -n "$profile" ]]; then
     local identity embedded="$contents/embedded.provisionprofile"

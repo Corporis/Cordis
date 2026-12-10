@@ -91,8 +91,9 @@ async fn attach(
     typed: Option<String>,
 ) -> Result<Dialled, Failure> {
     let command = history.as_ref().and_then(|launch| launch.command.clone());
+    let environment = environment(history.as_ref());
     let history = history.and_then(Launch::archive);
-    ssh.connect_recorded(TERM, &environment(), first_size(), options(), history, command.as_deref())
+    ssh.connect_recorded(TERM, &environment, first_size(), options(), history, command.as_deref())
         .await
         .map(|session| Dialled { session: Arc::new(session), typed, node: None, pin: None })
         .map_err(|error| {
@@ -167,7 +168,7 @@ fn askpass<T>(host: &Host, result: Result<T, String>) -> Option<T> {
 
 /// `~/.ssh`, where this app's own sockets go: `ssh` makes no folder for one.
 fn ensure_ssh_folder() {
-    let Some(home) = dirs::home_dir() else { return };
+    let Some(home) = cordis_desktop_core::home::reachable() else { return };
     let folder = home.join(".ssh");
     if folder.is_dir() {
         return;

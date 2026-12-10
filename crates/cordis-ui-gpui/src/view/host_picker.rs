@@ -16,9 +16,9 @@ use super::{ChromeEvent, ChromeView, HostRow, Ink};
 use crate::field::{FieldEvent, FormStyle, Prompt, TextField};
 use crate::icons::{Icon, Style, icon};
 use crate::menu::{
-    MENU_DIVIDER, MENU_GAP, MENU_ROW, MenuText, highlighted_ink, menu_action, menu_body,
+    Layer, MENU_DIVIDER, MENU_GAP, MENU_ROW, MenuText, highlighted_ink, menu_action, menu_body,
     menu_choice, menu_divider, menu_dot, menu_footer, menu_frame, menu_height, menu_label,
-    menu_line, menu_list,
+    menu_line, menu_list, surface_fill,
 };
 use crate::paint::{UI_ROW, named, paint, tip};
 use crate::picking::{movement, navigate, reconcile};
@@ -125,6 +125,13 @@ impl ChromeView {
         }
     }
 
+    /// The open picker's search field, which takes the keyboard when the
+    /// picker is shown in a window of its own.
+    pub fn host_picker_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let (field, _) = self.picker.search.as_ref().filter(|_| self.host_open)?;
+        Some(field.read(cx).focus_handle().clone())
+    }
+
     /// Whether the open picker's search field owns the keyboard.
     pub fn host_picker_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.host_open
@@ -199,7 +206,28 @@ pub fn host_picker_frame(window_height: f32, hosts: &[HostRow]) -> Option<Rect> 
     })
 }
 
+/// The picker drawn in the chrome, just above the host bar, where
+/// [`host_picker_frame`] says.
 pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::Div {
+    let frame = host_picker_frame(view.workspace.height, &view.hosts);
+    picker_card(view, Layer::InWindow, cx)
+        .absolute()
+        .left(px(Chrome::SPACE_INSET))
+        .bottom(px(Chrome::STATUS + MENU_GAP))
+        .w(px(PICKER_WIDTH))
+        .h(px(frame.map_or(0.0, |rect| rect.height)))
+}
+
+/// The picker filling a window of its own, which the host opens at
+/// [`host_picker_frame`] when [`ChromeView::picker_window`] is set: over a
+/// terminal drawn on a surface of its own, whose glass blurs it.
+pub fn host_picker_in_window(chrome: &Entity<ChromeView>, cx: &mut App) -> gpui::AnyElement {
+    chrome.update(cx, |view, cx| {
+        picker_card(view, Layer::OwnWindow, cx).size_full().into_any_element()
+    })
+}
+
+fn picker_card(view: &ChromeView, layer: Layer, cx: &mut Context<ChromeView>) -> gpui::Div {
     let ink = view.chrome_ink(cx);
     let footer = picker_footer(view, cx);
     let grouped = view.picker.query.trim().is_empty();
@@ -218,16 +246,8 @@ pub(super) fn host_picker(view: &ChromeView, cx: &mut Context<ChromeView>) -> gp
         .collect();
     let search = view.picker.search.as_ref().map(|(field, _)| search_row(ink, field));
     let no_matches = view.workspace.caption_buttons && rows.is_empty();
-    // Sits on the terminal hole, just above the host bar.
-    // The terminal's surface covers this rect; `host_picker_frame` is the hole it leaves.
-    let frame = host_picker_frame(view.workspace.height, &view.hosts);
-    menu_frame(ink, view.popover_fill(cx))
+    menu_frame(ink, surface_fill(&crate::tokens(cx), layer))
         .debug_selector(|| "host-picker".to_owned())
-        .absolute()
-        .left(px(Chrome::SPACE_INSET))
-        .bottom(px(Chrome::STATUS + MENU_GAP))
-        .w(px(PICKER_WIDTH))
-        .h(px(frame.map_or(0.0, |rect| rect.height)))
         .capture_key_down(cx.listener(ChromeView::picker_key_down))
         // A press anywhere else — the terminal, the tabs, the empty bar —
         // closes it, as a popover does. The cluster toggles it itself.

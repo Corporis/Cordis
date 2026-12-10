@@ -279,7 +279,7 @@ fn secret_rows(draft: &Draft) -> Vec<Row> {
 /// good, or that it has run out (Decisions/0036).
 fn certificate_row(key: &str) -> Option<Row> {
     let path = match key.strip_prefix("~/") {
-        Some(rest) => dirs::home_dir()?.join(rest),
+        Some(rest) => cordis_desktop_core::home::folder()?.join(rest),
         None => std::path::PathBuf::from(key),
     };
     let text = std::fs::read_to_string(crate::connect::certificate_path(&path)).ok()?;

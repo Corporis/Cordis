@@ -159,7 +159,7 @@ pub fn swift_date(time: std::time::SystemTime) -> f64 {
     unix - SWIFT_EPOCH
 }
 
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 

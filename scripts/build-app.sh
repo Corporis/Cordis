@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/signing.sh
+source scripts/bundle.sh
 source scripts/credential-provider.sh
 source scripts/file-provider.sh
 source scripts/services-intents.sh
@@ -45,6 +46,11 @@ flags=(--locked -p cordis-desktop)
 [[ "$CONFIG" == release ]] && flags+=(--release)
 cargo build "${flags[@]}"
 binary="${CARGO_TARGET_DIR:-target}/$CONFIG/cordis-desktop"
+# The askpass relay `ssh` starts, its own executable (cordis-askpass.rs).
+helper_flags=(--locked -p cordis-desktop-core --bin cordis-askpass)
+[[ "$CONFIG" == release ]] && helper_flags+=(--release)
+cargo build "${helper_flags[@]}"
+helper_binary="${CARGO_TARGET_DIR:-target}/$CONFIG/cordis-askpass"
 
 # The Apple services (`apple/`): a Swift library the binary loads.
 swift_args=(--package-path apple --scratch-path build/desktop-services -c "$CONFIG")
@@ -75,6 +81,10 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$binary" "$APP/Contents/MacOS/cordis-desktop"
+helper="$APP/Contents/MacOS/cordis-askpass"
+cp "$helper_binary" "$helper"
+helper_entitlements="$stage/helper.entitlements"
+mac_helper_entitlements "$helper_entitlements"
 embedded_services="$APP/Contents/Frameworks/libCordisDesktopServices.dylib"
 cp "$services" "$embedded_services"
 if [[ "$CONFIG" == release ]]; then
@@ -114,8 +124,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>$CORDIS_BUNDLE_ID</string>
     <key>CFBundleExecutable</key><string>cordis-desktop</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+$(bundle_version_keys)
+$(toolchain_keys macosx)
+$(export_compliance_keys)
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
@@ -142,8 +156,24 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Cordis connects to SSH servers on this network, and serves the terminal in front to your other devices.</string>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Cordis selects a Terminal window when you jump to a job running there.</string>
+</dict>
+</plist>
+PLIST
+
+write_privacy_manifest "$APP/Contents/Resources"
+# What an earlier, unsandboxed Cordis kept outside the container, moved in
+# by the system on the first sandboxed launch (Decisions/0038).
+cat > "$APP/Contents/Resources/container-migration.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Move</key>
+    <array>
+        <string>${ApplicationSupport}/Cordis</string>
+        <string>${Library}/Preferences/Roy-Kid.Cordis.plist</string>
+        <string>${Home}/.cache/cordis</string>
+    </array>
 </dict>
 </plist>
 PLIST
@@ -170,10 +200,23 @@ if [[ -n "$TEAM" ]]; then
   fi
   cp "$profile" "$APP/Contents/embedded.provisionprofile"
   codesign --force --sign "$identity" "$embedded_services"
+  codesign --force --sign "$identity" --entitlements "$helper_entitlements" "$helper"
   codesign --force --sign "$identity" --entitlements "$entitlements" "$APP"
 else
+  # No team, no keychain and no iCloud; still the same sandbox.
+  entitlements="$stage/entitlements.plist"
+  cat > "$entitlements" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+$(mac_sandbox_entitlements "$CORDIS_BUNDLE_ID")
+</dict>
+</plist>
+PLIST
   codesign --force --sign - "$embedded_services"
-  codesign --force --sign - "$APP"
+  codesign --force --sign - --entitlements "$helper_entitlements" "$helper"
+  codesign --force --sign - --entitlements "$entitlements" "$APP"
 fi
 
 plutil -lint "$APP/Contents/Info.plist"

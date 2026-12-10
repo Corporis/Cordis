@@ -135,7 +135,7 @@ impl Desktop {
             .filter(|&id| self.terminals.host(id) == Some(cordis_desktop_core::hosts::LOCAL_ID));
         let directory =
             pane.and_then(|id| self.terminals.live(id)).and_then(|pane| pane.directory.clone());
-        let home = dirs::home_dir();
+        let home = cordis_desktop_core::home::folder();
         let field = Field {
             initial: clipboard_suggestion(
                 cx.read_from_clipboard(),

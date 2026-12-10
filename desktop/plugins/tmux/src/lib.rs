@@ -14,6 +14,7 @@ mod client;
 mod clients;
 mod commands;
 mod foreground;
+mod listen;
 mod menu;
 mod panel;
 mod scroll;
@@ -212,6 +213,16 @@ impl Attachment for TmuxTab {
         let at = at.clone();
         Some(Box::pin(async move {
             let directory = core.directory_at(lease.as_ref(), &at).await?;
+            (!core.is_closed() && core.lease().is_some_and(|current| current.id() == lease.id()))
+                .then_some(directory)
+        }))
+    }
+
+    fn working_directory(&self) -> Option<BoxFuture<Option<String>>> {
+        let lease = self.core.lease()?;
+        let core = self.core.clone();
+        Some(Box::pin(async move {
+            let directory = core.active_directory(lease.as_ref()).await?;
             (!core.is_closed() && core.lease().is_some_and(|current| current.id() == lease.id()))
                 .then_some(directory)
         }))

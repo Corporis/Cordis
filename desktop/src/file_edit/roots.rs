@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Weak;
 
 use cordis_desktop_core::history::Target;
+use cordis_desktop_core::library::hex;
 use cordis_desktop_core::sync::lock;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -46,7 +47,7 @@ pub(super) fn roots(support: &Path, target: &Target) -> Option<(PathBuf, PathBuf
     let editing = editing(support);
     let profile = Sha256::digest(serde_json::to_vec(target).ok()?);
     let host = Sha256::digest(target.host.as_bytes());
-    Some((editing.join(format!("host-{host:x}")), editing.join(format!("{profile:x}"))))
+    Some((editing.join(format!("host-{}", hex(&host))), editing.join(hex(&profile))))
 }
 
 /// What a folder under the editing directory is to the hosts this machine knows.
@@ -247,7 +248,7 @@ mod tests {
     async fn only_stranded_roots_with_nothing_unsent_are_removed() {
         let support = TestDirectory::new();
         let editing = editing(&support.0);
-        let host = editing.join(format!("host-{:x}", Sha256::digest(b"lab")));
+        let host = editing.join(format!("host-{}", hex(&Sha256::digest(b"lab"))));
         let current = editing.join("current");
         let unsent = editing.join("unsent");
         let clean = editing.join("clean");

@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -42,8 +42,9 @@ pub fn pins_path() -> Option<PathBuf> {
     crate::storage::support_dir().map(|dir| dir.join("known_hosts.json"))
 }
 
+/// `~/.ssh/known_hosts`, while the home folder may be read.
 pub fn system_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".ssh").join("known_hosts"))
+    crate::home::reachable().map(|home| home.join(".ssh").join("known_hosts"))
 }
 
 /// `host:port`, the port always written.

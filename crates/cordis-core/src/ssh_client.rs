@@ -32,6 +32,17 @@ const CHECK_BUDGET: Duration = Duration::from_secs(2);
 /// answers late, and replacing it costs a login.
 const PATIENT_CHECK_BUDGET: Duration = Duration::from_secs(5);
 
+/// How long a master that says it is running is given to carry a request
+/// to the far side and back. A link that died quietly — a laptop asleep,
+/// a network changed — answers nothing until the master's keepalive gives
+/// up on it, minutes later.
+pub(crate) const ROUND_TRIP_BUDGET: Duration = Duration::from_secs(5);
+
+/// The far side's loopback port a round trip asks for. Nothing listens
+/// there, so a server that is there refuses at once — and a server that
+/// allows no forwarding refuses too, which is just as much an answer.
+pub(crate) const UNANSWERED_PORT: u16 = 1;
+
 /// The proxy a command through the master is given, so that a master that
 /// is not there is a failure rather than a fresh login.
 const NO_FRESH_LOGIN: &str = "false";
@@ -122,6 +133,12 @@ impl SshClient {
     /// is cleared first, as OpenSSH clears it for a client that may become
     /// master: a socket nobody listens on, or a master that never answers.
     /// Unlinking a path closes nothing, so that master's sessions go on.
+    ///
+    /// A master whose link no longer reaches the far side still answers
+    /// `-O check`, and would hold every session given to it with no output
+    /// until its keepalive gave up. It is told to stop listening — what it
+    /// already carries goes on, as long as its link does — and another
+    /// logs in in its place.
     pub async fn ensure_master(
         &self,
         environment: &[(String, String)],
@@ -130,7 +147,10 @@ impl SshClient {
         let turn = crate::ssh_master::route_lock(self.lease_id());
         let _turn = turn.lock().await;
         if self.check().await {
-            return Ok(());
+            if self.answers().await {
+                return Ok(());
+            }
+            self.stop_listening().await;
         }
         let config = self.ssh_g().await.ok_or_else(|| {
             ConnectionError::new(format!(
@@ -348,16 +368,42 @@ impl SshClient {
     }
 
     async fn check_within(&self, budget: Duration) -> bool {
-        let mut command =
-            Command::new(&self.program).arg("-O").arg("check").arg("-o").arg("ConnectTimeout=2");
-        for arg in &self.args {
-            command = command.arg(arg);
-        }
-        command = command.arg("--").arg(&self.target);
-        match tokio::time::timeout(budget, command.capture(1024)).await {
+        match tokio::time::timeout(budget, self.control("check").capture(1024)).await {
             Ok(Ok(captured)) => captured.succeeded(),
             _ => false,
         }
+    }
+
+    /// Whether the master's link carries a request to the far side and
+    /// back. `-O check` is answered by the master alone, which goes on
+    /// saying it is running on a link that died quietly; a refused
+    /// forward has to come from the server. Any end in time is an answer:
+    /// only a link that carries nothing leaves it waiting.
+    pub(crate) async fn answers(&self) -> bool {
+        let probe = self.forward_stdio(UNANSWERED_PORT);
+        tokio::time::timeout(ROUND_TRIP_BUDGET, probe.capture(1024)).await.is_ok()
+    }
+
+    /// `ssh -O stop`: the master lets go of its socket and takes no more
+    /// sessions, and those it has go on. When it does not answer either,
+    /// clearing the socket deals with it.
+    async fn stop_listening(&self) {
+        let _ = tokio::time::timeout(CHECK_BUDGET, self.control("stop").capture(1024)).await;
+    }
+
+    /// `ssh -O exit`: the master ends, and every session on it with it.
+    pub(crate) async fn end_master(&self) {
+        let _ = tokio::time::timeout(CHECK_BUDGET, self.control("exit").capture(1024)).await;
+    }
+
+    /// `ssh -O <operation>`, a request to the master on this client's socket.
+    fn control(&self, operation: &str) -> Command {
+        let mut command =
+            Command::new(&self.program).arg("-O").arg(operation).arg("-o").arg("ConnectTimeout=2");
+        for arg in &self.args {
+            command = command.arg(arg);
+        }
+        command.arg("--").arg(&self.target)
     }
 
     async fn ssh_g(&self) -> Option<SshG> {
@@ -384,8 +430,14 @@ struct SshG {
 
 impl SshG {
     /// What a master started here is told beside its configuration.
+    ///
+    /// A session through the master offers the variables its own
+    /// `SendEnv` names, and the master passes on only those its own
+    /// `SendEnv` names too: without `*` here, a session's `TERM_PROGRAM`
+    /// never reaches the far side. The master runs no session of its own
+    /// (`-N`), so it sends nothing itself.
     fn master_options(&self, idle: Duration) -> Vec<String> {
-        let mut settings = Vec::new();
+        let mut settings = vec!["SendEnv=*".to_owned()];
         if !self.control_persist {
             settings.push(format!("ControlPersist={}s", idle.as_secs().max(1)));
         }
@@ -506,8 +558,8 @@ mod tests {
             SshG::parse(&format!("{target}{tuning}")).unwrap().master_options(Duration::ZERO)
         };
         let silent = options("serveraliveinterval 0\nserveralivecountmax 3\n");
-        assert!(silent.contains(&"ServerAliveInterval=30".to_owned()), "{silent:?}");
-        assert!(silent.contains(&"ServerAliveCountMax=3".to_owned()), "{silent:?}");
+        assert!(silent.contains(&"ServerAliveInterval=15".to_owned()), "{silent:?}");
+        assert!(silent.contains(&"ServerAliveCountMax=2".to_owned()), "{silent:?}");
         // A configuration that says how often is not overruled.
         let chosen = options("serveraliveinterval 5\nserveralivecountmax 9\n");
         assert!(!chosen.iter().any(|it| it.starts_with("ServerAlive")), "{chosen:?}");
@@ -521,9 +573,9 @@ mod tests {
                 .unwrap()
                 .master_options(Duration::from_secs(idle))
         };
-        assert_eq!(options("no", 600), ["-o", "ControlPersist=600s"]);
-        assert_eq!(options("no", 0), ["-o", "ControlPersist=1s"]);
-        assert!(options("28800", 600).is_empty());
+        assert_eq!(options("no", 600), ["-o", "SendEnv=*", "-o", "ControlPersist=600s"]);
+        assert_eq!(options("no", 0), ["-o", "SendEnv=*", "-o", "ControlPersist=1s"]);
+        assert_eq!(options("28800", 600), ["-o", "SendEnv=*"]);
     }
 
     #[test]
@@ -655,10 +707,7 @@ mod tests {
         assert!(client.master_running().await);
         let echoed = client.exec("echo shared").capture(1024).await.expect("ssh through it");
         assert_eq!(String::from_utf8_lossy(&echoed.stdout).trim(), "shared");
-        let mut exit = Command::new(&client.program).arg("-O").arg("exit");
-        for arg in &client.args {
-            exit = exit.arg(arg);
-        }
-        let _ = exit.arg("--").arg(&target).capture(1024).await;
+        assert!(client.answers().await, "a live link answers a round trip");
+        let _ = client.control("exit").capture(1024).await;
     }
 }

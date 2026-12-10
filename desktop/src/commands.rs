@@ -86,6 +86,8 @@ pub(crate) enum Command {
     TextActualSize,
     Broadcast,
     QuickSelect,
+    /// A phone's sessions, kept running a while with the app away.
+    KeepInBackground,
 }
 
 pub(crate) type Slots = [Option<KeyBinding>; 2];
@@ -217,6 +219,7 @@ const GROUPS: &[(&str, &[Definition])] = &[
             command("New Terminal", "newTerminal", NewTerminal, "Cmd+n"),
             command("Rename Terminal", "renameTerminal", Rename, "Cmd+r"),
             command("Reconnect", "reconnect", Reconnect, ""),
+            command("Keep in Background…", "keepInBackground", KeepInBackground, ""),
             #[cfg(windows)]
             command(
                 "Terminal Context Menu",
@@ -289,7 +292,16 @@ const HOSTS: &[Definition] = &[
 ];
 
 pub(crate) fn items() -> impl Iterator<Item = (&'static str, Command)> {
-    GROUPS.iter().flat_map(|(_, items)| items.iter().map(|item| (item.title, item.command)))
+    GROUPS
+        .iter()
+        .flat_map(|(_, items)| items.iter().map(|item| (item.title, item.command)))
+        .filter(|(_, command)| offered(*command))
+}
+
+/// Whether this platform offers `command`: only a phone keeps its sessions
+/// in the background, as only a phone suspends them.
+fn offered(command: Command) -> bool {
+    command != KeepInBackground || crate::platform::KEEPS_IN_BACKGROUND
 }
 
 /// A command's name as the menus and the palette list it.
@@ -444,7 +456,9 @@ impl Bindings {
     }
 
     pub(crate) fn settings(&self) -> impl Iterator<Item = (&'static str, &'static str, Slots)> {
-        definitions().map(|item| (item.id, item.title, self.slots(item)))
+        definitions()
+            .filter(|item| offered(item.command))
+            .map(|item| (item.id, item.title, self.slots(item)))
     }
 
     /// The chord the menu bar shows for `command`: its first that reaches

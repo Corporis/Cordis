@@ -520,6 +520,7 @@ impl Desktop {
 
     /// The bar for where things stand, installed when it changed.
     pub(crate) fn refresh_menu_bar(&mut self, cx: &mut App) {
+        let _doing = cordis_desktop_core::stall::doing("menu bar");
         let state = self.menu_state(cx);
         let taken: Vec<KeyBinding> = state
             .plugins
@@ -568,12 +569,8 @@ mod tests {
     #[test]
     fn the_menus_show_the_commands_with_the_platform_chords() {
         let bindings = defaults();
-        let state = State {
-            tab_bar: true,
-            local: true,
-            hosts: vec!["localhost".into()],
-            ..State::default()
-        };
+        let state =
+            State { tab_bar: true, local: true, hosts: vec!["lab".into()], ..State::default() };
         let bar = build(&state, &|command| bindings.menu_chord(command, &[]));
         let file = if cfg!(windows) {
             [
@@ -600,9 +597,9 @@ mod tests {
         };
         assert_eq!(titles(&bar, "File"), file);
         let (copy, paste, host) = if cfg!(windows) {
-            ("Copy Ctrl+Shift+c", "Paste Ctrl+Shift+v", "localhost Ctrl+Alt+1")
+            ("Copy Ctrl+Shift+c", "Paste Ctrl+Shift+v", "lab Ctrl+Alt+1")
         } else {
-            ("Copy Cmd+c", "Paste Cmd+v", "localhost Ctrl+Cmd+1")
+            ("Copy Cmd+c", "Paste Cmd+v", "lab Ctrl+Cmd+1")
         };
         let edit = if cfg!(windows) {
             ["Undo Ctrl+z", "Redo Ctrl+y", "—", "Cut Ctrl+x", copy, paste, "Select All Ctrl+a"]

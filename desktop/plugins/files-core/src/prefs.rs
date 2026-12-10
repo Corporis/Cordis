@@ -29,10 +29,12 @@ pub fn download_folder(host: &dyn Host) -> Option<String> {
 }
 
 /// `~/Desktop` reads better than the whole path.
-fn shorten(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() && path.starts_with(&home) => {
-            format!("~{}", &path[home.len()..])
+fn shorten(host: &dyn Host, path: &str) -> String {
+    let home = host.home_folder().unwrap_or_default();
+    let home = home.trim_end_matches('/');
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
         }
         _ => path.to_owned(),
     }
@@ -50,7 +52,9 @@ pub fn rows(host: &dyn Host) -> Vec<Row> {
         },
         Row::Command {
             label: "Save Downloads To".into(),
-            value: folder.as_deref().map_or_else(|| "Ask Each Time".to_owned(), shorten),
+            value: folder
+                .as_deref()
+                .map_or_else(|| "Ask Each Time".to_owned(), |path| shorten(host, path)),
             id: CHOOSE.into(),
             title: "Choose…".into(),
             destructive: false,
@@ -118,6 +122,16 @@ mod tests {
         // A folder that is gone is asked about again.
         host.set(DOWNLOADS, "/nowhere/at/all").unwrap();
         assert_eq!(download_folder(&host), None);
+    }
+
+    #[test]
+    fn a_folder_in_the_home_folder_is_named_from_it() {
+        let host = FakeHost::default();
+        assert_eq!(shorten(&host, "/Users/ada/Downloads"), "/Users/ada/Downloads");
+        *host.home.lock().unwrap() = Some("/Users/ada".into());
+        assert_eq!(shorten(&host, "/Users/ada/Downloads"), "~/Downloads");
+        assert_eq!(shorten(&host, "/Users/ada"), "~");
+        assert_eq!(shorten(&host, "/Users/adam/Downloads"), "/Users/adam/Downloads");
     }
 
     #[test]

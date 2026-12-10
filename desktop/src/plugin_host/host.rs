@@ -302,6 +302,10 @@ impl Host for DesktopHost {
         self.request(Request::ChooseFolder { plugin: self.plugin.clone(), key: key.to_owned() });
     }
 
+    fn home_folder(&self) -> Option<String> {
+        cordis_desktop_core::home::folder().map(|folder| folder.display().to_string())
+    }
+
     fn can_quick_look(&self) -> bool {
         cfg!(any(target_os = "macos", windows))
     }

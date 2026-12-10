@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use cordis_core::files::Entry as FileEntry;
+use cordis_desktop_core::library::hex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -101,7 +102,7 @@ impl<W: Write> Hashing<W> {
     }
 
     pub(super) fn content(&self) -> Content {
-        Content { size: self.size, hash: format!("{:x}", self.hasher.clone().finalize()) }
+        Content { size: self.size, hash: hex(&self.hasher.clone().finalize()) }
     }
 }
 

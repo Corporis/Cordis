@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/signing.sh
+source scripts/bundle.sh
 source scripts/credential-provider.sh
 source scripts/live-activity.sh
 source scripts/app-intents.sh
@@ -122,9 +123,32 @@ if [[ "$CONFIG" == release ]]; then
 fi
 swift build "${swift_args[@]}" --product CordisDesktopServices
 services="$(swift build "${swift_args[@]}" --show-bin-path)/libCordisDesktopServices.dylib"
-mkdir -p "$APP/Frameworks"
-cp "$services" "$APP/Frameworks/libCordisDesktopServices.dylib"
-xcrun nm -gU "$APP/Frameworks/libCordisDesktopServices.dylib" | grep -q " _cordis_desktop_services_v1$" \
+# An iPhone app may carry a dynamic library only as a framework: the App
+# Store refuses a bare dylib in Frameworks.
+framework="$APP/Frameworks/CordisDesktopServices.framework"
+mkdir -p "$framework"
+cp "$services" "$framework/CordisDesktopServices"
+install_name_tool -id @rpath/CordisDesktopServices.framework/CordisDesktopServices \
+  "$framework/CordisDesktopServices"
+[[ "$CONFIG" != release ]] || xcrun strip -S -x "$framework/CordisDesktopServices"
+cat > "$framework/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>CordisDesktopServices</string>
+    <key>CFBundleIdentifier</key><string>$CORDIS_BUNDLE_ID.DesktopServices</string>
+    <key>CFBundleExecutable</key><string>CordisDesktopServices</string>
+    <key>CFBundlePackageType</key><string>FMWK</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>MinimumOSVersion</key><string>$MINIMUM</string>
+$(bundle_version_keys)
+$(toolchain_keys "$platform")
+</dict>
+</plist>
+PLIST
+write_privacy_manifest "$framework"
+xcrun nm -gU "$framework/CordisDesktopServices" | grep -q " _cordis_desktop_services_v1$" \
   || { echo "The Apple services library is missing its v1 entry point." >&2; exit 1; }
 
 partial="$stage/asset-info.plist"
@@ -139,7 +163,7 @@ xcrun actool "$PWD/apple/Assets.xcassets" "$PWD/apple/AppIcon.icon" \
 
 # A flat bundle: iOS keeps the executable at the top. Only what this app
 # does is declared — GPUI's scene delegate, its orientations, its icon, the
-# background audio that keeps a live session.
+# background work the person starts.
 cat > "$APP/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -150,20 +174,22 @@ cat > "$APP/Info.plist" <<PLIST
     <key>CFBundleIdentifier</key><string>$CORDIS_BUNDLE_ID</string>
     <key>CFBundleExecutable</key><string>cordis-desktop</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+$(bundle_version_keys)
+$(toolchain_keys "$platform")
+$(export_compliance_keys)
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>MinimumOSVersion</key><string>$MINIMUM</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UILaunchScreen</key><dict/>
-    <!-- Audio keeps the process scheduled while an SSH session is live, so
-         leaving the app or locking the phone does not drop it. The
-         keep-alive (platform/ios_keep_alive.rs) plays only then. -->
-    <key>UIBackgroundModes</key>
+    <!-- Transfers and Keep in Background run as continued-processing
+         tasks the person starts (workspace/background.rs, ContinuedWork.swift);
+         each submission is <bundle>.<kind>.<UUID>. -->
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
     <array>
-        <string>audio</string>
+        <string>$CORDIS_BUNDLE_ID.transfer.*</string>
+        <string>$CORDIS_BUNDLE_ID.keep.*</string>
     </array>
     <!-- A password manager's export arrives as this activity (Credential
          Exchange), as on the Mac. -->
@@ -186,6 +212,9 @@ cat > "$APP/Info.plist" <<PLIST
             <key>CFBundleURLSchemes</key><array><string>cordis</string><string>ssh</string></array>
         </dict>
     </array>
+    <!-- This device's own key signs only after Face ID (Decisions/0035). -->
+    <key>NSFaceIDUsageDescription</key>
+    <string>Confirm it's you before this iPhone's key signs you in.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Cordis connects to SSH servers on this network, and to your Mac to continue the terminal in front there.</string>
     <key>UIApplicationSceneManifest</key>
@@ -213,6 +242,7 @@ cat > "$APP/Info.plist" <<PLIST
 PLIST
 # The icon's names, as actool wrote them.
 /usr/libexec/PlistBuddy -c "Merge $partial" "$APP/Info.plist"
+write_privacy_manifest "$APP"
 
 embed_live_activity "$platform" "$APP" "$TEAM"
 embed_app_intents "$platform" "$APP" "$TEAM"
@@ -226,10 +256,10 @@ if [[ -n "$DEVICE" ]]; then
   /usr/libexec/PlistBuddy -c "Add :CordisCloudContainer string $CORDIS_CLOUD_CONTAINER" "$APP/Info.plist"
   identity=$(signing_identity "$profile")
   cp "$profile" "$APP/embedded.mobileprovision"
-  codesign --force --sign "$identity" "$APP/Frameworks/libCordisDesktopServices.dylib"
+  codesign --force --sign "$identity" "$framework"
   codesign --force --sign "$identity" --entitlements "$entitlements" "$APP"
 else
-  codesign --force --sign - "$APP/Frameworks/libCordisDesktopServices.dylib"
+  codesign --force --sign - "$framework"
   codesign --force --sign - "$APP"
 fi
 

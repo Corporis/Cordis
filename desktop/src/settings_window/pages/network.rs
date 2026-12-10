@@ -59,13 +59,12 @@ pub(in crate::settings_window) struct Known<'a> {
 }
 
 /// Which SSH client logs in. `openssh` is the system's `ssh` when this
-/// machine has one that can share a connection.
+/// machine has one that can share a connection, and it may read `~/.ssh`.
 pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&str>) -> Group {
     use cordis_desktop_core::openssh::Engine;
-    let engine = Engine::chosen(
-        network.ssh.filter(|_| !cfg!(windows) || openssh.is_some()),
-        openssh.is_some(),
-    );
+    let kept = !cfg!(windows) && cordis_desktop_core::home::reachable().is_some();
+    let engine =
+        Engine::chosen(network.ssh.filter(|_| kept || openssh.is_some()), openssh.is_some());
     let mut rows = vec![Row::Picker {
         id: "ssh-client".into(),
         label: "SSH Client".into(),

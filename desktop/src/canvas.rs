@@ -42,6 +42,7 @@ struct Placed {
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _doing = cordis_desktop_core::stall::doing("draw");
         let (width, height) = self.size_chrome(window, cx);
         // A terminal can go while nothing on the phone was pressed — a login
         // cancelled, a shell that ended: its screen goes with it.
@@ -64,10 +65,18 @@ impl Render for Desktop {
             .host_open
             .then(|| cordis_ui_gpui::host_picker_frame(height, &chrome.hosts))
             .flatten();
+        // In a window of its own the picker is over the terminals, and
+        // covers none of them; drawn in the chrome, it is under them.
+        let (picker_apart, picker) =
+            if chrome.picker_window { (picker, None) } else { (None, picker) };
         // A dialog covers its card, not the window: the terminals around
         // it stay drawn. Until the card is laid out it covers nothing.
         let prompted = window.has_active_prompt();
+        // A phone's dialog is UIKit's, above the whole scene.
+        #[cfg(any(windows, target_os = "macos"))]
         let modal = prompted.then(|| crate::dialog::card(window, cx)).flatten().map(rect_of);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let modal: Option<Rect> = None;
         #[cfg(not(windows))]
         let covers = [
             modal,
@@ -111,6 +120,10 @@ impl Render for Desktop {
             .collect()
         };
         self.cover_terminals(&covers, &placed, cx);
+        #[cfg(any(target_os = "macos", windows))]
+        self.place_picker(picker_apart, window, cx);
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = picker_apart;
         if !prompted {
             self.follow_focus(window, cx);
         }
@@ -523,8 +536,10 @@ impl Desktop {
                 {
                     let on_terminal =
                         |cover: &Rect| terminal.is_none_or(|rect| cover.intersects(rect));
-                    let first = covers.iter().flatten().copied().next().filter(on_terminal);
-                    view.set_covered(first.or(own).map(bounds));
+                    // Every cover on the terminal, not only the first
+                    // listed: a dialog over a note leaves both open.
+                    let over = covers.iter().flatten().copied().filter(on_terminal);
+                    view.set_overlays(over.chain(own).map(bounds));
                 }
                 view.set_dimmed(dimmed);
             });
@@ -759,6 +774,7 @@ fn palette_over(
         .child(at(rect).child(view))
 }
 
+#[cfg(any(windows, target_os = "macos"))]
 fn rect_of(bounds: Bounds<Pixels>) -> Rect {
     Rect {
         x: bounds.origin.x.into(),

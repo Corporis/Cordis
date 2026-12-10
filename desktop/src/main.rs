@@ -26,6 +26,7 @@ mod dialog;
 mod file_edit;
 mod files_shelf;
 mod handoff;
+mod home_access;
 mod host_library;
 mod hosting;
 mod intents;
@@ -34,6 +35,8 @@ mod menus;
 mod open_path;
 mod palette;
 mod pane;
+#[cfg(any(windows, target_os = "macos"))]
+mod picker_window;
 mod platform;
 mod plugin_host;
 mod settings_extensions;
@@ -41,6 +44,7 @@ mod settings_window;
 mod shared_hosts;
 #[cfg(feature = "snapshot")]
 mod snapshot;
+mod stall_watch;
 mod theme;
 mod workspace;
 
@@ -87,6 +91,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // Before anything reads `~/.ssh` or a chosen folder.
+    platform::reach_kept_folders();
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     platform::load_apple_services();
     #[cfg(any(target_os = "macos", target_os = "ios"))]

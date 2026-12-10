@@ -213,8 +213,11 @@ pub fn arrow_steps(from: (f32, f32), to: (f32, f32)) -> (Vec<BarKey>, (f32, f32)
 /// hosts, the terminal list under the title — is not repeated, and neither
 /// is anything that needs a keyboard or a second column (palettes, splits,
 /// the inspector). Close is the last section, alone.
-pub const COMMANDS: &[&[&str]] =
-    &[&["find", "renameTerminal", "reconnect"], &["manageHosts"], &["closeTerminal"]];
+pub const COMMANDS: &[&[&str]] = &[
+    &["find", "renameTerminal", "reconnect", "keepInBackground"],
+    &["manageHosts"],
+    &["closeTerminal"],
+];
 
 /// The id among [`COMMANDS`] drawn as destructive.
 pub const DESTRUCTIVE: &str = "closeTerminal";

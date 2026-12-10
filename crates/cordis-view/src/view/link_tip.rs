@@ -264,7 +264,7 @@ impl TerminalView {
 
     #[cfg(not(windows))]
     pub(super) fn holes(&self) -> Vec<Area> {
-        holes(self.covered.first().copied().map(Area::from), self.tip.drawn.map(Area::from))
+        holes(self.covered.iter().copied().chain(self.tip.drawn).map(Area::from))
     }
 
     pub(super) fn reveal(&self) {
@@ -308,20 +308,29 @@ fn tip_bounds(
     ))
 }
 
-/// What the host covers and the card, as holes that do not overlap: the
-/// surface's even-odd mask would close an overlap again, so two that meet
-/// are one hole round both.
+/// Everything the host covers and the card, as holes that do not overlap:
+/// the surface's even-odd mask would close an overlap again, so those that
+/// meet are one hole round them all.
 #[cfg(any(not(windows), test))]
-fn holes(covered: Option<Area>, card: Option<Area>) -> Vec<Area> {
-    match (covered, card) {
-        (Some(a), Some(b)) if meet(a, b) => {
-            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-            let right = (a.x + a.width).max(b.x + b.width);
-            let bottom = (a.y + a.height).max(b.y + b.height);
-            vec![Area { x, y, width: right - x, height: bottom - y }]
+fn holes(areas: impl IntoIterator<Item = Area>) -> Vec<Area> {
+    let mut holes: Vec<Area> = Vec::new();
+    for area in areas {
+        let mut hole = area;
+        // A hole grown round one it met may now meet another.
+        while let Some(at) = holes.iter().position(|other| meet(hole, *other)) {
+            hole = round(hole, holes.remove(at));
         }
-        (a, b) => a.into_iter().chain(b).collect(),
+        holes.push(hole);
     }
+    holes
+}
+
+#[cfg(any(not(windows), test))]
+fn round(a: Area, b: Area) -> Area {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    let right = (a.x + a.width).max(b.x + b.width);
+    let bottom = (a.y + a.height).max(b.y + b.height);
+    Area { x, y, width: right - x, height: bottom - y }
 }
 
 #[cfg(any(not(windows), test))]
@@ -355,14 +364,25 @@ mod tests {
     fn the_card_and_the_cover_are_holes_apart_and_one_where_they_meet() {
         let cover = Area { x: 0.0, y: 0.0, width: 100.0, height: 50.0 };
         let card = Area { x: 200.0, y: 200.0, width: 80.0, height: 20.0 };
-        assert_eq!(holes(None, None), []);
-        assert_eq!(holes(Some(cover), None), [cover]);
-        assert_eq!(holes(None, Some(card)), [card]);
-        assert_eq!(holes(Some(cover), Some(card)), [cover, card]);
+        assert_eq!(holes([]), []);
+        assert_eq!(holes([cover]), [cover]);
+        assert_eq!(holes([cover, card]), [cover, card]);
         let over = Area { x: 90.0, y: 40.0, width: 80.0, height: 20.0 };
+        assert_eq!(holes([cover, over]), [Area { x: 0.0, y: 0.0, width: 170.0, height: 60.0 }]);
+    }
+
+    /// The host picker open over a terminal while another cover is listed
+    /// before it: each gets its hole, not only the first.
+    #[test]
+    fn every_cover_is_a_hole_and_those_that_meet_are_one() {
+        let popup = Area { x: 300.0, y: 0.0, width: 50.0, height: 50.0 };
+        let picker = Area { x: 0.0, y: 100.0, width: 100.0, height: 100.0 };
+        assert_eq!(holes([popup, picker]), [popup, picker]);
+        // A third that bridges two makes one hole round all three.
+        let bridge = Area { x: 90.0, y: 40.0, width: 220.0, height: 70.0 };
         assert_eq!(
-            holes(Some(cover), Some(over)),
-            [Area { x: 0.0, y: 0.0, width: 170.0, height: 60.0 }]
+            holes([popup, picker, bridge]),
+            [Area { x: 0.0, y: 0.0, width: 350.0, height: 200.0 }]
         );
     }
 }

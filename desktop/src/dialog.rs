@@ -473,9 +473,9 @@ impl Sheet {
         div().flex().flex_col().gap(px(Chrome::SPACE_GROUP)).children(self.fields.iter().map(field))
     }
 
-    /// The buttons Settings ends a page with: Cancel then Return's verb at
-    /// the trailing edge, or stacked across the dialog when there are three
-    /// or more. Return's is the accent; a destructive verb is red.
+    /// The buttons: Cancel then Return's verb, centred under the question,
+    /// or stacked across the dialog when there are three or more. Return's
+    /// is the accent; a destructive verb is red.
     fn buttons(&self, ink: ControlInk, cx: &mut Context<Self>) -> gpui::Div {
         let dialog = &self.question.dialog;
         let layout = dialog.buttons();
@@ -505,7 +505,7 @@ impl Sheet {
         div()
             .flex()
             .gap(px(Chrome::SPACE_GROUP))
-            .map(|row| if stacked { row.flex_col() } else { row.flex_row().justify_end() })
+            .map(|row| if stacked { row.flex_col() } else { row.flex_row().justify_center() })
             .children(buttons)
     }
 }
@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_question_puts_cancel_then_the_verb_at_the_trailing_edge(cx: &mut gpui::TestAppContext) {
+    fn a_question_centres_cancel_then_the_verb_under_it(cx: &mut gpui::TestAppContext) {
         let close = Dialog::confirm(
             "Close vim?",
             Some("vim may stop.".into()),
@@ -682,7 +682,8 @@ mod tests {
         assert_eq!(cancel.size.height, px(ControlSize::MAC.outer()));
         assert!(cancel.size.width >= px(BUTTON_MIN_WIDTH));
         assert_eq!(verb.left(), cancel.right() + px(Chrome::SPACE_GROUP));
-        assert_eq!(verb.right(), card.right() - inset);
+        let (leading, trailing) = (cancel.left() - card.left(), card.right() - verb.right());
+        assert!((leading - trailing).abs() <= px(1.0), "{leading:?} either side, not {trailing:?}");
         assert_eq!(verb.bottom(), card.bottom() - inset);
         assert!(cancel.top() > message.bottom());
     }

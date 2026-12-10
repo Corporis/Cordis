@@ -86,10 +86,9 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_der_signature_becomes_one_ssh_verifies() {
         use russh::keys::signature::Verifier;
-        use russh::keys::ssh_encoding::Decode;
         let key = Software::new();
         let encoded = ssh_signature(&key, b"to sign").await.expect("signed");
-        let signature = Signature::decode(&mut encoded.as_slice()).expect("an SSH signature");
+        let signature = Signature::try_from(encoded.as_slice()).expect("an SSH signature");
         let public = public(&key).expect("P-256");
         assert!(Verifier::verify(public.key_data(), b"to sign", &signature).is_ok());
     }

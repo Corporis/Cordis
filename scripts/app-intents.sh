@@ -58,8 +58,8 @@ embed_app_intents() {
     <key>CFBundleIdentifier</key><string>$CORDIS_INTENTS_ID</string>
     <key>CFBundleExecutable</key><string>CordisIntents</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+$(bundle_version_keys)
+$(toolchain_keys "$sdk")
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>MinimumOSVersion</key><string>26.0</string>
     <key>EXAppExtensionAttributes</key>
@@ -69,6 +69,7 @@ embed_app_intents() {
 </dict>
 </plist>
 PLIST
+  write_privacy_manifest "$appex" || { rm -rf "$appex"; return 1; }
 
   if [[ "$sdk" == iphoneos ]]; then
     local profile identity entitlements

@@ -54,7 +54,10 @@ pub fn send(request: &Request<'_>) -> Result<Answer, String> {
     }
     let max_time = request.max_time.max(1).to_string();
     let head = request.method.eq_ignore_ascii_case("HEAD");
-    let mut command = Command::new("curl");
+    // By path on a Mac: its sandbox runs only Apple's own programs, and a
+    // `curl` earlier on `PATH` (Homebrew's) would be refused.
+    let mut command =
+        Command::new(if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" });
     command.args(["-sS", "--max-time", &max_time, "--suppress-connect-headers", "-i"]);
     if head {
         command.arg("-I");

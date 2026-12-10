@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use cordis_plugin::Host;
 
 use crate::clients;
+use crate::listen::{self, Heard};
 use crate::sessions::Session;
 use crate::state::{Core, Resume};
 
@@ -21,6 +22,13 @@ const SHOWN: Duration = Duration::from_secs(1);
 const HIDDEN: Duration = Duration::from_secs(30);
 /// The longest a failed read waits before the next, while shown.
 const RETRY_CAP: Duration = Duration::from_secs(15);
+/// The first wait after a listen failed, and the longest: a host without
+/// tmux, or with one too old for hooks, is asked again rarely.
+const LISTEN_RETRY: Duration = Duration::from_secs(2);
+const LISTEN_RETRY_CAP: Duration = Duration::from_secs(60);
+/// The least time between two reads the hooks asked for, so a server that
+/// signals without pause is not read back to back.
+const LISTEN_GAP: Duration = Duration::from_millis(250);
 /// How long a session handed to the next new tab on its host waits for it.
 /// A tab opened by hand much later is a plain shell.
 const HANDOFF: Duration = Duration::from_secs(15);
@@ -112,7 +120,51 @@ impl Shared {
         let shared = Arc::clone(self);
         let host = Arc::clone(&core.host);
         let watching = Arc::clone(&host);
-        host.spawn(Box::pin(async move { shared.watch(host_id, watching).await }));
+        let watched = host_id.clone();
+        host.spawn(Box::pin(async move { shared.watch(watched, watching).await }));
+        let shared = Arc::clone(self);
+        let listening = Arc::clone(&host);
+        host.spawn(Box::pin(async move { shared.listen(host_id, listening).await }));
+    }
+
+    /// Reads the host as soon as tmux says it changed (`listen`), for as
+    /// long as the watch runs: a tab's mark and the panel follow a switch
+    /// made in tmux at once. The panel shown reads its list again too.
+    async fn listen(self: Arc<Self>, host_id: String, host: Arc<dyn Host>) {
+        let mut pause = LISTEN_RETRY;
+        loop {
+            if !self.lock().watching.contains(&host_id) {
+                return;
+            }
+            let live = self.live(&host_id);
+            let Some(lease) = live.iter().find_map(|core| core.lease()) else {
+                host.sleep(SHOWN).await;
+                continue;
+            };
+            drop(live);
+            let started = Instant::now();
+            let output = lease.execute_waiting(listen::command(), listen::LONGEST).await;
+            match listen::heard(&output) {
+                Heard::Changed => {
+                    pause = LISTEN_RETRY;
+                    let live = self.live(&host_id);
+                    let showing: Vec<_> =
+                        live.iter().filter(|core| core.showing()).cloned().collect();
+                    self.read(&host_id, &host, live).await;
+                    for core in showing {
+                        core.refresh();
+                    }
+                }
+                Heard::Quiet => pause = LISTEN_RETRY,
+                Heard::Failed => {
+                    host.sleep(pause).await;
+                    pause = (pause * 2).min(LISTEN_RETRY_CAP);
+                }
+            }
+            if started.elapsed() < LISTEN_GAP {
+                host.sleep(LISTEN_GAP).await;
+            }
+        }
     }
 
     async fn watch(self: Arc<Self>, host_id: String, host: Arc<dyn Host>) {
@@ -137,48 +189,59 @@ impl Shared {
             if waited < due(showing, retry) {
                 continue;
             }
-            let Some(lease) = live.iter().find(|core| !core.busy()).and_then(|core| core.lease())
-            else {
-                continue;
-            };
-            waited = Duration::ZERO;
-            let epochs: Vec<_> = live
-                .into_iter()
-                .map(|core| {
-                    let epoch = core.epoch();
-                    (core, epoch)
-                })
-                .collect();
-            let listed = match lease.execute(clients::WATCH.to_owned()).await {
-                Ok(output) => clients::listing(output.status, &output.stdout, &output.stderr),
-                Err(_) => None,
-            };
-            let Some(listed) = listed else {
-                if self.lock().panes.remove(&host_id).is_some() {
-                    host.refresh();
-                }
-                retry = (retry * 2).min(RETRY_CAP);
-                continue;
-            };
-            let (listed, panes) = clients::watch(&listed);
-            let changed = {
-                let mut book = self.lock();
-                if book.panes.get(&host_id) == Some(&panes) {
-                    false
-                } else {
-                    book.panes.insert(host_id.clone(), panes);
-                    true
-                }
-            };
-            retry = SHOWN;
-            let now = Instant::now();
-            for (core, epoch) in epochs {
-                core.note_clients(&listed, epoch, now);
+            match self.read(&host_id, &host, live).await {
+                None => continue,
+                Some(true) => retry = SHOWN,
+                Some(false) => retry = (retry * 2).min(RETRY_CAP),
             }
-            if changed {
+            waited = Duration::ZERO;
+        }
+    }
+
+    /// Reads the host's clients and panes once and tells every live tab.
+    /// `None` when no tab was free to ask; otherwise whether tmux answered.
+    async fn read(
+        &self,
+        host_id: &str,
+        host: &Arc<dyn Host>,
+        live: Vec<Arc<Core>>,
+    ) -> Option<bool> {
+        let lease = live.iter().find(|core| !core.busy()).and_then(|core| core.lease())?;
+        let epochs: Vec<_> = live
+            .into_iter()
+            .map(|core| {
+                let epoch = core.epoch();
+                (core, epoch)
+            })
+            .collect();
+        let listed = match lease.execute(clients::WATCH.to_owned()).await {
+            Ok(output) => clients::listing(output.status, &output.stdout, &output.stderr),
+            Err(_) => None,
+        };
+        let Some(listed) = listed else {
+            if self.lock().panes.remove(host_id).is_some() {
                 host.refresh();
             }
+            return Some(false);
+        };
+        let (listed, panes) = clients::watch(&listed);
+        let changed = {
+            let mut book = self.lock();
+            if book.panes.get(host_id) == Some(&panes) {
+                false
+            } else {
+                book.panes.insert(host_id.to_owned(), panes);
+                true
+            }
+        };
+        let now = Instant::now();
+        for (core, epoch) in epochs {
+            core.note_clients(&listed, epoch, now);
         }
+        if changed {
+            host.refresh();
+        }
+        Some(true)
     }
 }
 
@@ -208,16 +271,16 @@ mod tests {
             })
         };
         let first = open();
-        // The watch, and the list read a connected tab starts.
-        assert_eq!(host.spawned.load(Ordering::SeqCst), 2);
+        // The watch, its listener, and the list read a connected tab starts.
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 3);
         plugin.shared.lock().panes.insert("lab".into(), Vec::new());
         // Disabling stops the watch task without running it to its end.
         first.core.close();
         plugin.deactivate();
         assert!(plugin.shared.lock().panes.is_empty());
         let _second = open();
-        // Watched again, and read again.
-        assert_eq!(host.spawned.load(Ordering::SeqCst), 4);
+        // Watched and listened to again, and read again.
+        assert_eq!(host.spawned.load(Ordering::SeqCst), 6);
     }
 
     #[test]

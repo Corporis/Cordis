@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use cordis_core::files::{Entry as RemoteEntry, Error as FileError, Kind as RemoteKind};
 use cordis_core::{CancellationToken, RemoteFiles, TerminalSession};
+use cordis_desktop_core::background::{Direction, InFlight};
 use cordis_desktop_core::sync::lock;
 use cordis_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Transfer, TransferError};
 
@@ -85,6 +86,9 @@ pub(crate) struct SessionFiles {
     /// The terminal's shell is on this machine, and the platform can show
     /// its files in a file manager.
     pub(crate) on_this_machine: bool,
+    /// Every copy and removal running, which a phone keeps going while the
+    /// app is away (`cordis_desktop_core::background`).
+    pub(crate) in_flight: Arc<InFlight>,
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) editor: Option<Arc<crate::file_edit::Editor>>,
 }
@@ -130,9 +134,9 @@ impl SessionFiles {
 }
 
 /// What a copy tells its [`Transfer`], and how that Transfer's Stop ends it.
-fn reporting(
+pub(crate) fn reporting(
     transfer: &Arc<Transfer>,
-) -> (impl Fn(u64) + Send + Sync + 'static, CancellationToken) {
+) -> (impl Fn(u64) + Send + Sync + Clone + 'static, CancellationToken) {
     let cancellation = CancellationToken::new();
     let stop = cancellation.clone();
     transfer.when_stopped(move || stop.cancel());
@@ -217,6 +221,7 @@ impl FileShelf for SessionFiles {
     ) -> BoxFuture<Result<(), TransferError>> {
         let this = self.clone();
         Box::pin(async move {
+            let _running = this.in_flight.track(&transfer, Direction::Remove);
             let files = this.files().await?;
             let (progress, cancellation) = reporting(&transfer);
             let removed = match files.lstat(&path).await {
@@ -256,6 +261,7 @@ impl FileShelf for SessionFiles {
             // name cannot land on each other. The copy replaces only that.
             let destination = reserve(Path::new(&directory), &download_name(&path))
                 .map_err(|error| error.to_string())?;
+            let _running = this.in_flight.track(&transfer, Direction::Down);
             this.copy_down(&files, path, destination, transfer).await
         })
     }
@@ -273,6 +279,7 @@ impl FileShelf for SessionFiles {
             let (_, folder) =
                 crate::cache::folder(crate::cache::PREVIEWS).map_err(|error| error.to_string())?;
             let destination = folder.join(download_name(&path));
+            let _running = this.in_flight.track(&transfer, Direction::Down);
             this.copy_down(&files, path, destination, transfer).await
         })
     }
@@ -301,6 +308,7 @@ impl FileShelf for SessionFiles {
     ) -> BoxFuture<Result<(), TransferError>> {
         let this = self.clone();
         Box::pin(async move {
+            let _running = this.in_flight.track(&transfer, Direction::Up);
             let files = this.files().await?;
             let (progress, cancellation) = reporting(&transfer);
             files

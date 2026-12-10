@@ -136,13 +136,6 @@ impl Desktop {
         groups.into_iter().map(|(_, group)| group).collect()
     }
 
-    /// A live session kept running while the app is not in front, as a
-    /// phone would suspend it; nothing is held anywhere else.
-    pub(crate) fn keep_sessions(&self) {
-        let live = self.terminals.lives().any(|(id, _)| self.is_live(id));
-        crate::platform::hold_sessions(!self.foreground && live);
-    }
-
     /// After a chrome event: a terminal chosen or opened is shown full
     /// screen, and with none left the host list is.
     pub(crate) fn follow_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -246,17 +239,21 @@ impl Desktop {
     ) -> (Vec<Vec<PhoneCommand>>, Option<PhoneCommand>) {
         let shown = self.shown().is_some();
         let down = matches!(mark, Some(Mark::Reconnect | Mark::Disconnected | Mark::Ended));
+        let keeping = self.background.keeping();
+        let can_keep = self.can_keep();
         let entry = |id: &'static str| {
             let command = commands::by_id(id)?;
             let enabled = match command {
                 Command::ManageHosts | Command::NewTab => true,
                 Command::Reconnect => down,
+                Command::KeepInBackground => can_keep,
                 _ => shown,
             };
             // On a phone a tab is one terminal, and Close needs no object.
             let title = match command {
                 Command::NewTab => "New Terminal".to_owned(),
                 _ if id == DESTRUCTIVE => "Close".to_owned(),
+                Command::KeepInBackground if keeping => "Stop Keeping in Background".to_owned(),
                 _ => commands::title(command).to_owned(),
             };
             Some(PhoneCommand { id, title, enabled, destructive: id == DESTRUCTIVE })

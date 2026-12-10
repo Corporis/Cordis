@@ -466,7 +466,7 @@ mod tests {
         let mut js = Context::default();
         let mut run = |source: &str| {
             let value = js.eval(Source::from_bytes(source)).unwrap();
-            js.run_jobs();
+            js.run_jobs().unwrap();
             value.to_string(&mut js).unwrap().to_std_string_escaped()
         };
         run(PAGE);

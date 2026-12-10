@@ -20,6 +20,7 @@ use crate::workspace::{Desktop, Terminals};
 mod dial;
 pub(crate) mod kept;
 mod lost;
+mod watch;
 
 /// Where a terminal is in its life (`SessionTab.stage`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,10 +101,6 @@ impl Desktop {
         Asker { pane, questions: self.questions.clone(), runtime: self.runtime.handle().clone() }
     }
 
-    pub(crate) fn current_host(&self) -> Host {
-        self.listed_current().unwrap_or_else(Host::local)
-    }
-
     /// The current host, while the library still lists it.
     pub(crate) fn listed_current(&self) -> Option<Host> {
         self.hosts.iter().find(|host| host.id == self.current).cloned()
@@ -167,6 +164,18 @@ impl Desktop {
 
     fn host_is_live(&self, host: &str) -> bool {
         self.terminals.on_host(host).any(|id| self.is_live(id))
+    }
+
+    /// Whether `id` is one the status bar offers to reconnect: down, or
+    /// ended on another machine. A shell here that exited has just ended.
+    pub(crate) fn offers_reconnect(&self, id: PaneId) -> bool {
+        match self.terminals.stage(id) {
+            Some(Stage::Down(_)) => true,
+            Some(Stage::Ended) => {
+                self.terminals.host(id) != Some(cordis_desktop_core::hosts::LOCAL_ID)
+            }
+            _ => false,
+        }
     }
 
     /// What the host bar shows for the selected terminal (`statusMark`,

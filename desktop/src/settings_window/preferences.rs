@@ -172,7 +172,7 @@ impl Desktop {
 
     /// Import Font: a TrueType or OpenType file, kept here and chosen.
     pub(super) fn import_terminal_font(&mut self, cx: &mut Context<Self>) {
-        let start = dirs::home_dir().unwrap_or_default();
+        let start = cordis_desktop_core::home::folder().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_file(&start) else { return };
             let _ = this.update(cx, |this, cx| match crate::pane::import_font(&path) {

@@ -132,12 +132,13 @@ pub(crate) async fn sweep_there(files: &RemoteFiles, now: DateTime<Local>) {
 
 /// Sends `sources` from here into a new paste folder named `name` on the
 /// far side; the paths there they arrived at. `sent` hears the bytes sent
-/// so far, all the files together.
+/// so far, all the files together; `cancellation` ends the sending.
 pub(crate) async fn send_pasted(
     files: &RemoteFiles,
     name: &str,
     sources: &[PathBuf],
     sent: impl Fn(u64) + Send + Sync + Clone + 'static,
+    cancellation: &CancellationToken,
 ) -> Result<Vec<String>, FileError> {
     let home = files.home().await?;
     let home = home.trim_end_matches('/');
@@ -161,13 +162,7 @@ pub(crate) async fn send_pasted(
         let source = source.display().to_string();
         let report = sent.clone();
         let moved = files
-            .upload(
-                &source,
-                &target,
-                false,
-                move |bytes| report(before + bytes),
-                &CancellationToken::new(),
-            )
+            .upload(&source, &target, false, move |bytes| report(before + bytes), cancellation)
             .await?;
         before += moved;
         sent(before);

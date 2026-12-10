@@ -64,7 +64,7 @@ pub(super) fn private_key(
 }
 
 fn key_files(binding: &Value) -> Vec<PathBuf> {
-    let home = dirs::home_dir().unwrap_or_default();
+    let home = crate::home::folder().unwrap_or_default();
     match binding["keyPath"].as_str().map(str::trim).filter(|path| !path.is_empty()) {
         Some(path) => match path.strip_prefix("~/") {
             Some(rest) => vec![home.join(rest)],

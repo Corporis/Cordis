@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Creates or renews the development profiles the signed builds use.
+# Creates or renews the development profiles the signed builds use, and
+# registers every identifier the App Store builds need.
 #
 # The app is assembled by scripts rather than by an Xcode project, and only
 # Xcode's automatic signing knows how to ask Apple for a profile with the
 # account a person is already signed into. So this writes a throwaway project
 # that declares the same identifiers and capabilities, and lets Xcode register
-# them — the bundle ID, the iCloud container, the credential provider
-# extension and its AutoFill capability, the Files extension, this Mac —
-# and download the profiles into its own store, where signing.sh finds them.
-# Nothing of the project is kept.
+# them — on the Mac and the iPhone, the bundle ID, the iCloud container and
+# its push notifications, the credential provider extension and its AutoFill
+# capability, the Files extension; on the iPhone the Live Activity and App
+# Intents extensions too; this Mac — and download the profiles into its own
+# store, where signing.sh finds them. Nothing of the project is kept. The
+# App Store profiles are made the same way when scripts/archive.sh exports.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/signing.sh
@@ -17,7 +20,7 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/provision.sh --team <TEAMID>
 
-Ask Xcode to create or renew the Mac development profiles for Cordis.
+Ask Xcode to create or renew the Mac and iPhone development profiles for Cordis.
 
 Options:
   --team <TEAMID>   the Apple developer team to sign with (or CORDIS_TEAM)
@@ -40,8 +43,10 @@ command -v xcodegen >/dev/null || { echo "xcodegen not found: brew install xcode
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/src" "$work/provider" "$work/files"
+mkdir -p "$work/src" "$work/provider" "$work/files" "$work/live" "$work/intents"
 echo 'print("provision")' >"$work/src/main.swift"
+echo 'import Foundation' >"$work/live/Live.swift"
+echo 'import Foundation' >"$work/intents/Intents.swift"
 # Only its identifier is registered: the extension itself is built by
 # file-provider.sh.
 echo 'import Foundation' >"$work/files/Files.swift"
@@ -63,6 +68,9 @@ cat >"$work/files/Info.plist" <<'EOF'
 </dict>
 </plist>
 EOF
+# The Live Activity and App Intents extensions are only registered here too.
+cp "$work/files/Info.plist" "$work/live/Info.plist"
+cp "$work/files/Info.plist" "$work/intents/Info.plist"
 cp apple/Extensions/CredentialProvider/*.swift "$work/provider/"
 cat >"$work/provider/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -83,26 +91,41 @@ cat >"$work/provider/Info.plist" <<'EOF'
 </plist>
 EOF
 
+# target <Mac|iOS> <macOS|iOS> [extra dependency target…]
 target() {
-  # A Mac runs an extension only in a sandbox.
+  local suffix="$1" platform="$2" sandbox="" push="aps-environment" extra
+  shift 2
+  # A Mac runs its app and its extensions only in a sandbox. CloudKit's
+  # change notifications are push, which the app's profile has to grant.
+  if [[ "$platform" == macOS ]]; then
+    sandbox="com.apple.security.app-sandbox: true"
+    push="com.apple.developer.aps-environment"
+  fi
   cat <<EOF
-  Cordis$1:
+  Cordis$suffix:
     type: application
-    platform: $2
+    platform: $platform
     deploymentTarget: "26.0"
     sources: [src]
     dependencies:
-      - target: Provider$1
-      - target: Files$1
+      - target: Provider$suffix
+      - target: Files$suffix
+EOF
+  for extra in "$@"; do
+    echo "      - target: $extra"
+  done
+  cat <<EOF
     entitlements:
-      path: $1.entitlements
+      path: $suffix.entitlements
       properties:
         com.apple.developer.icloud-container-identifiers: [$CORDIS_CLOUD_CONTAINER]
         com.apple.developer.icloud-services: [CloudKit]
+        $push: development
         $AUTOFILL_ENTITLEMENT: true
-  Provider$1:
+        $sandbox
+  Provider$suffix:
     type: app-extension
-    platform: $2
+    platform: $platform
     deploymentTarget: "26.0"
     sources: [provider]
     settings:
@@ -111,13 +134,13 @@ target() {
         INFOPLIST_FILE: provider/Info.plist
         GENERATE_INFOPLIST_FILE: NO
     entitlements:
-      path: Provider$1.entitlements
+      path: Provider$suffix.entitlements
       properties:
         $AUTOFILL_ENTITLEMENT: true
-        com.apple.security.app-sandbox: true
-  Files$1:
+        $sandbox
+  Files$suffix:
     type: app-extension
-    platform: $2
+    platform: $platform
     deploymentTarget: "26.0"
     sources: [files]
     settings:
@@ -126,11 +149,28 @@ target() {
         INFOPLIST_FILE: files/Info.plist
         GENERATE_INFOPLIST_FILE: NO
     entitlements:
-      path: Files$1.entitlements
+      path: Files$suffix.entitlements
       properties:
-        com.apple.security.app-sandbox: true
+        $sandbox
         com.apple.security.network.client: true
         keychain-access-groups: [$TEAM.$CORDIS_BUNDLE_ID]
+EOF
+}
+
+# extension <target> <folder> <bundle id>: an iPhone extension, registered
+# and nothing more.
+extension() {
+  cat <<EOF
+  $1:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources: [$2]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $3
+        INFOPLIST_FILE: $2/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
 EOF
 }
 
@@ -146,6 +186,9 @@ settings:
 targets:
 EOF
   target Mac macOS
+  target iOS iOS LiveiOS IntentsiOS
+  extension LiveiOS live "$CORDIS_LIVE_ID"
+  extension IntentsiOS intents "$CORDIS_INTENTS_ID"
 } >"$work/project.yml"
 
 (cd "$work" && xcodegen generate --quiet)
@@ -164,7 +207,14 @@ provision() {
 }
 
 provision CordisMac "platform=macOS,arch=$(uname -m)"
+# Any iPhone the team has registered; none need be connected.
+provision CordisiOS "generic/platform=iOS"
 
 echo "macOS: $(signing_profile macos "$TEAM" "$CORDIS_BUNDLE_ID" icloud+autofill)"
 echo "       $(signing_profile macos "$TEAM" "$CORDIS_PROVIDER_ID" autofill)"
 echo "       $(signing_profile macos "$TEAM" "$CORDIS_FILES_ID" none)"
+echo "iOS:   $(signing_profile ios "$TEAM" "$CORDIS_BUNDLE_ID" icloud+autofill)"
+echo "       $(signing_profile ios "$TEAM" "$CORDIS_PROVIDER_ID" autofill)"
+echo "       $(signing_profile ios "$TEAM" "$CORDIS_FILES_ID" none)"
+echo "       $(signing_profile ios "$TEAM" "$CORDIS_LIVE_ID" none)"
+echo "       $(signing_profile ios "$TEAM" "$CORDIS_INTENTS_ID" none)"

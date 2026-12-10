@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 #[cfg(windows)]
-use gpui::{Bounds, Pixels};
-use gpui::{Modifiers, TestAppContext, px, size};
+use gpui::Bounds;
+use gpui::{Modifiers, Pixels, TestAppContext, px, size};
 
 use super::*;
 
@@ -56,6 +56,7 @@ pub(super) fn sample() -> ChromeView {
             shell: false,
         }],
         picker: Picker::default(),
+        picker_window: false,
         dragging: Dragging::default(),
         notes: Notes::default(),
         phone: Default::default(),
@@ -1637,4 +1638,52 @@ fn find_reports_as_typed_and_ends_on_escape(cx: &mut TestAppContext) {
         ]
     );
     cx.update(|_, cx| assert!(view.read(cx).finding.is_none()));
+}
+
+/// The picker is drawn where [`host_picker_frame`] says: the host opens the
+/// picker's own window there, and a phone leaves its terminal open there.
+#[gpui::test]
+fn the_host_picker_is_drawn_inside_the_frame_left_clear_for_it(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, _| {
+        let mut chrome = sample();
+        let host = chrome.hosts[0].clone();
+        chrome.hosts = ["Arrhenius", "localhost", "dardel", "lumi", "Snowly-dev", "teoroo2"]
+            .iter()
+            .enumerate()
+            .map(|(index, name)| HostRow {
+                name: (*name).to_owned(),
+                live: index < 2,
+                current: index == 0,
+                divider_above: index == 2,
+                ..host.clone()
+            })
+            .collect();
+        chrome
+    });
+    // A tall window, and one too short for every row, as a summoned one is.
+    for height in [Chrome::WINDOW_HEIGHT, 260.0] {
+        cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(height)));
+        // As the app does each frame: the chrome is told the window's size.
+        cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                view.workspace.height = height;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        if !cx.update(|_, cx| view.read(cx).host_open) {
+            click(cx, "host");
+        }
+        let drawn = cx.debug_bounds("host-picker").expect("picker");
+        let frame =
+            cx.update(|_, cx| host_picker_frame(height, &view.read(cx).hosts)).expect("frame");
+        let edges = |top: Pixels, bottom: Pixels| (f32::from(top), f32::from(bottom));
+        assert_eq!(
+            edges(drawn.top(), drawn.bottom()),
+            (frame.y, frame.y + frame.height),
+            "{height}: drawn {drawn:?}, left clear {frame:?}"
+        );
+        assert_eq!(f32::from(drawn.left()), frame.x);
+        assert_eq!(f32::from(drawn.size.width), frame.width);
+    }
 }

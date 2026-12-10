@@ -2,7 +2,11 @@
 //!
 //! The `ssh` here is a script that answers as OpenSSH does for one
 //! ControlPath: `-O check` succeeds once a master is up, and `-M` finding
-//! the path taken logs in anyway, without a socket, and stays behind.
+//! the path taken logs in anyway, without a socket, and stays behind. A
+//! forward (`-W`) through the master is refused by the far side at once,
+//! unless the master's link is dead (`<socket>.deaf`): then it waits, as a
+//! real one does until its keepalive gives up. `-O stop` lets go of the
+//! socket.
 #![cfg(unix)]
 
 use std::os::unix::net::UnixListener;
@@ -19,12 +23,17 @@ for a in "$@"; do
     -o) case "$a" in ControlPath=*) cp="${a#ControlPath=}" ;; esac ;;
     -O) mode="O-$a" ;;
   esac
-  case "$a" in -G) mode=G ;; -M) mode=M ;; esac
+  case "$a" in -G) mode=G ;; -M) mode=M ;; -W) mode=W ;; esac
   prev="$a"
 done
 case "$mode" in
   G) printf 'user ada\nhostname lab\nport 22\ncontrolpath %s\ncontrolpersist 600\nserveraliveinterval 5\n' "$cp" ;;
   O-check) [ -f "$cp.up" ] ;;
+  O-stop) echo stop >> "$cp.stops"; rm -f "$cp.up" ;;
+  W)
+    [ -f "$cp.deaf" ] && exec sleep 30
+    echo "Stdio forwarding request failed: Session open refused by peer" >&2
+    exit 255 ;;
   M)
     echo M >> "$cp.calls"
     sleep 0.3
@@ -33,6 +42,7 @@ case "$mode" in
       sh -c 'sleep 30; true' logged-in "$log" "$cp" > /dev/null 2>&1 &
       exit 0
     fi
+    rm -f "$cp.deaf"
     touch "$cp.up" ;;
   *) exit 255 ;;
 esac
@@ -64,8 +74,22 @@ impl Bench {
     }
 
     fn masters_started(&self) -> usize {
-        let calls = with_suffix(&self.socket, ".calls");
-        std::fs::read_to_string(calls).map(|text| text.lines().count()).unwrap_or(0)
+        self.lines(".calls")
+    }
+
+    fn masters_stopped(&self) -> usize {
+        self.lines(".stops")
+    }
+
+    fn lines(&self, suffix: &str) -> usize {
+        let path = with_suffix(&self.socket, suffix);
+        std::fs::read_to_string(path).map(|text| text.lines().count()).unwrap_or(0)
+    }
+
+    /// The master's link stops carrying anything, as a laptop's does
+    /// asleep: the master still says it is running.
+    fn kill_link(&self) {
+        std::fs::write(with_suffix(&self.socket, ".deaf"), "").unwrap();
     }
 
     /// Whether a process naming this bench's socket is still running.
@@ -145,6 +169,57 @@ async fn a_live_master_is_not_started_again() {
     bench.client.ensure_master(&[], IDLE).await.unwrap();
     bench.client.ensure_master(&[], IDLE).await.unwrap();
     assert_eq!(bench.masters_started(), 1);
+    assert_eq!(bench.masters_stopped(), 0);
+}
+
+/// A master whose link died quietly still answers `-O check`, and a shell
+/// given to it would wait, showing nothing, until its keepalive gave up.
+/// It stops listening — what it carries goes on — and another logs in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_master_whose_link_died_is_replaced() {
+    let bench = Bench::new("dead");
+    bench.client.ensure_master(&[], IDLE).await.unwrap();
+    bench.kill_link();
+    assert!(bench.client.master_running().await, "the master still says it is running");
+
+    let replaced =
+        tokio::time::timeout(Duration::from_secs(15), bench.client.ensure_master(&[], IDLE))
+            .await
+            .expect("a dead link is given up on, not waited out");
+
+    replaced.expect("a master in its place");
+    assert_eq!(bench.masters_stopped(), 1);
+    assert_eq!(bench.masters_started(), 2);
+}
+
+/// A terminal opened on a live terminal's lease, whose master's link died,
+/// is refused rather than left waiting: the consumer logs in afresh.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lease_whose_link_died_refuses_a_shell() {
+    use cordis_core::Connection;
+    use cordis_core::terminal::{Options, ScreenSize};
+
+    let bench = Bench::new("lease");
+    bench.client.ensure_master(&[], IDLE).await.unwrap();
+    bench.kill_link();
+    let lease = Connection::OpenSsh(bench.client.clone());
+
+    let opened = tokio::time::timeout(
+        Duration::from_secs(15),
+        lease.shell_recorded(
+            "xterm-256color",
+            &[],
+            ScreenSize::new(80, 24),
+            Options::default(),
+            None,
+            None,
+        ),
+    )
+    .await
+    .expect("a dead link is given up on, not waited out");
+
+    let Err(error) = opened else { panic!("a shell on a link that carries nothing") };
+    assert!(error.cause.contains("does not answer"), "{}", error.cause);
 }
 
 /// `ssh -M` that logged in but bound no socket forked into the background

@@ -14,7 +14,6 @@ use super::Desktop;
 use crate::platform;
 
 const TITLE: &str = "Cordis";
-const LOCALHOST: &str = "localhost";
 
 /// Opens the workspace window. `open` names a saved host to connect to
 /// (`--open NAME`) in place of this machine.
@@ -52,6 +51,7 @@ pub fn run(
         }
     });
     app.run(move |cx: &mut App| {
+        crate::stall_watch::watch_main_thread(cx);
         #[cfg(any(windows, target_os = "macos"))]
         crate::dialog::install(cx);
         #[cfg(windows)]
@@ -128,7 +128,7 @@ fn chrome_view() -> ChromeView {
         },
         tabs: Vec::new(),
         tab_scroll: Default::default(),
-        host: LOCALHOST.to_owned(),
+        host: String::new(),
         hosts: Vec::new(),
         presence: cordis_ui_gpui::Presence::Idle,
         host_open: false,
@@ -140,6 +140,9 @@ fn chrome_view() -> ChromeView {
         finding: None,
         accessories: Vec::new(),
         picker: Default::default(),
+        // A desk's terminal is a surface of its own: the picker goes over it
+        // in a window, its glass blurring the terminal under it.
+        picker_window: cfg!(any(target_os = "macos", windows)),
         dragging: Default::default(),
         notes: Default::default(),
         phone: Default::default(),

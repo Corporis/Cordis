@@ -48,6 +48,8 @@ pub struct FakeHost {
     pub menu_choice: Mutex<Option<usize>>,
     /// What [`Host::choose_folder`] is answered with.
     pub folder: Mutex<Option<String>>,
+    /// What [`Host::home_folder`] answers.
+    pub home: Mutex<Option<String>>,
     /// Whether there is a previewer, and what it was asked to show.
     pub previewer: std::sync::atomic::AtomicBool,
     pub looked: Mutex<Vec<Vec<String>>>,
@@ -144,6 +146,10 @@ impl Host for FakeHost {
             // A refusal keeps what was there, as the host's does.
             let _ = self.set(key, &folder);
         }
+    }
+
+    fn home_folder(&self) -> Option<String> {
+        self.home.lock().unwrap().clone()
     }
 
     fn can_quick_look(&self) -> bool {
@@ -283,6 +289,8 @@ pub struct FakeLease {
     id: u64,
     text: Mutex<String>,
     responses: Mutex<HashMap<String, String>>,
+    /// Commands that exit 1, saying this on stderr.
+    failures: Mutex<HashMap<String, String>>,
     commands: Mutex<Vec<String>>,
     forwards: Mutex<Vec<u16>>,
     stops: Mutex<Vec<u16>>,
@@ -311,6 +319,11 @@ impl FakeLease {
         self.responses.lock().unwrap().insert(command.to_owned(), text.to_owned());
     }
 
+    /// `command` fails from now on: status 1, `said` on stderr.
+    pub fn fail(&self, command: &str, said: &str) {
+        self.failures.lock().unwrap().insert(command.to_owned(), said.to_owned());
+    }
+
     pub fn commands(&self) -> Vec<String> {
         self.commands.lock().unwrap().clone()
     }
@@ -330,10 +343,15 @@ impl Lease for FakeLease {
     }
 
     fn execute(&self, command: String) -> BoxFuture<Result<Output, String>> {
+        let failure = self.failures.lock().unwrap().get(&command).cloned();
         let response = self.responses.lock().unwrap().get(&command).cloned();
         let stdout = response.unwrap_or_else(|| self.text.lock().unwrap().clone()).into_bytes();
         self.commands.lock().unwrap().push(command);
-        Box::pin(async move { Ok(Output { status: Some(0), stdout, stderr: Vec::new() }) })
+        let output = match failure {
+            Some(said) => Output { status: Some(1), stdout: Vec::new(), stderr: said.into_bytes() },
+            None => Output { status: Some(0), stdout, stderr: Vec::new() },
+        };
+        Box::pin(async move { Ok(output) })
     }
 
     fn forward(&self, port: u16) -> BoxFuture<Result<Forwarded, String>> {

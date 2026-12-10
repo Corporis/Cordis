@@ -39,8 +39,8 @@ use serde_json::{Value, json};
 
 pub use self::identity::{Conflict, credential_label, synced_key_id};
 pub use self::profile::{
-    name_based_uuid, new_id, new_profile, security_digest, shared_record, swift_date, swift_now,
-    text, validate,
+    hex, name_based_uuid, new_id, new_profile, security_digest, shared_record, swift_date,
+    swift_now, text, validate,
 };
 use self::profile::{primary_id, remove};
 pub use self::shared::looks_like_private_key;

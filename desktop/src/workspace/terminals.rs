@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cordis_core::TerminalSession;
-use cordis_core::terminal::{Input, Link};
+use cordis_core::terminal::{Input, Key, KeyAction, Link, Modifiers};
 use cordis_desktop_core::split::PaneId;
 use cordis_plugin::WheelClaim;
 use cordis_view::keys::OptionAsMeta;
@@ -33,9 +33,23 @@ impl Desktop {
         view.update(cx, |view, _| {
             view.set_option_as_meta(option);
             let typed = desktop.clone();
+            let owner = window.window_handle();
             view.route_input(move |input, cx| {
-                if let Err(error) = typed.update(cx, |this, _| this.send_to(id, input)) {
-                    eprintln!("cordis-desktop: input: {error}");
+                match typed.update(cx, |this, _| this.typed(id, input)) {
+                    // After this view's update: a reconnect gives it a new session.
+                    Ok(true) => {
+                        let desktop = typed.clone();
+                        cx.defer(move |cx| {
+                            let _ = owner.update(cx, |_, window, cx| {
+                                desktop.update(cx, |this, cx| {
+                                    this.reconnect_pane(id, window, cx);
+                                    this.sync(cx);
+                                })
+                            });
+                        });
+                    }
+                    Ok(false) => {}
+                    Err(error) => eprintln!("cordis-desktop: input: {error}"),
                 }
             });
             let wheeled = desktop.clone();
@@ -70,6 +84,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _doing = cordis_desktop_core::stall::doing("terminal event");
         match event {
             TerminalEvent::Pressed => {
                 self.select(id, cx);
@@ -189,6 +204,17 @@ impl Desktop {
         self.plugins.offer_files(pane, &paths);
     }
 
+    /// What was typed in `id`. Return in a terminal the status bar offers
+    /// to reconnect asks for it again, as that button does: `true` then,
+    /// and nothing is sent.
+    pub(crate) fn typed(&self, id: PaneId, input: Input) -> bool {
+        if !self.is_live(id) && is_return(&input) && self.offers_reconnect(id) {
+            return true;
+        }
+        self.send_to(id, input);
+        false
+    }
+
     /// Typed input for terminal `id`, through the plugins' queue: sent now
     /// when it is idle and the shell is at its prompt.
     /// What was typed in `id`: to it, and while its tab broadcasts, to
@@ -301,9 +327,34 @@ fn option_as_meta(cx: &App) -> OptionAsMeta {
     OptionAsMeta { left, right }
 }
 
+/// Return pressed on its own: what asks a terminal that went down to
+/// come back. Held with a modifier it is a program's key, never this.
+fn is_return(input: &Input) -> bool {
+    matches!(
+        input,
+        Input::Key(key)
+            if key.key == Key::Enter
+                && key.modifiers == Modifiers::NONE
+                && key.action == KeyAction::Press
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cordis_core::terminal::KeyEvent;
+
+    #[test]
+    fn only_a_plain_return_asks_a_down_terminal_back() {
+        assert!(is_return(&Input::Key(KeyEvent::new(Key::Enter, Modifiers::NONE))));
+        let shifted = Modifiers { shift: true, ..Modifiers::NONE };
+        assert!(!is_return(&Input::Key(KeyEvent::new(Key::Enter, shifted))));
+        let released =
+            KeyEvent { action: KeyAction::Release, ..KeyEvent::new(Key::Enter, Modifiers::NONE) };
+        assert!(!is_return(&Input::Key(released)));
+        assert!(!is_return(&Input::Key(KeyEvent::new(Key::Char('r'), Modifiers::NONE))));
+        assert!(!is_return(&Input::Paste("\r".into())));
+    }
 
     #[test]
     fn a_wheel_reaches_the_plugins_and_their_claim_comes_back() {

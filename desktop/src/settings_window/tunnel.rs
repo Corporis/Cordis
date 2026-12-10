@@ -340,7 +340,7 @@ fn protect(
 pub(super) fn device_name() -> String {
     #[cfg(target_os = "macos")]
     if let Ok(output) =
-        std::process::Command::new("scutil").args(["--get", "ComputerName"]).output()
+        std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output()
         && output.status.success()
     {
         let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();

@@ -38,7 +38,7 @@ pub use drag::Dragging;
 use drag::{canvas_target, column_handles, follow_columns};
 use gpui::App;
 use host_picker::host_picker;
-pub use host_picker::{Picker, host_picker_frame};
+pub use host_picker::{Picker, host_picker_frame, host_picker_in_window};
 #[cfg(windows)]
 pub use notes::note_card_frames;
 pub use notes::{Note, Notes, notes_frame};
@@ -278,6 +278,10 @@ pub struct ChromeView {
     pub accessories: Vec<AccessoryButton>,
     /// The host picker's search and highlight, while it is open.
     pub picker: Picker,
+    /// The host shows the open picker in a window of its own
+    /// ([`host_picker_in_window`]), over its terminals, rather than the
+    /// chrome drawing it under them.
+    pub picker_window: bool,
     /// What a drag in the chrome is over.
     pub dragging: Dragging,
     /// Plugins' notes at the top right ([`ChromeView::post_note`]).
@@ -515,7 +519,7 @@ impl Render for ChromeView {
             }
         }
         let top = strip.or_else(|| frame.region(Kind::DragStrip));
-        let picker = self.host_open && !self.hosts.is_empty();
+        let picker = self.host_open && !self.hosts.is_empty() && !self.picker_window;
         follow_columns(div(), cx)
             .relative()
             .w(px(width))

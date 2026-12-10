@@ -56,6 +56,10 @@ impl Transfers {
     fn start(&self, name: String, direction: Direction, total: u64) -> (u64, Arc<Transfer>) {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let transfer = Arc::new(Transfer::new());
+        // Said to the host too, which reports the copy while the app is away.
+        if total > 0 {
+            transfer.expect(total);
+        }
         let item = Item { id, name, direction, total, transfer: transfer.clone(), failure: None };
         lock(&self.items).push(item);
         (id, transfer)

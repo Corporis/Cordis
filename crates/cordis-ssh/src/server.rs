@@ -13,7 +13,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
 use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
-use russh::server::{Auth, Handle, Handler, Msg, Session};
+use russh::server::{Auth, Handle, Handler, Msg, PublicKeyOffer, Session, VerifiedPublicKey};
 use russh::{Channel, ChannelId, MethodKind, MethodSet, Pty};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
@@ -268,17 +268,17 @@ impl Handler for Client {
     async fn auth_publickey_offered(
         &mut self,
         _: &str,
-        offered: &PublicKey,
+        offered: PublicKeyOffer<'_>,
     ) -> Result<Auth, Self::Error> {
-        Ok(if self.lets_in(offered) { Auth::Accept } else { refused() })
+        Ok(if self.lets_in(offered.public_key) { Auth::Accept } else { refused() })
     }
 
     async fn auth_publickey(
         &mut self,
         user: &str,
-        offered: &PublicKey,
+        offered: VerifiedPublicKey<'_>,
     ) -> Result<Auth, Self::Error> {
-        if !self.lets_in(offered) {
+        if !self.lets_in(offered.public_key) {
             return Ok(refused());
         }
         self.user = user.to_owned();

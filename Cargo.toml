@@ -39,7 +39,23 @@ license = "MIT"
 # russh crypto is target-specific (`aws-lc-rs` was measured on Apple; on `*-pc-windows-msvc` its `aws-lc-sys` build wants NASM, which is
 # not in the toolchain contract). `ring` is russh's own fallback feature and
 # is what Windows uses until that gate is re-measured. See cordis-ssh.
-russh = { version = "0.63", default-features = false, features = ["flate2", "rsa"] }
+# The algorithms are russh's own default set, named because the default
+# features would also choose the backend.
+russh = { version = "0.66", default-features = false, features = [
+    "flate2",
+    "rsa",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-mldsa",
+    "key-encryption",
+    "hash-sha1",
+] }
 portable-pty = "0.9"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync"] }
 thiserror = "2"

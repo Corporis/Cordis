@@ -30,9 +30,9 @@ cordis-plugin-tmux = { path = "plugins/tmux" }
 cordis-plugin-files = { path = "plugins/files" }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-dirs = "6"
-sha2 = "0.10"
-base64 = "0.22"
+dirs = "7"
+sha2 = "0.11"
+base64 = "0.23"
 url = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 uuid = { version = "1", features = ["serde", "v4"] }
@@ -156,7 +156,7 @@ objc2-core-foundation = { version = "=0.3.2", default-features = false, features
 ] }
 # The inspector's web view, on a Mac. Devtools, transparency and fullscreen stay off;
 # those call private WebKit entry points.
-wry = { version = "0.53.5" }
+wry = { version = "0.58.2" }
 # The web view's content rule list (`mac_page_isolation.rs`); wry has no API
 # for one. The version wry itself builds against.
 objc2-web-kit = { version = "=0.3.2", default-features = false, features = [
@@ -173,14 +173,6 @@ objc2-web-kit = { version = "=0.3.2", default-features = false, features = [
 # A phone: SF Symbols and the system's alerts, through UIKit.
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_ios = { workspace = true }
-# A live session kept scheduled in the background: quiet playback.
-objc2-avf-audio = { version = "=0.3.2", default-features = false, features = [
-    "std",
-    "block2",
-    "AVAudioPlayer",
-    "AVAudioSession",
-    "AVAudioSessionTypes",
-] }
 block2 = { version = "0.6" }
 objc2 = { version = "0.6" }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = [
@@ -230,9 +222,9 @@ objc2-ui-kit = { version = "=0.3.2", default-features = false, features = [
 
 [target.'cfg(windows)'.dependencies]
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0", optional = true, features = ["test-support"] }
-wry = "0.53.5"
-webview2-com = "0.38.2"
-webview2-core = { package = "windows-core", version = "0.61" }
+wry = "0.58.2"
+webview2-com = "0.39.1"
+webview2-core = { package = "windows-core", version = "0.62" }
 windows-registry = "0.6"
 windows = { version = "0.62", features = [
     "Data_Xml_Dom",
@@ -248,7 +240,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

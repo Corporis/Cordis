@@ -238,6 +238,12 @@ impl Attachments {
         }
     }
 
+    /// Where `pane`'s terminal is working, as an attachment knows it — the
+    /// pane tmux shows — when one does.
+    pub fn working_directory(&self, pane: PaneId) -> Option<BoxFuture<Option<String>>> {
+        self.list(pane).find_map(|item| item.attachment.working_directory())
+    }
+
     /// The first attachment that has the shell. Later ones do not cover it.
     pub fn mark(&self, pane: PaneId) -> Option<Mark> {
         self.list(pane).find_map(|item| item.attachment.mark())

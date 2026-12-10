@@ -43,6 +43,26 @@ pub mod apple_keychain;
 mod mac;
 #[cfg(target_os = "macos")]
 mod mac_columns;
+#[cfg(target_os = "macos")]
+mod mac_folders;
+/// Folders the person chose in an open panel, kept across launches: a
+/// Mac's sandbox reaches nothing else outside its container.
+#[cfg(target_os = "macos")]
+pub use mac_folders::{decline_home, keep_folder, reach_kept_folders};
+
+/// Nothing to reach again: everywhere else a folder is simply there.
+#[cfg(not(target_os = "macos"))]
+pub fn reach_kept_folders() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn keep_folder(_folder: &std::path::Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn decline_home() -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_instance;
@@ -80,6 +100,13 @@ mod apple_services;
 #[cfg(target_os = "macos")]
 mod mac_services;
 #[cfg(target_os = "macos")]
+mod mac_stall_sample;
+#[cfg(target_os = "macos")]
+pub(crate) use mac_stall_sample::sample_stall;
+/// Nothing reads another thread's stacks here: a stall is its label only.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn sample_stall(_into: &std::path::Path) {}
+#[cfg(target_os = "macos")]
 mod mac_symbols;
 #[cfg(target_os = "macos")]
 mod mac_titlebar;
@@ -105,9 +132,9 @@ pub use mac::{
     repair_window, restart_frames, round_corners, shell_waits,
 };
 
-/// Windows rounds a pop-up's corners itself (DWM); elsewhere there is no
-/// blur to round.
-#[cfg(not(target_os = "macos"))]
+/// Windows rounds a pop-up's corners itself (DWM). A phone opens no
+/// pop-up window.
+#[cfg(windows)]
 pub fn round_corners(_window: &gpui::Window, _radius: f32) {}
 #[cfg(target_os = "macos")]
 pub(crate) use mac::{
@@ -202,7 +229,12 @@ pub fn titlebar_double_click(window: &gpui::Window) {
     window.zoom_window();
 }
 #[cfg(target_os = "macos")]
-pub use mac_open::{choose_directory, choose_file};
+pub use mac_open::{allow_directory, choose_directory, choose_file};
+/// Only a Mac's sandbox needs a folder allowed; elsewhere this is the ordinary panel.
+#[cfg(not(target_os = "macos"))]
+pub fn allow_directory(start: &std::path::Path, _message: &str) -> Option<std::path::PathBuf> {
+    choose_directory(start)
+}
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) use plugin_page::PageView;
 
@@ -234,8 +266,6 @@ mod ios_dialog;
 pub use ios_dialog::{ask, dismiss};
 #[cfg(target_os = "ios")]
 mod ios_activity;
-#[cfg(target_os = "ios")]
-mod ios_keep_alive;
 #[cfg(target_os = "ios")]
 mod ios_palette;
 #[cfg(target_os = "ios")]
@@ -318,16 +348,10 @@ pub use apple_keychain as secrets;
 #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
 pub use unsupported::secrets;
 
-/// What the close button does once the preference is known.
-/// Keeps the process running while `hold`: a live session with the app not
-/// in front. Only an iPhone suspends an app that leaves the screen.
-#[cfg(target_os = "ios")]
-pub fn hold_sessions(hold: bool) {
-    ios_keep_alive::hold(hold);
-}
-
-#[cfg(not(target_os = "ios"))]
-pub fn hold_sessions(_hold: bool) {}
+/// Whether running work and kept sessions go on while the app is away, as
+/// the system's continued work (`workspace/background.rs`). Only an iPhone
+/// suspends an app that leaves the screen.
+pub const KEEPS_IN_BACKGROUND: bool = cfg!(target_os = "ios");
 
 /// A keyboard is connected to the phone (`GCKeyboard`): its keys stand
 /// in for the key bar's.
@@ -353,8 +377,10 @@ pub fn hardware_keyboard() -> bool {
 pub const GLASS: bool = !cfg!(target_os = "ios");
 
 /// Whether this device has a shell of its own, listed as a host. A phone
-/// has none: every host it opens is another machine.
-pub const LOCAL_SHELL: bool = !cfg!(target_os = "ios");
+/// has none, and neither has a Mac: its App Sandbox runs only Apple's own
+/// programs, so a login shell could start none of the person's tools.
+/// Every host either opens is another machine.
+pub const LOCAL_SHELL: bool = !cfg!(any(target_os = "ios", target_os = "macos"));
 
 /// Whether Settings lists `section` here. A phone has no shell of its own,
 /// so nothing General decides, and no keyboard to bind.

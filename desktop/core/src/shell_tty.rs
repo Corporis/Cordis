@@ -25,25 +25,96 @@ struct Row {
     tty: Option<String>,
 }
 
+/// The variable a remote shell is started with, its value that terminal's
+/// own: what tells its tty from a sibling's of the same size. A server
+/// sets it where its `AcceptEnv` allows `LC_*`, as most do; where it does
+/// not, the shell is told apart by size, or not at all.
+pub const MARKER: &str = "LC_CORDIS_SESSION";
+
+/// A marker no other shell has.
+pub fn new_marker() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// [`LIST_COMMAND`], then the pids whose environment holds `marker`:
+/// `/proc` where there is one, `ps -E` elsewhere. `None` for a marker
+/// this module did not make, which a command line is no place for.
+pub fn marked_command(marker: &str) -> Option<String> {
+    let valid = marker.len() == 32 && marker.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if !valid {
+        return None;
+    }
+    Some(format!(
+        "{LIST_COMMAND}; v='{MARKER}={marker}'; \
+         if [ -r /proc/self/environ ]; then \
+         grep -lzxF -- \"$v\" /proc/[0-9]*/environ 2>/dev/null | \
+         sed -n 's|^/proc/\\([0-9]*\\)/environ$|CORDIS-MARKED \\1|p'; \
+         else ps -ax -E -ww -o pid= -o command= 2>/dev/null | \
+         awk -v v=\" $v\" 'index($0, v) {{ print \"CORDIS-MARKED \" $1 }}'; fi"
+    ))
+}
+
+/// The tty of the shell [`marked_command`] found: the one marked process
+/// with a terminal whose parent is not marked — what it runs, a tmux it
+/// started and that tmux's panes inherit the mark, and are left out — and
+/// that is not the listing itself. `None` unless exactly one terminal is.
+pub fn marked(text: &str) -> Option<String> {
+    use std::collections::{BTreeSet, HashSet};
+    let (own, rows) = listing(text)?;
+    let marked: HashSet<u32> = text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("CORDIS-MARKED ")?.trim().parse().ok())
+        .collect();
+    let listing = subtree(own, &rows);
+    let ttys: BTreeSet<&String> = rows
+        .iter()
+        .filter(|row| marked.contains(&row.pid) && !marked.contains(&row.parent))
+        .filter(|row| !listing.contains(&row.pid))
+        .filter_map(|row| row.tty.as_ref())
+        .collect();
+    (ttys.len() == 1).then(|| ttys.into_iter().next().cloned()).flatten()
+}
+
 /// Device paths of the other interactive sessions on this connection,
 /// sorted. Empty when the table does not contain this command: guessing a
 /// tty from a banner is worse than none.
 pub fn candidates(text: &str) -> Vec<String> {
-    let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let Some(start) = lines.iter().position(|line| line.starts_with("CORDIS-TTY ")) else {
-        return Vec::new();
-    };
-    let Some(end) = lines.iter().position(|line| *line == "CORDIS-TTY-END") else {
-        return Vec::new();
-    };
-    if start >= end {
-        return Vec::new();
+    match listing(text) {
+        Some((own, rows)) => devices(own, &rows),
+        None => Vec::new(),
     }
-    let Ok(pid) = lines[start]["CORDIS-TTY ".len()..].trim().parse::<u32>() else {
-        return Vec::new();
-    };
-    let rows: Vec<Row> = lines[start + 1..end].iter().filter_map(|line| parse(line)).collect();
-    devices(pid, &rows)
+}
+
+/// The listing's own pid and the process table between its markers.
+fn listing(text: &str) -> Option<(u32, Vec<Row>)> {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let start = lines.iter().position(|line| line.starts_with("CORDIS-TTY "))?;
+    let end = lines.iter().position(|line| *line == "CORDIS-TTY-END")?;
+    if start >= end {
+        return None;
+    }
+    let pid = lines[start]["CORDIS-TTY ".len()..].trim().parse::<u32>().ok()?;
+    let rows = lines[start + 1..end].iter().filter_map(|line| parse(line)).collect();
+    Some((pid, rows))
+}
+
+/// `own` and every process under it.
+fn subtree(own: u32, rows: &[Row]) -> std::collections::HashSet<u32> {
+    use std::collections::{HashMap, HashSet};
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for row in rows {
+        children.entry(row.parent).or_default().push(row.pid);
+    }
+    let mut subtree = HashSet::from([own]);
+    let mut stack = vec![own];
+    while let Some(pid) = stack.pop() {
+        for child in children.get(&pid).into_iter().flatten() {
+            if subtree.insert(*child) {
+                stack.push(*child);
+            }
+        }
+    }
+    subtree
 }
 
 fn parse(line: &str) -> Option<Row> {
@@ -144,15 +215,7 @@ fn devices(own: u32, rows: &[Row]) -> Vec<String> {
             tty_of.insert(row.pid, tty.clone());
         }
     }
-    let mut subtree = HashSet::from([own]);
-    let mut stack = vec![own];
-    while let Some(pid) = stack.pop() {
-        for child in children.get(&pid).into_iter().flatten() {
-            if subtree.insert(*child) {
-                stack.push(*child);
-            }
-        }
-    }
+    let subtree = subtree(own, rows);
     let mut ancestors = Vec::new();
     let mut seen = HashSet::new();
     let mut cursor = own;
@@ -204,6 +267,50 @@ mod tests {
         assert_eq!(candidates(text), ["/dev/pts/5"]);
         assert!(candidates("CORDIS-TTY 9\n1 0 pts/1\nCORDIS-TTY-END\n").is_empty());
         assert!(candidates("no markers").is_empty());
+    }
+
+    /// Two shells of one size on one connection: the marked one is this
+    /// terminal's. What it runs, a tmux it started, the panes that tmux
+    /// inherited the mark with, and the listing itself are not.
+    #[test]
+    fn the_marked_shell_is_this_terminal_s_whatever_shares_its_mark() {
+        let text = "CORDIS-TTY 3002\n\
+                    2000  1000 ?\n\
+                    2002  2000 pts/5\n\
+                    2003  2002 pts/5\n\
+                    2010  2000 pts/8\n\
+                    2011  2010 pts/8\n\
+                    2020     1 ?\n\
+                    2021  2020 pts/9\n\
+                    3002  2000 ?\n\
+                    3003  3002 ?\n\
+                    CORDIS-TTY-END\n\
+                    CORDIS-MARKED 2010\n\
+                    CORDIS-MARKED 2011\n\
+                    CORDIS-MARKED 2020\n\
+                    CORDIS-MARKED 2021\n\
+                    CORDIS-MARKED 3002\n\
+                    CORDIS-MARKED 3003\n";
+        assert_eq!(marked(text).as_deref(), Some("/dev/pts/8"));
+        // Nobody kept the mark: a server that refused it. Not a guess.
+        let refused =
+            text.lines().filter(|line| !line.starts_with("CORDIS-MARKED")).collect::<Vec<_>>();
+        assert_eq!(marked(&refused.join("\n")), None);
+        // Two shells with one mark cannot be told apart either.
+        let twice = format!("{text}CORDIS-MARKED 2002\n");
+        assert_eq!(marked(&twice), None);
+    }
+
+    #[test]
+    fn only_a_marker_made_here_goes_into_the_command() {
+        let marker = new_marker();
+        let command = marked_command(&marker).unwrap();
+        assert!(command.starts_with(LIST_COMMAND), "{command}");
+        assert!(command.contains(&format!("v='{MARKER}={marker}'")), "{command}");
+        assert_ne!(new_marker(), marker);
+        for refused in ["", "abc", "'; rm -rf ~; '", &"g".repeat(32)] {
+            assert_eq!(marked_command(refused), None, "{refused}");
+        }
     }
 
     #[test]

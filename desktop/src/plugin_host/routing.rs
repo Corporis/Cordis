@@ -76,8 +76,8 @@ fn open_editor(raw: &str) -> bool {
     ) && platform::open_external(raw)
 }
 
-/// A plugin's focus request: a terminal here, one in another app, or an
-/// editor's link. `false` when the window is gone.
+/// A plugin's focus request: a terminal here, or an editor's link. `false`
+/// when the window is gone.
 pub(super) fn answer_find_terminal(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
@@ -85,29 +85,12 @@ pub(super) fn answer_find_terminal(
     reply: oneshot::Sender<Focused>,
 ) -> bool {
     let result = this.update_in(cx, |this, window, cx| {
-        let terminal = this.find_terminal(&request);
-        let found = if let Some(id) = terminal {
+        if let Some(id) = this.find_terminal(&request) {
             this.focus_terminal(id);
-            true
-        } else {
-            request.target.as_ref().is_some_and(|target| {
-                this.local_machine().is_some_and(|host| host == target.host)
-                    && platform::apple_service(&serde_json::json!({
-                        "action": "focusExternalTerminal",
-                        "host": target.host,
-                        "terminal": format!("/dev/{}", target.terminal),
-                    }))
-                    .and_then(Result::ok)
-                    .is_some_and(|reply| reply == true)
-            })
-        };
-        if found {
             if this.plugins.popup_anchor.is_none() {
                 this.close_inspector(cx);
             }
-            if terminal.is_some() {
-                window.focus(&this.focus, cx);
-            }
+            window.focus(&this.focus, cx);
             this.sync(cx);
             Focused::Tab
         } else if request.url.as_deref().is_some_and(open_editor) {

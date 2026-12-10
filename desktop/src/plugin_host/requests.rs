@@ -68,6 +68,12 @@ pub(super) enum Request {
     NewShell(PaneId),
     /// Looks up `pane`'s remote shell tty for the surfaces that asked.
     FindShellTty(PaneId),
+    /// Where `pane`'s terminal is working as an attachment knows it — the
+    /// pane tmux shows — when one does.
+    AttachedDirectory {
+        pane: PaneId,
+        reply: oneshot::Sender<Option<BoxFuture<Option<String>>>>,
+    },
     /// `pane`'s own name; empty gives it back.
     Rename {
         pane: PaneId,
@@ -194,6 +200,11 @@ pub(super) async fn answer(
         Request::Menu { items, position, reply } => menu(cx, items, position, reply),
         Request::NewShell(pane) => routing::answer_new_shell(this, cx, pane),
         Request::FindShellTty(pane) => super::shell_tty::answer_find(this, cx, pane),
+        Request::AttachedDirectory { pane, reply } => this
+            .update(cx, |this, _| {
+                let _ = reply.send(this.plugins.attachments.working_directory(pane));
+            })
+            .is_ok(),
         Request::Rename { pane, name } => routing::answer_rename(this, cx, pane, &name),
         Request::ChooseFolder { plugin, key } => choose_folder(this, cx, plugin, key),
         Request::QuickLook { expected, paths, reply } => {
@@ -358,7 +369,8 @@ fn menu(
 }
 
 /// Asks for a folder, and keeps its path in the plugin's storage under
-/// `key`. Settings shows it at once when open.
+/// `key`, and the right to reach it at later launches. Settings shows it
+/// at once when open.
 fn choose_folder(
     this: &WeakEntity<Desktop>,
     cx: &mut AsyncWindowContext,
@@ -366,10 +378,16 @@ fn choose_folder(
     key: String,
 ) -> bool {
     let this = this.clone();
-    let start = dirs::home_dir().unwrap_or_default();
+    let start = cordis_desktop_core::home::folder().unwrap_or_default();
     cx.spawn(async move |cx| {
         let Some(path) = platform::choose_directory(&start) else { return };
+        let reach = platform::keep_folder(&path);
         let _ = this.update(cx, |this, cx| {
+            if let Err(error) = reach {
+                eprintln!("cordis-desktop: plugins: {plugin}: {}: {error}", path.display());
+                this.settings_notice("Folder Not Kept", &error, cx);
+                return;
+            }
             let kept = cordis_desktop_core::sync::lock(&this.plugins.store).set(
                 &plugin,
                 &key,

@@ -38,6 +38,9 @@ pub(crate) struct Terminal {
     /// Shortcut's Run Command — and then let go, so a reconnect brings back
     /// the shell. A login retried still runs it.
     pub(crate) command: Option<String>,
+    /// What its latest remote shell was started with as
+    /// `shell_tty::MARKER`: how that shell's tty is found.
+    pub(crate) marker: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -64,6 +67,7 @@ impl Terminal {
             plugin_states: Vec::new(),
             attention: Attention::default(),
             command: None,
+            marker: None,
         }
     }
 

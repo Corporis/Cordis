@@ -5,6 +5,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use cordis_core::{Local, TerminalSession};
+use cordis_desktop_core::library::hex;
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -278,7 +279,7 @@ async fn a_changed_profile_keeps_the_hosts_copies() {
     assert_ne!(roots(&support.0, &target("other", "port 22")).unwrap().0, root);
     // Where the build before this one kept them.
     let digest = Sha256::digest(serde_json::to_vec(&before).unwrap());
-    assert_eq!(first, support.0.join("Editing GPUI").join(format!("{digest:x}")));
+    assert_eq!(first, support.0.join("Editing GPUI").join(hex(&digest)));
 
     let keep = |root: &Path, path: &str| {
         let directory = root.join(Uuid::new_v4().to_string());
