@@ -26,9 +26,9 @@ what only the account holder can do in a browser.
   iCloud environment.
 - Every bundle carries the version (`Cargo.toml`), a build number (the
   commit count, or `CORDIS_BUILD`), the toolchain keys App Store Connect
-  reads (`DT*`), `ITSAppUsesNonExemptEncryption`, and a privacy manifest
-  (`scripts/bundle.sh`). A second upload of the same commit needs
-  `CORDIS_BUILD` set higher.
+  reads (`DT*`), and a privacy manifest
+  (`scripts/bundle.sh`). After a successful upload, increase `CORDIS_BUILD`
+  for the next build on that platform. A failed upload can reuse its number.
 
 ## What only the account holder can do
 
@@ -62,8 +62,11 @@ For each version:
 
 5. **Export compliance.** Cordis says it uses non-exempt encryption (SSH:
    standard algorithms it implements, through aws-lc-rs). App Store
-   Connect asks the questions for the first build: it uses standard
-   algorithms, not proprietary ones. Standard-algorithm mass-market
+   Connect asks the questions for each build until Apple approves a
+   declaration and issues a code. With an approved code, set
+   `CORDIS_EXPORT_COMPLIANCE_CODE` when archiving to include it and
+   `ITSAppUsesNonExemptEncryption` in the bundle. Cordis uses standard
+   algorithms. Standard-algorithm mass-market
    software is self-classified; the US year-end self-classification report
    to BIS is the publisher's to file. Distribution in France needs the
    French declaration. Not legal advice: read Apple's export-compliance

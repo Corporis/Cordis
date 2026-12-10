@@ -23,7 +23,7 @@ embed_live_activity() {
     -module-name CordisLiveActivity -target "$target" \
     apple/Sources/CordisDesktopServices/PluginLiveAttributes.swift \
     apple/Extensions/LiveActivity/*.swift \
-    -o "$binary" >&2 || { rm -rf "$appex"; return 1; }
+    -Xlinker -e -Xlinker _NSExtensionMain -o "$binary" >&2 || { rm -rf "$appex"; return 1; }
 
   cat > "$appex/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

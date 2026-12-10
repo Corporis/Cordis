@@ -19,6 +19,7 @@
 embed_file_provider() {
   local sdk="$1" app="$2" team="${3:-}" profile="" appex contents binary rust target prefix
   local application=application-identifier debug=get-task-allow sandbox="" minimum section=()
+  local document_group="$CORDIS_IOS_FILES_GROUP"
   case "$sdk" in
     macos)
       # Rust calls this Mac's arm64 aarch64.
@@ -26,6 +27,7 @@ embed_file_provider() {
       target="$(uname -m)-apple-macos26.0"; sdk=macosx
       appex="$app/Contents/PlugIns/CordisFiles.appex"; contents="$appex/Contents"
       binary="$contents/MacOS/CordisFiles"; prefix="$team"
+      document_group="$team.$CORDIS_BUNDLE_ID"
       application=com.apple.application-identifier; debug=com.apple.security.get-task-allow
       sandbox="<key>com.apple.security.app-sandbox</key><true/><key>com.apple.security.network.client</key><true/>"
       minimum="<key>LSMinimumSystemVersion</key><string>26.0</string>"
@@ -56,6 +58,7 @@ embed_file_provider() {
 <dict>
     <key>$application</key><string>$prefix.$CORDIS_FILES_ID</string>
     <key>keychain-access-groups</key><array><string>$prefix.$CORDIS_BUNDLE_ID</string></array>
+    <key>com.apple.security.application-groups</key><array><string>$document_group</string></array>
     $sandbox
     <key>$debug</key><true/>
 </dict>
@@ -98,6 +101,7 @@ $(toolchain_keys "$sdk")
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionPointIdentifier</key><string>com.apple.fileprovider-nonui</string>
+        <key>NSExtensionFileProviderDocumentGroup</key><string>$document_group</string>
         <key>NSExtensionPrincipalClass</key><string>CordisFiles.FileProviderExtension</string>
         <key>NSExtensionFileProviderSupportsEnumeration</key><true/>
     </dict>

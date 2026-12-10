@@ -94,12 +94,14 @@ EOF
 # target <Mac|iOS> <macOS|iOS> [extra dependency target…]
 target() {
   local suffix="$1" platform="$2" sandbox="" push="aps-environment" extra
+  local files_group="com.apple.security.application-groups: [$CORDIS_IOS_FILES_GROUP]"
   shift 2
   # A Mac runs its app and its extensions only in a sandbox. CloudKit's
   # change notifications are push, which the app's profile has to grant.
   if [[ "$platform" == macOS ]]; then
     sandbox="com.apple.security.app-sandbox: true"
     push="com.apple.developer.aps-environment"
+    files_group=""
   fi
   cat <<EOF
   Cordis$suffix:
@@ -122,6 +124,7 @@ EOF
         com.apple.developer.icloud-services: [CloudKit]
         $push: development
         $AUTOFILL_ENTITLEMENT: true
+        $files_group
         $sandbox
   Provider$suffix:
     type: app-extension
@@ -153,6 +156,7 @@ EOF
       properties:
         $sandbox
         com.apple.security.network.client: true
+        $files_group
         keychain-access-groups: [$TEAM.$CORDIS_BUNDLE_ID]
 EOF
 }

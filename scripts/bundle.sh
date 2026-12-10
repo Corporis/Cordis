@@ -42,6 +42,10 @@ toolchain_keys() {
   xcode_build=$(xcodebuild -version | awk '/Build version/ { print $3 }')
   # "27.2" → "2720", "27.2.1" → "2721": Xcode's own spelling of itself.
   xcode=$(awk -F. '{ printf "%d%d%d", $1, $2, $3 }' <<<"$xcode_version")
+  # Every device binary we ship is arm64-only, including embedded extensions.
+  if [[ "$sdk" == iphoneos ]]; then
+    echo '    <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>'
+  fi
   cat <<PLIST
     <key>CFBundleSupportedPlatforms</key><array><string>$supported</string></array>
     <key>DTCompiler</key><string>com.apple.compilers.llvm.clang.1_0</string>
@@ -58,13 +62,13 @@ PLIST
 
 # export_compliance_keys
 #
-# SSH is encryption, and not only Apple's: the SSH stack is aws-lc-rs (ring
-# on Windows), standard algorithms the app implements itself. So the app
-# does use non-exempt encryption, and says so; App Store Connect then asks
-# the export questions once (docs/app-store.md).
+# Without an Apple-issued code the publisher answers the encryption
+# questionnaire in App Store Connect for this build.
 export_compliance_keys() {
-  cat <<'PLIST'
+  [[ -n "${CORDIS_EXPORT_COMPLIANCE_CODE:-}" ]] || return 0
+  cat <<PLIST
     <key>ITSAppUsesNonExemptEncryption</key><true/>
+    <key>ITSEncryptionExportComplianceCode</key><string>$CORDIS_EXPORT_COMPLIANCE_CODE</string>
 PLIST
 }
 

@@ -23,6 +23,7 @@ CORDIS_LIVE_ID="${CORDIS_LIVE_ID:-$CORDIS_BUNDLE_ID.LiveActivity}"
 CORDIS_INTENTS_ID="${CORDIS_INTENTS_ID:-$CORDIS_BUNDLE_ID.Intents}"
 # The Files extension (file-provider.sh): a host's files in Finder.
 CORDIS_FILES_ID="${CORDIS_FILES_ID:-$CORDIS_BUNDLE_ID.FileProvider}"
+CORDIS_IOS_FILES_GROUP="group.$CORDIS_BUNDLE_ID"
 AUTOFILL_ENTITLEMENT=com.apple.developer.authentication-services.autofill-credential-provider
 
 PROFILE_DIRS=(
@@ -69,6 +70,10 @@ signing_profile() {
       fi
       if [[ "$needs" == *autofill* ]]; then
         [[ "$(/usr/libexec/PlistBuddy -c "Print :Entitlements:$AUTOFILL_ENTITLEMENT" "$plist" 2>/dev/null)" == true ]] || continue
+      fi
+      if [[ "$platform" == ios && ( "$bundle" == "$CORDIS_FILES_ID" || "$bundle" == "$CORDIS_BUNDLE_ID" ) ]]; then
+        /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$plist" 2>/dev/null \
+          | grep -Fxq "    $CORDIS_IOS_FILES_GROUP" || continue
       fi
       expiry=$(plutil -extract ExpirationDate raw -o - "$plist")
       # ISO 8601 in UTC compares correctly as text.
@@ -193,7 +198,10 @@ signing_entitlements() {
       application="com.apple.application-identifier"; debug="com.apple.security.get-task-allow"
       sandbox=$(mac_sandbox_entitlements "$team.$CORDIS_BUNDLE_ID")
       ;;
-    ios) application="application-identifier"; debug="get-task-allow" ;;
+    ios)
+      application="application-identifier"; debug="get-task-allow"
+      sandbox="<key>com.apple.security.application-groups</key><array><string>$CORDIS_IOS_FILES_GROUP</string></array>"
+      ;;
     *) echo "unknown platform: $platform" >&2; return 2 ;;
   esac
   cat >"$output" <<PLIST

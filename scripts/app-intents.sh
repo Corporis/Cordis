@@ -31,7 +31,7 @@ embed_app_intents() {
     -emit-const-values-path "$work/CordisIntents.swiftconstvalues" \
     -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" \
     apple/Extensions/Intents/*.swift \
-    -o "$binary" >&2 || { rm -rf "$appex" "$work"; return 1; }
+    -Xlinker -e -Xlinker _NSExtensionMain -o "$binary" >&2 || { rm -rf "$appex" "$work"; return 1; }
 
   ls "$PWD"/apple/Extensions/Intents/*.swift > "$work/sources.txt"
   echo "$work/CordisIntents.swiftconstvalues" > "$work/constants.txt"

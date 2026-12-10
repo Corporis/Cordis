@@ -94,6 +94,7 @@ else
 <plist version="1.0">
 <dict>
     <key>application-identifier</key><string>$prefix.$CORDIS_BUNDLE_ID</string>
+    <key>com.apple.security.application-groups</key><array><string>$CORDIS_IOS_FILES_GROUP</string></array>
 </dict>
 </plist>
 PLIST

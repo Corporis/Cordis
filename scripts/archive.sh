@@ -88,7 +88,7 @@ rm -rf "$archive"
 mkdir -p "$archive/Products/Applications" "$archive/dSYMs"
 cp -R "$app" "$archive/Products/Applications/Cordis.app"
 if [[ -d "$dsym" ]]; then
-  cp -R "$dsym" "$archive/dSYMs/Cordis.app.dSYM"
+  cp -RH "$dsym" "$archive/dSYMs/Cordis.app.dSYM"
 else
   echo "No dSYM at $dsym; crashes will not be symbolicated." >&2
 fi
