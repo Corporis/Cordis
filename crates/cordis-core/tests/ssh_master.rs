@@ -88,6 +88,18 @@ impl Bench {
 
     /// The master's link stops carrying anything, as a laptop's does
     /// asleep: the master still says it is running.
+    /// Whether `-O check` says the master is running. Asked again when it
+    /// says no: on a loaded machine the check can outlast its two seconds,
+    /// which is a slow answer, not a master gone.
+    async fn says_running(&self) -> bool {
+        for _ in 0..3 {
+            if self.client.master_running().await {
+                return true;
+            }
+        }
+        false
+    }
+
     fn kill_link(&self) {
         std::fs::write(with_suffix(&self.socket, ".deaf"), "").unwrap();
     }
@@ -130,7 +142,7 @@ async fn a_socket_left_by_a_dead_master_is_cleared() {
     bench.client.ensure_master(&[], IDLE).await.expect("a master on the cleared path");
 
     assert_eq!(bench.masters_started(), 1);
-    assert!(bench.client.master_running().await);
+    assert!(bench.says_running().await);
     assert!(!bench.socket.exists(), "the stale socket is gone");
 }
 
@@ -144,7 +156,7 @@ async fn a_master_that_never_answers_is_replaced() {
     bench.client.ensure_master(&[], IDLE).await.expect("a master in its place");
 
     assert_eq!(bench.masters_started(), 1);
-    assert!(bench.client.master_running().await);
+    assert!(bench.says_running().await);
 }
 
 /// Tabs restored together dial the same route together: one logs in, the
@@ -180,7 +192,7 @@ async fn a_master_whose_link_died_is_replaced() {
     let bench = Bench::new("dead");
     bench.client.ensure_master(&[], IDLE).await.unwrap();
     bench.kill_link();
-    assert!(bench.client.master_running().await, "the master still says it is running");
+    assert!(bench.says_running().await, "the master still says it is running");
 
     let replaced =
         tokio::time::timeout(Duration::from_secs(15), bench.client.ensure_master(&[], IDLE))

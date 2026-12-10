@@ -41,11 +41,22 @@ Once, before the first upload:
 3. **The app record.** Apps ▸ New App, with the bundle ID `Roy-Kid.Cordis`
    (provisioning has registered it). Choose both iOS and macOS so the two
    share one record (Universal Purchase). Name, primary language, SKU.
-4. **CloudKit production schema.** CloudKit Console ▸ `iCloud.Roy-Kid.Cordis`
-   ▸ Schema ▸ Deploy Schema Changes to Production. A development build
-   creates record types as it writes; the App Store build talks to the
-   production database, which has only what was deployed. Deploy again
-   whenever a record type or field is added (`docs/plugins.md`).
+4. **CloudKit production schema.** The schema is `apple/CloudKit/schema.ckdb`:
+   every record type and field the Apple services write. Change it with the
+   code, and put it in the development environment with a management token
+   (CloudKit Console ▸ Settings ▸ Tokens & Keys, saved once with
+   `xcrun cktool save-token --type management`):
+
+   ```bash
+   xcrun cktool import-schema --team-id <TEAMID> --container-id iCloud.Roy-Kid.Cordis \
+     --environment development --file apple/CloudKit/schema.ckdb
+   ```
+
+   Then CloudKit Console ▸ `iCloud.Roy-Kid.Cordis` ▸ Schema ▸ Deploy Schema
+   Changes to Production; cktool cannot. The App Store build talks to the
+   production database, which has only what was deployed. A field never
+   leaves production once deployed, nor turns encrypted: a secret is an
+   `ENCRYPTED` field from the start.
 
 For each version:
 
