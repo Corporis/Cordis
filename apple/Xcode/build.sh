@@ -48,6 +48,8 @@ case "$1" in
         --team "$DEVELOPMENT_TEAM" ${args[@]+"${args[@]}"}
       app="$stage/Cordis-iOS.app"
       plist="$app/Info.plist"
+      # Xcode writes UIDeviceFamily from the target's build setting.
+      plutil -remove UIDeviceFamily "$plist"
       dsym="$CARGO_TARGET_DIR/$triple/$config/cordis-desktop.dSYM"
       library="$app/Frameworks/CordisDesktopServices.framework"
     fi

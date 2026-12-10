@@ -11,7 +11,6 @@ settings:
     ARCHS: arm64
     MACOSX_DEPLOYMENT_TARGET: '26.0'
     IPHONEOS_DEPLOYMENT_TARGET: '26.0'
-    TARGETED_DEVICE_FAMILY: '1'
     MARKETING_VERSION: 0.1.0
     CURRENT_PROJECT_VERSION: 207
     SWIFT_VERSION: '5.0'
@@ -19,6 +18,10 @@ settings:
     CORDIS_DOCUMENT_GROUP: group.Roy-Kid.Cordis
     'CORDIS_DOCUMENT_GROUP[sdk=macosx*]': $(DEVELOPMENT_TEAM).Roy-Kid.Cordis
 targetTemplates:
+  iPhone:
+    platform: iOS
+    settings:
+      TARGETED_DEVICE_FAMILY: '1'
   App:
     productName: Cordis
     type: application
@@ -80,8 +83,7 @@ targets:
       - target: CredentialsMac
       - target: FilesMac
   CordisiOS:
-    templates: [App]
-    platform: iOS
+    templates: [App, iPhone]
     settings:
       CODE_SIGN_ENTITLEMENTS: Xcode/Cordis-iOS.entitlements
     dependencies:
@@ -95,8 +97,7 @@ targets:
     settings:
       CODE_SIGN_ENTITLEMENTS: Xcode/CredentialProvider-Mac.entitlements
   CredentialsiOS:
-    templates: [CredentialProvider]
-    platform: iOS
+    templates: [CredentialProvider, iPhone]
     settings:
       CODE_SIGN_ENTITLEMENTS: Xcode/CredentialProvider-iOS.entitlements
   FilesMac:
@@ -105,21 +106,18 @@ targets:
     settings:
       CODE_SIGN_ENTITLEMENTS: Xcode/CordisFiles-Mac.entitlements
   FilesiOS:
-    templates: [Files]
-    platform: iOS
+    templates: [Files, iPhone]
     settings:
       CODE_SIGN_ENTITLEMENTS: Xcode/CordisFiles-iOS.entitlements
   CordisLiveActivity:
-    templates: [Extension]
-    platform: iOS
+    templates: [Extension, iPhone]
     sources: [Extensions/LiveActivity, Sources/CordisDesktopServices/PluginLiveAttributes.swift]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis.LiveActivity
       INFOPLIST_FILE: Xcode/CordisLiveActivity-Info.plist
   CordisIntents:
-    templates: [Extension]
+    templates: [Extension, iPhone]
     type: extensionkit-extension
-    platform: iOS
     sources: [Extensions/Intents]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis.Intents
