@@ -127,6 +127,7 @@ class GateTests(unittest.TestCase):
             'gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0", default-features = false }\n'
             'gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }\n'
             'gpui_ios = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }\n'
+            'gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }\n'
         )
         self.assertEqual(bump.pinned(manifest), "v1.27.0")
         moved = bump.retagged(manifest, "v1.28.0")

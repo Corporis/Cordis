@@ -70,13 +70,14 @@ wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "d
 glyphon = "0.12"
 bytemuck = { version = "1", features = ["derive"] }
 
-# Zed's GPUI, at Zed's latest stable release tag (Decisions/0022). The three
-# lines move together — `gpui_ios` is the platform on a phone — and
+# Zed's GPUI, at Zed's latest stable release tag (Decisions/0022). The GPUI
+# dependencies move together — `gpui_ios` is the platform on a phone — and
 # `scripts/bump-gpui.py` moves them. GPUI is not on crates.io
 # past 0.2.2, which predates the platform crates, so the tag is the version.
-gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0", default-features = false }
-gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0" }
-gpui_ios = { git = "https://github.com/zed-industries/zed", tag = "v1.31.0" }
+gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }
+gpui_ios = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }
+gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.32.0" }
 
 # A release build is what ships. Thin LTO and stripped symbols are what
 # ship; debug builds stay unoptimised so tests stay quick. Line tables keep

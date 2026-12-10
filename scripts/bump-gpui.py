@@ -2,8 +2,8 @@
 """Move GPUI to Zed's latest stable release (Decisions/0022).
 
 GPUI comes from Zed's repository at a release tag, named once each for
-`gpui`, `gpui_platform` and `gpui_ios` in the workspace manifest. This finds
-Zed's latest stable release, moves all three tags to it and updates the
+`gpui`, `gpui_platform`, `gpui_ios` and `gpui_wgpu` in the workspace manifest. This finds
+Zed's latest stable release, moves the tags to it and updates the
 lockfile.
 
 `--check` changes nothing and fails when a newer release is out. The
@@ -26,7 +26,7 @@ MANIFEST = ROOT / "Cargo.toml"
 RELEASES = "https://api.github.com/repos/zed-industries/zed/releases/latest"
 # `gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0", ... }`
 PINNED = re.compile(
-    r'^(gpui(?:_platform|_ios)? = \{ git = "https://github\.com/zed-industries/zed", tag = ")'
+    r'^(gpui(?:_platform|_ios|_wgpu)? = \{ git = "https://github\.com/zed-industries/zed", tag = ")'
     r'(v\d+\.\d+\.\d+)(")',
     re.MULTILINE,
 )
@@ -36,8 +36,8 @@ STABLE = re.compile(r"v\d+\.\d+\.\d+")
 def pinned(manifest: str) -> str:
     """The one tag every GPUI line names."""
     tags = {found.group(2) for found in PINNED.finditer(manifest)}
-    if len(PINNED.findall(manifest)) != 3 or len(tags) != 1:
-        raise RuntimeError("Cargo.toml must name gpui, gpui_platform and gpui_ios at one Zed tag")
+    if len(PINNED.findall(manifest)) != 4 or len(tags) != 1:
+        raise RuntimeError("Cargo.toml must name gpui, gpui_platform, gpui_ios and gpui_wgpu at one Zed tag")
     return tags.pop()
 
 
