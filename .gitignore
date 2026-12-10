@@ -4,6 +4,7 @@
 Cargo.lock.orig
 .claude/settings.local.json
 .build/
+xcuserdata/
 # Assembled application bundles, produced by scripts/build-app.sh. Hundreds
 # of megabytes, reproducible from source.
 /build/

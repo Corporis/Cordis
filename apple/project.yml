@@ -1,0 +1,139 @@
+name: Cordis
+options:
+  deploymentTarget:
+    iOS: '26.0'
+    macOS: '26.0'
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 4DUZQ8DF4R
+    CODE_SIGN_STYLE: Automatic
+    ARCHS: arm64
+    MACOSX_DEPLOYMENT_TARGET: '26.0'
+    IPHONEOS_DEPLOYMENT_TARGET: '26.0'
+    TARGETED_DEVICE_FAMILY: '1'
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 207
+    SWIFT_VERSION: '5.0'
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CORDIS_DOCUMENT_GROUP: group.Roy-Kid.Cordis
+    'CORDIS_DOCUMENT_GROUP[sdk=macosx*]': $(DEVELOPMENT_TEAM).Roy-Kid.Cordis
+targetTemplates:
+  App:
+    productName: Cordis
+    type: application
+    settings:
+      PRODUCT_NAME: Cordis
+      PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis
+      EXECUTABLE_NAME: cordis-desktop
+      GENERATE_INFOPLIST_FILE: NO
+      INFOPLIST_FILE: $(DERIVED_FILE_DIR)/Cordis-Info.plist
+    preBuildScripts:
+      - name: Build Cordis host and Apple services
+        script: '"$SRCROOT/Xcode/build.sh" app'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/Cordis-Info.plist
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)
+  Extension:
+    type: app-extension
+    settings:
+      GENERATE_INFOPLIST_FILE: YES
+      SKIP_INSTALL: YES
+    postBuildScripts:
+      - name: Include privacy manifest
+        script: '"$SRCROOT/Xcode/build.sh" privacy'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/PrivacyInfo.xcprivacy
+  CredentialProvider:
+    productName: CredentialProvider
+    templates: [Extension]
+    sources: [Extensions/CredentialProvider]
+    settings:
+      PRODUCT_NAME: CredentialProvider
+      PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis.CredentialProvider
+      INFOPLIST_FILE: Xcode/CredentialProvider-Info.plist
+  Files:
+    productName: CordisFiles
+    templates: [Extension]
+    sources: [Extensions/FileProvider]
+    settings:
+      PRODUCT_NAME: CordisFiles
+      PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis.FileProvider
+      INFOPLIST_FILE: Xcode/CordisFiles-Info.plist
+      LIBRARY_SEARCH_PATHS: $(inherited) $(DERIVED_FILE_DIR)
+      OTHER_LDFLAGS: $(inherited) -lcordis_file_provider -framework Security -framework SystemConfiguration
+    preBuildScripts:
+      - name: Build Rust File Provider library
+        script: '"$SRCROOT/Xcode/build.sh" files'
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/libcordis_file_provider.a
+targets:
+  CordisMac:
+    templates: [App]
+    platform: macOS
+    settings:
+      CODE_SIGN_ENTITLEMENTS: Xcode/Cordis-Mac.entitlements
+    dependencies:
+      - target: CredentialsMac
+      - target: FilesMac
+  CordisiOS:
+    templates: [App]
+    platform: iOS
+    settings:
+      CODE_SIGN_ENTITLEMENTS: Xcode/Cordis-iOS.entitlements
+    dependencies:
+      - target: CredentialsiOS
+      - target: FilesiOS
+      - target: CordisLiveActivity
+      - target: CordisIntents
+  CredentialsMac:
+    templates: [CredentialProvider]
+    platform: macOS
+    settings:
+      CODE_SIGN_ENTITLEMENTS: Xcode/CredentialProvider-Mac.entitlements
+  CredentialsiOS:
+    templates: [CredentialProvider]
+    platform: iOS
+    settings:
+      CODE_SIGN_ENTITLEMENTS: Xcode/CredentialProvider-iOS.entitlements
+  FilesMac:
+    templates: [Files]
+    platform: macOS
+    settings:
+      CODE_SIGN_ENTITLEMENTS: Xcode/CordisFiles-Mac.entitlements
+  FilesiOS:
+    templates: [Files]
+    platform: iOS
+    settings:
+      CODE_SIGN_ENTITLEMENTS: Xcode/CordisFiles-iOS.entitlements
+  CordisLiveActivity:
+    templates: [Extension]
+    platform: iOS
+    sources: [Extensions/LiveActivity, Sources/CordisDesktopServices/PluginLiveAttributes.swift]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis.LiveActivity
+      INFOPLIST_FILE: Xcode/CordisLiveActivity-Info.plist
+  CordisIntents:
+    templates: [Extension]
+    type: extensionkit-extension
+    platform: iOS
+    sources: [Extensions/Intents]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: Roy-Kid.Cordis.Intents
+      INFOPLIST_FILE: Xcode/CordisIntents-Info.plist
+schemes:
+  Cordis Mac:
+    build:
+      targets:
+        CordisMac: all
+    archive:
+      config: Release
+  Cordis iPhone:
+    build:
+      targets:
+        CordisiOS: all
+    archive:
+      config: Release

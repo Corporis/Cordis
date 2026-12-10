@@ -70,7 +70,8 @@ mkdir -p "$APP"
 
 # What the keychain checks: the app's identifier and its one access group.
 entitlements="$stage/entitlements.plist"
-if [[ -n "$DEVICE" ]]; then
+# The Xcode target embeds the extensions and signs the app itself.
+if [[ -n "$DEVICE" && -z "${CORDIS_XCODE_HOST_ONLY:-}" ]]; then
   # The credential provider that offers Cordis to a password manager's
   # export, when the team has its profile; the app's then grants AutoFill.
   autofill=
@@ -242,19 +243,23 @@ $(export_compliance_keys)
 </plist>
 PLIST
 # The icon's names, as actool wrote them.
-/usr/libexec/PlistBuddy -c "Merge $partial" "$APP/Info.plist"
+/usr/libexec/PlistBuddy -c "Merge \"$partial\"" "$APP/Info.plist"
 write_privacy_manifest "$APP"
 
-embed_live_activity "$platform" "$APP" "$TEAM"
-embed_app_intents "$platform" "$APP" "$TEAM"
 embed_services_intents iOS "$platform" "$swift_triple" "$APP"
-embed_file_provider "$platform" "$APP" "$TEAM" \
-  || echo "No File Provider profile for ${TEAM:-this build}. Hosts in Files require that profile." >&2
+if [[ -z "${CORDIS_XCODE_HOST_ONLY:-}" ]]; then
+  embed_live_activity "$platform" "$APP" "$TEAM"
+  embed_app_intents "$platform" "$APP" "$TEAM"
+  embed_file_provider "$platform" "$APP" "$TEAM" \
+    || echo "No File Provider profile for ${TEAM:-this build}. Hosts in Files require that profile." >&2
+fi
 
 if [[ -n "$DEVICE" ]]; then
   # The container iCloud sync opens (HostCloudSync reads it on iOS); only a
   # build signed for it has one.
   /usr/libexec/PlistBuddy -c "Add :CordisCloudContainer string $CORDIS_CLOUD_CONTAINER" "$APP/Info.plist"
+fi
+if [[ -n "$DEVICE" && -z "${CORDIS_XCODE_HOST_ONLY:-}" ]]; then
   identity=$(signing_identity "$profile")
   cp "$profile" "$APP/embedded.mobileprovision"
   codesign --force --sign "$identity" "$framework"

@@ -1,0 +1,9 @@
+{
+  "id" : "4521c88f-21ba-413f-bb85-dde9f2d5b762",
+  "targets" : [
+    {
+      "id" : "140e6797-7eef-4a1e-8ecc-225fe9a54835",
+      "name" : "CordisiOS"
+    }
+  ]
+}

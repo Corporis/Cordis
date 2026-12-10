@@ -100,3 +100,20 @@ TestFlight: an upload appears under the app's TestFlight tab after
 processing. App Store Connect mails the problems its own checks find
 (private API use, bundle structure, privacy manifest reasons) within the
 hour; read that mail before submitting for review.
+
+## Xcode Cloud
+
+Open `apple/Cordis.xcodeproj`. Its shared schemes `Cordis Mac` and
+`Cordis iPhone` archive the app and its native extensions. Each app target
+runs the existing host bundler for Cargo, Apple services, icons and resources.
+Xcode builds and signs each extension. The cloud post-clone script installs
+the Rust toolchain from `rust-toolchain.toml`.
+
+Use the Xcode version in `.xcode-version`. In the Cordis workflow, add an Archive
+action for each scheme on its platform and select TestFlight distribution
+preparation. Keep tester groups on manual distribution. Set the first cloud
+build number above the highest number already uploaded on either platform.
+
+To change targets or schemes, edit `apple/project.yml`, run
+`xcodegen generate --spec apple/project.yml`, and commit the regenerated
+project and shared schemes together.
