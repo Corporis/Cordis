@@ -336,6 +336,13 @@ fn spawn_with(command: &Command, stdin: Stdio, output: fn() -> Stdio) -> Result<
 mod tests {
     use super::*;
 
+    /// This process is never refused, nor one that is gone.
+    #[test]
+    fn this_process_may_be_signalled() {
+        assert!(may_signal(std::process::id()));
+        assert!(may_signal(u32::MAX >> 2));
+    }
+
     #[tokio::test]
     async fn a_command_reports_what_it_wrote_and_how_it_ended() {
         let captured = Command::new("/bin/sh")
@@ -428,5 +435,24 @@ mod tests {
             "got {result:?}"
         );
         stream.close().await;
+    }
+}
+
+/// Whether this process may signal `pid`. Not when the App Sandbox keeps
+/// them apart: a sandboxed app may signal what it started, never a process
+/// an earlier launch of it left running (`EPERM`, measured on macOS 27). A
+/// process that is gone, or anywhere without such a rule, is not refused.
+pub fn may_signal(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
+        // SAFETY: signal 0 delivers nothing; it only asks whether one may.
+        let asked = unsafe { libc::kill(pid, 0) };
+        asked == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
     }
 }

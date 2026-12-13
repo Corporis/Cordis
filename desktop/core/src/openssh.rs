@@ -3,21 +3,53 @@
 //! Direct SSH can use OpenSSH with a control socket specific to the direct
 //! route. The desktop's built-in client also supports jump chains and tunnels.
 
+use std::path::{Path, PathBuf};
+
 use crate::hosts::Host;
 
 use sha2::{Digest, Sha256};
 
-/// Where a master this app starts keeps its socket: `~/.ssh`, which OpenSSH
-/// documents for it, under a name [`with_own_socket`] derives from the
-/// route. Short — a Unix socket path is limited to 104 bytes on a Mac, and
-/// `ssh` adds a suffix to it while it binds.
+/// Where a master this app starts keeps its socket, before the name
+/// [`with_own_socket`] derives from the route.
+///
+/// Sandboxed — the system sets `APP_SANDBOX_CONTAINER_ID`, and `$HOME` is
+/// the app's container, not the person's home (`crate::home`) — it is the
+/// container's `ssh` folder: the App Sandbox
+/// binds and connects a Unix socket only inside the container, never in
+/// `~/.ssh`, not even with the home folder granted (measured on macOS 27:
+/// `bind` and `connect` both fail with `EPERM`). Elsewhere it is `~/.ssh`,
+/// which OpenSSH documents for it. Short either way: a Unix socket path is
+/// limited to 104 bytes on a Mac, and `ssh` adds 17 to it while it binds.
 ///
 /// Not `%C`: that hashes this machine's hostname too, which a Mac changes
 /// with the network it joins. A master started before the change keeps the
 /// old name, every `ssh` after looks for the new one, misses, and logs in
 /// afresh — which `BatchMode` refuses (keyboard-interactive, a key with a
 /// passphrase), so tmux, files and ports fail while the shell still works.
-pub const OWN_SOCKET_PREFIX: &str = "~/.ssh/cordis-direct-";
+pub fn own_socket_stem() -> Option<PathBuf> {
+    let sandboxed = std::env::var_os(SANDBOX_CONTAINER).is_some();
+    let home = if sandboxed { dirs::home_dir() } else { crate::home::folder() };
+    Some(socket_stem(sandboxed, &home?))
+}
+
+/// What the App Sandbox sets in a sandboxed app's environment.
+const SANDBOX_CONTAINER: &str = "APP_SANDBOX_CONTAINER_ID";
+
+/// The folder a stem's sockets are made in, which must exist before `ssh`
+/// binds: the stem itself when it ends in a separator (the container's
+/// `ssh/`), else the folder its name starts in (`~/.ssh/cordis-direct-`).
+pub fn socket_folder(stem: &Path) -> Option<&Path> {
+    if stem.as_os_str().to_string_lossy().ends_with(std::path::MAIN_SEPARATOR) {
+        Some(stem)
+    } else {
+        stem.parent()
+    }
+}
+
+/// `home` is the container's when `sandboxed`, else the person's.
+fn socket_stem(sandboxed: bool, home: &Path) -> PathBuf {
+    if sandboxed { home.join("ssh").join("") } else { home.join(".ssh").join("cordis-direct-") }
+}
 
 /// How long a master this app started, under a configuration that keeps
 /// none, stays after its last session.
@@ -161,21 +193,32 @@ fn with_hops(mut args: Vec<String>, hops: &[String]) -> Vec<String> {
     args
 }
 
-/// The options that give a target a socket of its own: without one nothing
-/// is shared, not even between tabs. The name is the route's — the target
-/// and every option before it — so it is the same after a relaunch and
-/// after this machine's hostname changes, and differs between routes.
-pub fn with_own_socket(plan: Plan) -> Plan {
+/// The options that give a target a socket of its own at `stem`
+/// ([`own_socket_stem`]): without one nothing is shared, not even between
+/// tabs. The name is the route's — the target and every option before
+/// it — so it is the same after a relaunch and after this machine's
+/// hostname changes, and differs between routes.
+pub fn with_own_socket(plan: Plan, stem: &Path) -> Plan {
     let mut route = Sha256::new();
     for part in std::iter::once(&plan.target).chain(&plan.args) {
         route.update(part.as_bytes());
         route.update([0]);
     }
-    let name: String = route.finalize()[..20].iter().map(|byte| format!("{byte:02x}")).collect();
+    let name: String =
+        route.finalize()[..ROUTE_BYTES].iter().map(|byte| format!("{byte:02x}")).collect();
+    // `ssh` expands `%` in a ControlPath, and splits an option at a space
+    // outside quotes.
+    let path = format!("{}{name}", stem.to_string_lossy()).replace('%', "%%");
+    let path = if path.contains(char::is_whitespace) { format!("\"{path}\"") } else { path };
     let mut args = plan.args;
-    args.extend(["-o".to_owned(), format!("ControlPath={OWN_SOCKET_PREFIX}{name}")]);
+    args.extend(["-o".to_owned(), format!("ControlPath={path}")]);
     Plan { target: plan.target, args }
 }
+
+/// How much of the route's hash names its socket: 64 bits tell a
+/// machine's routes apart, and leave the container's path room for a long
+/// account name under the 104-byte limit.
+const ROUTE_BYTES: usize = 8;
 
 /// A jump host as `-J` takes one when the configuration does not name
 /// it: `user@host:port`. Its key cannot go with it — `-J` takes none — so
@@ -264,20 +307,52 @@ mod tests {
         assert_eq!(aliased(&gpu, &["gate".into()]).args, ["-J", "gate"]);
         assert_eq!(aliased(&gpu, &[]).target, "Lab GPU");
         assert_eq!(jump_spec(&host("g", "g.example", 2200, "")), "g.example:2200");
-        let shared = with_own_socket(plan.clone());
+        let stem = Path::new("/Users/ada/.ssh/cordis-direct-");
+        let shared = with_own_socket(plan.clone(), stem);
         assert_eq!(shared.args[..plan.args.len()], plan.args[..]);
         assert_eq!(shared.args[shared.args.len() - 2], "-o");
         let socket = &shared.args[shared.args.len() - 1];
-        let name = socket.strip_prefix("ControlPath=~/.ssh/cordis-direct-").unwrap();
-        assert_eq!(name.len(), 40);
+        let name = socket.strip_prefix("ControlPath=/Users/ada/.ssh/cordis-direct-").unwrap();
+        assert_eq!(name.len(), 16);
         assert!(name.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    /// Sandboxed, the socket is in the container: the sandbox refuses a
+    /// socket anywhere else. It fits the Mac's limit with what `ssh` adds.
+    #[test]
+    fn a_sandboxed_app_s_socket_is_in_its_container_and_fits() {
+        let person = Path::new("/Users/ada");
+        assert_eq!(socket_stem(false, person), Path::new("/Users/ada/.ssh/cordis-direct-"));
+        let container =
+            Path::new("/Users/a-long-account-name/Library/Containers/Roy-Kid.Cordis/Data");
+        let stem = socket_stem(true, container);
+        assert!(stem.starts_with(container));
+        // The folder `ssh` binds in is made first: the container's own, not
+        // the container (whose `ssh/` a parent would skip).
+        assert_eq!(socket_folder(&stem), Some(container.join("ssh").as_path()));
+        assert_eq!(
+            socket_folder(Path::new("/Users/ada/.ssh/cordis-direct-")),
+            Some(Path::new("/Users/ada/.ssh"))
+        );
+        let plan = with_own_socket(explicit(&host("lab", "10.0.0.4", 22, "ada"), &[]), &stem);
+        let socket = plan.args.last().unwrap().strip_prefix("ControlPath=").unwrap();
+        assert!(socket.starts_with(&*container.to_string_lossy()));
+        assert!(socket.len() + ".XXXXXXXXXXXXXXXX".len() < 104, "{socket}");
+        let odd = with_own_socket(Plan { target: "x".into(), args: vec![] }, Path::new("/U/a b%/"));
+        assert!(odd.args[1].starts_with("ControlPath=\"/U/a b%%/"), "{}", odd.args[1]);
     }
 
     /// `%C` hashes this machine's hostname, which a Mac changes with its
     /// network; a master started before the change was never found again.
     #[test]
     fn a_route_s_socket_is_named_by_the_route_alone() {
-        let socket = |plan: Plan| with_own_socket(plan).args.last().cloned().unwrap();
+        let socket = |plan: Plan| {
+            with_own_socket(plan, Path::new("/Users/ada/.ssh/cordis-direct-"))
+                .args
+                .last()
+                .cloned()
+                .unwrap()
+        };
         let lab = explicit(&host("lab", "10.0.0.4", 22, "ada"), &[]);
         assert_eq!(socket(lab.clone()), socket(lab.clone()));
         assert!(!socket(lab.clone()).contains('%'), "no token ssh expands per machine");

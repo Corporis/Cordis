@@ -151,6 +151,12 @@ pub struct Shell {
     tty_name: Option<String>,
     /// PID of the shell process group leader, for reading its live cwd.
     process_id: Option<u32>,
+    /// The child to tell of a resize, when the terminal is not its
+    /// controlling terminal and the kernel will not.
+    signalled: Option<u32>,
+    /// The terminal is to be set raw at the child's first output: see
+    /// [`Self::next_output`].
+    raw_pending: bool,
     /// The size this terminal is supposed to be, for [`hold_size`] to defend.
     wanted: Arc<Mutex<PtySize>>,
     /// Behind a lock because a write happens on a blocking thread, and
@@ -214,12 +220,26 @@ impl Shell {
             builder.env(key, value);
         }
 
-        let mut child = pair.slave.spawn_command(builder).map_err(|error| {
-            LocalError::NotStarted { program: program.to_owned(), cause: error.to_string() }
+        let spawned = pair.slave.spawn_command(builder.clone());
+        // The App Sandbox refuses to make a pseudo-terminal anyone's
+        // controlling terminal (`TIOCSCTTY` fails with `EPERM`), and
+        // nothing else about starting a program. Without one the kernel
+        // tells nobody of a resize, so `resize` signals the child itself.
+        let signals_size = refused(&spawned);
+        let spawned = if signals_size {
+            builder.set_controlling_tty(false);
+            pair.slave.spawn_command(builder)
+        } else {
+            spawned
+        };
+        let mut child = spawned.map_err(|error| LocalError::NotStarted {
+            program: program.to_owned(),
+            cause: error.to_string(),
         })?;
         // Before spawning, the PTY has no foreground process group. Keep the
         // actual child PID so cwd follows the shell even while a job is in front.
         let process_id = child.process_id();
+        let signalled = process_id.filter(|_| signals_size);
 
         // The slave must go now. While this process still holds one, the
         // kernel sees a reader on the terminal and the master never reports
@@ -281,7 +301,7 @@ impl Shell {
             .spawn({
                 let master = Arc::downgrade(&master);
                 let wanted = Arc::clone(&wanted);
-                move || hold_size(&master, &wanted)
+                move || hold_size(&master, &wanted, signalled)
             })
             .map_err(|error| LocalError::NoTerminal { cause: error.to_string() })?;
 
@@ -289,6 +309,8 @@ impl Shell {
             master,
             tty_name,
             process_id,
+            signalled,
+            raw_pending: signals_size && command.relays_terminal(),
             wanted,
             writer: Arc::new(Mutex::new(writer)),
             killer,
@@ -377,6 +399,7 @@ impl Shell {
             .resize(wanted)
             .map_err(|error| LocalError::Resize { cause: error.to_string() })?;
         drop(master);
+        announce_size(self.signalled);
 
         self.size = size;
         Ok(())
@@ -413,7 +436,10 @@ impl Shell {
                 biased;
 
                 chunk = self.output.recv() => match chunk {
-                    Some(bytes) => return Some(Output::Bytes(bytes)),
+                    Some(bytes) => {
+                        self.take_raw();
+                        return Some(Output::Bytes(bytes));
+                    }
                     None => self.drained = true,
                 },
 
@@ -429,6 +455,24 @@ impl Shell {
                     }
                 }
             }
+        }
+    }
+
+    /// Where the child may not set its terminal's modes (the sandbox:
+    /// `tcsetattr` fails with `EPERM`), `ssh -t` cannot stop the line
+    /// discipline echoing and cooking what it relays — a mouse report shows
+    /// as `^[[<35;…M`, and keys wait for Return. This side may, so it sets
+    /// the terminal raw as `ssh` would — but only once the child has
+    /// written: `ssh` sends the terminal's modes to the far side as its
+    /// pseudo-terminal's when the session opens, and a raw one there
+    /// loses its line endings. Nothing comes back before that.
+    fn take_raw(&mut self) {
+        if !std::mem::take(&mut self.raw_pending) {
+            return;
+        }
+        #[cfg(unix)]
+        if let Ok(master) = self.master.lock() {
+            relay_raw(master.as_ref().and_then(|master| master.as_raw_fd()));
         }
     }
 
@@ -479,6 +523,7 @@ impl std::fmt::Debug for Shell {
 fn hold_size(
     master: &std::sync::Weak<Mutex<Option<Box<dyn MasterPty + Send>>>>,
     wanted: &Mutex<PtySize>,
+    signalled: Option<u32>,
 ) {
     let until = std::time::Instant::now() + SETTLING;
 
@@ -498,13 +543,81 @@ fn hold_size(
             // Something else set the size. Nothing else is entitled to: the
             // frontend is the only thing that knows how big its window is.
             Ok(_) => {
-                let _ = master.resize(*wanted);
+                if master.resize(*wanted).is_ok() {
+                    announce_size(signalled);
+                }
             }
             // A terminal that cannot be asked its size cannot be defended,
             // and it is about to stop existing anyway.
             Err(_) => return,
         }
     }
+}
+
+/// Whether starting failed only because the terminal could not be made the
+/// child's controlling terminal: `EPERM`, which nothing else in starting a
+/// program on a terminal of its own returns.
+fn refused<T>(spawned: &anyhow::Result<T>) -> bool {
+    #[cfg(unix)]
+    {
+        spawned
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<std::io::Error>())
+            .is_some_and(|error| error.raw_os_error() == Some(libc::EPERM))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = spawned;
+        false
+    }
+}
+
+/// The raw mode `ssh` puts its terminal in (OpenSSH `enter_raw_mode`):
+/// no echo, no line editing, no signals or flow control from keys, no
+/// output processing; a read returns as soon as one byte is there.
+#[cfg(unix)]
+fn relay_raw(master: Option<std::os::fd::RawFd>) {
+    let Some(fd) = master else { return };
+    // SAFETY: a zeroed `termios` is a valid out-parameter for `tcgetattr`,
+    // and `fd` is the master this shell holds open.
+    unsafe {
+        let mut modes: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut modes) != 0 {
+            return;
+        }
+        modes.c_iflag |= libc::IGNPAR;
+        modes.c_iflag &= !(libc::ISTRIP
+            | libc::INLCR
+            | libc::IGNCR
+            | libc::ICRNL
+            | libc::IXON
+            | libc::IXANY
+            | libc::IXOFF);
+        modes.c_lflag &= !(libc::ISIG
+            | libc::ICANON
+            | libc::ECHO
+            | libc::ECHOE
+            | libc::ECHOK
+            | libc::ECHONL
+            | libc::IEXTEN);
+        modes.c_oflag &= !libc::OPOST;
+        modes.c_cc[libc::VMIN] = 1;
+        modes.c_cc[libc::VTIME] = 0;
+        libc::tcsetattr(fd, libc::TCSADRAIN, &modes);
+    }
+}
+
+/// `SIGWINCH` to `pid`, which a terminal that is not its controlling one
+/// does not get from the kernel.
+fn announce_size(pid: Option<u32>) {
+    #[cfg(unix)]
+    if let Some(pid) = pid.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
+        // SAFETY: a signal to our own child; a gone pid is a harmless ESRCH.
+        unsafe { libc::kill(pid, libc::SIGWINCH) };
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
 }
 
 fn pty_size(size: WindowSize) -> PtySize {
@@ -536,5 +649,48 @@ fn pump_output(mut reader: Box<dyn Read + Send>, bytes: tokio::sync::mpsc::Sende
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return,
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Only a refused controlling terminal is retried without one.
+    #[test]
+    fn only_eperm_is_a_refused_controlling_terminal() {
+        let refusal: anyhow::Result<()> =
+            Err(anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EPERM)));
+        assert!(refused(&refusal));
+        let missing: anyhow::Result<()> =
+            Err(anyhow::Error::from(std::io::Error::from_raw_os_error(libc::ENOENT)));
+        assert!(!refused(&missing));
+        assert!(!refused(&anyhow::Result::<()>::Err(anyhow::anyhow!("no such program"))));
+        assert!(!refused(&Ok(())));
+    }
+
+    /// The modes `ssh` relays through: nothing echoed, cooked or signalled.
+    #[test]
+    fn a_relayed_terminal_is_set_raw_as_ssh_sets_it() {
+        let pair = native_pty_system().openpty(pty_size(WindowSize::new(80, 24))).unwrap();
+        let fd = pair.master.as_raw_fd();
+        relay_raw(fd);
+        // SAFETY: a zeroed `termios` is a valid out-parameter.
+        let modes = unsafe {
+            let mut modes: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(fd.unwrap(), &mut modes), 0);
+            modes
+        };
+        assert_eq!(modes.c_lflag & (libc::ECHO | libc::ICANON | libc::ISIG | libc::IEXTEN), 0);
+        assert_eq!(modes.c_iflag & (libc::ICRNL | libc::IXON), 0);
+        assert_eq!(modes.c_oflag & libc::OPOST, 0);
+        assert_eq!((modes.c_cc[libc::VMIN], modes.c_cc[libc::VTIME]), (1, 0));
+    }
+
+    /// A shell keeps its modes; only a program that relays is set raw.
+    #[test]
+    fn only_a_relaying_program_is_set_raw() {
+        assert!(!Command::login_shell().relays_terminal());
+        assert!(Command::new("ssh").relaying_terminal().relays_terminal());
     }
 }

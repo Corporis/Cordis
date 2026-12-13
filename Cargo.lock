@@ -1410,6 +1410,7 @@ dependencies = [
 name = "cordis-local"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "libc",
  "portable-pty",
  "thiserror 2.0.21",
