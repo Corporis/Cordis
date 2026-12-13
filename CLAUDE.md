@@ -104,10 +104,10 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   capability API (`.claude/notes/law.md`, web-plugin-host).
 - **One dialog path.** Every alert, confirmation and question — the app's,
   a plugin's, a handshake's — is a `cordis_desktop_core::dialog::Dialog` shown
-  through `platform::ask`. Only `desktop/src/platform/mac_dialog.rs` touches
-  `NSAlert`, and on an iPhone only `desktop/src/platform/ios_dialog.rs`
-  touches `UIAlertController`; the Apple services ask nothing. `check.py`
-  is the test.
+  through `platform::ask`. On a Mac and Windows the app draws it
+  (`desktop/src/dialog.rs`), and ⌘C copies what it says; on an iPhone only
+  `desktop/src/platform/ios_dialog.rs` touches `UIAlertController`; the
+  Apple services ask nothing. `check.py` is the test.
   A failure a person has to act on is one of these, naming the host and the
   reason — not a page left in a tab. Their own *no* ends quietly.
 - **Every window exists once.** A thing is managed on one page, and every

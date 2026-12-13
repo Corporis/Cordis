@@ -318,18 +318,6 @@ impl Sheet {
                     cx.notify();
                     return;
                 }
-                "c" if (if cfg!(windows) {
-                    key.modifiers.control
-                } else {
-                    key.modifiers.platform
-                }) =>
-                {
-                    if let Some(detail) = &dialog.detail {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(detail.clone()));
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
                 _ => {}
             }
             if offset != scroll.offset() {
@@ -344,6 +332,16 @@ impl Sheet {
             if !event.is_held {
                 self.toggle_suppressed(cx);
             }
+            return;
+        }
+        // ⌘C copies what the dialog says, as an alert does, unless a
+        // field has the caret: there it copies the field's selection.
+        let copy = if cfg!(windows) { KeyBinding::CONTROL } else { KeyBinding::COMMAND };
+        if pressed == KeyBinding::new("c", copy)
+            && !self.fields.iter().any(|field| field.read(cx).focus_handle().is_focused(window))
+        {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(dialog.text()));
+            cx.stop_propagation();
             return;
         }
         let action = match key.key.as_str() {

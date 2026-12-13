@@ -120,6 +120,17 @@ impl Dialog {
         Self { suppression: Some(label.into()), ..self }
     }
 
+    /// What the dialog says — title, message and detail, a blank line
+    /// apart — as ⌘C copies it: a failure is something to paste elsewhere.
+    pub fn text(&self) -> String {
+        std::iter::once(self.title.as_str())
+            .chain(self.message.as_deref())
+            .chain(self.detail.as_deref())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
     /// Whether `reply` chose a verb rather than the way out.
     pub fn affirms(&self, reply: &Reply) -> bool {
         self.actions.get(reply.action).is_some_and(|action| action.role != Role::Cancel)
@@ -225,6 +236,24 @@ impl Buttons {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_dialog_s_text_is_its_title_message_and_detail() {
+        let failure = Dialog::confirm(
+            "Could Not Connect to Arrhenius",
+            Some("bind: Operation not permitted".into()),
+            "Retry",
+            Role::Confirm,
+            vec![],
+        );
+        assert_eq!(
+            failure.text(),
+            "Could Not Connect to Arrhenius\n\nbind: Operation not permitted"
+        );
+        let diff = Dialog::new("Import?", None, vec![], vec![]).with_detail("+ lab");
+        assert_eq!(diff.text(), "Import?\n\n+ lab");
+    }
+
     use super::*;
 
     #[test]
