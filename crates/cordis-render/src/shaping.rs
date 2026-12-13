@@ -39,6 +39,15 @@ pub(crate) struct Piece {
     /// From the row's top to this buffer's baseline; `None` is the row's
     /// own ([`TextRun::baseline`]).
     pub(crate) baseline: Option<f32>,
+    /// Its glyphs the platform outlines, which swash draws as nothing
+    /// ([`crate::outlined`]); filled once the run is shaped.
+    pub(crate) outlined: Vec<crate::outlined::OutlinedGlyph>,
+}
+
+impl Piece {
+    fn new(buffer: Buffer, start: usize, left: f32, baseline: Option<f32>) -> Self {
+        Self { buffer, start, left, baseline, outlined: Vec::new() }
+    }
 }
 
 /// A run shaped and placed, cell by cell.
@@ -114,9 +123,9 @@ pub(crate) fn default_wide_face<'a>(fonts: &FontSystem, primary: &'a str) -> Opt
     if !primary.is_empty() && covers(fonts.db(), primary, WIDE_SAMPLE) {
         return Some(primary);
     }
-    crate::fallback::wide_families()
+    crate::system_fonts::wide_families()
         .iter()
-        .copied()
+        .map(String::as_str)
         .find(|family| covers(fonts.db(), family, WIDE_SAMPLE))
 }
 
@@ -142,7 +151,7 @@ pub(crate) fn shape(fonts: &mut FontSystem, run: &TextRun, primary: &str, wide: 
     let whole = shaper.buffer(fonts, &run.text, Some(pitch), run.font_size);
     let clusters = clusters(fonts, &whole, &cells, &shaper);
     if clusters.iter().all(|cluster| cluster.fits && cluster.offset.abs() <= SLACK) {
-        let piece = Piece { buffer: whole, start: 0, left: 0.0, baseline: None };
+        let piece = Piece::new(whole, 0, 0.0, None);
         return Shaped { pieces: vec![piece], embolden };
     }
 
@@ -158,7 +167,7 @@ pub(crate) fn shape(fonts: &mut FontSystem, run: &TextRun, primary: &str, wide: 
             let text = &run.text[start..cells[span.end - 1].end];
             let buffer = shaper.buffer(fonts, text, Some(pitch), run.font_size);
             let left = span.start as f32 * pitch;
-            pieces.push(Piece { buffer, start, left, baseline: None });
+            pieces.push(Piece::new(buffer, start, left, None));
         }
     };
     let mut next = 0;
@@ -333,7 +342,7 @@ impl Shaper<'_> {
         let left = cells.start as f32 * self.pitch + ((room - advance * scale) / 2.0).max(0.0);
         let baseline = (scale < 1.0 || outside)
             .then(|| (run.height - (above + below) * scale) / 2.0 + above * scale);
-        Piece { buffer, start, left, baseline }
+        Piece::new(buffer, start, left, baseline)
     }
 }
 
@@ -389,10 +398,10 @@ fn is_selector(character: char) -> bool {
 /// variation selector says it again, and wins.
 ///
 /// - Colour emoji in one column, or asking for text (`U+FE0E`): text
-///   ([`crate::fallback::TEXT_SYMBOL_FAMILIES`]), unless the cluster asks
+///   ([`crate::system_fonts::TEXT_SYMBOL_FAMILIES`]), unless the cluster asks
 ///   for emoji (`U+FE0F`).
 /// - Text from a face other than the wide one, in two columns: emoji
-///   ([`crate::fallback::EMOJI_FAMILIES`]), unless it asks for text.
+///   ([`crate::system_fonts::EMOJI_FAMILIES`]), unless it asks for text.
 /// - An icon of the private use area from anywhere but the run's own face: a
 ///   system font's private codes are its own (Wingdings' symbols sit on
 ///   Font Awesome's), and a prompt's icons are Nerd Fonts'
@@ -428,9 +437,9 @@ fn redirects(
             {
                 &[crate::fonts::SYMBOLS_FAMILY]
             } else if emoji && (text || (!wide && !cluster.contains('\u{FE0F}'))) {
-                crate::fallback::TEXT_SYMBOL_FAMILIES
+                crate::system_fonts::TEXT_SYMBOL_FAMILIES
             } else if wide && !emoji && !text && !face_matches(fonts, glyph.font_id, &own) {
-                crate::fallback::EMOJI_FAMILIES
+                crate::system_fonts::EMOJI_FAMILIES
             } else {
                 continue;
             };
@@ -456,7 +465,10 @@ fn redirects(
 }
 
 fn is_emoji(fonts: &FontSystem, id: fontdb::ID) -> bool {
-    fonts.db().face(id).is_some_and(|face| crate::fallback::is_emoji_face(&face.post_script_name))
+    fonts
+        .db()
+        .face(id)
+        .is_some_and(|face| crate::system_fonts::is_emoji_face(&face.post_script_name))
 }
 
 /// Codes Unicode leaves to fonts to agree on: the BMP's and planes 15 and 16.

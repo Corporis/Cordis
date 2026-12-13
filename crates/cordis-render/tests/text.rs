@@ -226,3 +226,84 @@ async fn rows_that_did_not_change_keep_their_glyphs_and_their_place() {
     let again = renderer.read_pixels().expect("read pixels");
     assert!(again == first_whole, "the frame drawn again whole differs");
 }
+
+/// The rows of a cell that hold ink, first and last, and how much there is.
+fn ink_extent(shot: &Shot, column: u32, page: [u8; 4]) -> Option<(usize, usize, usize)> {
+    let inked: Vec<usize> =
+        shot.cell(column, 0).filter(|(x, y)| shot.pixel(*x, *y) != page).map(|(_, y)| y).collect();
+    Some((*inked.iter().min()?, *inked.iter().max()?, inked.len()))
+}
+
+/// iOS ships PingFang with Apple's `hvgl` outlines only, which swash cannot
+/// read; CoreText outlines its glyphs instead. A Mac keeps such a copy
+/// (`.PingFang UI SC`) beside the downloadable PingFang swash reads, so the
+/// two are drawn side by side: the same Chinese, on the same rows, with
+/// about as much ink, and heavier in bold.
+#[tokio::test]
+async fn chinese_in_a_face_only_the_platform_outlines_is_drawn() {
+    let installed =
+        |family: &str| cordis_render::font_faces().iter().any(|face| face.family == family);
+    if !installed(".PingFang UI SC") || !installed("PingFang SC") {
+        eprintln!("readback: skipped, no hvgl PingFang beside a readable one");
+        return;
+    }
+    let palette = Palette::dark();
+    let page = page(&palette);
+    let size = SurfaceSize { width: 200, height: 60 };
+    let mut drawn = Vec::new();
+    for (wide, bold) in
+        [(".PingFang UI SC", false), ("PingFang SC", false), (".PingFang UI SC", true)]
+    {
+        let Some(mut renderer) = renderer(size).await else { return };
+        renderer.set_fonts(String::new(), wide.to_owned());
+        let metrics = renderer.measure(SIZE).expect("measure");
+        let style = RunStyle { bold, ..RunStyle::default() };
+        let frame = frame(6, 1, vec![(0, vec![run("这们", 4, style)])]);
+        assert!(renderer.draw_frame(&frame, &palette, &Overlay::default(), SIZE).expect("draw"));
+        let shot = Shot {
+            rgba: renderer.read_pixels().expect("read pixels"),
+            width: size.width as usize,
+            metrics,
+            origin: (0.0, 0.0),
+        };
+        let extent = |column| ink_extent(&shot, column, page);
+        let glyphs = [extent(0).or(extent(1)), extent(2).or(extent(3))];
+        assert!(glyphs.iter().all(Option::is_some), "{wide}: {glyphs:?}");
+        assert_eq!(shot.ink(4, 0, page) + shot.ink(5, 0, page), 0, "{wide}: ink past the run");
+        drawn.push(glyphs.map(Option::unwrap));
+    }
+    let [outlined, read, bold] = [drawn[0], drawn[1], drawn[2]];
+    for ((top, bottom, ink), (read_top, read_bottom, read_ink)) in outlined.into_iter().zip(read) {
+        assert!(
+            top.abs_diff(read_top) <= 1 && bottom.abs_diff(read_bottom) <= 1,
+            "{outlined:?} {read:?}"
+        );
+        let ratio = ink as f32 / read_ink as f32;
+        assert!((0.8..1.25).contains(&ratio), "as much ink: {outlined:?} {read:?}");
+    }
+    assert!(bold[0].2 > outlined[0].2, "bold is heavier: {bold:?} {outlined:?}");
+}
+
+/// Simplified Chinese in the default faces is drawn, every character of it.
+/// An iPhone has no face swash reads with `这` or `们` in it: its PingFang
+/// is `hvgl` only, and Hiragino, the face swash can read, lacks a third of
+/// simplified Chinese. Drawn through CoreText's outlines, none is lost.
+#[tokio::test]
+async fn simplified_chinese_in_the_default_faces_is_drawn_whole() {
+    if !cfg!(target_vendor = "apple") {
+        // Elsewhere the faces are whatever the machine installed.
+        return;
+    }
+    let palette = Palette::dark();
+    let text = "这们说发问题连接终端错误";
+    let columns = 2 * text.chars().count() as u32;
+    let frame = frame(columns + 2, 1, vec![(0, vec![run(text, columns, RunStyle::default())])]);
+    let size = SurfaceSize { width: 640, height: 60 };
+    let Some(shot) = draw(size, None, &frame, &palette).await else { return };
+    let page = page(&palette);
+    for (index, character) in text.chars().enumerate() {
+        let column = 2 * index as u32;
+        let ink = shot.ink(column, 0, page) + shot.ink(column + 1, 0, page);
+        assert!(ink > 40, "{character} not drawn: {ink} pixels");
+    }
+}

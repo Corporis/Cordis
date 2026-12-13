@@ -104,10 +104,10 @@ fn faces(text: &str, columns: u32) -> Vec<(String, String)> {
 fn a_one_column_symbol_is_text_and_a_two_column_one_is_emoji() {
     for (character, face) in faces("⏺ ⏸ ⏵ ⏹", 1) {
         if !character.trim().is_empty() {
-            assert!(!crate::fallback::is_emoji_face(&face), "{character} drawn in {face}");
+            assert!(!crate::system_fonts::is_emoji_face(&face), "{character} drawn in {face}");
         }
     }
     for (character, face) in faces("✅⭐⌛⚡", 2) {
-        assert!(crate::fallback::is_emoji_face(&face), "{character} drawn in {face}");
+        assert!(crate::system_fonts::is_emoji_face(&face), "{character} drawn in {face}");
     }
 }

@@ -75,6 +75,19 @@ still selects the bold face for a bold run. Invalid bytes, and a file that parse
 no faces, do not change the catalogue. Scanning and measurement are cached;
 renderer contexts refresh when the catalogue changes.
 
+What a platform says about its fonts is one interface,
+`cordis-render/src/system_fonts`, answered by each platform in its own file:
+which fonts there are, the grid's default family, where a missing glyph is
+looked for, what wide text defaults to, and the outlines of a face swash cannot
+read. A Mac and an iPhone share one answer, CoreText's: the files it lists,
+the cascade list it gives the grid's face for the reader's languages (fallback
+and the wide face both), and its outlines. iOS ships PingFang with Apple's
+`hvgl` outlines only; such a face is kept, shaped like any other, and each of
+its glyphs is outlined by CoreText at the weight asked, filled by zeno and
+placed as a glyphon custom glyph on the baseline glyphon gives its line
+(`outlined.rs`). Windows and the other Unixes read their font folders through
+fontdb and keep cosmic-text's fallback.
+
 A face with no file, such as one of CoreText's virtual system faces, can be
 registered from its tables; fontations `write-fonts` assembles its OpenType
 container. Zero-space-advance faces with incorrect monospaced metadata are

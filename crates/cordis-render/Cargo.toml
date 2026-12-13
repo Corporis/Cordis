@@ -38,20 +38,32 @@ ttf-parser = "0.25"
 # The reader's languages, which Han forms are drawn for. Already in the graph
 # through cosmic-text.
 sys-locale = "0.3"
+# Fills the outlines the platform reads for faces swash cannot (`outlined`).
+# The rasterizer swash fills its own with, already in the graph through it.
+zeno = { version = "0.3", default-features = false, features = ["eval", "std"] }
 
-# An iPhone's fonts are found through CoreText (`ios_fonts`): fontdb looks
-# for them where Linux keeps its own.
-[target.'cfg(target_os = "ios")'.dependencies]
+# A Mac's and an iPhone's fonts are CoreText's (`system_fonts/apple.rs`):
+# the files it lists, the fallback it gives a reader's languages, and the
+# outlines of faces swash cannot read (iOS's `hvgl` PingFang).
+[target.'cfg(target_vendor = "apple")'.dependencies]
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
     "std",
     "CFArray",
+    "CFCGTypes",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
     "CFURL",
 ] }
 objc2-core-text = { version = "=0.3.2", default-features = false, features = [
     "std",
+    "CTFont",
     "CTFontCollection",
     "CTFontDescriptor",
+    "CTFontManager",
+    "objc2-core-graphics",
 ] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGPath"] }
 
 [dev-dependencies]
 tokio = { workspace = true }

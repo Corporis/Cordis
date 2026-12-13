@@ -6,7 +6,9 @@
 //! GPUI view in `cordis-view`.
 //!
 //! What is composed (spec §4): [`wgpu`] for GPU submission, [`cosmic-text`]
-//! for shaping and font fallback, [`glyphon`] for the glyph atlas. What is
+//! for shaping and font fallback, [`glyphon`] for the glyph atlas, and on
+//! Apple platforms CoreText for the fonts, their fallback order and the
+//! outlines swash cannot read (`system_fonts`). What is
 //! written here is the terminal-specific part — grid layout, cursor, damage
 //! driven redraw, the theming surface (spec §14).
 //!
@@ -17,20 +19,19 @@
 mod coverage;
 mod decoration;
 mod draw;
-mod fallback;
 mod figures;
 mod fonts;
 mod frame;
 mod images;
-#[cfg(target_os = "ios")]
-mod ios_fonts;
 mod layout;
 mod metrics;
+mod outlined;
 mod palette;
 mod placement;
 mod platform;
 mod renderer;
 mod shaping;
+mod system_fonts;
 mod text_rows;
 
 #[cfg(feature = "diagnostics")]

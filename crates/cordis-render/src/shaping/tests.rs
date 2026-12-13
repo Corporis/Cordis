@@ -191,7 +191,7 @@ fn a_text_presentation_selector_draws_text() {
         for glyph in drawn(&mut fonts, &run, "", &wide) {
             let face = fonts.db().face(glyph.font).unwrap().post_script_name.clone();
             if glyph.text.contains(['⏺', '⚡']) {
-                assert!(!crate::fallback::is_emoji_face(&face), "{text} drawn in {face}");
+                assert!(!crate::system_fonts::is_emoji_face(&face), "{text} drawn in {face}");
                 assert_ne!(glyph.glyph, 0, "{text} drawn as a box in {face}");
             }
         }

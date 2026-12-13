@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use glyphon::{FontSystem, PrepareError, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport};
+use glyphon::{CustomGlyph, PrepareError, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport};
 
 use crate::draw::TextRun;
 use crate::fonts::Shaping;
@@ -97,7 +97,12 @@ impl TextRows {
         let full = bands.len() != self.rows.len()
             || self.untrimmed >= TRIM_EVERY
             || bands.iter().all(|band| band.changed);
-        self.shape(&mut shaping.fonts, runs, bands, full, faces);
+        self.shape(shaping, runs, bands, full, faces);
+        if shaping.outlined.exhausted() {
+            // Every outlined glyph id is taken: the next measure takes a new
+            // shaper, which has them all to give again.
+            crate::fonts::renew();
+        }
         if full {
             gpu.atlas.trim();
             self.untrimmed = 0;
@@ -140,7 +145,7 @@ impl TextRows {
     /// only moved — a scroll — is not shaped again.
     fn shape(
         &mut self,
-        fonts: &mut FontSystem,
+        shaping: &mut Shaping,
         runs: &[TextRun],
         bands: &[TextBand],
         full: bool,
@@ -166,14 +171,21 @@ impl TextRows {
                     let key = BufferKey::of(run);
                     let shaped = spare.get_mut(&key).and_then(Vec::pop).unwrap_or_else(|| {
                         shaped_any = true;
-                        crate::shaping::shape(fonts, run, faces.primary, faces.wide)
+                        let mut shaped = crate::shaping::shape(
+                            &mut shaping.fonts,
+                            run,
+                            faces.primary,
+                            faces.wide,
+                        );
+                        shaping.outlined.attach(&shaping.fonts, &mut shaped);
+                        shaped
                     });
                     (key, shaped)
                 })
                 .collect();
         }
         if shaped_any {
-            fonts.shape_run_cache.trim(KEPT_WORDS);
+            shaping.fonts.shape_run_cache.trim(KEPT_WORDS);
         }
     }
 
@@ -199,18 +211,25 @@ impl TextRows {
             if !(full || bands.iter().any(|band| band.changed)) {
                 continue;
             }
-            let areas = bands
+            let rows = bands
                 .iter()
                 .zip(&self.rows[rows])
-                .flat_map(|(band, shaped)| text_areas(&runs[band.texts.clone()], shaped));
-            group.prepare(
+                .map(|(band, shaped)| (&runs[band.texts.clone()], shaped.as_slice()));
+            let outlined: Vec<Vec<Vec<CustomGlyph>>> =
+                rows.clone().map(|(runs, shaped)| outlined_glyphs(runs, shaped)).collect();
+            let areas = rows
+                .zip(&outlined)
+                .flat_map(|((runs, shaped), outlined)| text_areas(runs, shaped, outlined));
+            let Shaping { fonts, swash, outlined } = shaping;
+            group.prepare_with_custom(
                 gpu.device,
                 gpu.queue,
-                &mut shaping.fonts,
+                fonts,
                 gpu.atlas,
                 gpu.viewport,
                 areas,
-                &mut shaping.swash,
+                swash,
+                |request| outlined.rasterize(request),
             )?;
         }
         Ok(())
@@ -235,9 +254,36 @@ fn covers(bands: &[TextBand], runs: usize) -> bool {
     next == runs
 }
 
-/// Each run's buffers, placed by `left`/`top`.
-fn text_areas<'a>(runs: &[TextRun], shaped: &'a [(BufferKey, Shaped)]) -> Vec<TextArea<'a>> {
+/// Where a piece's buffer is placed down the row: its first line's
+/// baseline on the piece's.
+fn area_top(run: &TextRun, piece: &crate::shaping::Piece) -> f32 {
+    let line_y = piece.buffer.layout_runs().next().map_or(0.0, |line| line.line_y);
+    run.y + piece.baseline.unwrap_or(run.baseline) - line_y
+}
+
+/// Each piece's glyphs the platform outlines, placed in its text area, in
+/// the order [`text_areas`] takes the pieces.
+fn outlined_glyphs(runs: &[TextRun], shaped: &[(BufferKey, Shaped)]) -> Vec<Vec<CustomGlyph>> {
+    runs.iter()
+        .zip(shaped)
+        .flat_map(|(run, (_, shaped))| {
+            shaped.pieces.iter().map(move |piece| {
+                let top = area_top(run, piece);
+                piece.outlined.iter().map(|glyph| glyph.place(top)).collect()
+            })
+        })
+        .collect()
+}
+
+/// Each run's buffers, placed by `left`/`top`, with the glyphs of each piece
+/// the platform outlines (`outlined`, one list a piece).
+fn text_areas<'a>(
+    runs: &[TextRun],
+    shaped: &'a [(BufferKey, Shaped)],
+    outlined: &'a [Vec<CustomGlyph>],
+) -> Vec<TextArea<'a>> {
     let mut areas = Vec::with_capacity(runs.len());
+    let mut outlined = outlined.iter();
     for (run, (_, shaped)) in runs.iter().zip(shaped) {
         // The row's box, and a cell either side: a glyph is placed on its
         // own cell, and an italic's overhang or a tall mark is the row's to
@@ -250,8 +296,8 @@ fn text_areas<'a>(runs: &[TextRun], shaped: &'a [(BufferKey, Shaped)]) -> Vec<Te
         };
         let strikes: &[f32] = if shaped.embolden > 0.0 { &[0.0, shaped.embolden] } else { &[0.0] };
         for piece in &shaped.pieces {
-            let line_y = piece.buffer.layout_runs().next().map_or(0.0, |line| line.line_y);
-            let top = run.y + piece.baseline.unwrap_or(run.baseline) - line_y;
+            let top = area_top(run, piece);
+            let custom_glyphs = outlined.next().map_or(&[][..], Vec::as_slice);
             for strike in strikes {
                 areas.push(TextArea {
                     buffer: &piece.buffer,
@@ -260,7 +306,7 @@ fn text_areas<'a>(runs: &[TextRun], shaped: &'a [(BufferKey, Shaped)]) -> Vec<Te
                     scale: 1.0,
                     bounds,
                     default_color: glyph_color(run.color),
-                    custom_glyphs: &[],
+                    custom_glyphs,
                 });
             }
         }

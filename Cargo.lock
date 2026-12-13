@@ -1473,6 +1473,7 @@ dependencies = [
  "cosmic-text",
  "glyphon",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-core-text",
  "raw-window-handle",
  "sha2 0.11.3",
@@ -1485,6 +1486,7 @@ dependencies = [
  "unicode-segmentation",
  "wgpu 30.0.2",
  "write-fonts",
+ "zeno",
 ]
 
 [[package]]
@@ -5130,6 +5132,7 @@ checksum = "0cde0dfb48d25d2b4862161a4d5fcc0e3c24367869ad306b0c9ec0073bfed92d"
 dependencies = [
  "bitflags 2.13.2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]
