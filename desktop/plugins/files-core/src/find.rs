@@ -84,7 +84,8 @@ impl Inner {
     }
 
     pub async fn reveal_query(self: &Arc<Self>, text: String) {
-        let pointed = Pointed { path: text, directory: self.surface.working_directory().await };
+        let directory = self.surface.working_directory().await;
+        let pointed = Pointed { path: text, directory, nearby: Vec::new() };
         let Some(entry) = self.resolve(&pointed).await else {
             self.fail("No such file.");
             return;

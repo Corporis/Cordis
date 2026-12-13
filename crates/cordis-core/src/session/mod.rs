@@ -368,6 +368,13 @@ impl TerminalSession {
         self.shared.lock().link_at(position)
     }
 
+    /// The folders of the paths printed around `position`, nearest first:
+    /// where a bare name printed there may be when the working directory
+    /// does not have it. Shape only, as [`Self::link_at`].
+    pub fn directories_near(&self, position: Position) -> Vec<String> {
+        self.shared.lock().directories_near(position)
+    }
+
     /// `Some` once the session has stopped, and why.
     pub fn ending(&self) -> Option<Ending> {
         self.shared.ending.lock().expect("ending lock poisoned").clone()

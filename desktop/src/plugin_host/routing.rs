@@ -334,12 +334,17 @@ impl Desktop {
     ) -> Option<FileLink> {
         let path = cordis_view::links::file_path(link)?;
         let pane = self.terminals.live(pane)?;
-        let (directory, at) = if path.starts_with('/') || path == "~" || path.starts_with("~/") {
-            (None, None)
-        } else {
-            (shell_directory(&pane.session), link_location(pane.view.read(cx).link_location(link)))
-        };
-        Some(FileLink { pointed: cordis_plugin::Pointed { path, directory }, at })
+        if path.starts_with('/') || path == "~" || path.starts_with("~/") {
+            let pointed = cordis_plugin::Pointed { path, directory: None, nearby: Vec::new() };
+            return Some(FileLink { pointed, at: None });
+        }
+        let directory = shell_directory(&pane.session);
+        let nearby = link.spans.first().map_or_else(Vec::new, |span| {
+            pane.session
+                .directories_near(cordis_core::terminal::Position::new(span.row, span.start))
+        });
+        let at = link_location(pane.view.read(cx).link_location(link));
+        Some(FileLink { pointed: cordis_plugin::Pointed { path, directory, nearby }, at })
     }
 
     /// The path under the pointer, with the action chosen by the menu or ⌘-click.

@@ -184,7 +184,8 @@ fn a_printed_path_can_be_shown_previewed_and_saved() {
     shelf.put("/home/a", entry("/home/a", "plot.png", FileKind::File, 12));
     shelf.body(&join("/home/a", "plot.png"), b"png");
     let (tab, _, surface) = browser(Some("/home/a"), Some(Arc::clone(&shelf)));
-    let pointed = Pointed { path: "plot.png".into(), directory: Some("/home/a".into()) };
+    let pointed =
+        Pointed { path: "plot.png".into(), directory: Some("/home/a".into()), nearby: Vec::new() };
     let actions = tab.link_actions(&pointed);
     let titles: Vec<_> = actions.iter().map(|action| action.title.as_str()).collect();
     assert_eq!(titles, ["Quick Look", "Show in Files", "Download"]);
@@ -198,7 +199,11 @@ fn a_printed_path_can_be_shown_previewed_and_saved() {
     block_on(tab.inner.open_browser());
     assert_eq!(tab.inner.face().preview.as_deref(), Some("png"));
     let (quiet, _, _) = browser(None, None);
-    assert!(quiet.link_actions(&Pointed { path: "plot.png".into(), directory: None }).is_empty());
+    assert!(
+        quiet
+            .link_actions(&Pointed { path: "plot.png".into(), directory: None, nearby: Vec::new() })
+            .is_empty()
+    );
 }
 
 /// A shell that reports no directory is still followed: the far side is
@@ -226,17 +231,49 @@ fn a_shell_that_reports_no_directory_is_looked_up() {
 fn a_relative_path_is_looked_for_in_the_terminal_s_directory_and_a_miss_is_said_by_the_link() {
     let (tab, _, surface, shelf) = open_on(&["plot.png"]);
     shelf.put("/work", entry("/work", "run.log", FileKind::File, 3));
-    let elsewhere = Pointed { path: "plot.png".into(), directory: Some("/work".into()) };
+    let elsewhere =
+        Pointed { path: "plot.png".into(), directory: Some("/work".into()), nearby: Vec::new() };
     block_on(tab.inner.perform_now("open", &elsewhere));
     // In the browser's folder, but not where the terminal is: not found.
     assert_eq!(*surface.noted.lock().unwrap(), [crate::NOT_FOUND]);
     assert!(!surface.shown.load(Ordering::SeqCst));
     assert_eq!(tab.inner.face().problem, None);
     assert!(!shelf.calls().iter().any(|call| call == "stat /home/a/plot.png"));
-    let there = Pointed { path: "./run.log".into(), directory: Some("/work".into()) };
+    let there =
+        Pointed { path: "./run.log".into(), directory: Some("/work".into()), nearby: Vec::new() };
     block_on(tab.inner.perform_now("open", &there));
     assert!(surface.shown.load(Ordering::SeqCst));
     assert_eq!(surface.noted.lock().unwrap().len(), 1);
+}
+
+/// A name an agent printed after the path it shortened — `brochure.py`
+/// after `build/build.sh` — is looked for beside those paths, nearest
+/// first, once the terminal's directory does not have it; and only there.
+#[test]
+fn a_name_missing_from_the_terminal_s_directory_is_looked_for_beside_printed_paths() {
+    let (tab, _, surface, shelf) = open_on(&[]);
+    shelf.put("/work/build", entry("/work/build", "brochure.py", FileKind::File, 3));
+    shelf.put("/tmp/prev", entry("/tmp/prev", "brochure.py", FileKind::File, 3));
+    let pointed = Pointed {
+        path: "brochure.py".into(),
+        directory: Some("/work".into()),
+        nearby: vec!["build".into(), "/tmp/prev".into()],
+    };
+    let before = shelf.calls().len();
+    block_on(tab.inner.perform_now("reveal", &pointed));
+    assert_eq!(tab.inner.face().directory.as_deref(), Some("/work/build"));
+    assert_eq!(
+        shelf.calls()[before..before + 2],
+        ["stat /work/brochure.py", "stat /work/build/brochure.py"]
+    );
+    let nowhere = Pointed {
+        path: "missing.py".into(),
+        directory: Some("/work".into()),
+        nearby: vec!["build".into()],
+    };
+    block_on(tab.inner.perform_now("reveal", &nowhere));
+    assert_eq!(*surface.noted.lock().unwrap(), [crate::NOT_FOUND]);
+    assert!(!shelf.calls().iter().any(|call| call == "home"));
 }
 
 /// A file opened from a link — previewed, or edited — is also shown in
@@ -247,7 +284,11 @@ fn a_file_opened_from_a_link_is_shown_in_its_folder() {
     shelf.put("/work/results", entry("/work/results", "run.log", FileKind::File, 3));
     shelf.put("/work/results", entry("/work/results", "other.log", FileKind::File, 3));
     shelf.body("/work/results/run.log", b"log");
-    let pointed = Pointed { path: "results/run.log".into(), directory: Some("/work".into()) };
+    let pointed = Pointed {
+        path: "results/run.log".into(),
+        directory: Some("/work".into()),
+        nearby: Vec::new(),
+    };
     for action in ["open", "edit"] {
         block_on(tab.inner.list("/home/a".into()));
         block_on(tab.inner.perform_now(action, &pointed));
@@ -269,7 +310,8 @@ fn a_printed_path_on_this_machine_shows_in_the_file_manager() {
     shelf.put("/home/a", entry("/home/a", "plot.png", FileKind::File, 12));
     shelf.local.store(true, Ordering::SeqCst);
     let (tab, host, surface) = browser(Some("/home/a"), Some(Arc::clone(&shelf)));
-    let pointed = Pointed { path: "plot.png".into(), directory: Some("/home/a".into()) };
+    let pointed =
+        Pointed { path: "plot.png".into(), directory: Some("/home/a".into()), nearby: Vec::new() };
     let titles: Vec<_> =
         tab.link_actions(&pointed).into_iter().map(|action| action.title).collect();
     let show = cordis_plugin::text::SHOW_IN_FILE_MANAGER;
@@ -282,7 +324,8 @@ fn a_printed_path_on_this_machine_shows_in_the_file_manager() {
 #[test]
 fn opening_in_the_editor_says_when_to_ask_before_downloading() {
     let (tab, host, _, shelf) = open_on(&["plot.png"]);
-    let pointed = Pointed { path: "plot.png".into(), directory: Some("/home/a".into()) };
+    let pointed =
+        Pointed { path: "plot.png".into(), directory: Some("/home/a".into()), nearby: Vec::new() };
     block_on(tab.inner.perform_now("edit", &pointed));
     assert!(shelf.calls().contains(&"edit /home/a/plot.png 50000000".to_owned()));
     let files = super::plugin();

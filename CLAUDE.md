@@ -356,7 +356,9 @@ relative path is the terminal's: in the pane tmux shows, in the directory
 the shell reports, or — a remote shell that reports none — where the
 program in front of its tty is working, asked of the far side
 (`desktop/core/src/working_directory.rs`; `Surface::working_directory`, which
-the browser's first open and its terminal button use too). Only when none
+the browser's first open and its terminal button use too). A name not
+there is looked for beside the paths printed around it — `brochure.py`
+after `build/build.sh` is `build/brochure.py`. Only when no directory
 is known is it guessed at. One not there is said by the link, as a tooltip. Files
 copied in Finder, and a picture on the clipboard, paste into a folder of
 the cache where the shell runs, sent over the terminal's own files session,

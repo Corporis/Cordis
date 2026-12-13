@@ -370,6 +370,10 @@ pub trait Attachment: Send {
 pub struct Pointed {
     pub path: String,
     pub directory: Option<String>,
+    /// The folders of the paths printed around it, nearest first, relative
+    /// ones as printed: where a relative `path` the directory lacks may be,
+    /// as `build.sh` after `build/build.sh`.
+    pub nearby: Vec<String>,
 }
 
 /// The first visible span of a link in the terminal that drew it.

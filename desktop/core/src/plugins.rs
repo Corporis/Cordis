@@ -585,7 +585,8 @@ mod tests {
         let pane = PaneId(1);
         insert(&mut attachments, pane, "b", Box::new(Links { id: "b" }));
         insert(&mut attachments, pane, "a", Box::new(Links { id: "a" }));
-        let pointed = cordis_plugin::Pointed { path: "src".into(), directory: None };
+        let pointed =
+            cordis_plugin::Pointed { path: "src".into(), directory: None, nearby: Vec::new() };
         let actions = attachments.link_actions(pane, &pointed);
         assert_eq!(actions.len(), 2);
         assert_eq!(actions[0].0, "a");

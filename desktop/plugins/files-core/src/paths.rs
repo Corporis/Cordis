@@ -80,6 +80,16 @@ pub fn candidates(
     bases.into_iter().map(|base| join(&base, relative)).collect()
 }
 
+/// A relative printed path in each folder printed around it (`Pointed::nearby`):
+/// `build/brochure.py` for `brochure.py` beside `build/build.sh`. An absolute
+/// path, or one from home, is only where it says.
+pub fn beside<'a>(path: &'a str, folders: &'a [String]) -> impl Iterator<Item = String> + 'a {
+    let relative = (!path.starts_with(['/', '~'])).then(|| path.strip_prefix("./").unwrap_or(path));
+    relative
+        .into_iter()
+        .flat_map(|relative| folders.iter().map(move |folder| join(folder, relative)))
+}
+
 /// What the find field holds (`FindQuery`): a slash or a leading `~` is a
 /// place to go; anything else is a name already on screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,6 +165,15 @@ mod tests {
             ["/work/src/a.rs".to_owned(), "/home/src/a.rs".to_owned()]
         );
         assert_eq!(candidates("~/x", None, None, Some("/home")), ["/home/x".to_owned()]);
+    }
+
+    #[test]
+    fn a_relative_path_is_tried_in_each_printed_folder() {
+        let folders = ["build".to_owned(), "/tmp/prev".to_owned()];
+        let tried: Vec<_> = beside("./brochure.py", &folders).collect();
+        assert_eq!(tried, ["build/brochure.py", "/tmp/prev/brochure.py"]);
+        assert_eq!(beside("/etc/hosts", &folders).count(), 0);
+        assert_eq!(beside("~/a.txt", &folders).count(), 0);
     }
 
     #[test]
