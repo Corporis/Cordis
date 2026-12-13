@@ -16,11 +16,16 @@ use crate::paint::{HOVER_OPACITY, MONO_FONT, SYSTEM_FONT, UI_ROW, paint, tip};
 use crate::view::Ink;
 use cordis_ui::ink::Tokens;
 use cordis_ui::panel::{Item, Panel, PanelEvent, TextStyle};
+use cordis_ui::phone::Touch;
 use cordis_ui::{Chrome, Icon};
 
 /// Drawn in the app's style ([`tokens`]): over glass its toolbar leaves the
 /// backdrop showing, as the chrome's bars do.
 pub struct PanelView {
+    pub(crate) phone: bool,
+    /// Use the parent sheet’s scroll container and selection controls.
+    pub shell_sheet: bool,
+    revealed: Option<String>,
     pub panel: Panel,
     pub symbols: Option<Arc<dyn Symbols>>,
 }
@@ -190,12 +195,19 @@ pub(crate) fn panel_editor<V: EventEmitter<PanelEvent> + 'static>(
 impl PanelView {
     pub fn new(symbols: Option<Arc<dyn Symbols>>, cx: &mut Context<Self>) -> Self {
         follow_style(cx);
-        Self { panel: Panel::default(), symbols }
+        Self {
+            panel: Panel::default(),
+            symbols,
+            phone: cfg!(target_os = "ios"),
+            shell_sheet: false,
+            revealed: None,
+        }
     }
 
     /// Draws `panel` from now on.
     pub fn show(&mut self, panel: Panel, cx: &mut Context<Self>) {
         if panel != self.panel {
+            self.revealed = None;
             self.panel = panel;
             cx.notify();
         }
@@ -220,7 +232,13 @@ impl PanelView {
                     .id(gpui::ElementId::Name(key.into()))
                     .min_w(px(0.0))
                     .truncate()
-                    .text_size(px(Chrome::DETAIL))
+                    .text_size(px(if !self.phone {
+                        Chrome::DETAIL
+                    } else if *style == TextStyle::Subtle {
+                        Touch::CAPTION
+                    } else {
+                        Touch::BODY
+                    }))
                     .text_color(paint(rgb, alpha))
                     .when(*style == TextStyle::Mono, |text| text.font_family(MONO_FONT))
                     .child(text.clone());
@@ -244,7 +262,11 @@ impl PanelView {
                 }
             }
             Item::Symbol { name, tone, help } => {
-                let (rgb, alpha) = ink.tone(*tone);
+                let (rgb, alpha) = if self.phone && name == "checkmark" {
+                    (ink.accent, 1.)
+                } else {
+                    ink.tone(*tone)
+                };
                 let mark = div().id(gpui::ElementId::Name(key.into())).flex_none().child(named(
                     symbols,
                     name,
@@ -279,6 +301,7 @@ impl PanelView {
                     enabled,
                     ink,
                 )
+                .when(self.phone, |button| button.size(px(Touch::TARGET)).aria_label(help.clone()))
                 .debug_selector({
                     let id = id.clone();
                     move || format!("panel-{id}")
@@ -300,7 +323,7 @@ impl PanelView {
             Item::Header(text) => div()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(Chrome::DETAIL))
+                .text_size(px(if self.phone { Touch::KEY_TEXT } else { Chrome::DETAIL }))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(paint(ink.subtle, ink.subtle_alpha))
                 .child(text.clone())
@@ -328,15 +351,98 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = tokens(cx).panel();
-        let cells: Vec<AnyElement> = items
-            .iter()
-            .enumerate()
-            .map(|(at, item)| self.item(format!("row-{row}-{at}"), item, window, cx))
-            .collect();
         let press = items.iter().find_map(|item| match item {
             Item::Text { press: Some(id), .. } => Some(id.clone()),
             _ => None,
         });
+        if self.shell_sheet
+            && let [Item::Button { id, help, enabled: true, .. }] = items
+        {
+            let action = id.clone();
+            return div()
+                .id(("panel-row", row))
+                .flex_none()
+                .mx(px(10.))
+                .my(px(20.))
+                .h(px(52.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(gpui::white())
+                .text_size(px(Touch::BODY))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .bg(paint(ink.accent, 1.))
+                .child(help.clone())
+                .on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(PanelEvent::Press(action.clone()))),
+                )
+                .into_any_element();
+        }
+        let choice = self.shell_sheet && press.is_some();
+        let selected =
+            items.iter().any(|item| matches!(item,Item::Symbol{name,..} if name=="checkmark"));
+        let disclosure = items
+            .iter()
+            .any(|item| matches!(item,Item::Button{symbol,..} if symbol.starts_with("chevron.")));
+        let revealed = choice && self.revealed == press;
+        let mut cells = Vec::new();
+        let stacked = self.phone
+            && matches!(
+                items,
+                [
+                    Item::Text { press: Some(_), .. },
+                    Item::Text { style: TextStyle::Subtle, press: None, .. },
+                    ..
+                ]
+            );
+        for (at, item) in items.iter().enumerate() {
+            if choice {
+                match item {
+                    Item::Text { press: Some(_), .. } => cells.push(symbol_or(
+                        self.symbols.as_deref(),
+                        "terminal",
+                        Some(Icon::Terminal),
+                        Style::Bar,
+                        ink.text,
+                        ink.text_alpha,
+                    )),
+                    Item::Button { symbol, .. } if !revealed && !symbol.starts_with("chevron.") => {
+                        continue;
+                    }
+                    Item::Spacer => continue,
+                    _ => {}
+                }
+            }
+            if stacked && (at == 1 || matches!(item, Item::Spacer)) {
+                continue;
+            }
+            let cell = self.item(format!("row-{row}-{at}"), item, window, cx);
+            cells.push(if stacked && at == 0 {
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(cell)
+                    .child(self.item(format!("row-{row}-1"), &items[1], window, cx))
+                    .into_any_element()
+            } else if choice && matches!(item, Item::Text { press: Some(_), .. }) {
+                div().flex_1().min_w_0().child(cell).into_any_element()
+            } else {
+                cell
+            });
+        }
+        if choice && !selected && !disclosure && !revealed {
+            cells.push(symbol_or(
+                self.symbols.as_deref(),
+                "chevron.right",
+                Some(Icon::ChevronRight),
+                Style::Caption,
+                ink.subtle,
+                ink.subtle_alpha,
+            ));
+        }
         let header = matches!(items.first(), Some(Item::Header(_)));
         let line = div()
             .id(("panel-row", row))
@@ -349,10 +455,78 @@ impl PanelView {
             .px(px(Chrome::SPACE_INLINE))
             .rounded(px(ink.radius.row))
             .when(header, |line| line.mt(px(Chrome::SPACE_SMALL)))
+            .when(self.phone, |line| {
+                let settings = tokens(cx).settings;
+                let line = line.flex_none().gap(px(2.)).pl(px(Touch::MARGIN)).pr(px(6.));
+                if header {
+                    return line.min_h(px(Touch::TARGET));
+                }
+                if matches!(items, [Item::Divider]) {
+                    return line.opacity(0.).h(px(Touch::MENU_SECTION_GAP));
+                }
+                if self.shell_sheet {
+                    return line
+                        .relative()
+                        .min_h(px(68.))
+                        .gap(px(Touch::ROW_GAP))
+                        .pr(px(if disclosure { 4. } else { Touch::MARGIN }))
+                        .rounded(px(14.))
+                        .when(selected, |line| line.bg(paint(ink.text, 0.10)));
+                }
+                let adjacent = |index: usize| {
+                    self.panel.rows.get(index).is_some_and(|items| {
+                        !matches!(items.first(), Some(Item::Header(_) | Item::Divider))
+                    })
+                };
+                line.min_h(px(Touch::NAV_BAR))
+                    .rounded(px(0.))
+                    .bg(paint(settings.group, settings.group_alpha))
+                    .when(row == 0 || !adjacent(row - 1), |line| {
+                        line.rounded_t(px(Touch::CARD_RADIUS))
+                    })
+                    .when(!adjacent(row + 1), |line| line.rounded_b(px(Touch::CARD_RADIUS)))
+                    .when(adjacent(row + 1), |line| {
+                        line.border_b(px(Touch::SEPARATOR))
+                            .border_color(paint(ink.separator, ink.separator_alpha))
+                    })
+            })
             .children(cells);
         match press {
             Some(id) if !header => {
                 let menu = id.clone();
+                let line = line.when(choice, |line| {
+                    // Secondary actions are kept out of the tap path for a shell switch.
+                    let owner = cx.weak_entity();
+                    let key = id.clone();
+                    line.child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |bounds: gpui::Bounds<gpui::Pixels>, _, window: &mut Window, _| {
+                                let owner = owner.clone();
+                                let key = key.clone();
+                                window.on_mouse_event(
+                                    move |event: &gpui::LongPressEvent, phase, window, cx| {
+                                        if phase.bubble()
+                                            && event.phase == gpui::TouchPhase::Started
+                                            && bounds.contains(&event.start_position)
+                                        {
+                                            window.prevent_default();
+                                            cx.stop_propagation();
+                                            let _ = owner.update(cx, |view, cx| {
+                                                view.revealed = (view.revealed.as_ref()
+                                                    != Some(&key))
+                                                .then(|| key.clone());
+                                                cx.notify();
+                                            });
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                });
                 line.cursor_pointer()
                     .hover(|style| style.bg(paint(ink.text, HOVER_OPACITY)))
                     .active(|style| style.bg(paint(ink.accent, Chrome::SELECTION_OPACITY * 2.0)))
@@ -409,17 +583,21 @@ impl Render for PanelView {
                     .collect();
                 div()
                     .id("panel-list")
-                    .flex_1()
-                    .overflow_y_scroll()
+                    .when(!self.shell_sheet, |list| list.flex_1().overflow_y_scroll())
+                    .when(self.shell_sheet, |list| list.flex_none())
                     .p(px(Chrome::SPACE_GROUP))
                     .flex()
                     .flex_col()
                     .gap(px(Chrome::SPACE_INLINE))
+                    .when(self.phone, |list| list.gap_0().px(px(Touch::MARGIN)))
+                    .when(self.shell_sheet, |list| list.p_0())
                     .children(rows)
             }
         };
         div()
-            .size_full()
+            .w_full()
+            .when(self.shell_sheet, |p| p.flex_none())
+            .when(!self.shell_sheet, |p| p.h_full())
             .flex()
             .flex_col()
             .font_family(SYSTEM_FONT)
@@ -429,6 +607,7 @@ impl Render for PanelView {
                 column
                     .child(
                         panel_toolbar()
+                            .when(self.phone, |bar| bar.h(px(Touch::NAV_BAR)))
                             .bg(paint(ink.surface, if style.glass.is_some() { 0.0 } else { 1.0 }))
                             .children(bar),
                     )
@@ -607,62 +786,74 @@ mod clicks {
 
     #[gpui::test]
     fn a_row_is_pressed_anywhere_once_and_a_header_not_at_all(cx: &mut TestAppContext) {
-        let pressable = |id: &str| Item::Text {
-            text: id.into(),
-            style: TextStyle::Body,
-            press: Some(id.into()),
-            help: None,
-        };
-        let panel = Panel {
-            toolbar: Vec::new(),
-            rows: vec![
-                vec![
-                    Item::Header("tmux sessions".into()),
-                    Item::Spacer,
-                    Item::button("new", "plus", "New"),
+        for phone in [false, true] {
+            let pressable = |id: &str| Item::Text {
+                text: id.into(),
+                style: TextStyle::Body,
+                press: Some(id.into()),
+                help: None,
+            };
+            let panel = Panel {
+                toolbar: Vec::new(),
+                rows: vec![
+                    vec![
+                        Item::Header("tmux sessions".into()),
+                        Item::Spacer,
+                        Item::button("new", "plus", "New"),
+                    ],
+                    vec![
+                        pressable("work"),
+                        Item::text("2", TextStyle::Subtle),
+                        Item::Spacer,
+                        Item::button("end-work", "xmark", "End"),
+                    ],
+                    vec![Item::Divider],
                 ],
-                vec![pressable("work"), Item::Spacer, Item::button("end-work", "xmark", "End")],
-                vec![Item::Divider],
-            ],
-            empty: None,
-        };
-        let (view, cx) = cx.add_window_view(|_, cx| {
-            let mut view = PanelView::new(None, cx);
-            view.show(panel, cx);
-            view
-        });
-        cx.simulate_resize(size(px(280.0), px(400.0)));
-        cx.run_until_parked();
-        let seen = Rc::new(RefCell::new(Vec::new()));
-        let sink = seen.clone();
-        cx.update(|_, cx| {
-            cx.subscribe(&view, move |_, event: &PanelEvent, _| {
-                sink.borrow_mut().push(event.clone())
-            })
-            .detach();
-        });
-        let header = cx.debug_bounds("panel-row-0").expect("header row");
-        cx.simulate_click(
-            gpui::point(header.origin.x + px(40.0), header.center().y),
-            Modifiers::default(),
-        );
-        let row = cx.debug_bounds("panel-row-1").expect("session row");
-        // The empty middle of the row, the text, then its End button.
-        cx.simulate_click(row.center(), Modifiers::default());
-        cx.simulate_click(
-            gpui::point(row.origin.x + px(12.0), row.center().y),
-            Modifiers::default(),
-        );
-        let end = cx.debug_bounds("panel-end-work").expect("end button");
-        cx.simulate_click(end.center(), Modifiers::default());
-        cx.run_until_parked();
-        assert_eq!(
-            *seen.borrow(),
-            [
-                PanelEvent::Press("work".into()),
-                PanelEvent::Press("work".into()),
-                PanelEvent::Press("end-work".into()),
-            ]
-        );
+                empty: None,
+            };
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                let mut view = PanelView::new(None, cx);
+                view.phone = phone;
+                view.show(panel, cx);
+                view
+            });
+            cx.simulate_resize(size(px(280.0), px(400.0)));
+            cx.run_until_parked();
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let sink = seen.clone();
+            cx.update(|_, cx| {
+                cx.subscribe(&view, move |_, event: &PanelEvent, _| {
+                    sink.borrow_mut().push(event.clone())
+                })
+                .detach();
+            });
+            let header = cx.debug_bounds("panel-row-0").expect("header row");
+            cx.simulate_click(
+                gpui::point(header.origin.x + px(40.0), header.center().y),
+                Modifiers::default(),
+            );
+            let row = cx.debug_bounds("panel-row-1").expect("session row");
+            // The empty middle of the row, the text, then its End button.
+            cx.simulate_click(row.center(), Modifiers::default());
+            cx.simulate_click(
+                gpui::point(row.origin.x + px(12.0), row.center().y),
+                Modifiers::default(),
+            );
+            let end = cx.debug_bounds("panel-end-work").expect("end button");
+            if phone {
+                assert!(row.size.height >= px(Touch::NAV_BAR));
+                assert_eq!(end.size, size(px(Touch::TARGET), px(Touch::TARGET)));
+            }
+            cx.simulate_click(end.center(), Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(
+                *seen.borrow(),
+                [
+                    PanelEvent::Press("work".into()),
+                    PanelEvent::Press("work".into()),
+                    PanelEvent::Press("end-work".into()),
+                ]
+            );
+        }
     }
 }

@@ -425,7 +425,7 @@ fn preview_pane(preview: &str, ink: Ink) -> gpui::Div {
                 .when(cfg!(windows), |preview| preview.min_h(px(0.0)))
                 .p(px(Chrome::SPACE_INLINE))
                 .overflow_y_scroll()
-                .font_family(if cfg!(windows) { cordis_ui_gpui::MONO_FONT } else { "SF Mono" })
+                .font_family(cordis_ui_gpui::MONO_FONT)
                 .text_color(color(ink.subtle, ink.subtle_alpha))
                 .child(preview.to_owned()),
         )

@@ -204,7 +204,13 @@ fn user_style() -> Option<cordis_desktop_core::user_style::UserStyle> {
 /// `CORDIS_SNAPSHOT_STYLE` names.
 fn tokens_for(terminal: &TerminalAppearance, dark: bool) -> cordis_ui_gpui::Tokens {
     use cordis_desktop_core::tokens::{System, resolve};
-    let system = System { dark, contrast: None, opaque: false, glass: platform::GLASS };
+    let system = System {
+        platform: cordis_ui::PlatformStyle::NATIVE,
+        dark,
+        contrast: None,
+        opaque: false,
+        glass: platform::GLASS,
+    };
     resolve(terminal, &system, user_style().as_ref())
 }
 
@@ -409,6 +415,46 @@ fn picker(cx: &mut HeadlessAppContext, out: &std::path::Path) {
         let tabs = vec![Tab::new("zsh").selected()];
         chrome(cx, out, name, appearance(dark), tabs, hosts(), Chrome::WINDOW_HEIGHT);
     }
+
+    // The same picker data on a phone. Keep live and disconnected panes
+    // side by side so the status, names and bottom dock can be reviewed.
+    use cordis_ui::phone::{Insets, Phone, Screen};
+    use cordis_ui_gpui::{TerminalChoice, TerminalGroup};
+    let (width, height) = (402.0, 874.0);
+    let mut tokens = tokens_for(&terminal_appearance(), false);
+    tokens.chrome.surface = 0xF2F2F7;
+    cx.update(|cx| cordis_ui_gpui::AppTokens::set(tokens, cx));
+    let workspace = cordis_ui::Workspace {
+        form: cordis_ui::Form::Phone(Phone {
+            screen: Screen::Hosts,
+            insets: Insets { top: 62.0, bottom: 34.0, ..Default::default() },
+            ..Default::default()
+        }),
+        ..cordis_ui::Workspace::mac(width, height)
+    };
+    let mut saved = hosts();
+    for host in &mut saved {
+        host.caption = format!("lin@{}.example", host.name);
+    }
+    let mut view = chrome_view(workspace, vec![Tab::new("train").selected()], saved);
+    view.phone.groups = view
+        .hosts
+        .iter()
+        .take(2)
+        .enumerate()
+        .map(|(index, host)| TerminalGroup {
+            host: host.name.clone(),
+            terminals: vec![TerminalChoice {
+                key: index as u64,
+                title: if index == 0 { "train / 1:metrics" } else { "build / 0:logs" }.into(),
+                current: host.current,
+                offline: index == 1,
+            }],
+        })
+        .collect();
+    let window =
+        cx.open_window(size(px(width), px(height)), |_, cx| cx.new(|_| view)).expect("phone");
+    capture(cx, window.into(), &out.join("phone-hosts.png"), |_, _| {});
 }
 
 /// The whole window at its default size, three tabs and the host bar.
@@ -570,6 +616,7 @@ fn tokens(out: &std::path::Path) {
         let text = cordis_desktop_core::user_style::template(&face(false), &face(true));
         serde_json::from_str::<serde_json::Value>(&text).expect("the style's own words")
     };
+    let defaults = tokens_for(&terminal_appearance(), false).style;
     let tokens = serde_json::json!({
         "style": style,
         "ink": { "dark": ink(true), "light": ink(false) },
@@ -588,12 +635,12 @@ fn tokens(out: &std::path::Path) {
             "tabTitleWidth": Chrome::TAB_TITLE_WIDTH, "tabRadius": Chrome::TAB_RADIUS,
             "tabWidth": [Chrome::TAB_MIN_WIDTH, Chrome::TAB_MAX_WIDTH],
             "tabFillet": Chrome::TAB_FILLET, "tabSeparator": Chrome::TAB_SEPARATOR,
-            "tabStripWash": Chrome::TAB_STRIP_WASH, "selectionOpacity": Chrome::SELECTION_OPACITY,
+            "tabStripWash": defaults.platform.tab_strip_wash, "selectionOpacity": Chrome::SELECTION_OPACITY,
             "inspector": [Chrome::INSPECTOR_MIN, Chrome::INSPECTOR_IDEAL, Chrome::INSPECTOR_MAX],
             "tabSidebar": [Chrome::TAB_SIDEBAR_MIN, Chrome::TAB_SIDEBAR_IDEAL, Chrome::TAB_SIDEBAR_MAX],
             "window": [Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT],
             "windowMin": [Chrome::WINDOW_MIN_WIDTH, Chrome::WINDOW_MIN_HEIGHT],
-            "rowRadius": Chrome::ROW_RADIUS, "popoverRadius": Chrome::POPOVER_RADIUS,
+            "rowRadius": defaults.radius.row, "popoverRadius": defaults.radius.popover,
             "presence": Chrome::PRESENCE, "icon": Chrome::ICON,
             "type": { "title": Chrome::TITLE, "detail": Chrome::DETAIL },
             "space": [Chrome::SPACE_TIGHT, Chrome::SPACE_SMALL, Chrome::SPACE_INLINE,
@@ -609,10 +656,10 @@ fn tokens(out: &std::path::Path) {
         },
         "dialog": {
             "width": Chrome::DIALOG_WIDTH, "icon": Chrome::DIALOG_ICON,
-            "inset": Chrome::DIALOG_INSET, "radius": Chrome::POPOVER_RADIUS,
+            "inset": Chrome::DIALOG_INSET, "radius": defaults.radius.popover,
         },
         "menu": {
-            "radius": Chrome::POPOVER_RADIUS, "padding": Chrome::MENU_PADDING, "row": Chrome::MENU_ROW,
+            "radius": defaults.radius.popover, "padding": Chrome::MENU_PADDING, "row": Chrome::MENU_ROW,
             "text": Chrome::MENU_TEXT, "inset": [Chrome::MENU_TEXT_INSET, Chrome::MENU_TRAILING_INSET],
             "highlight": [Chrome::MENU_HIGHLIGHT_INSET, Chrome::MENU_HIGHLIGHT_RADIUS],
             "separator": [Chrome::MENU_SEPARATOR, Chrome::MENU_SEPARATOR_INSET],

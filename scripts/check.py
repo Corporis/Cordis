@@ -148,6 +148,11 @@ def ui_boundaries(root=ROOT):
         source = path.read_text(encoding="utf-8")
         for word in forbidden:
             require(word not in source, f"UI boundary violation: {path}: {word}")
+        # Nor does it name a plugin: a heading or a label is the host's to give.
+        # Tests may, as sample data.
+        shipped = "" if path.name == "tests.rs" else source.split("#[cfg(test)]")[0]
+        require(not re.search(r'"(?i:tmux|ports|files)"|dev\.cordis\.(tmux|ports|files)', shipped),
+                f"Plugin boundary violation: {path}")
     # The host names no plugin: the built-in ones are registered in one
     # file and reach the window through `cordis-plugin` like any other.
     builtins = root / "desktop/src/builtins.rs"

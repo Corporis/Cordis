@@ -36,9 +36,21 @@ pub(super) fn answer_show(
 ) -> bool {
     this.update_in(cx, |this, _, cx| {
         this.plugins.popup_anchor = None;
+        let shell = this
+            .plugins
+            .accessories()
+            .into_iter()
+            .find(|(id, button)| id == &plugin && button.shell)
+            .map(|(_, button)| button.name);
         this.plugins.inspector = Some(plugin);
         this.chrome.update(cx, |view, cx| {
-            view.workspace.inspector = true;
+            let title = shell.filter(|_| view.phone().is_some());
+            let sheet = title.is_some();
+            view.phone.shell_panel = sheet.then(|| this.plugins.panel.clone());
+            if let Some(title) = title {
+                view.phone.shell_title = title;
+            }
+            view.workspace.inspector = !sheet;
             view.workspace.zen = false;
             cx.notify();
         });
@@ -97,6 +109,7 @@ impl Desktop {
         self.plugins.inspector = None;
         self.chrome.update(cx, |view, cx| {
             view.workspace.inspector = false;
+            view.phone.shell_panel = None;
             cx.notify();
         });
     }
@@ -118,7 +131,7 @@ impl Desktop {
         anchor: Option<cordis_ui::Rect>,
         cx: &mut Context<Self>,
     ) {
-        let Some((id, _)) = self.plugins.accessories().into_iter().nth(index) else { return };
+        let Some((id, button)) = self.plugins.accessories().into_iter().nth(index) else { return };
         #[cfg(any(target_os = "macos", windows))]
         let anchor = anchor.or_else(|| {
             (self.status_page(&id).is_some() || self.status_panel(&id).is_some()).then(|| {
@@ -133,7 +146,9 @@ impl Desktop {
         if self.shown().is_none() && anchor.is_none() {
             return;
         }
-        let open = self.chrome.read(cx).workspace.inspector || self.plugins.popup_anchor.is_some();
+        let open = self.chrome.read(cx).workspace.inspector
+            || self.chrome.read(cx).phone.shell_panel.is_some()
+            || self.plugins.popup_anchor.is_some();
         let showing = open && self.plugins.inspector.as_deref() == Some(id.as_str());
         self.plugins.popup_anchor =
             if cfg!(any(target_os = "macos", windows)) && !showing { anchor } else { None };
@@ -141,7 +156,12 @@ impl Desktop {
         self.plugins.inspector = (!showing).then_some(id);
         let docked = !showing && self.plugins.popup_anchor.is_none();
         self.chrome.update(cx, |view, cx| {
-            view.workspace.inspector = docked;
+            let sheet = docked && button.shell && view.phone().is_some();
+            view.phone.shell_panel = sheet.then(|| self.plugins.panel.clone());
+            if sheet {
+                view.phone.shell_title = button.name.clone();
+            }
+            view.workspace.inspector = docked && !sheet;
             if !showing {
                 view.workspace.zen = false;
             }
@@ -165,7 +185,10 @@ impl Desktop {
         }
         let open = {
             let workspace = &self.chrome.read(cx).workspace;
-            (workspace.inspector || self.plugins.popup_anchor.is_some()) && !workspace.zen
+            (workspace.inspector
+                || self.chrome.read(cx).phone.shell_panel.is_some()
+                || self.plugins.popup_anchor.is_some())
+                && !workspace.zen
         };
         if self.plugins.inspector.is_none() {
             self.plugins.popup_anchor = None;
@@ -242,7 +265,14 @@ impl Desktop {
             Some((pane, plugin)) => match self.plugins.attachments.column(*pane, plugin) {
                 cordis_desktop_core::plugins::Column::Panel(panel) => {
                     self.plugins.clear_drawn();
-                    self.plugins.panel.update(cx, |view, cx| view.show(panel, cx));
+                    let sheet = self.chrome.read(cx).phone.shell_panel.is_some();
+                    self.plugins.panel.update(cx, |view, cx| {
+                        if view.shell_sheet != sheet {
+                            view.shell_sheet = sheet;
+                            cx.notify();
+                        }
+                        view.show(panel, cx);
+                    });
                 }
                 cordis_desktop_core::plugins::Column::Drawn(any) => {
                     self.mount_or_redraw(*pane, plugin, any, cx);
@@ -290,10 +320,23 @@ impl Desktop {
     }
 
     pub(super) fn panel_event(&mut self, event: PanelEvent, cx: &mut Context<Self>) {
+        // A label picks the shell. Its disclosure and toolbar buttons stay in the sheet.
+        let picked = if let PanelEvent::Press(id) = &event
+            && self.chrome.read(cx).phone.shell_panel.is_some()
+        {
+            self.plugins.panel.read(cx).panel.rows.iter().flatten().any(|item|{
+                matches!(item,cordis_ui::panel::Item::Text{press:Some(target),..} if target==id)
+            })
+        } else {
+            false
+        };
         if let Some((pane, plugin)) = self.plugins.shown.clone()
             && let Some(attachment) = self.plugins.attachments.get_mut(pane, &plugin)
         {
             attachment.event(event);
+        }
+        if picked {
+            self.close_inspector(cx);
         }
         self.sync_plugins(cx);
     }

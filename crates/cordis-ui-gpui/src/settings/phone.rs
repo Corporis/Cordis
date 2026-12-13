@@ -1,21 +1,18 @@
 //! Settings on a phone, as the phone app's Settings was: one screen at a
-//! time. The sections are an inset grouped list under a large title, with
-//! Done to put Settings away; a section's page is pushed over it, under a
+//! time. Sections form an inset grouped list under a centered title, with
+//! a back button to dismiss Settings; a section's page is pushed over it, under a
 //! bar with the way back. The page is the same groups and rows the window
 //! shows, sent as the same [`SettingsEvent`]s.
 
 use cordis_ui::SettingsEvent;
 use cordis_ui::{Chrome, Icon};
-use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, Role, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px,
-};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, Role, Window, div, prelude::*, px};
 use std::collections::HashMap;
 use std::time::Instant;
 
 use cordis_ui::phone::{Depth, Touch};
 
-use super::{BADGE, BADGE_RADIUS, SettingsView, group, sheen};
+use super::{SettingsView, group};
 use crate::field::TextField;
 use crate::icons::{Style, icon, symbol_or};
 use crate::paint::{SYSTEM_FONT, paint};
@@ -165,93 +162,126 @@ fn screen(content: gpui::Div, fill: u32) -> gpui::Div {
     div().absolute().top_0().bottom_0().flex().flex_col().bg(paint(fill, 1.0)).child(content)
 }
 
-/// The sections, under Done and the large title.
+/// Group visible sections without changing their host-side indices.
 fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView>) -> gpui::Div {
     let ink = view.ink(cx);
     let [top, right, _, left] = insets;
-    let done = bar_text("settings-done", "Done", true, view, cx, |view, cx| {
-        let _ = view;
+    let done = back_button("settings-done", "Back", view, cx, |_, cx| {
         cx.emit(SettingsEvent::Close);
     });
-    let rows: Vec<AnyElement> = view
-        .sections
-        .iter()
+    let cards = ["Library", "Terminal", "Extensions"]
+        .into_iter()
         .enumerate()
-        .filter(|(_, section)| !section.hidden)
-        .enumerate()
-        .map(|(at, (index, section))| {
-            let badge = div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(BADGE + 6.0))
-                .rounded(px(BADGE_RADIUS + 2.0))
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(paint(sheen(section.tint), 1.0), 0.0),
-                    linear_color_stop(paint(section.tint, 1.0), 1.0),
-                ))
-                .child(icon(view.symbols.as_deref(), section.icon, Style::Row, 0xFFFFFF, 1.0));
-            let chevron = symbol_or(
-                view.symbols.as_deref(),
-                "chevron.right",
-                Some(Icon::ChevronRight),
-                Style::Key,
-                ink.chrome.subtle,
-                0.5,
-            );
-            let separator = (at > 0).then(|| {
-                div()
-                    .absolute()
-                    .top(px(0.0))
-                    .left(px(Touch::MARGIN + BADGE + 6.0 + Touch::ROW_GAP))
-                    .right(px(0.0))
-                    .h(px(Touch::SEPARATOR))
-                    .bg(paint(
-                        ink.chrome.separator,
-                        ink.chrome.separator_alpha * Touch::SEPARATOR_STRENGTH,
-                    ))
-            });
-            div()
-                .id(("phone-section", index))
-                .role(Role::Button)
-                .aria_label(section.title.clone())
-                .relative()
-                .flex_none()
-                .h(px(Touch::TARGET + 4.0))
-                .px(px(Touch::MARGIN))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(Touch::ROW_GAP))
-                .active(|style| style.bg(paint(ink.chrome.text, Touch::PRESSED)))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    push(view, true);
-                    cx.emit(SettingsEvent::Section(index));
-                }))
-                .children(separator)
-                .child(badge)
-                .child(
+        .filter_map(|(category, name)| {
+            let rows: Vec<AnyElement> = view
+                .sections
+                .iter()
+                .enumerate()
+                .filter(|(_, section)| {
+                    !section.hidden
+                        && category
+                            == match section.icon {
+                                Icon::Identities | Icon::Security | Icon::Network => 0,
+                                Icon::Files | Icon::Extensions => 2,
+                                _ => 1,
+                            }
+                })
+                .enumerate()
+                .map(|(at, (index, section))| {
+                    let badge = div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(Touch::HOST_TILE))
+                        .child(icon(
+                            view.symbols.as_deref(),
+                            section.icon,
+                            Style::Row,
+                            ink.chrome.accent,
+                            1.0,
+                        ));
+                    let chevron = symbol_or(
+                        view.symbols.as_deref(),
+                        "chevron.right",
+                        Some(Icon::ChevronRight),
+                        Style::Key,
+                        ink.chrome.subtle,
+                        0.5,
+                    );
+                    let separator = (at > 0).then(|| {
+                        div()
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(Touch::MARGIN + Touch::HOST_TILE + Touch::ROW_GAP))
+                            .right(px(0.0))
+                            .h(px(Touch::SEPARATOR))
+                            .bg(paint(
+                                ink.chrome.separator,
+                                ink.chrome.separator_alpha * Touch::SEPARATOR_STRENGTH,
+                            ))
+                    });
                     div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .truncate()
-                        .text_size(px(Touch::BODY))
-                        .child(section.title.clone()),
-                )
-                .child(chevron)
-                .into_any_element()
+                        .id(("phone-section", index))
+                        .debug_selector(move || format!("phone-section-{index}"))
+                        .role(Role::Button)
+                        .aria_label(section.title.clone())
+                        .relative()
+                        .flex_none()
+                        .h(px(68.0))
+                        .px(px(Touch::MARGIN))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(Touch::ROW_GAP))
+                        .active(|style| style.bg(paint(ink.chrome.text, Touch::PRESSED)))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            push(view, true);
+                            cx.emit(SettingsEvent::Section(index));
+                        }))
+                        .children(separator)
+                        .child(badge)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .text_size(px(Touch::BODY))
+                                .child(section.title.clone()),
+                        )
+                        .child(chevron)
+                        .into_any_element()
+                })
+                .collect();
+            if rows.is_empty() {
+                return None;
+            }
+            let card = div()
+                .flex_none()
+                .rounded(px(Touch::CARD_RADIUS))
+                .overflow_hidden()
+                .bg(paint(ink.group, 1.0))
+                .flex()
+                .flex_col()
+                .children(rows);
+            Some(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .mb(px(28.0))
+                    .child(
+                        div()
+                            .px(px(Touch::MARGIN))
+                            .mb(px(10.0))
+                            .text_size(px(15.0))
+                            .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha))
+                            .child(name),
+                    )
+                    .child(card),
+            )
         })
-        .collect();
-    let card = div()
-        .flex_none()
-        .rounded(px(Touch::CARD_RADIUS))
-        .overflow_hidden()
-        .bg(paint(ink.group, 1.0))
-        .flex()
-        .flex_col()
-        .children(rows);
+        .collect::<Vec<_>>();
     div()
         .size_full()
         .flex()
@@ -260,10 +290,9 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
             top,
             right,
             left,
-            view.ink(cx),
-            Vec::new(),
-            Some(TITLE.to_owned()),
             vec![done.into_any_element()],
+            Some(TITLE.to_owned()),
+            Vec::new(),
         ))
         .child(
             div()
@@ -276,7 +305,7 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
                 .pl(px(left + Touch::MARGIN))
                 .pr(px(right + Touch::MARGIN))
                 .pb(px(Touch::MARGIN))
-                .child(card),
+                .children(cards),
         )
         .child(footer(view, insets, cx))
 }
@@ -461,15 +490,7 @@ fn page(
         .size_full()
         .flex()
         .flex_col()
-        .child(bar(
-            top,
-            right,
-            left,
-            view.ink(cx),
-            vec![leading],
-            Some(page.title.clone()),
-            trailing,
-        ))
+        .child(bar(top, right, left, vec![leading], Some(page.title.clone()), trailing))
         .child(
             div()
                 .id("phone-page")
@@ -528,20 +549,10 @@ fn bar(
     top: f32,
     right: f32,
     left: f32,
-    ink: crate::SettingsInk,
     leading: Vec<AnyElement>,
     title: Option<String>,
     trailing: Vec<AnyElement>,
 ) -> gpui::Div {
-    let line = title.is_some().then(|| {
-        div()
-            .absolute()
-            .bottom(px(0.0))
-            .left(px(0.0))
-            .right(px(0.0))
-            .h(px(Touch::SEPARATOR))
-            .bg(paint(ink.chrome.separator, ink.chrome.separator_alpha * Touch::SEPARATOR_STRENGTH))
-    });
     let title = title.map(|title| {
         div()
             .absolute()
@@ -560,7 +571,7 @@ fn bar(
                     .child(title),
             )
     });
-    div().relative().flex_none().h(px(top + Touch::NAV_BAR)).children(line).children(title).child(
+    div().relative().flex_none().h(px(top + Touch::NAV_BAR)).children(title).child(
         div()
             .absolute()
             .left(px(left + 8.0))
@@ -583,16 +594,7 @@ fn bar_back(
     within: bool,
     cx: &mut Context<SettingsView>,
 ) -> gpui::Stateful<gpui::Div> {
-    let ink = view.ink(cx);
-    let chevron = symbol_or(
-        view.symbols.as_deref(),
-        "chevron.left",
-        Some(Icon::ChevronLeft),
-        Style::Bar,
-        ink.chrome.accent,
-        1.0,
-    );
-    bar_text("settings-back", label, false, view, cx, move |view, cx| {
+    back_button("settings-back", label, view, cx, move |view, cx| {
         if within {
             view.backing = true;
             cx.emit(SettingsEvent::Back);
@@ -601,23 +603,24 @@ fn bar_back(
             cx.notify();
         }
     })
-    .gap(px(Chrome::SPACE_TIGHT))
-    .child(chevron)
-    .child(div().text_size(px(Touch::BODY)).text_color(paint(ink.chrome.accent, 1.0)).child(label))
 }
 
-/// A text button on a bar, in the accent; the confirming one is bold.
-fn bar_text(
+/// The same circular button dismisses the root or pops a page.
+fn back_button(
     id: &'static str,
     label: &'static str,
-    bold: bool,
     view: &SettingsView,
     cx: &mut Context<SettingsView>,
     press: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     let ink = view.ink(cx);
-    let button = div()
+    div()
         .id(id)
+        .debug_selector(move || id.into())
+        .justify_center()
+        .rounded_full()
+        .bg(paint(ink.group, 0.9))
+        .shadow_sm()
         .role(Role::Button)
         .aria_label(label)
         .flex()
@@ -626,16 +629,13 @@ fn bar_text(
         .min_w(px(Touch::TARGET))
         .h(px(Touch::TARGET))
         .px(px(Touch::BAR_INSET))
-        .on_click(cx.listener(move |view, _, _, cx| press(view, cx)));
-    if label == "Done" || bold {
-        button.child(
-            div()
-                .text_size(px(Touch::BODY))
-                .font_weight(if bold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-                .text_color(paint(ink.chrome.accent, 1.0))
-                .child(label),
-        )
-    } else {
-        button
-    }
+        .on_click(cx.listener(move |view, _, _, cx| press(view, cx)))
+        .child(symbol_or(
+            view.symbols.as_deref(),
+            "chevron.left",
+            Some(Icon::ChevronLeft),
+            Style::Bar,
+            ink.chrome.text,
+            1.0,
+        ))
 }

@@ -126,6 +126,8 @@ impl From<Point> for gpui::Point<Pixels> {
 #[derive(Clone, Default)]
 pub(super) struct Opening {
     strip: Rc<Cell<Option<Bounds<Pixels>>>>,
+    last: Rc<Cell<Option<Shape>>>,
+    slide: Option<(Shape, f32)>,
     /// The shape and whether it shares the workspace backdrop.
     tab: Rc<Cell<Option<(Shape, bool)>>>,
 }
@@ -136,6 +138,10 @@ struct Cutout {
 }
 
 impl Opening {
+    pub(super) fn new(last: Rc<Cell<Option<Shape>>>, slide: Option<(Shape, f32)>) -> Self {
+        Self { last, slide, ..Default::default() }
+    }
+
     fn cutout(&self) -> Option<Cutout> {
         let strip = self.strip.get()?;
         let (shape, shares_backdrop) = self.tab.get()?;
@@ -153,13 +159,50 @@ impl Opening {
 
     /// Records the scrolling strip's own box. It sits in the strip's
     /// unscrolled wrapper, so scrolling does not move it.
-    pub(super) fn strip_probe(&self) -> impl IntoElement {
+    pub(super) fn strip_probe(&self, fill: SelectedTabFill, line: Rgba) -> impl IntoElement {
         let strip = self.strip.clone();
-        canvas(move |bounds, _, _| strip.set(Some(bounds)), |_, (), _, _| {})
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+        let tab = self.tab.clone();
+        let fill = match fill {
+            SelectedTabFill::Surface(color) => Some(color.into()),
+            SelectedTabFill::Backdrop(tint) => {
+                // Hold the tint behind the glyphs and fade it to clear before the
+                // tab reaches the terminal. The strip's wash still has a cutout.
+                (tint.a > 0.0).then(|| {
+                    linear_gradient(
+                        180.0,
+                        linear_color_stop(tint, 0.70),
+                        linear_color_stop(tint.alpha(0.0), 0.94),
+                    )
+                })
+            }
+        };
+        // Paint beneath every face, including those crossed during a switch.
+        canvas(
+            move |bounds, _, _| strip.set(Some(bounds)),
+            move |bounds, (), window, _| {
+                let Some((shape, shares_backdrop)) = tab.get() else { return };
+                window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                    if let Some(fill) = fill {
+                        let mut inside = PathBuilder::fill();
+                        shape.close_inside(&mut inside);
+                        // Leave the foot out of the gradient to keep its dither off
+                        // the row that joins the terminal.
+                        let clip = shares_backdrop.then(|| ContentMask {
+                            bounds: Bounds::new(
+                                bounds.origin,
+                                size(bounds.size.width, bounds.size.height - px(1.5)),
+                            ),
+                        });
+                        window.with_content_mask(clip, |window| paint_path(window, inside, fill));
+                    }
+                    paint_path(window, shape.outline(), line);
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     }
 }
 
@@ -168,51 +211,20 @@ pub(super) enum SelectedTabFill {
     Backdrop(Rgba),
 }
 
-/// The selected tab's own fill and outline, wider than its chip by a fillet
-/// on each side.
-pub(super) fn selected_tab(
-    opening: &Opening,
-    fill: SelectedTabFill,
-    line: Rgba,
-) -> impl IntoElement {
-    let tab = opening.tab.clone();
-    let (fill, shares_backdrop) = match fill {
-        SelectedTabFill::Surface(color) => (Some(color.into()), false),
-        SelectedTabFill::Backdrop(tint) => {
-            // Hold the tint behind the glyphs and fade it to clear before the
-            // tab reaches the terminal. The strip's wash still has a cutout.
-            let fill = (tint.a > 0.0).then(|| {
-                linear_gradient(
-                    180.0,
-                    linear_color_stop(tint, 0.70),
-                    linear_color_stop(tint.alpha(0.0), 0.94),
-                )
-            });
-            (fill, true)
-        }
-    };
+/// Measure the destination without moving the chip's hit targets.
+pub(super) fn selected_tab(opening: &Opening, shares_backdrop: bool) -> impl IntoElement {
+    let opening = opening.clone();
     canvas(
         move |bounds, _, _| {
-            let shape = Shape::of(bounds);
-            tab.set(Some((shape, shares_backdrop)));
-            shape
-        },
-        move |bounds, shape, window, _| {
-            if let Some(fill) = fill {
-                let mut inside = PathBuilder::fill();
-                shape.close_inside(&mut inside);
-                // Leave the foot out of the gradient to keep its dither off
-                // the row that joins the terminal.
-                let clip = shares_backdrop.then(|| ContentMask {
-                    bounds: Bounds::new(
-                        bounds.origin,
-                        size(bounds.size.width, bounds.size.height - px(1.5)),
-                    ),
-                });
-                window.with_content_mask(clip, |window| paint_path(window, inside, fill));
+            let mut shape = Shape::of(bounds);
+            if let Some((from, t)) = opening.slide {
+                shape.left = from.left + (shape.left - from.left) * t;
+                shape.right = from.right + (shape.right - from.right) * t;
             }
-            paint_path(window, shape.outline(), line);
+            opening.last.set(Some(shape));
+            opening.tab.set(Some((shape, shares_backdrop)));
         },
+        |_, (), _, _| {},
     )
     .absolute()
     .top_0()

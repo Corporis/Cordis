@@ -10,7 +10,7 @@ use gpui::{ClickEvent, Context, FontWeight, IntoElement, div, prelude::*, px};
 
 use super::{ChromeEvent, ChromeView, glyph_in};
 use crate::icons::Style;
-use crate::paint::{at, hairline, paint};
+use crate::paint::{at, paint};
 
 pub(super) fn bar(
     view: &ChromeView,
@@ -38,10 +38,22 @@ pub(super) fn bar(
     let row =
         div().relative().flex_none().w(px(laid.row_width())).h(px(strip.height)).children(keys);
     let keyboard = Rect { y: laid.keyboard.y - rect.y, ..laid.keyboard };
-    // The keyboard's own backdrop, as an input view styled `.keyboard` is.
+    // The strip and fixed keyboard control share a single floating surface.
     at(rect)
-        .bg(paint(view.phone.colors.keys, 1.0))
-        .child(hairline(rect.width, true, paint(ink.separator, ink.separator_alpha)))
+        .bg(paint(ink.surface, 1.0))
+        .child(
+            div()
+                .absolute()
+                .left(px(strip.x))
+                .right(px(phone.insets.right + Touch::KEY_INSET))
+                .top(px(4.0))
+                .h(px(Touch::KEY_BAR - 8.0))
+                .rounded_full()
+                .bg(paint(view.phone.colors.menu, 0.88))
+                .border_1()
+                .border_color(paint(ink.text, 0.25))
+                .shadow_sm(),
+        )
         .child(
             div()
                 .id("phone-key-strip")
@@ -71,7 +83,7 @@ fn key_button(
     let colors = view.phone.colors;
     // A gray button's face, or the tint while a latch is armed.
     let (fill, label) =
-        if held { (paint(ink.accent, 1.0), 0xFFFFFF) } else { (paint(colors.key, 1.0), ink.text) };
+        if held { (paint(ink.accent, 1.0), 0xFFFFFF) } else { (paint(0, 0.0), ink.text) };
     let face = match key.symbol() {
         Some(_) if key == BarKey::Keyboard => {
             let name = if view.phone().is_some_and(|phone| phone.keyboard) {
@@ -91,6 +103,7 @@ fn key_button(
     };
     div()
         .id(("phone-key", key as usize))
+        .debug_selector(move || format!("phone-key-{}", key.name()))
         .role(gpui::Role::Button)
         .aria_label(key.label())
         .absolute()
@@ -169,6 +182,7 @@ fn arrow_drag(key: BarKey, view: gpui::Entity<ChromeView>) -> impl IntoElement {
 /// What an arrow key shows where no symbol is drawn.
 fn arrow(key: BarKey) -> &'static str {
     match key {
+        BarKey::Tab => "⇥",
         BarKey::Left => "←",
         BarKey::Down => "↓",
         BarKey::Up => "↑",

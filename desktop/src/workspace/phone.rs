@@ -13,6 +13,7 @@ use gpui::{Context, Window};
 
 use super::Desktop;
 use crate::commands::{self, Command};
+use crate::hosting::Stage;
 
 impl Desktop {
     /// Whether the window is laid out as a phone's screen.
@@ -124,6 +125,7 @@ impl Desktop {
                 key: pane.0,
                 title: self.title_of(pane).unwrap_or_default(),
                 current: shown == Some(pane),
+                offline: matches!(self.terminals.stage(pane), Some(Stage::Ended | Stage::Down(_))),
             };
             match groups.iter_mut().find(|(id, _)| *id == host) {
                 Some((_, group)) => group.terminals.push(choice),

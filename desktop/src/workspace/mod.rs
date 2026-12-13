@@ -506,7 +506,8 @@ impl Desktop {
             strip.iter().position(|other| *other == chip)
         });
         let chips: Vec<cordis_ui::Tab> = strip
-            .into_iter()
+            .iter()
+            .copied()
             .map(|id| {
                 let mark = self.plugins.mark(id);
                 let indicator = self.plugin_indicator(id).map(|mark| (mark.color, mark.label));
@@ -530,6 +531,7 @@ impl Desktop {
             if let Some(index) = renaming {
                 view.move_rename(index, cx);
             }
+            view.tab_scroll.set_order(strip.into_iter().map(|id| id.0).collect());
             if view.tabs != chips {
                 view.tabs = chips;
                 cx.notify();

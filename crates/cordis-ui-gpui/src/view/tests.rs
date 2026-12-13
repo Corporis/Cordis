@@ -115,25 +115,30 @@ fn over_glass_the_bars_leave_the_backdrop_showing(cx: &mut TestAppContext) {
         let ink = Ink::for_dark(true);
         set_style(ink, None, cx);
         assert_eq!(chrome.bar_fill(cx), paint(ink.surface, 1.0));
-        set_style(ink, Some(0.5), cx);
+        let mut apple = tokens(ink, Some(0.5));
+        apple.style = apple.style.with_platform(cordis_ui::PlatformStyle::APPLE);
+        crate::AppTokens::set(apple, cx);
         assert_eq!(chrome.bar_fill(cx).a, 0.0);
         assert_eq!(chrome.chrome_ink(cx), ink, "Mac-style chrome keeps its usual ink");
     });
 }
 
-#[cfg(windows)]
 #[gpui::test]
-fn windows_glass_lifts_the_bar_foreground_as_the_tint_fades(cx: &mut TestAppContext) {
+fn fluent_glass_lifts_text_independently_of_caption_buttons(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        let glass = ChromeView {
-            workspace: Workspace::windows(Chrome::WINDOW_WIDTH, Chrome::WINDOW_HEIGHT),
-            ..sample()
+        let glass = sample();
+        let set_fluent = |ink, opacity, cx: &mut App| {
+            let mut fluent = tokens(ink, opacity);
+            fluent.style = fluent.style.with_platform(cordis_ui::PlatformStyle::FLUENT);
+            crate::AppTokens::set(fluent, cx);
         };
         for dark in [true, false] {
             let ink = Ink::for_dark(dark);
-            set_style(ink, Some(0.5), cx);
+            set_fluent(ink, Some(0.5), cx);
             let translucent = glass.chrome_ink(cx);
-            set_style(ink, Some(0.8), cx);
+            assert!((glass.bar_fill(cx).a - 0.54).abs() < 0.001);
+            assert!(matches!(glass.selected_tab_fill(cx), SelectedTabFill::Backdrop(_)));
+            set_fluent(ink, Some(0.8), cx);
             let tinted = glass.chrome_ink(cx);
             assert!(
                 translucent.text_alpha > tinted.text_alpha && tinted.text_alpha > ink.text_alpha
@@ -145,7 +150,7 @@ fn windows_glass_lifts_the_bar_foreground_as_the_tint_fades(cx: &mut TestAppCont
             assert!(translucent.text_alpha > translucent.subtle_alpha);
             assert_eq!(translucent.surface, ink.surface);
             assert_eq!(translucent.separator_alpha, ink.separator_alpha);
-            set_style(ink, None, cx);
+            set_fluent(ink, None, cx);
             assert_eq!(glass.chrome_ink(cx), ink);
         }
 
@@ -157,7 +162,7 @@ fn windows_glass_lifts_the_bar_foreground_as_the_tint_fades(cx: &mut TestAppCont
             }),
             ..Ink::for_dark(true)
         };
-        set_style(contrast, Some(0.5), cx);
+        set_fluent(contrast, Some(0.5), cx);
         assert_eq!(glass.chrome_ink(cx), contrast, "system contrast keeps its own ink");
     });
 }
@@ -1686,4 +1691,39 @@ fn the_host_picker_is_drawn_inside_the_frame_left_clear_for_it(cx: &mut TestAppC
         assert_eq!(f32::from(drawn.left()), frame.x);
         assert_eq!(f32::from(drawn.size.width), frame.width);
     }
+}
+
+#[gpui::test]
+fn horizontal_hover_washes_the_chip_without_moving_close(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        cx.set_reduce_motion(true);
+        sample()
+    });
+    cx.simulate_resize(size(px(Chrome::WINDOW_WIDTH), px(Chrome::WINDOW_HEIGHT)));
+    cx.run_until_parked();
+    let chip = cx.debug_bounds("tab-chip-1").unwrap();
+    let close = cx.debug_bounds("close-1").unwrap();
+    let hovered = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            let ink = view.read(cx).ink(cx);
+            let fill = paint(ink.text, crate::tokens(cx).style.platform.tab_hover);
+            let center = chip.center().scale(window.scale_factor());
+            window.painted_quads().iter().any(|quad| {
+                quad.background.as_solid() == Some(fill.into()) && quad.bounds.contains(&center)
+            })
+        })
+    };
+    assert!(!hovered(cx));
+    cx.simulate_mouse_move(chip.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(hovered(cx));
+    assert_eq!(cx.debug_bounds("close-1"), Some(close));
+    cx.simulate_mouse_move(close.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(hovered(cx));
+    let first = cx.debug_bounds("tab-chip-0").unwrap();
+    cx.simulate_mouse_move(first.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    assert!(!hovered(cx));
+    assert_eq!(cx.debug_bounds("close-1"), Some(close));
 }

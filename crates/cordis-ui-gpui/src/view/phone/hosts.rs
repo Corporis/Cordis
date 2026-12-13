@@ -1,6 +1,6 @@
 //! The host list: the phone's first screen (`Sidebar` on a phone). A large
 //! title, a search field that stays, then every host as an inset grouped
-//! list under its header — a tinted rack, the name over the address. A
+//! list under its header — a globe, the name over the address. A
 //! press opens the host as the window's picker does; a swipe shows
 //! Identity…, and pressing and holding shows what can be done with it.
 
@@ -31,29 +31,7 @@ const SWIPE: f32 = 74.0;
 /// and further across than down.
 const SWIPE_FROM: f32 = 8.0;
 
-/// The eight tints a host's rack can take, light and dark, in a fixed
-/// order: a host's name picks one, so it is the same colour on every device.
-const TINTS: [(u32, u32); 8] = [
-    (0x3776E6, 0x4C8DFF),
-    (0x088C57, 0x30A46C),
-    (0xDD4047, 0xF75A5C),
-    (0xA96E04, 0xF5A524),
-    (0x8E4EC6, 0xB273EE),
-    (0x0A85A4, 0x00A2C7),
-    (0xD33D9C, 0xED56B3),
-    (0x657E8A, 0x7994A0),
-];
-
-/// The tint `name` takes: a sum of its scalars, not a hash, so it never
-/// changes between launches or devices.
-pub(super) fn tint(name: &str, dark: bool) -> u32 {
-    let sum = name.chars().fold(0u32, |sum, ch| sum.wrapping_add(ch as u32));
-    let (light, dim) = TINTS[(sum % TINTS.len() as u32) as usize];
-    if dark { dim } else { light }
-}
-
-/// Over the list: Settings and the plugins' lamps at the leading edge, Sync
-/// and Add at the trailing one.
+/// Keep Settings, plugin lamps and manual Sync available above the list.
 pub(super) fn bar(
     view: &ChromeView,
     rect: Rect,
@@ -61,32 +39,33 @@ pub(super) fn bar(
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     let ink = view.ink(cx);
-    let settings = bar_button("phone-settings", "Settings", cx, |this, cx| {
+    let settings = bar_button(view, "phone-settings", "Settings", cx, |this, cx| {
         this.choose(ChromeEvent::Settings, cx);
     })
-    .child(glyph(view, "gearshape", Some(Icon::Settings), "⚙", ink.accent, 1.0));
+    .child(glyph(view, "gearshape", Some(Icon::Settings), "⚙", ink.text, 1.0));
     let sync = if view.phone.syncing {
-        bar_button("phone-sync", "Syncing", cx, |_, _| {}).child(spinner(ink.accent, 1.0))
+        bar_button(view, "phone-sync", "Syncing", cx, |_, _| {}).child(spinner(ink.accent, 1.0))
     } else {
-        bar_button("phone-sync", "Sync", cx, |this, cx| this.choose(ChromeEvent::Sync, cx)).child(
-            glyph(view, "arrow.triangle.2.circlepath", Some(Icon::Reconnect), "⟳", ink.accent, 1.0),
-        )
+        bar_button(view, "phone-sync", "Sync", cx, |this, cx| this.choose(ChromeEvent::Sync, cx))
+            .child(glyph(
+                view,
+                "arrow.triangle.2.circlepath",
+                Some(Icon::Reconnect),
+                "⟳",
+                ink.accent,
+                1.0,
+            ))
     };
-    let add = bar_button("phone-add-host", "Add Host", cx, |this, cx| {
-        this.choose(ChromeEvent::AddHost, cx);
-    })
-    .child(glyph(view, "plus", Some(Icon::Plus), "+", ink.accent, 1.0));
     nav_bar(view, rect, phone, ink.surface, false, cx).child(
         row(phone)
             .child(settings)
             .children(super::lamps(view, cx))
             .child(div().flex_1())
-            .child(sync)
-            .child(add),
+            .child(sync),
     )
 }
 
-/// The title, the search and the hosts, scrolled together.
+/// Scroll both groups above the fixed search and add controls.
 pub(super) fn list(
     view: &mut ChromeView,
     rect: Rect,
@@ -104,45 +83,81 @@ pub(super) fn list(
         .text_size(px(Touch::LARGE))
         .font_weight(FontWeight::BOLD)
         .child(TITLE);
-    let search = (!view.hosts.is_empty()).then(|| search(view, window, cx));
+    let mut dock = cordis_ui::phone::host_dock(rect, insets);
+    dock.y -= rect.y;
+    let add = bar_button(view, "phone-add-host", "Add Host", cx, |this, cx| {
+        this.choose(ChromeEvent::AddHost, cx);
+    })
+    .size(px(dock.height))
+    .bg(paint(ink.accent, 1.0))
+    .child(glyph(view, "plus", Some(Icon::Plus), "+", 0xFFFFFF, 1.0));
+    let controls = at(dock)
+        .flex()
+        .items_center()
+        .gap(px(Touch::SEARCH_GAP))
+        .child(search(view, window, cx).flex_1().min_w_0())
+        .child(add);
+    let query = view.phone.query.trim().to_lowercase();
+    let mut terminals = Vec::new();
+    for group in &view.phone.groups {
+        for choice in &group.terminals {
+            if !query.is_empty()
+                && !group.host.to_lowercase().contains(&query)
+                && !choice.title.to_lowercase().contains(&query)
+            {
+                continue;
+            }
+            if !terminals.is_empty() {
+                terminals.push(
+                    div()
+                        .flex_none()
+                        .ml(px(Touch::MARGIN + Touch::HOST_TILE + Touch::ROW_GAP))
+                        .mr(px(Touch::MARGIN))
+                        .h(px(Touch::SEPARATOR))
+                        .bg(paint(ink.separator, ink.separator_alpha))
+                        .into_any_element(),
+                );
+            }
+            terminals.push(super::terminal_row(view, choice, Some(&group.host), cx));
+        }
+    }
     let shown = matching(&view.hosts, &view.phone.query);
     let rows: Vec<gpui::AnyElement> = shown
         .iter()
         .enumerate()
         .map(|(at, index)| host_row(view, *index, at, at + 1 == shown.len(), cx).into_any_element())
         .collect();
-    let header = (!view.hosts.is_empty()).then(|| {
-        div()
-            .flex_none()
-            .mt(px(Touch::MARGIN + Chrome::SPACE_SMALL))
-            .mb(px(Chrome::SPACE_INLINE))
-            .px(px(Touch::MARGIN))
-            .text_size(px(Touch::CAPTION))
-            .text_color(paint(ink.subtle, ink.subtle_alpha))
-            .child(TITLE.to_uppercase())
-    });
-    let card = (!rows.is_empty()).then(|| {
-        div()
-            .flex_none()
-            .rounded(px(Touch::CARD_RADIUS))
-            .overflow_hidden()
-            .bg(paint(view.phone.colors.cell, 1.0))
-            .flex()
-            .flex_col()
-            .children(rows)
-    });
-    let none_match = (shown.is_empty() && !view.hosts.is_empty()).then(|| {
-        div()
-            .flex_none()
-            .py(px(Touch::MARGIN))
-            .flex()
-            .justify_center()
-            .text_size(px(Touch::BODY - 1.0))
-            .text_color(paint(ink.subtle, ink.subtle_alpha))
-            .child("No matching hosts.")
-    });
-    // No hosts: the rack alone, a quiet mark with no words.
-    let empty = view.hosts.is_empty().then(|| {
+    let section = |name: &'static str, rows: Vec<gpui::AnyElement>| {
+        (!rows.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .mt(px(18.0))
+                .child(
+                    div()
+                        .mb(px(10.0))
+                        .px(px(Touch::MARGIN))
+                        .text_size(px(15.0))
+                        .text_color(paint(ink.subtle, ink.subtle_alpha))
+                        .child(name),
+                )
+                .child(
+                    div()
+                        .rounded(px(Touch::CARD_RADIUS))
+                        .overflow_hidden()
+                        .bg(paint(view.phone.colors.cell, 1.0))
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
+        })
+    };
+    let open = section("Open Terminals", terminals);
+    let saved = section("Saved Hosts", rows);
+    // Nothing to list — no hosts, or none that match: the rack alone, a
+    // quiet mark with no words.
+    let empty = (shown.is_empty() && open.is_none()).then(|| {
         div().flex_1().flex().items_center().justify_center().child(glyph_in(
             view,
             "server.rack",
@@ -153,30 +168,34 @@ pub(super) fn list(
             ink.subtle_alpha,
         ))
     });
-    at(rect).bg(paint(ink.surface, 1.0)).child(
-        div()
-            .id("phone-hosts")
-            .size_full()
-            .overflow_y_scroll()
-            // A drag through the list puts the keyboard away, as a
-            // search bar's list does.
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                if event.source == ScrollSource::Touch && event.touch_phase == TouchPhase::Started {
-                    stop_searching(this, false, window, cx);
-                }
-            }))
-            .flex()
-            .flex_col()
-            .pl(px(insets.left + Touch::MARGIN))
-            .pr(px(insets.right + Touch::MARGIN))
-            .pb(px(insets.bottom + Touch::MARGIN))
-            .child(title)
-            .children(search)
-            .children(header)
-            .children(card)
-            .children(none_match)
-            .children(empty),
-    )
+    at(rect)
+        .bg(paint(ink.surface, 1.0))
+        .child(
+            div()
+                .id("phone-hosts")
+                .w_full()
+                .h(px((dock.y - 10.0).max(0.0)))
+                .overflow_y_scroll()
+                // A drag through the list puts the keyboard away, as a
+                // search bar's list does.
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                    if event.source == ScrollSource::Touch
+                        && event.touch_phase == TouchPhase::Started
+                    {
+                        stop_searching(this, false, window, cx);
+                    }
+                }))
+                .flex()
+                .flex_col()
+                .pl(px(insets.left + Touch::MARGIN))
+                .pr(px(insets.right + Touch::MARGIN))
+                .pb(px(Touch::MARGIN))
+                .child(title)
+                .children(open)
+                .children(saved)
+                .children(empty),
+        )
+        .child(controls)
 }
 
 /// Leaves the search field: the keyboard goes down, and with `clear` the
@@ -213,7 +232,7 @@ fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) 
             let style = FormStyle {
                 placeholder: PROMPT.to_owned(),
                 secure: false,
-                prompt: Prompt::Fixed(colors.tertiary.0, colors.tertiary.1 * 2.0),
+                prompt: Prompt::Subtle,
                 leading: true,
             };
             let field = cx.new(|cx| TextField::form("", style, cx));
@@ -254,10 +273,14 @@ fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) 
             ))
     });
     let pill = div()
+        .debug_selector(|| "phone-search".into())
         .h(px(Touch::SEARCH))
         .px(px(Touch::SEARCH_INSET))
         .rounded(px(Touch::SEARCH_RADIUS))
-        .bg(paint(colors.fill.0, colors.fill.1))
+        .bg(paint(colors.cell, 0.83))
+        .shadow_md()
+        .border_1()
+        .border_color(gpui::white().opacity(if ink.is_dark() { 0.2 } else { 0.85 }))
         .flex()
         .flex_row()
         .items_center()
@@ -322,17 +345,10 @@ fn search(view: &mut ChromeView, window: &Window, cx: &mut Context<ChromeView>) 
             .flex_row()
             .child(cancel.flex_none().ml(px(CANCEL_GAP)).whitespace_nowrap())
     });
-    div()
-        .flex_none()
-        .mt(px(Touch::SEARCH_GAP))
-        .flex()
-        .flex_row()
-        .items_center()
-        .child(pill.flex_1())
-        .children(cancel)
+    div().flex_none().flex().flex_row().items_center().child(pill.flex_1()).children(cancel)
 }
 
-/// One host: its rack in its tint, its name over its address. `at` is its
+/// One host: its globe, its name over its address. `at` is its
 /// place among the rows shown.
 fn host_row(
     view: &ChromeView,
@@ -374,7 +390,16 @@ fn host_row(
         .items_center()
         .gap(px(Touch::ROW_GAP))
         .child(rack)
-        .child(words);
+        .child(words)
+        .child(glyph_in(
+            view,
+            "chevron.right",
+            Some(Icon::ChevronRight),
+            "›",
+            Style::Caption,
+            colors.tertiary.0,
+            colors.tertiary.1,
+        ));
     let identity = (shift < 0.0).then(|| {
         div()
             .id(("phone-host-identity", index))
@@ -478,19 +503,14 @@ fn host_row(
 fn face(view: &ChromeView, index: usize, cx: &gpui::App) -> (gpui::Div, gpui::Div) {
     let ink = view.ink(cx);
     let host = &view.hosts[index];
-    let dark = super::luminance(ink.surface) < 0.5;
-    let rack =
-        div().flex_none().w(px(Touch::HOST_TILE)).flex().items_center().justify_center().child(
-            glyph_in(
-                view,
-                "server.rack",
-                Some(Icon::Network),
-                "",
-                Style::Row,
-                tint(&host.name, dark),
-                1.0,
-            ),
-        );
+
+    let rack = div()
+        .flex_none()
+        .w(px(Touch::HOST_TILE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph_in(view, "globe", Some(Icon::Network), "", Style::Row, ink.accent, 1.0));
     let words = div()
         .flex_1()
         .min_w(px(0.0))
@@ -507,7 +527,7 @@ fn face(view: &ChromeView, index: usize, cx: &gpui::App) -> (gpui::Div, gpui::Di
         .child(
             div()
                 .truncate()
-                .text_size(px(Touch::CAPTION - 1.0))
+                .text_size(px(Touch::CAPTION + 1.0))
                 .text_color(paint(ink.subtle, ink.subtle_alpha))
                 .child(host.caption.clone()),
         );

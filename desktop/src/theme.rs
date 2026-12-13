@@ -21,6 +21,7 @@ use crate::platform;
 /// What this system says, its windows drawn dark or not.
 fn system(window_dark: bool) -> System {
     System {
+        platform: cordis_ui::PlatformStyle::NATIVE,
         dark: window_dark,
         contrast: platform::contrast_ink(),
         opaque: platform::opaque_required(),

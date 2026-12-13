@@ -7,8 +7,8 @@
 //! functions: the chrome's [`Ink`] ([`Style::ink`]), Settings' ink
 //! ([`SettingsInk::on_chrome`]), and the [`Tokens`] all of it travels in.
 //!
-//! What no theme varies — padding, row heights, type sizes, the faintness
-//! of a hover — is a compile-time constant in [`crate::Chrome`].
+//! [`PlatformStyle`] supplies defaults and material rules. Shared layout
+//! metrics and hit targets remain in [`crate::Chrome`].
 
 use crate::Chrome;
 use crate::ink::{GLASS_VEIL, Ink, SettingsInk};
@@ -48,9 +48,61 @@ impl Default for Radii {
     }
 }
 
+/// Desktop defaults, independent of titlebar geometry and input handling.
+/// Apply these before user overrides. Native window capabilities (e.g.
+/// whether transparency is available) remain the host's decision.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlatformStyle {
+    pub radius: Radii,
+    pub accent: u32,
+    pub tab_strip_wash: f32,
+    pub tab_dark_glyph: u32,
+    pub tab_hover: f32,
+    /// Minimum bar and selected-title opacity over a shared backdrop.
+    /// Without this the selected tab paints its own surface.
+    pub backdrop: Option<(f32, f32)>,
+    /// Draw a leading marker for keyboard selection on glass.
+    pub selection_marker: bool,
+    pub sidebar_radius: f32,
+    pub tinted_badges: bool,
+}
+
+impl PlatformStyle {
+    pub const APPLE: Self = Self {
+        radius: Radii::DEFAULT,
+        accent: crate::ink::system::ACCENT,
+        tab_strip_wash: Chrome::TAB_STRIP_WASH,
+        tab_dark_glyph: 0x85BCF7,
+        tab_hover: 0.075,
+        backdrop: None,
+        selection_marker: false,
+        sidebar_radius: 8.0,
+        tinted_badges: true,
+    };
+    pub const FLUENT: Self = Self {
+        radius: Radii { popover: 8.0, control: 4.0, row: 4.0 },
+        accent: 0x0067C0,
+        tab_strip_wash: 0.06,
+        tab_dark_glyph: 0x85BCF7,
+        tab_hover: 0.075,
+        backdrop: Some((0.77, 0.66)),
+        selection_marker: true,
+        sidebar_radius: 4.0,
+        tinted_badges: false,
+    };
+    pub const NATIVE: Self = if cfg!(windows) { Self::FLUENT } else { Self::APPLE };
+}
+
+impl Default for PlatformStyle {
+    fn default() -> Self {
+        Self::NATIVE
+    }
+}
+
 /// Every value a theme can vary.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
+    pub platform: PlatformStyle,
     /// Whether this is a dark face.
     pub dark: bool,
     /// The chrome's roles ([`Ink`]): the chrome sits on
@@ -81,6 +133,7 @@ impl Style {
     pub fn new(dark: bool, terminal: TerminalColors, glass: Option<f32>) -> Self {
         let roles = Ink::for_dark(dark);
         Self {
+            platform: PlatformStyle::NATIVE,
             dark,
             text: roles.text,
             subtle: roles.subtle,
@@ -96,8 +149,13 @@ impl Style {
             selection: None,
             glass,
             veil: if dark { GLASS_VEIL.0 } else { GLASS_VEIL.1 },
-            radius: Radii::DEFAULT,
+            radius: roles.radius,
         }
+    }
+
+    /// Select the platform on a built-in theme, before applying style.json.
+    pub fn with_platform(self, platform: PlatformStyle) -> Self {
+        Self { platform, radius: platform.radius, accent: platform.accent, ..self }
     }
 
     /// With no theme chosen yet: the system's window colour, its text the
@@ -179,7 +237,34 @@ impl Tokens {
     /// draw it: over Windows glass its text is lifted, to stay legible as
     /// the tint fades.
     pub fn panel(&self) -> Ink {
-        self.glass.map_or(self.chrome, |opacity| self.chrome.over_windows_glass(opacity))
+        match (self.style.platform.backdrop, self.glass) {
+            (Some(_), Some(opacity)) => self.chrome.over_windows_glass(opacity),
+            _ => self.chrome,
+        }
+    }
+
+    /// Extra surface opacity over the existing window tint. Contrast
+    /// colours are already final. Never divide by zero on opaque glass.
+    fn tint(&self, opacity: f32, minimum: f32) -> f32 {
+        if self.chrome.contrast.is_none() && opacity < minimum && opacity < 1.0 {
+            (minimum - opacity) / (1.0 - opacity)
+        } else {
+            0.0
+        }
+    }
+
+    pub fn bar_alpha(&self) -> f32 {
+        match (self.glass, self.style.platform.backdrop) {
+            (None, _) => 1.0,
+            (Some(_), None) => 0.0,
+            (Some(opacity), Some((bar, _))) => self.tint(opacity, bar),
+        }
+    }
+
+    /// None means the tab owns its surface, even if it is translucent.
+    pub fn tab_backdrop_alpha(&self) -> Option<f32> {
+        let (_, title) = self.style.platform.backdrop?;
+        Some(self.tint(self.glass?, title))
     }
 
     /// What the terminal's cells are drawn in: the theme's colours, or a
