@@ -382,6 +382,11 @@ pub const GLASS: bool = !cfg!(target_os = "ios");
 /// Every host either opens is another machine.
 pub const LOCAL_SHELL: bool = !cfg!(any(target_os = "ios", target_os = "macos"));
 
+/// Whether This Mac is listed instead: the Mac's own shell, reached over
+/// SSH through Remote Login, which runs outside the sandbox
+/// (`crate::remote_login`).
+pub const THIS_MAC: bool = cfg!(target_os = "macos");
+
 /// Whether Settings lists `section` here. A phone has no shell of its own,
 /// so nothing General decides, and no keyboard to bind.
 pub fn shows_section(section: cordis_desktop_core::settings::Section) -> bool {

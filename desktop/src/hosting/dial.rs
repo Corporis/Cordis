@@ -348,6 +348,13 @@ async fn settle(failure: &Failure, dial: &Dial, asker: &Asker, keeps_screen: boo
     if failure.declined {
         return Settle::Stop;
     }
+    #[cfg(target_os = "macos")]
+    if failure.remote_login {
+        return match crate::remote_login::guide(asker).await {
+            true => Settle::Retry(dial.password.clone()),
+            false => Settle::Stop,
+        };
+    }
     let name = dial.host.display_name();
     let mut reason = failure.reason.clone();
     if let Some(hostname) = &failure.sign_in {

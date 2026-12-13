@@ -55,7 +55,13 @@ impl Desktop {
     /// continued from this run (Handoff), which the library never holds.
     pub(crate) fn listed(&self) -> Vec<Host> {
         let library = self.library.as_ref().map(Library::hosts).unwrap_or_default();
-        let here = crate::platform::LOCAL_SHELL.then(Host::local);
+        let here = if crate::platform::LOCAL_SHELL {
+            Some(Host::local())
+        } else if crate::platform::THIS_MAC {
+            cordis_desktop_core::home::account_name().map(|user| Host::this_mac(&user))
+        } else {
+            None
+        };
         here.into_iter().chain(library).chain(self.continued.iter().cloned()).collect()
     }
 

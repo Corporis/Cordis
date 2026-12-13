@@ -155,6 +155,7 @@ async fn log_in(request: &Login, ssh: SshClient) -> Option<Result<Dialled, Failu
             reason: login::describe(&error, &[]),
             declined: questions.declined.load(Ordering::Relaxed),
             sign_in: None,
+            remote_login: false,
         }),
     })
 }

@@ -117,6 +117,30 @@ pub fn sign_in(display: &str) -> Dialog {
     )
 }
 
+/// Where System Settings shows Remote Login (Sharing, its sheet open).
+pub const REMOTE_LOGIN_SETTINGS: &str =
+    "x-apple.systempreferences:com.apple.Sharing-Settings.extension?Services_RemoteLogin";
+
+/// Remote Login is off, and This Mac needs it. Like the home folder's
+/// question, the one place a sentence is said: the step after it is
+/// System Settings', not ours to word, and turning on a server is a thing
+/// to know the reason for before doing.
+pub fn remote_login() -> Dialog {
+    Dialog::new(
+        "Turn On Remote Login?",
+        Some(
+            "Cordis runs in the App Store sandbox, where a shell it started could not run your \
+             own tools. With Remote Login on, macOS starts your shell instead, with everything \
+             you have installed, and Cordis connects to it on this Mac. In the settings that \
+             open, turn on Remote Login and allow only your account; Cordis connects when it \
+             is on."
+                .to_owned(),
+        ),
+        Vec::new(),
+        vec![Action::cancel("Not Now"), Action::confirm("Open Settings")],
+    )
+}
+
 /// What went wrong while connecting, and the way back in. A tab that never
 /// showed a screen closes on the way out; one that did is set aside. A
 /// server that may refuse by where a connection comes from also offers
@@ -339,6 +363,19 @@ pub fn saved_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The question says why before it opens System Settings, and a no
+    /// is the way out.
+    #[test]
+    fn remote_login_is_asked_with_its_reason_and_opens_its_settings() {
+        let question = remote_login();
+        assert_eq!(question.cancel_action(), Some(0));
+        assert_eq!(question.actions[1].title, "Open Settings");
+        let said = question.message.unwrap();
+        assert!(said.contains("sandbox") && said.contains("Remote Login"));
+        assert!(REMOTE_LOGIN_SETTINGS.starts_with("x-apple.systempreferences:"));
+        assert!(REMOTE_LOGIN_SETTINGS.ends_with("Services_RemoteLogin"));
+    }
 
     #[test]
     fn a_saved_answer_fills_only_what_it_is_for() {

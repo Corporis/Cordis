@@ -243,10 +243,21 @@ password asked before dialling is a dialog too, not a sheet.
 A session reads from a `Producer` rather than from SSH, so
 `cordis-local` gives the same `TerminalSession` over a shell on this machine.
 On Windows the app lists `localhost` as an ordinary host and opens one at
-launch; there is no kind field, and there should not be one. A Mac lists
-none, as a phone does (`platform::LOCAL_SHELL`): the Mac app ships through
-the App Store, sandboxed, and a shell there could run none of the person's
-own tools.
+launch; there is no kind field, and there should not be one. A Mac has no
+shell of its own (`platform::LOCAL_SHELL`): the Mac app ships through the
+App Store, sandboxed, and a shell there could run none of the person's own
+tools. It lists This Mac instead (`Decisions/0039`): an SSH login to the
+Mac's own `sshd`, whose shell is outside the sandbox. Remote Login off is
+a step, not a failure: a question says why, opens its settings, and the
+login dials again once port 22 answers (`desktop/src/remote_login.rs`).
+
+What the sandbox refuses an SSH session, and what stands in
+(`Decisions/0038`): a Unix socket outside the container — this app's
+masters keep theirs in it (`openssh::own_socket_stem`); a controlling
+terminal and `tcsetattr` for a child — `cordis-local` starts it without
+one, sets the terminal raw at its first output and signals resizes; and a
+signal to a process an earlier launch left — a master it cannot signal is
+replaced (`cordis_local::may_signal`).
 
 The sandbox keeps the Mac app out of the person's home folder, whose path
 comes from the password database, never `$HOME`, which is the container

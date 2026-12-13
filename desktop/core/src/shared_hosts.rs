@@ -93,7 +93,7 @@ impl Snapshot {
         let hosts = hosts
             .iter()
             .filter(|host| {
-                !host.is_local()
+                !host.is_this_machine()
                     && host.problem.is_none()
                     && host.method == Some(ConnectionMethod::Direct)
                     && host.addresses().len() == 1

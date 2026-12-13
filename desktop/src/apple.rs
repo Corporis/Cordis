@@ -321,7 +321,7 @@ impl Desktop {
         let hosts: Vec<_> = self
             .hosts
             .iter()
-            .filter(|host| !host.is_local())
+            .filter(|host| !host.is_this_machine())
             .map(|host| (host.id.clone(), host.display_name()))
             .collect();
         let entries = menu_items(hosts.iter().map(|(_, name)| name.as_str()));

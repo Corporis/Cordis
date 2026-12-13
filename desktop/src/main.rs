@@ -39,6 +39,8 @@ mod pane;
 mod picker_window;
 mod platform;
 mod plugin_host;
+#[cfg(target_os = "macos")]
+mod remote_login;
 mod settings_extensions;
 mod settings_window;
 mod shared_hosts;

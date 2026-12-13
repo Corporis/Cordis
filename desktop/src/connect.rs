@@ -102,18 +102,28 @@ pub struct Failure {
     /// The server may have refused by where the connection comes from:
     /// Could Not Connect offers to look up this device's address.
     pub by_source: bool,
+    /// This Mac's Remote Login is off: guided to turn it on rather than
+    /// told the login failed (`crate::remote_login`).
+    pub remote_login: bool,
 }
 
 impl Failure {
     pub fn connection(reason: String) -> Self {
-        Self { reason, refused: false, declined: false, sign_in: None, by_source: false }
+        Self {
+            reason,
+            refused: false,
+            declined: false,
+            sign_in: None,
+            by_source: false,
+            remote_login: false,
+        }
     }
 
     /// Nothing answered there: another address, or a tunnel, may. A login
     /// refused or declined, or a sign-in asked for, would be the same
     /// anywhere.
     fn reachable_elsewhere(&self) -> bool {
-        !(self.refused || self.declined || self.sign_in.is_some())
+        !(self.refused || self.declined || self.sign_in.is_some() || self.remote_login)
     }
 }
 
@@ -299,6 +309,13 @@ fn pinned(host: &Host, pin: Option<&Pin>) -> Option<std::net::IpAddr> {
 /// tunnel goes through it when no address answers, verified as the host it
 /// is (Decisions/0034).
 pub(crate) async fn dial(login: Login) -> Result<Dialled, Failure> {
+    #[cfg(target_os = "macos")]
+    if login.host.is_this_mac() && !crate::remote_login::on().await {
+        return Err(Failure {
+            remote_login: true,
+            ..Failure::connection("Remote Login is off.".into())
+        });
+    }
     let fallback = login.host.tunnel_fallback();
     let tried = dial_addresses(login.clone_for(login.host.clone())).await;
     match (tried, fallback) {
@@ -460,6 +477,7 @@ fn failure(host: &Host, error: CordisError, offer: &Offer) -> Failure {
             .flatten(),
         reason,
         declined: offer.trust.declined.load(Ordering::Relaxed),
+        remote_login: false,
     }
 }
 
