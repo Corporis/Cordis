@@ -109,6 +109,22 @@ impl Desktop {
             return true;
         }
         let old = std::mem::replace(&mut self.apple.state, state);
+        // A notice iCloud would not take is said in the log: the plugin that
+        // sent it was answered when it was handed over, and a person away
+        // from the Mac has nobody to be told by a dialog.
+        if let Some(problem) = self.apple.state["noticeProblem"].as_str()
+            && old["noticeProblem"] != self.apple.state["noticeProblem"]
+        {
+            eprintln!("cordis: a notice for other devices was not sent: {problem}");
+        }
+        // An iPhone that now hears another device's notices asks whether
+        // they may show; the system asks only the first time. The Apple
+        // services ask nothing themselves.
+        #[cfg(target_os = "ios")]
+        if self.apple.state["noticesSubscribed"] == true && old["noticesSubscribed"] != true {
+            let (reply, _) = tokio::sync::oneshot::channel();
+            platform::notifications::permission(true, reply);
+        }
         // This Mac's name, the first time the services give it: Handoff offers it.
         if old["localMachine"] != self.apple.state["localMachine"] {
             self.follow_handoff(cx);

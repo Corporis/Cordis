@@ -372,6 +372,13 @@ Two more permissions widen what a page may do, and are declared the same way:
   and `settingsFields`, the list of public keys it exposes. The public JSON
   object goes in `Example.cordis-settings.json` beside the handler. Cordis
   invokes the declared service executable with the argument `ensure`.
+- `devices.notify`: `host.notifyDevices {id, title, body?}` sends a
+  notification to the person's other devices — an iPhone with Cordis signed
+  in to the same Apple ID — through their own iCloud. It answers
+  `{type: "notificationResult", id, delivered}`: delivered once it is handed
+  to iCloud to send, never whether a device showed it. Six a minute per
+  page at most; past that the call answers `tooMany`. Only a Mac sends;
+  elsewhere it answers `delivered: false`.
 
 `settingsURL` is an address with the package's own scheme
 (`example-app://settings`); `http`, `file` and other system schemes are

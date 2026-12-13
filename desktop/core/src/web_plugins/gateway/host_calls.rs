@@ -16,6 +16,11 @@ use crate::web_plugins::fits;
 
 const MAX_VERB: usize = 32;
 const MAX_COPY: usize = 16 * 1024;
+/// How many notices for other devices a page may send in [`DEVICE_NOTICE_SPAN`].
+#[cfg(any(target_os = "macos", windows))]
+pub(super) const DEVICE_NOTICES: usize = 6;
+#[cfg(any(target_os = "macos", windows))]
+pub(super) const DEVICE_NOTICE_SPAN: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Bridge {
     pub(super) fn focus(&self, payload: &str) -> String {
@@ -113,6 +118,53 @@ impl Bridge {
             let _ = (id, answer);
             err("unavailable")
         }
+    }
+
+    /// `host.notifyDevices`: a notification on the person's other devices,
+    /// for a page that declared `devices.notify`. `id` names it in the
+    /// `notificationResult` the page hears: delivered once it is handed to
+    /// iCloud to send. At most [`DEVICE_NOTICES`] in any [`DEVICE_NOTICE_SPAN`]
+    /// per page; past that the call is `tooMany` and nothing is sent.
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) fn notify_devices(&self, payload: &str) -> String {
+        if !self.web.devices {
+            return err("permissionDenied");
+        }
+        let Ok(map) = object(payload) else { return err("malformed") };
+        let Ok((title, body)) = notice(&map) else { return err("malformed") };
+        let Some(id) = map.get("id").and_then(Value::as_str).filter(|id| fits(id, 1, MAX_BODY))
+        else {
+            return err("malformed");
+        };
+        if !self.room_for_device_notice(std::time::Instant::now()) {
+            return err("tooMany");
+        }
+        let answer =
+            self.host.notify_devices(Notification { title, body, sound: true, activation: None });
+        let id = id.to_owned();
+        self.event_after(
+            answer,
+            move |delivered| json!({"type":"notificationResult","id":id,"delivered":delivered}),
+        );
+        ok(Value::Null)
+    }
+
+    /// Whether one more notice for other devices fits at `now`; if so, it
+    /// is counted.
+    #[cfg(any(target_os = "macos", windows))]
+    pub(super) fn room_for_device_notice(&self, now: std::time::Instant) -> bool {
+        let mut sent = self.device_notices.lock().unwrap_or_else(|poison| poison.into_inner());
+        while sent
+            .front()
+            .is_some_and(|at| now.saturating_duration_since(*at) >= DEVICE_NOTICE_SPAN)
+        {
+            sent.pop_front();
+        }
+        if sent.len() >= DEVICE_NOTICES {
+            return false;
+        }
+        sent.push_back(now);
+        true
     }
 
     pub(super) fn notification_permission(&self) -> String {

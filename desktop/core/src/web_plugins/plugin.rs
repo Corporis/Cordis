@@ -176,6 +176,7 @@ impl Package for WebPlugin {
             network_urls: self.manifest.network_urls.clone(),
             network_writes: self.manifest.network_writes,
             companion: self.manifest.settings_url.clone().filter(|_| self.manifest.companion),
+            devices: self.manifest.devices,
         }
     }
 

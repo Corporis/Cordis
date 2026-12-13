@@ -83,6 +83,7 @@ the web view before the gateway sees it.
 | `host.ask` | none | A dialog the host shows. Returns `{action, value}` |
 | `host.context` | none | `{hostID, hostLabel, shellLabel, connected}` for this activation |
 | `host.reconnect` | none | Asks the host to reconnect this tab. Returns the context |
+| `host.notifyDevices` | `devices.notify` | A notification on the person's other devices, through their iCloud. `{id, title, body?}`; answers `notificationResult` (handed to iCloud); six a minute, then `tooMany` |
 | `host.notificationPermission` | `statusBar` | `{authorized}`: whether system notifications are allowed |
 | `host.requestNotifications` | `statusBar` | Asks for that permission; answers a `notificationPermission` event |
 | `host.panelHeight` | `panel` | `{height}`, 1…720 points: the popup's preferred height |

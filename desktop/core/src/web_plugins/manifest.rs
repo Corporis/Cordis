@@ -37,6 +37,9 @@ pub(crate) struct Manifest {
     /// `companion`: the page may start the app that opens `settings_url`
     /// and read the settings it publishes. Requires `settings_url`.
     pub companion: bool,
+    /// `devices.notify`: the page may send notifications to the person's
+    /// other devices (`host.notifyDevices`).
+    pub devices: bool,
     #[cfg(any(test, target_os = "macos", windows))]
     pub standalone_status_panel: bool,
     pub contributions: Vec<Contribution>,
@@ -99,6 +102,7 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, &'static str> {
         network_writes: asked.network_write,
         settings_url,
         companion: asked.companion,
+        devices: asked.devices,
         #[cfg(any(test, target_os = "macos", windows))]
         standalone_status_panel,
         contributions,
@@ -137,6 +141,7 @@ struct Asked {
     network: bool,
     network_write: bool,
     companion: bool,
+    devices: bool,
 }
 
 fn permissions(raw: &Map<String, Value>) -> Result<Asked, &'static str> {
@@ -148,6 +153,7 @@ fn permissions(raw: &Map<String, Value>) -> Result<Asked, &'static str> {
             Some("network") => &mut asked.network,
             Some("network.write") => &mut asked.network_write,
             Some("companion") => &mut asked.companion,
+            Some("devices.notify") => &mut asked.devices,
             Some(_) => return Err("unknown permission"),
             None => return Err("malformed"),
         };
@@ -403,6 +409,12 @@ mod tests {
         let text = sample_manifest(extra)
             .replace(r#"["storage.plugin"]"#, &format!("[\"storage.plugin\"{permissions}]"));
         parse(&text)
+    }
+
+    #[test]
+    fn notifying_other_devices_is_a_permission_a_manifest_declares() {
+        assert!(with(r#","devices.notify""#, "").unwrap().devices);
+        assert!(!with("", "").unwrap().devices);
     }
 
     #[test]

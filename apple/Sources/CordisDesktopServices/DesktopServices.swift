@@ -17,6 +17,7 @@ private final class DesktopServices {
   static let shared = DesktopServices()
   private let store = LibraryMirror()
   private let bindings = KeyBindingStore()
+  private let notices = DeviceNotices()
   private var started = false
   private var syncStarted = false
   private var importing: UUID?
@@ -161,6 +162,11 @@ private final class DesktopServices {
     result["syncing"] = store.syncing
     result["lastSynced"] = store.lastSynced?.timeIntervalSince1970
     result["keyBindingsPending"] = bindings.pending.count
+    result["noticeProblem"] = notices.problem
+    #if os(iOS)
+    if let database = store.cloudDatabase { notices.subscribe(database) }
+    result["noticesSubscribed"] = notices.subscribed
+    #endif
     result["intents"] = IntentQueue.shared.count
     result.merge(deviceState()) { _, new in new }
     result["credentialProblem"] = credentialProblem
@@ -219,6 +225,8 @@ private final class DesktopServices {
     case "continuedWork":
       return ContinuedWork.show(request["work"] as? [[String: Any]] ?? [])
     #endif
+    case "deviceNotice":
+      return try sendNotice(request)
     case "library":
       try adopt(request)
     case "takeLibraryChanges":
@@ -274,6 +282,20 @@ private final class DesktopServices {
     default: throw IdentityError.invalidConfiguration
     }
     return NSNull()
+  }
+
+  /// A plugin's notice for this Apple ID's other devices (`DeviceNotices`).
+  /// `false` while there is no iCloud database to carry it; otherwise the
+  /// save runs on, and a failure is the state's `noticeProblem`.
+  private func sendNotice(_ request: [String: Any]) throws -> Bool {
+    guard let title = request["title"] as? String, !title.isEmpty,
+      let plugin = request["plugin"] as? String, !plugin.isEmpty
+    else { throw IdentityError.invalidConfiguration }
+    guard let database = store.cloudDatabase else { return false }
+    let body = request["body"] as? String ?? ""
+    let notices = self.notices
+    Task { try? await notices.send(database, title: title, body: body, plugin: plugin) }
+    return true
   }
 
   private func applyCredentials(_ request: [String: Any]) throws {

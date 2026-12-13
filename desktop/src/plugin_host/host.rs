@@ -338,6 +338,18 @@ impl Host for DesktopHost {
         })
     }
 
+    fn notify_devices(&self, notice: Notification) -> BoxFuture<bool> {
+        let (reply, answer) = oneshot::channel();
+        self.request(Request::NotifyDevices { plugin: self.plugin.clone(), notice, reply });
+        Box::pin(async move {
+            tokio::time::timeout(Duration::from_secs(5), answer)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or(false)
+        })
+    }
+
     fn notification_permission(&self, request: bool) -> BoxFuture<bool> {
         let (reply, answer) = oneshot::channel();
         self.request(Request::NotificationPermission { request, reply });

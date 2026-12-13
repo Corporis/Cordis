@@ -68,6 +68,8 @@ struct WebState {
     settings_url: Option<String>,
     /// The manifest declared `companion` for `settings_url`.
     companion: bool,
+    /// The manifest declared `devices.notify`.
+    devices: bool,
 }
 
 impl WebState {
@@ -97,6 +99,7 @@ impl WebState {
                 && manifest.contributions.iter().any(|item| item.kind == Kind::Panel),
             settings_url: manifest.settings_url.clone(),
             companion: manifest.companion,
+            devices: manifest.devices,
             panel_height: Default::default(),
             shown: AtomicBool::new(false),
             pressed: Mutex::new(None),
@@ -121,6 +124,10 @@ pub(crate) struct Bridge {
     network_writes: bool,
     /// What the page last sent with `panel.set`, or the host's word on why it failed.
     panel: Mutex<Option<Panel>>,
+    /// When this page's last notices for other devices were sent, newest
+    /// last: a page in a loop does not flood the person's phone.
+    #[cfg(any(target_os = "macos", windows))]
+    device_notices: Mutex<std::collections::VecDeque<std::time::Instant>>,
 }
 
 impl Bridge {
@@ -145,6 +152,8 @@ impl Bridge {
             #[cfg(any(target_os = "macos", windows))]
             network_writes: manifest.network_writes,
             panel: Mutex::new(None),
+            #[cfg(any(target_os = "macos", windows))]
+            device_notices: Mutex::default(),
         })
     }
 
@@ -332,6 +341,8 @@ impl Bridge {
             "storage.plugin.set" => self.storage_set(payload),
             "host.notice" => self.notice(payload),
             "host.notify" => self.notify(payload),
+            #[cfg(any(target_os = "macos", windows))]
+            "host.notifyDevices" => self.notify_devices(payload),
             #[cfg(any(target_os = "macos", windows))]
             "host.panelState" => self.panel_state(payload),
             #[cfg(any(target_os = "macos", windows))]

@@ -80,6 +80,9 @@ pub struct Declared {
     /// The settings address of a companion app the page may start and read
     /// published settings from (`companion`).
     pub companion: Option<String>,
+    /// The page may send notifications to the person's other devices
+    /// (`devices.notify`).
+    pub devices: bool,
 }
 
 impl Declared {
@@ -93,7 +96,9 @@ impl Declared {
         let access = if self.network_writes { "read and write" } else { "read" };
         let endpoints = self.network_urls.iter().map(|url| format!("{url} ({access})"));
         let companion = self.companion.iter().map(|url| format!("{url} (companion app)"));
-        endpoints.chain(companion).collect()
+        let devices =
+            self.devices.then(|| "Notifications on your other devices (iCloud)".to_owned());
+        endpoints.chain(companion).chain(devices).collect()
     }
 }
 
@@ -130,11 +135,16 @@ mod tests {
             network_urls: vec!["https://example.com/events".into()],
             network_writes: true,
             companion: Some("example://settings".into()),
+            devices: true,
         };
         assert_eq!(declared.addresses(), ["https://example.com/events", "example://settings"]);
         assert_eq!(
             declared.consent_lines(),
-            ["https://example.com/events (read and write)", "example://settings (companion app)"]
+            [
+                "https://example.com/events (read and write)",
+                "example://settings (companion app)",
+                "Notifications on your other devices (iCloud)"
+            ]
         );
         assert!(Declared::default().addresses().is_empty());
     }

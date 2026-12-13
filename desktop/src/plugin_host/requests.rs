@@ -100,6 +100,12 @@ pub(super) enum Request {
         notice: Notification,
         reply: oneshot::Sender<bool>,
     },
+    /// A notification on the person's other devices (`Host::notify_devices`).
+    NotifyDevices {
+        plugin: String,
+        notice: Notification,
+        reply: oneshot::Sender<bool>,
+    },
     NotificationPermission {
         request: bool,
         reply: oneshot::Sender<bool>,
@@ -219,6 +225,7 @@ pub(super) async fn answer(
             this.update(cx, |this, cx| this.post_note(&plugin, notice, cx)).is_ok()
         }
         Request::Notify { plugin, notice, reply } => notify(plugin, notice, reply),
+        Request::NotifyDevices { plugin, notice, reply } => notify_devices(plugin, notice, reply),
         Request::NotificationPermission { request, reply } => {
             notification_permission(request, reply)
         }
@@ -284,6 +291,28 @@ fn notify(_: String, _: Notification, reply: oneshot::Sender<bool>) -> bool {
 #[cfg(windows)]
 fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
     let _ = reply.send(platform::notifications::deliver(plugin, notice));
+    true
+}
+
+/// Handed to the Apple services, which save it to this Apple ID's iCloud for
+/// its iPhones to show. Only a Mac carries them.
+fn notify_devices(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
+    #[cfg(target_os = "macos")]
+    let sent = {
+        let request = serde_json::json!({
+            "action": "deviceNotice",
+            "plugin": plugin,
+            "title": notice.title,
+            "body": notice.body,
+        });
+        matches!(platform::apple_service(&request), Some(Ok(serde_json::Value::Bool(true))))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let sent = {
+        let _ = (plugin, notice);
+        false
+    };
+    let _ = reply.send(sent);
     true
 }
 

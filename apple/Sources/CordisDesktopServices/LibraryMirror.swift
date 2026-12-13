@@ -1,3 +1,4 @@
+import CloudKit
 import Foundation
 import Observation
 
@@ -135,6 +136,9 @@ final class LibraryMirror {
     queue(queued)
     trust = next
   }
+
+  /// This account's private database, once its sync engine has started.
+  var cloudDatabase: CKDatabase? { cloud?.continuityDatabase }
 
   func startSync() async {
     guard allowCloud else { return }

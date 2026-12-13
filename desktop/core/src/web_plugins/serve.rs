@@ -76,7 +76,8 @@ const BRIDGE_SCRIPT: &str = r#"
       });
     },
     notify: function (title, body) {
-      return window.cordis.call("host.notify", { title: title, body: body || "" });
+      var id = "notify-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+      return window.cordis.call("host.notify", { id: id, title: title, body: body || "" });
     },
     ask: function (prompt) { return window.cordis.call("host.ask", prompt); },
     storage: {

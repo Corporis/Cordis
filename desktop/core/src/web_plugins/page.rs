@@ -304,6 +304,7 @@ mod tests {
             network_writes: false,
             settings_url: None,
             companion: false,
+            devices: false,
             standalone_status_panel: false,
             contributions: vec![Contribution { id: "panel/jobs".into(), kind: Kind::Panel }],
         };

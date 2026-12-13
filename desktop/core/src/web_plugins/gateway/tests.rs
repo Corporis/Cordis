@@ -21,6 +21,7 @@ fn manifest(storage: bool) -> Manifest {
         network_writes: false,
         settings_url: None,
         companion: false,
+        devices: false,
         standalone_status_panel: false,
         contributions: vec![Contribution { id: "panel/jobs".into(), kind: Kind::Panel }],
     }
@@ -459,4 +460,27 @@ fn panel_set_replaces_the_inspector_and_a_bad_one_does_not() {
     assert_eq!(bridge.panel().rows.len(), 1);
     let nested = format!(r#"{{"rows":{}}}"#, "[".repeat(20) + &"]".repeat(20));
     assert!(bridge.call("panel.set", &nested).contains("malformed"));
+}
+
+/// `host.notifyDevices`: refused without the permission, refused when
+/// malformed, and limited per page so a loop does not flood the phone.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn notices_for_other_devices_need_the_permission_and_are_limited() {
+    let notice = |id: &str| json!({"id": id, "title": "Turn complete", "body": ""}).to_string();
+    let error = |raw: String| serde_json::from_str::<Value>(&raw).unwrap()["error"].clone();
+    let host = Arc::new(FakeHost::default());
+    let refused =
+        Bridge::open(&manifest(false), host.clone(), None, Default::default(), Default::default());
+    assert_eq!(error(refused.call("host.notifyDevices", &notice("n-1"))), "permissionDenied");
+
+    let allowed = Manifest { devices: true, ..manifest(false) };
+    let bridge = Bridge::open(&allowed, host, None, Default::default(), Default::default());
+    assert_eq!(error(bridge.call("host.notifyDevices", r#"{"title":"no id"}"#)), "malformed");
+    for n in 0..super::host_calls::DEVICE_NOTICES {
+        value_of(&bridge.call("host.notifyDevices", &notice(&format!("n-{n}"))));
+    }
+    assert_eq!(error(bridge.call("host.notifyDevices", &notice("one-too-many"))), "tooMany");
+    let later = Instant::now() + super::host_calls::DEVICE_NOTICE_SPAN;
+    assert!(bridge.room_for_device_notice(later), "the span passed: room again");
 }
