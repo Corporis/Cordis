@@ -47,7 +47,7 @@ document.
 ## Building
 
 For repository development, install the commit gate once per clone with
-`python3 scripts/install-hooks.py`. See [commit checks](docs/commit-checks.md)
+`prek install` ([prek](https://prek.j178.dev)). See [commit checks](docs/commit-checks.md)
 for platform coverage and required tools.
 
 The Rust toolchain is pinned in `rust-toolchain.toml` and Xcode in `.xcode-version`;

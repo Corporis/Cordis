@@ -121,7 +121,7 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
 ## Working here
 
 Install the repository-local commit gate once per clone with
-`python scripts/install-hooks.py`. It rejects partial staging. On a Mac a
+`prek install` (`.pre-commit-config.yaml`). It rejects untracked files. On a Mac a
 commit runs `linux` only: source checks, `cargo fmt`, Clippy, and `cargo test`
 over the core — every crate but the five that paint (`GPUI_CRATES`), so no UI toolkit is
 compiled. The `desktop` job builds and tests those five.

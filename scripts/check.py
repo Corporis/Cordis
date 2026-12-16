@@ -12,7 +12,6 @@ import time
 import queue
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / ".check-deps"))
 
 
 def run(*command, capture=False, cwd=None, env=None):
@@ -70,7 +69,8 @@ def require(condition, message):
 
 
 def staged_clean():
-    # Reject partial staging instead of testing code different from the index.
+    # The index is what gets tested. On a commit prek has already set unstaged
+    # changes aside; run by hand, this rejects them.
     run("git", "diff", "--exit-code", "--quiet")
     untracked = run("git", "ls-files", "--others", "--exclude-standard", capture=True)
     require(not untracked.strip(), "Stage new files before committing:\n" + untracked)
@@ -93,16 +93,7 @@ def renderer_boundaries(root=ROOT):
 
 def source_checks():
     renderer_boundaries(ROOT)
-    try:
-        import yaml
-    except ImportError as error:
-        raise RuntimeError("Install check dependencies: python scripts/install-hooks.py") from error
     run("git", "diff", "--check")
-    for path in (ROOT / ".github/workflows").glob("*.yml"):
-        try:
-            yaml.safe_load(path.read_text(encoding="utf-8"))
-        except yaml.YAMLError as error:
-            raise RuntimeError(f"Invalid workflow YAML: {path}: {error}") from error
     print("Specification SHA256: " + hashlib.sha256(
         (ROOT / ".claude/notes/remote-platform-spec.md").read_bytes()).hexdigest(), flush=True)
     for path in (ROOT / "scripts").glob("*.py"):
@@ -355,8 +346,8 @@ def fuzz():
     run("bash", "scripts/fuzz-targets.sh", "--seconds", seconds)
 
 
-# A CI job is one of these, and runs nothing else (test-check.py holds the
-# workflows to it). A commit runs the job that is one workspace build.
+# CI runs the commit's hooks, which run this host's jobs (test-check.py holds
+# the workflow to it). A commit runs the job that is one workspace build.
 # `apple` (the Apple services), `desktop` (the GPUI host) and `gpui-release`
 # run on the Mac before a push; CI runs `linux` only (CI_JOBS).
 JOBS = {
