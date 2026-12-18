@@ -658,12 +658,17 @@ impl Desktop {
                     view.phone.colors = colors;
                     cx.notify();
                 });
+                // A plugin's screen is one of the phone's lists, in its colours.
+                let bottom = cx.try_global::<ListPhone>().map_or(0.0, |phone| phone.bottom);
+                ListPhone { colors, bottom }.set(cx);
             }
         }
         cordis_ui_gpui::AppTokens::set(self.themed_tokens(cx), cx);
         cx.notify();
     }
 }
+
+use cordis_ui_gpui::grouped::ListPhone;
 
 fn label_home() -> Option<String> {
     cordis_desktop_core::home::folder().and_then(|path| path.into_os_string().into_string().ok())

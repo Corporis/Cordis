@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use cordis_plugin_draw::Canvas;
 use cordis_ui::Chrome;
+use cordis_ui::phone::Touch;
 use cordis_ui_gpui::{Ink, TextField};
 use gpui::{
     App, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Modifiers, MouseButton,
@@ -66,6 +67,10 @@ impl Render for FilesView {
         let ink = cordis_ui_gpui::panel_ink(window, cx);
         let face = self.inner.face();
         let symbols = cordis_ui_gpui::panel_symbols(cx);
+        // A phone's grouped list (`cordis_ui_gpui::grouped`): its controls
+        // at the foot, and no rules between parts.
+        let list_phone = cordis_ui_gpui::grouped::list_phone(cx);
+        let phone = list_phone.is_some();
         // A field takes the keyboard as it opens: not while this draws.
         if self.fields_stale(&face) {
             cx.defer_in(window, |this, window, cx| this.sync_fields(window, cx));
@@ -87,24 +92,27 @@ impl Render for FilesView {
                 }
             })
             .text_color(color(ink.text, ink.text_alpha))
-            .text_size(px(Chrome::DETAIL))
+            .text_size(px(if phone { Touch::BODY } else { Chrome::DETAIL }))
             .can_drop(|value, _, _| value.is::<gpui::ExternalPaths>())
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, _| {
                 let sources = paths.paths().iter().map(|path| path.display().to_string()).collect();
                 this.inner.receive(sources);
             }))
-            .child(header::toolbar(&self.inner, &face, ink, symbols.as_deref(), cx))
-            .child(hairline(ink))
+            .when(!phone, |root| {
+                root.child(header::toolbar(&self.inner, &face, ink, symbols.as_deref(), None, cx))
+                    .child(hairline(ink))
+            })
             .child(header::middle(
                 &self.inner,
                 &face,
                 self.find.as_ref().map(|find| &find.field),
                 ink,
+                phone,
                 #[cfg(windows)]
                 &mut self.breadcrumbs,
                 cx,
             ))
-            .child(hairline(ink))
+            .when(!phone, |root| root.child(hairline(ink)))
             .children(
                 face.editing_problem
                     .as_ref()
@@ -122,11 +130,15 @@ impl Render for FilesView {
                 self.renaming(),
                 &self.focus,
                 ink,
+                phone,
                 #[cfg(windows)]
                 &self.scroll,
             ))
             .children(face.preview.as_ref().map(|preview| preview_pane(preview, ink)))
-            .child(list::transfers(&self.inner, ink));
+            .child(list::transfers(&self.inner, ink))
+            .children(list_phone.map(|phone| {
+                header::toolbar(&self.inner, &face, ink, symbols.as_deref(), Some(phone), cx)
+            }));
         #[cfg(windows)]
         let root = root.on_drag_move(cx.listener(Self::start_windows_file_drag));
         root

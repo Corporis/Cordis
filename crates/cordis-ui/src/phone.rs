@@ -249,6 +249,17 @@ impl Touch {
     /// A host's row: a tile, its name and its address.
     pub const HOST_ROW: f32 = 74.0;
     pub const HOST_TILE: f32 = 20.0;
+    /// A list row of one line, and a row's detail under its title.
+    pub const ROW: f32 = 52.0;
+    pub const DETAIL: f32 = 14.0;
+    /// A section's quiet name over its card, the gap under it, and the
+    /// gap above a section.
+    pub const SECTION_HEADER: f32 = 15.0;
+    pub const SECTION_HEADER_GAP: f32 = 10.0;
+    pub const SECTION_GAP: f32 = 18.0;
+    /// What the home indicator takes at the screen's foot, where the
+    /// system has not said.
+    pub const HOME_INDICATOR: f32 = 34.0;
     /// The margin of an inset grouped list, and its corners.
     pub const MARGIN: f32 = 16.0;
     pub const CARD_RADIUS: f32 = 24.0;

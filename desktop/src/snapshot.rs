@@ -50,6 +50,7 @@ use crate::settings_extensions::{extension, extensions_page};
 use crate::settings_window::{Draft, page, view};
 
 mod ansi;
+mod phone;
 mod popups;
 mod samples;
 mod scenes;
@@ -122,6 +123,7 @@ pub(crate) fn pages(out: PathBuf) {
     tab_strip(&mut cx, &out);
     workspace(&mut cx, &out);
     inspector(&mut cx, &out);
+    phone::draw(&mut cx, &out);
     scenes::draw(&mut cx, &out);
     popups::draw(&mut cx, &out);
     themes::draw(&mut cx, &out);

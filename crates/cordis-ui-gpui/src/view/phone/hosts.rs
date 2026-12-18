@@ -17,6 +17,7 @@ use super::super::host_picker::matching;
 use super::{ChromeEvent, ChromeView, Menu, bar_button, glyph, glyph_in, nav_bar, row};
 use crate::editing::{Op, Toward};
 use crate::field::{FieldEvent, FormStyle, Prompt, TextField};
+use crate::grouped::{self, ListInk};
 use crate::icons::{Style, spinner};
 use crate::paint::{at, paint};
 use crate::view::HostAction;
@@ -73,6 +74,7 @@ pub(super) fn list(
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     let ink = view.ink(cx);
+    let list_ink = ListInk::new(ink, view.phone.colors);
     let insets = view.phone().map(|phone| phone.insets).unwrap_or_default();
     let title = div()
         .flex_none()
@@ -107,18 +109,14 @@ pub(super) fn list(
             {
                 continue;
             }
-            if !terminals.is_empty() {
-                terminals.push(
-                    div()
-                        .flex_none()
-                        .ml(px(Touch::MARGIN + Touch::HOST_TILE + Touch::ROW_GAP))
-                        .mr(px(Touch::MARGIN))
-                        .h(px(Touch::SEPARATOR))
-                        .bg(paint(ink.separator, ink.separator_alpha))
-                        .into_any_element(),
-                );
-            }
-            terminals.push(super::terminal_row(view, choice, Some(&group.host), cx));
+            let first = terminals.is_empty();
+            terminals.push(
+                div()
+                    .relative()
+                    .children((!first).then(|| grouped::separator(grouped::TEXT_INSET, list_ink)))
+                    .child(super::terminal_row(view, choice, Some(&group.host), cx))
+                    .into_any_element(),
+            );
         }
     }
     let shown = matching(&view.hosts, &view.phone.query);
@@ -129,28 +127,10 @@ pub(super) fn list(
         .collect();
     let section = |name: &'static str, rows: Vec<gpui::AnyElement>| {
         (!rows.is_empty()).then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .mt(px(18.0))
-                .child(
-                    div()
-                        .mb(px(10.0))
-                        .px(px(Touch::MARGIN))
-                        .text_size(px(15.0))
-                        .text_color(paint(ink.subtle, ink.subtle_alpha))
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .rounded(px(Touch::CARD_RADIUS))
-                        .overflow_hidden()
-                        .bg(paint(view.phone.colors.cell, 1.0))
-                        .flex()
-                        .flex_col()
-                        .children(rows),
-                )
+            grouped::section(
+                Some(grouped::header(name, Vec::new(), list_ink)),
+                Some(grouped::card(rows, list_ink)),
+            )
         })
     };
     let open = section("Open Terminals", terminals);
@@ -362,15 +342,8 @@ fn host_row(
     let host = &view.hosts[index];
     let (rack, words) = face(view, index, cx);
     // The separator starts where the text does, as UIKit insets it.
-    let separator = (at > 0).then(|| {
-        div()
-            .absolute()
-            .top(px(0.0))
-            .left(px(Touch::MARGIN + Touch::HOST_TILE + Touch::ROW_GAP))
-            .right(px(0.0))
-            .h(px(Touch::SEPARATOR))
-            .bg(paint(ink.separator, ink.separator_alpha))
-    });
+    let separator = (at > 0)
+        .then(|| grouped::separator(grouped::TEXT_INSET, ListInk::new(ink, view.phone.colors)));
     // Under the finger the row follows it; let go, it settles open or shut.
     let rest = if view.phone.swiped == Some(index) { -SWIPE } else { 0.0 };
     let shift = match (view.phone.swiping, view.phone.settle) {
@@ -504,33 +477,18 @@ fn face(view: &ChromeView, index: usize, cx: &gpui::App) -> (gpui::Div, gpui::Di
     let ink = view.ink(cx);
     let host = &view.hosts[index];
 
-    let rack = div()
-        .flex_none()
-        .w(px(Touch::HOST_TILE))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(glyph_in(view, "globe", Some(Icon::Network), "", Style::Row, ink.accent, 1.0));
-    let words = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(Chrome::HAIRLINE))
-        .child(
-            div()
-                .truncate()
-                .text_size(px(Touch::BODY))
-                .font_weight(FontWeight::MEDIUM)
-                .child(host.name.clone()),
-        )
-        .child(
-            div()
-                .truncate()
-                .text_size(px(Touch::CAPTION + 1.0))
-                .text_color(paint(ink.subtle, ink.subtle_alpha))
-                .child(host.caption.clone()),
-        );
+    let list_ink = ListInk::new(ink, view.phone.colors);
+    let rack = grouped::tile(glyph_in(
+        view,
+        "globe",
+        Some(Icon::Network),
+        "",
+        Style::Row,
+        ink.accent,
+        1.0,
+    ));
+    let words =
+        grouped::words(host.name.clone(), false, Some(host.caption.clone().into()), list_ink);
     (rack, words)
 }
 

@@ -8,6 +8,7 @@ use cordis_desktop_core::settings::{Page as SettingsPage, Route};
 use cordis_desktop_core::split::PaneId;
 use cordis_ui::phone::{BarKey, COMMANDS, DESTRUCTIVE, Held, Insets, NEW_TERMINAL, Screen};
 use cordis_ui_gpui::Mark;
+use cordis_ui_gpui::grouped::ListPhone;
 use cordis_ui_gpui::{ChromeEvent, HostAction, PhoneCommand, TerminalChoice, TerminalGroup};
 use gpui::{Context, Window};
 
@@ -223,6 +224,11 @@ impl Desktop {
         };
         let motion = !crate::platform::reduce_motion();
         let hardware_keyboard = crate::platform::hardware_keyboard();
+        // A plugin's screen keeps its foot clear of the home indicator.
+        if self.on_phone(cx) {
+            let colors = cx.try_global::<ListPhone>().map(|phone| phone.colors).unwrap_or_default();
+            ListPhone { colors, bottom: insets.bottom }.set(cx);
+        }
         self.chrome.update(cx, |view, _| {
             if let cordis_ui::Form::Phone(phone) = &mut view.workspace.form {
                 phone.insets = insets;

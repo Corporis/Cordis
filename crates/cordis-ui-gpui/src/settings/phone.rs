@@ -14,6 +14,7 @@ use cordis_ui::phone::{Depth, Touch};
 
 use super::{SettingsView, group};
 use crate::field::TextField;
+use crate::grouped::{self, ListInk};
 use crate::icons::{Style, icon, symbol_or};
 use crate::paint::{SYSTEM_FONT, paint};
 
@@ -165,6 +166,7 @@ fn screen(content: gpui::Div, fill: u32) -> gpui::Div {
 /// Group visible sections without changing their host-side indices.
 fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView>) -> gpui::Div {
     let ink = view.ink(cx);
+    let list_ink = ListInk { cell: ink.group, ..ListInk::new(ink.chrome, Default::default()) };
     let [top, right, _, left] = insets;
     let done = back_button("settings-done", "Back", view, cx, |_, cx| {
         cx.emit(SettingsEvent::Close);
@@ -209,18 +211,8 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
                         ink.chrome.subtle,
                         0.5,
                     );
-                    let separator = (at > 0).then(|| {
-                        div()
-                            .absolute()
-                            .top(px(0.0))
-                            .left(px(Touch::MARGIN + Touch::HOST_TILE + Touch::ROW_GAP))
-                            .right(px(0.0))
-                            .h(px(Touch::SEPARATOR))
-                            .bg(paint(
-                                ink.chrome.separator,
-                                ink.chrome.separator_alpha * Touch::SEPARATOR_STRENGTH,
-                            ))
-                    });
+                    let separator =
+                        (at > 0).then(|| grouped::separator(grouped::TEXT_INSET, list_ink));
                     div()
                         .id(("phone-section", index))
                         .debug_selector(move || format!("phone-section-{index}"))
@@ -256,29 +248,13 @@ fn list(view: &mut SettingsView, insets: [f32; 4], cx: &mut Context<SettingsView
             if rows.is_empty() {
                 return None;
             }
-            let card = div()
-                .flex_none()
-                .rounded(px(Touch::CARD_RADIUS))
-                .overflow_hidden()
-                .bg(paint(ink.group, 1.0))
-                .flex()
-                .flex_col()
-                .children(rows);
             Some(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .mb(px(28.0))
-                    .child(
-                        div()
-                            .px(px(Touch::MARGIN))
-                            .mb(px(10.0))
-                            .text_size(px(15.0))
-                            .text_color(paint(ink.chrome.subtle, ink.chrome.subtle_alpha))
-                            .child(name),
-                    )
-                    .child(card),
+                grouped::section(
+                    Some(grouped::header(name, Vec::new(), list_ink)),
+                    Some(grouped::card(rows, list_ink)),
+                )
+                .mt_0()
+                .mb(px(28.0)),
             )
         })
         .collect::<Vec<_>>();

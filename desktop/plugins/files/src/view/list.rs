@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cordis_plugin_draw::DraggedPaths;
+use cordis_ui::phone::Touch;
 use cordis_ui::{Chrome, Icon};
-use cordis_ui_gpui::{Ink, TextField, tip};
+use cordis_ui_gpui::grouped::{self, ListInk};
+use cordis_ui_gpui::{Ink, Style, TextField, tip};
 use gpui::{
     Context, Entity, ExternalPaths, FocusHandle, IntoElement, MouseButton, ParentElement, Render,
     Role, SharedString, Styled, Window, div, prelude::*, px, svg, uniform_list,
@@ -29,12 +31,15 @@ pub(super) fn body(
     renaming: Option<(String, Entity<TextField>)>,
     focus: &FocusHandle,
     ink: Ink,
+    phone: bool,
     #[cfg(windows)] scroll: &gpui::UniformListScrollHandle,
 ) -> gpui::UniformList {
     let inner = Arc::clone(inner);
     let focus = focus.clone();
+    let count = face.count;
     let list = uniform_list("files-list", face.count, move |range, _, cx| {
         let symbols = cordis_ui_gpui::panel_symbols(cx);
+        let list_ink = ListInk::of(cx);
         let first = range.start;
         inner
             .rows(range)
@@ -45,11 +50,20 @@ pub(super) fn body(
                     .as_ref()
                     .filter(|(path, _)| *path == row.path)
                     .map(|(_, field)| field.clone());
-                row_view(&inner, row, first + offset, field, &focus, ink, symbols.as_deref())
+                let index = first + offset;
+                if phone {
+                    // A grouped list's cell keeps the screen's margins.
+                    let cell =
+                        phone_row(&inner, row, (index, count), field, list_ink, symbols.as_deref());
+                    return div().w_full().px(px(Touch::MARGIN)).child(cell).into_any_element();
+                }
+                row_view(&inner, row, index, field, &focus, (ink, symbols.as_deref()))
+                    .into_any_element()
             })
-            .collect()
+            .collect::<Vec<_>>()
     })
-    .flex_1();
+    .flex_1()
+    .when(phone, |list| list.pb(px(Touch::MARGIN)));
     #[cfg(windows)]
     let list = list.track_scroll(scroll).min_h(px(ROW_HEIGHT));
     list
@@ -61,9 +75,10 @@ fn row_view(
     index: usize,
     field: Option<Entity<TextField>>,
     focus: &FocusHandle,
-    ink: Ink,
-    symbols: Option<&dyn cordis_ui_gpui::Symbols>,
+    (ink, symbols): (Ink, Option<&dyn cordis_ui_gpui::Symbols>),
 ) -> gpui::Stateful<gpui::Div> {
+    let height = ROW_HEIGHT;
+    let mark_width = ROW_HEIGHT;
     let (open, menu) = (Arc::clone(inner), Arc::clone(inner));
     let (path, menu_path) = (row.path.clone(), row.path.clone());
     let focus = focus.clone();
@@ -78,7 +93,8 @@ fn row_view(
         div()
             .id("disclosure")
             .flex_none()
-            .size(px(ROW_HEIGHT))
+            .w(px(mark_width))
+            .h(px(height))
             .flex()
             .items_center()
             .justify_center()
@@ -96,7 +112,8 @@ fn row_view(
         let glyph = cordis_ui_gpui::panel_mark(symbols, symbol, Some(portable), true, ink);
         div()
             .flex_none()
-            .size(px(ROW_HEIGHT))
+            .w(px(mark_width))
+            .h(px(height))
             .flex()
             .items_center()
             .justify_center()
@@ -125,7 +142,7 @@ fn row_view(
         .role(Role::Button)
         .aria_label(row.name.clone())
         .aria_selected(row.selected)
-        .h(px(ROW_HEIGHT))
+        .h(px(height))
         .pl(px(Chrome::SPACE_INLINE))
         .pr(px(Chrome::SPACE_INLINE))
         .flex()
@@ -181,6 +198,64 @@ fn row_view(
     };
     let row_element = folder_drop(row_element, inner, row, ink);
     draggable(row_element, inner, row, ink)
+}
+
+/// A row on a phone: one cell of the grouped list every phone list is
+/// (`cordis_ui_gpui::grouped`) — its mark, its name, and for a folder the
+/// chevron a press follows into it. A press opens it as a click does;
+/// pressing and holding shows its menu. `(index, count)`: its place in the
+/// card, which the first and last round off.
+fn phone_row(
+    inner: &Arc<Inner>,
+    row: &Row,
+    (index, count): (usize, usize),
+    field: Option<Entity<TextField>>,
+    ink: ListInk,
+    symbols: Option<&dyn cordis_ui_gpui::Symbols>,
+) -> gpui::Stateful<gpui::Div> {
+    let (open, menu) = (Arc::clone(inner), Arc::clone(inner));
+    let (path, held) = (row.path.clone(), row.path.clone());
+    let level = Touch::HOST_TILE + Touch::ROW_GAP;
+    let indent = row.depth as f32 * level;
+    let mark = if row.directory {
+        grouped::mark(symbols, "folder.fill", Some(Icon::Files), Style::Row, (ink.accent, 1.0))
+    } else {
+        let (symbol, portable) = file_mark(Path::new(&row.path));
+        grouped::mark(symbols, symbol, Some(portable), Style::Row, ink.subtle)
+    };
+    let name: gpui::AnyElement = match field {
+        Some(field) => div().flex_1().min_w(px(0.0)).child(field).into_any_element(),
+        None => grouped::words(row.name.clone(), false, None, ink)
+            .id(("files-name", index))
+            .debug_selector(move || format!("files-name-{index}"))
+            .into_any_element(),
+    };
+    let chevron = row.directory.then(|| {
+        grouped::mark(
+            symbols,
+            "chevron.right",
+            Some(Icon::ChevronRight),
+            Style::Caption,
+            ink.tertiary,
+        )
+    });
+    let last = index + 1 >= count;
+    grouped::row(SharedString::from(format!("files-row-{index}")), false)
+        .debug_selector(move || format!("files-row-{index}"))
+        .role(Role::Button)
+        .aria_label(row.name.clone())
+        .aria_selected(row.selected)
+        .pl(px(Touch::MARGIN + indent))
+        .bg(gpui::rgb(if row.selected { ink.pressed } else { ink.cell }))
+        .when(index == 0, |line| line.rounded_t(px(Touch::CARD_RADIUS)))
+        .when(last, |line| line.rounded_b(px(Touch::CARD_RADIUS)))
+        .children((index > 0).then(|| grouped::separator(grouped::TEXT_INSET + indent, ink)))
+        .child(grouped::tile(mark))
+        .child(name)
+        .children(chevron)
+        .active(move |style| style.bg(gpui::rgb(ink.pressed)))
+        .on_click(move |_, _, _| open.click_row(path.clone(), Click::default()))
+        .child(cordis_ui_gpui::grouped::held(move |_, _| menu.row_menu(held.clone())))
 }
 
 /// Choose from the name alone, including for entries on an SSH host.

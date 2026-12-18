@@ -145,6 +145,25 @@ pub struct PhoneColors {
     pub fill: (u32, f32),
 }
 
+impl PhoneColors {
+    /// UIKit's values, light or dark, for a host that resolves none.
+    pub fn uikit(dark: bool) -> Self {
+        if !dark {
+            return Self::default();
+        }
+        Self {
+            cell: 0x1C1C1E,
+            bar: 0x1C1C1E,
+            menu: 0x2C2C2E,
+            keys: 0x2C2C2E,
+            key: 0x48484A,
+            pressed: 0x3A3A3C,
+            tertiary: (0xEBEBF5, 0.3),
+            fill: (0x767680, 0.24),
+        }
+    }
+}
+
 impl Default for PhoneColors {
     /// UIKit's light values, for a host that resolves none.
     fn default() -> Self {

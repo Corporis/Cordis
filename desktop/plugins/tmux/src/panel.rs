@@ -52,6 +52,7 @@ impl Core {
             if phone {
                 rows.push(vec![Item::Header(self.host_label.clone())]);
                 shell[0] = press("Original shell", "shell");
+                shell.insert(0, lead("terminal"));
                 shell.push(Item::Spacer);
                 shell.push(Item::button("new-shell", "plus", "New shell"));
             } else {
@@ -87,7 +88,12 @@ impl Core {
             }
         }
         if let Some((id, initial)) = &state.editing
-            && let Some(row) = rows.iter_mut().find(|row| matches!(row.first(), Some(Item::Text { press: Some(target), .. }) if target == id)) {
+            && let Some(row) = rows.iter_mut().find(|row| {
+                row.iter().find(|item| matches!(item, Item::Text { .. })).is_some_and(
+                    |item| matches!(item, Item::Text { press: Some(target), .. } if target == id),
+                )
+            })
+        {
             *row = vec![Item::Edit { id: id.clone(), initial: initial.clone() }];
         }
         if phone && !matches!(&state.editing,Some((id,_)) if id=="new") {
@@ -150,6 +156,7 @@ fn session_row(session: &Session, current: bool, expanded: bool, phone: bool) ->
     let mut row = vec![press(&session.name, &format!("session:{}", session.id))];
     let active = session.windows.iter().find(|w| w.active);
     if phone {
+        row.insert(0, lead(SYMBOL));
         let count = session.windows.len();
         let mut detail = format!("{count} window{}", if count == 1 { "" } else { "s" });
         if let Some(window) = active.or(session.windows.first()) {
@@ -184,6 +191,9 @@ fn window_row(session: &str, window: &sessions::Window, phone: bool, current: bo
     let name =
         if phone { format!("{}  {}", window.index, window.name) } else { window.name.clone() };
     let mut row = vec![Item::Indent, press(&name, &format!("window:{session}:{}", window.id))];
+    if phone {
+        row.insert(1, lead("macwindow"));
+    }
     if phone && current && window.active {
         row.push(current_mark());
     }
@@ -193,6 +203,11 @@ fn window_row(session: &str, window: &sessions::Window, phone: bool, current: bo
 
 fn press(text: &str, id: &str) -> Item {
     Item::Text { text: text.into(), style: TextStyle::Body, press: Some(id.into()), help: None }
+}
+
+/// A phone row's leading mark, as the host list's rows have theirs.
+fn lead(symbol: &str) -> Item {
+    Item::Symbol { name: symbol.into(), tone: Tone::Secondary, help: None }
 }
 
 fn current_mark() -> Item {

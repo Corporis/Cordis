@@ -22,7 +22,9 @@ use cordis_ui::{Chrome, Icon};
 /// Drawn in the app's style ([`tokens`]): over glass its toolbar leaves the
 /// backdrop showing, as the chrome's bars do.
 pub struct PanelView {
-    pub(crate) phone: bool,
+    /// Drawn as a phone's grouped list (`phone.rs`): wherever the host
+    /// set a [`crate::grouped::ListPhone`], and on an iPhone from the start.
+    pub phone: bool,
     /// Use the parent sheet’s scroll container and selection controls.
     pub shell_sheet: bool,
     revealed: Option<String>,
@@ -198,7 +200,7 @@ impl PanelView {
         Self {
             panel: Panel::default(),
             symbols,
-            phone: cfg!(target_os = "ios"),
+            phone: crate::grouped::list_phone(cx).is_some(),
             shell_sheet: false,
             revealed: None,
         }
@@ -456,7 +458,6 @@ impl PanelView {
             .rounded(px(ink.radius.row))
             .when(header, |line| line.mt(px(Chrome::SPACE_SMALL)))
             .when(self.phone, |line| {
-                let settings = tokens(cx).settings;
                 let line = line.flex_none().gap(px(2.)).pl(px(Touch::MARGIN)).pr(px(6.));
                 if header {
                     return line.min_h(px(Touch::TARGET));
@@ -464,31 +465,12 @@ impl PanelView {
                 if matches!(items, [Item::Divider]) {
                     return line.opacity(0.).h(px(Touch::MENU_SECTION_GAP));
                 }
-                if self.shell_sheet {
-                    return line
-                        .relative()
-                        .min_h(px(68.))
-                        .gap(px(Touch::ROW_GAP))
-                        .pr(px(if disclosure { 4. } else { Touch::MARGIN }))
-                        .rounded(px(14.))
-                        .when(selected, |line| line.bg(paint(ink.text, 0.10)));
-                }
-                let adjacent = |index: usize| {
-                    self.panel.rows.get(index).is_some_and(|items| {
-                        !matches!(items.first(), Some(Item::Header(_) | Item::Divider))
-                    })
-                };
-                line.min_h(px(Touch::NAV_BAR))
-                    .rounded(px(0.))
-                    .bg(paint(settings.group, settings.group_alpha))
-                    .when(row == 0 || !adjacent(row - 1), |line| {
-                        line.rounded_t(px(Touch::CARD_RADIUS))
-                    })
-                    .when(!adjacent(row + 1), |line| line.rounded_b(px(Touch::CARD_RADIUS)))
-                    .when(adjacent(row + 1), |line| {
-                        line.border_b(px(Touch::SEPARATOR))
-                            .border_color(paint(ink.separator, ink.separator_alpha))
-                    })
+                line.relative()
+                    .min_h(px(68.))
+                    .gap(px(Touch::ROW_GAP))
+                    .pr(px(if disclosure { 4. } else { Touch::MARGIN }))
+                    .rounded(px(14.))
+                    .when(selected, |line| line.bg(paint(ink.text, 0.10)))
             })
             .children(cells);
         match press {
@@ -547,8 +529,13 @@ impl PanelView {
     }
 }
 
+mod phone;
+
 impl Render for PanelView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.phone && !self.shell_sheet {
+            return self.render_phone(window, cx);
+        }
         let style = tokens(cx);
         let ink = style.panel();
         let panel = self.panel.clone();
@@ -559,6 +546,21 @@ impl Render for PanelView {
             .enumerate()
             .map(|(at, item)| self.item(format!("bar-{at}"), item, window, cx))
             .collect();
+        let has_bar = !bar.is_empty();
+        let controls: Vec<AnyElement> = match has_bar {
+            false => Vec::new(),
+            true => vec![
+                panel_toolbar()
+                    .bg(paint(ink.surface, if style.glass.is_some() { 0.0 } else { 1.0 }))
+                    .children(bar)
+                    .into_any_element(),
+                div()
+                    .flex_none()
+                    .h(px(Chrome::HAIRLINE))
+                    .bg(paint(ink.separator, ink.separator_alpha))
+                    .into_any_element(),
+            ],
+        };
         let body = match (&panel.empty, panel.rows.is_empty()) {
             (Some(empty), true) => {
                 div().id("panel-empty").flex_1().flex().items_center().justify_center().child(
@@ -589,7 +591,6 @@ impl Render for PanelView {
                     .flex()
                     .flex_col()
                     .gap(px(Chrome::SPACE_INLINE))
-                    .when(self.phone, |list| list.gap_0().px(px(Touch::MARGIN)))
                     .when(self.shell_sheet, |list| list.p_0())
                     .children(rows)
             }
@@ -603,22 +604,9 @@ impl Render for PanelView {
             .font_family(SYSTEM_FONT)
             .text_size(px(Chrome::DETAIL))
             .text_color(paint(ink.text, ink.text_alpha))
-            .when(!bar.is_empty(), |column| {
-                column
-                    .child(
-                        panel_toolbar()
-                            .when(self.phone, |bar| bar.h(px(Touch::NAV_BAR)))
-                            .bg(paint(ink.surface, if style.glass.is_some() { 0.0 } else { 1.0 }))
-                            .children(bar),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(px(Chrome::HAIRLINE))
-                            .bg(paint(ink.separator, ink.separator_alpha)),
-                    )
-            })
+            .children(controls)
             .child(body)
+            .into_any_element()
     }
 }
 
