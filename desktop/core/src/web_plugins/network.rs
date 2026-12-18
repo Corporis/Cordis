@@ -182,6 +182,14 @@ impl Stream {
     }
 }
 
+/// An event stream's: unbuffered, its headers read, and a peer that is
+/// gone found by TCP keepalive. Never by its pace: a stream is quiet
+/// between events, and a server's keep-alive comment every 15 s is far
+/// under any byte rate curl would hold it to (`--speed-limit`), which ended
+/// a quiet stream every minute and made the plugin reconnect.
+const STREAM_ARGS: [&str; 6] =
+    ["--no-buffer", "--include", "--header", "Accept: text/event-stream", "--keepalive-time", "30"];
+
 fn curl(url: &Url, write: Option<(&str, Option<&Value>)>) -> io::Result<Child> {
     let stream = write.is_none();
     #[cfg(target_os = "macos")]
@@ -218,16 +226,7 @@ fn curl(url: &Url, write: Option<(&str, Option<&Value>)>) -> io::Result<Child> {
         "-",
     ]);
     if stream {
-        command.args([
-            "--no-buffer",
-            "--include",
-            "--header",
-            "Accept: text/event-stream",
-            "--speed-limit",
-            "1",
-            "--speed-time",
-            "60",
-        ]);
+        command.args(STREAM_ARGS);
     } else if let Some((method, body)) = write {
         let discard = if cfg!(windows) { "NUL" } else { "/dev/null" };
         command.args(["--request", method, "--output", discard, "--write-out", "%{http_code}"]);
@@ -356,6 +355,13 @@ fn events(reader: &mut impl BufRead, deliver: impl Fn(Value) -> bool) -> io::Res
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    /// A quiet stream stays open: only its peer's death ends it.
+    #[test]
+    fn a_stream_is_never_held_to_a_pace() {
+        assert!(!STREAM_ARGS.iter().any(|arg| arg.starts_with("--speed")));
+        assert!(STREAM_ARGS.contains(&"--keepalive-time"));
+    }
 
     #[test]
     fn accepts_sse_only_after_a_successful_response() {
