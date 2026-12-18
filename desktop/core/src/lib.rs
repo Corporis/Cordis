@@ -46,6 +46,7 @@ pub mod stall;
 pub mod status_bar;
 pub mod storage;
 pub mod sync;
+pub mod synced_settings;
 pub mod tab_menu;
 pub mod tokens;
 pub mod totp;

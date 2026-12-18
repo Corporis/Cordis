@@ -408,7 +408,7 @@ impl Preferences {
     }
 
     /// `None` when `text` is not a JSON object, which is not preferences.
-    fn parsed(text: &str) -> Option<Self> {
+    pub(crate) fn parsed(text: &str) -> Option<Self> {
         let value = serde_json::from_str::<Value>(text).ok().filter(Value::is_object)?;
         let mut prefs = Self::default();
         if let Some(overrides) = value["keyBindings"].as_object() {
@@ -504,6 +504,11 @@ impl Preferences {
     }
 
     pub fn to_json(&self) -> String {
+        self.to_value().to_string()
+    }
+
+    /// The preferences as `window.json` holds them.
+    pub fn to_value(&self) -> Value {
         let value = json!({
             "quick": {
                 "enabled": self.enabled,
@@ -547,7 +552,7 @@ impl Preferences {
             value["windowsLocalShell"] = json!(self.local_shell.stored());
             value
         };
-        value.to_string()
+        value
     }
 
     /// The summoned size, once a drag has remembered one.
@@ -559,6 +564,11 @@ impl Preferences {
 fn positive(value: Option<&Value>) -> Option<f64> {
     let number = value?.as_f64()?;
     (number > 0.0).then_some(number)
+}
+
+/// When `window.json` was last written; none while there is no file.
+pub fn saved_at() -> Option<std::time::SystemTime> {
+    std::fs::metadata(path()?).and_then(|metadata| metadata.modified()).ok()
 }
 
 fn path() -> Option<std::path::PathBuf> {

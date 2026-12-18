@@ -18,6 +18,9 @@ private final class DesktopServices {
   private let store = LibraryMirror()
   private let bindings = KeyBindingStore()
   private let notices = DeviceNotices()
+  /// Settings in iCloud's key-value store, made at the first call: the
+  /// state the desktop polls.
+  private lazy var settings = SettingsCloud()
   private var started = false
   private var syncStarted = false
   private var importing: UUID?
@@ -147,6 +150,7 @@ private final class DesktopServices {
       "wantsLibrary": store.wantsLibrary,
       "libraryChanges": store.changes.count,
       "keyBindingChanges": bindings.delivered.count,
+      "settingsChanged": settings.changed,
       "scope": store.scope,
       "localMachine": LocalMachine.name,
       "computerName": Self.deviceName,
@@ -245,6 +249,13 @@ private final class DesktopServices {
       return try bindings.takeDelivered().map { id, change -> [String: Any] in
         ["id": id, "bindings": try object(change) ]
       }
+    case "takeSettings":
+      return settings.take()
+    case "putSettings":
+      guard let values = request["settings"] as? [String: String] else {
+        throw IdentityError.invalidConfiguration
+      }
+      try settings.put(values)
     case "sync":
       Task { await store.syncEverything() }
     case "devices":

@@ -204,7 +204,7 @@ impl Desktop {
             runtime,
             plugins,
             history: session_history::History::open(preferences.history_lines),
-            apple: Default::default(),
+            apple: crate::apple::Apple::at_launch(),
             menu_bar: None,
             open_at_launch: open.map(|name| (name, std::time::Instant::now())),
             #[cfg(target_os = "ios")]

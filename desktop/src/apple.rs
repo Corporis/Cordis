@@ -2,6 +2,7 @@
 
 mod library;
 mod rows;
+mod settings;
 
 use cordis_desktop_core::dialog::{Dialog, Role};
 use cordis_desktop_core::keys::KeyBindings;
@@ -34,6 +35,14 @@ pub(crate) struct Apple {
     pub(crate) domains: Option<Vec<(String, String)>>,
     /// When the hosts were last looked at for the Files app.
     pub(crate) shared_at: Option<std::time::Instant>,
+    /// The settings that follow the Apple ID (`settings.rs`).
+    pub(crate) settings: settings::SyncedSettings,
+}
+
+impl Apple {
+    pub(crate) fn at_launch() -> Self {
+        Self { settings: settings::SyncedSettings::at_launch(), ..Self::default() }
+    }
 }
 
 impl Desktop {
@@ -101,6 +110,10 @@ impl Desktop {
         if state["keyBindingChanges"].as_u64().unwrap_or(0) > 0 {
             self.take_key_bindings(cx);
         }
+        if state["settingsChanged"] == true {
+            self.take_settings(cx);
+        }
+        self.hand_over_settings(cx);
         if state["intents"].as_u64().unwrap_or(0) > 0 {
             self.take_intents(cx);
         }
