@@ -143,13 +143,14 @@ fn earlier() -> Instant {
 impl Core {
     pub(crate) fn new(tab: Tab, shared: Arc<Shared>) -> Self {
         let lease_id = tab.lease.as_ref().map(|lease| lease.id());
+        let lease = tab.lease.map(|lease| crate::locate::Located::wrap(lease, &shared));
         Self {
             host_id: tab.host_id,
             host_label: tab.host_label,
             surface: tab.surface,
             host: tab.host,
             shared,
-            state: Mutex::new(State::new(tab.lease, lease_id)),
+            state: Mutex::new(State::new(lease, lease_id)),
         }
     }
 

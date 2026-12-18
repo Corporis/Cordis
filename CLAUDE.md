@@ -352,7 +352,12 @@ copy mode, which the plugin enters and drives; that history is tmux's.
 A reconnect dials the address its host's name led to last time, checked
 as that name, so behind a round-robin name the tmux is on the machine it
 was left on; only when that address does not answer is the name looked up
-again (`Connection::address`). A control-mode client
+again (`Connection::address`). A line the plugin runs
+without a terminal gets the far side's bare `PATH`, which on a Mac has no
+Homebrew: where tmux is not on it, the plugin looks where Homebrew,
+MacPorts, Nix and Snap put it, and Settings ▸ Extensions ▸ tmux (or the
+panel's Locate) names it by hand (`desktop/plugins/tmux/src/locate.rs`).
+A control-mode client
 that draws panes here is the spec's later native integration (§17), not
 this plugin.
 

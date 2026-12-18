@@ -78,9 +78,26 @@ impl Core {
         }
     }
 
+    /// tmux was not found: ask where it is, keep that as Settings would,
+    /// and look again on every host.
+    fn locate(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        self.host.spawn(Box::pin(async move {
+            let named = core.shared.named().unwrap_or_default();
+            let Some(named) = core.host.ask_text("tmux Path", "Use", &named).await else {
+                return;
+            };
+            if crate::locate::keep(core.host.as_ref(), &named) {
+                core.shared.look_again();
+            }
+        }));
+    }
+
     fn press(self: &Arc<Self>, id: &str) {
         if matches!(id, "refresh" | "refresh-tab") {
             self.refresh();
+        } else if id == "locate" {
+            self.locate();
         } else if id == "shell" {
             self.show_shell();
         } else if id == "new" {

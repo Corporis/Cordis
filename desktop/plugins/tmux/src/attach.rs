@@ -174,6 +174,7 @@ impl Core {
     }
 
     pub(crate) fn connection_changed(self: &Arc<Self>, lease: Option<Arc<dyn Lease>>) {
+        let lease = lease.map(|lease| crate::locate::Located::wrap(lease, &self.shared));
         let id = lease.as_ref().map(|lease| lease.id());
         let attached = self.attached();
         {
@@ -469,6 +470,8 @@ impl Core {
         self.hold();
         let line =
             commands::attach_line(&session.name, &session.id, window).ok_or(commands::REJECTED)?;
+        let place = self.lock().lease_id.and_then(|lease| self.shared.place(lease));
+        let line = crate::locate::typed(place.as_ref(), self.shared.named().is_some(), &line);
         self.surface.run_line(&line);
         self.adopt(session);
         Ok(())

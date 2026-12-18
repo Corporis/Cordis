@@ -8,6 +8,7 @@ use cordis_plugin::Host;
 
 use crate::clients;
 use crate::listen::{self, Heard};
+use crate::locate::{self, Place};
 use crate::sessions::Session;
 use crate::state::{Core, Resume};
 
@@ -57,6 +58,10 @@ pub(crate) struct Book {
     pub(crate) panes: HashMap<String, Vec<clients::PaneTarget>>,
     /// Per host, the session a busy terminal asked a new tab to attach.
     handoff: HashMap<String, (Resume, Instant)>,
+    /// The plugin's own storage, as the first tab brought it.
+    host: Option<Arc<dyn Host>>,
+    /// Per connection, where its tmux was found (`locate`).
+    places: HashMap<u64, Place>,
 }
 
 impl Shared {
@@ -68,6 +73,34 @@ impl Shared {
         let mut book = self.lock();
         book.tabs.retain(|tab| tab.upgrade().is_some());
         book.tabs.push(Arc::downgrade(core));
+        book.host.get_or_insert_with(|| Arc::clone(&core.host));
+    }
+
+    /// Where tmux was found on connection `lease`, once looked for.
+    pub(crate) fn place(&self, lease: u64) -> Option<Place> {
+        self.lock().places.get(&lease).cloned()
+    }
+
+    pub(crate) fn set_place(&self, lease: u64, place: Place) {
+        self.lock().places.insert(lease, place);
+    }
+
+    /// The tmux path named in Settings, if any.
+    pub(crate) fn named(&self) -> Option<String> {
+        let host = self.lock().host.clone()?;
+        host.get(locate::PATH_KEY).filter(|named| !named.trim().is_empty())
+    }
+
+    /// Forgets where tmux was found and reads every open tab again.
+    pub(crate) fn look_again(&self) {
+        let tabs: Vec<Arc<Core>> = {
+            let mut book = self.lock();
+            book.places.clear();
+            book.tabs.iter().filter_map(Weak::upgrade).collect()
+        };
+        for core in tabs {
+            core.refresh();
+        }
     }
 
     /// The next tab opened on `host` attaches `session` on its first read.

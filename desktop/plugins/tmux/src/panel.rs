@@ -123,14 +123,16 @@ fn header(
 
 fn toolbar(state: &State) -> Vec<Item> {
     let mut toolbar = Vec::new();
-    let problem =
-        if state.missing { Some("tmux is not installed") } else { state.error.as_deref() };
+    let problem = if state.missing { Some("tmux not found") } else { state.error.as_deref() };
     if let Some(problem) = problem {
         toolbar.push(Item::Symbol {
             name: "exclamationmark.triangle".into(),
             tone: Tone::Warning,
             help: Some(problem.into()),
         });
+    }
+    if state.missing {
+        toolbar.push(Item::button("locate", "magnifyingglass", "Locate tmux"));
     }
     toolbar.push(if state.busy {
         Item::Busy
