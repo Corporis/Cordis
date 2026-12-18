@@ -1,5 +1,6 @@
 //! This machine as a host: a client with an authorized key gets a shell the
-//! caller serves, both ways; a key not named, or a password, gets nothing.
+//! caller serves, both ways, and its commands, subsystems and ports are the
+//! caller's to relay; a key not named, or a password, gets nothing.
 
 #[allow(dead_code)] // the fake host and its scripts are other tests'; this one needs the keys
 mod support;
@@ -8,13 +9,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cordis_ssh::{
-    Connection, Endpoint, FromClient, HostIdentity, Output, PrivateKey, Server, Step, WindowSize,
+    Asked, Connection, Endpoint, FromClient, HostIdentity, Output, PrivateKey, Relayed, Request,
+    Served, Server, Session, Step, WindowSize,
 };
 use support::{CLIENT_KEY, CLIENT_PUBLIC_KEY, LOCKED_PUBLIC_KEY};
 
 async fn serving(
     authorized: &[&str],
-) -> (Server, tokio::sync::mpsc::UnboundedReceiver<cordis_ssh::Served>, String) {
+) -> (Server, tokio::sync::mpsc::UnboundedReceiver<Request>, String) {
     let identity = HostIdentity::generate().expect("a host key");
     let fingerprint = identity.fingerprint();
     let (sender, served) = tokio::sync::mpsc::unbounded_channel();
@@ -32,6 +34,29 @@ async fn dial(server: &Server) -> (Connection, Arc<support::TrustAndRecord>) {
         .await
         .expect("handshake");
     (connection, verifier)
+}
+
+async fn logged_in(server: &Server) -> Session {
+    let (connection, _) = dial(server).await;
+    let key = PrivateKey::parse(CLIENT_KEY, None).unwrap();
+    let Ok(Step::Authenticated(session)) = connection.private_key("me", &key, None).await else {
+        panic!("the key should log in");
+    };
+    session
+}
+
+async fn shell_asked(requests: &mut tokio::sync::mpsc::UnboundedReceiver<Request>) -> Served {
+    match within(requests.recv()).await {
+        Some(Request::Shell(served)) => served,
+        other => panic!("a shell, not {other:?}"),
+    }
+}
+
+async fn relay_asked(requests: &mut tokio::sync::mpsc::UnboundedReceiver<Request>) -> Relayed {
+    match within(requests.recv()).await {
+        Some(Request::Relay(relayed)) => relayed,
+        other => panic!("a relay, not {other:?}"),
+    }
 }
 
 async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
@@ -52,7 +77,7 @@ async fn an_authorized_key_gets_a_served_shell_both_ways() {
 
     let mut shell =
         session.shell("xterm-256color", &[], WindowSize::new(100, 30), None).await.unwrap();
-    let mut asked = within(served.recv()).await.expect("handed over");
+    let mut asked = shell_asked(&mut served).await;
     assert_eq!((asked.user.as_str(), asked.term.as_str()), ("me", "xterm-256color"));
     assert_eq!(asked.size, WindowSize::new(100, 30));
 
@@ -68,6 +93,7 @@ async fn an_authorized_key_gets_a_served_shell_both_ways() {
     assert_eq!(within(shell.next_output()).await, Some(Output::Stdout(b"served\r\n".to_vec())));
 
     shell.close().await.unwrap();
+    assert_eq!(within(asked.from_client.recv()).await, Some(FromClient::Ended));
     assert_eq!(within(asked.from_client.recv()).await, Some(FromClient::Gone));
 }
 
@@ -107,4 +133,66 @@ fn a_seed_makes_its_ed25519_key() {
     );
     let pem = identity.to_openssh().unwrap();
     assert!(PrivateKey::parse(&pem, None).is_ok(), "it logs in as an ordinary key");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_is_relayed_and_answered_as_it_ended() {
+    let (server, mut requests, _) = serving(&[CLIENT_PUBLIC_KEY]).await;
+    let session = logged_in(&server).await;
+    let _shell = session.shell("xterm", &[], WindowSize::new(80, 24), None).await.unwrap();
+    let shell = shell_asked(&mut requests).await;
+
+    let mut command = session.exec("tmux list-sessions").await.unwrap();
+    let relayed = relay_asked(&mut requests).await;
+    assert_eq!(relayed.asked, Asked::Command("tmux list-sessions".into()));
+    assert_eq!(relayed.client, shell.client, "the relay names the shell's connection");
+    relayed.to_client.send(b"main".to_vec()).await.unwrap();
+    relayed.to_client.complain(b"warning".to_vec()).await.unwrap();
+    relayed.to_client.end(3).await;
+    let mut heard = Vec::new();
+    while let Some(output) = within(command.next_output()).await {
+        heard.push(output);
+    }
+    assert_eq!(
+        heard,
+        [Output::Stdout(b"main".to_vec()), Output::Stderr(b"warning".to_vec()), Output::Exited(3),]
+    );
+
+    // Another connection is another client.
+    let other = logged_in(&server).await;
+    let _command = other.exec("true").await.unwrap();
+    assert_ne!(relay_asked(&mut requests).await.client, shell.client);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subsystem_and_a_port_are_relayed_both_ways() {
+    let (server, mut requests, _) = serving(&[CLIENT_PUBLIC_KEY]).await;
+    let session = logged_in(&server).await;
+
+    let mut sftp = session.subsystem("sftp").await.unwrap();
+    let mut relayed = relay_asked(&mut requests).await;
+    assert_eq!(relayed.asked, Asked::Subsystem("sftp".into()));
+    sftp.write(b"hello".to_vec()).await.unwrap();
+    assert_eq!(
+        within(relayed.from_client.recv()).await,
+        Some(FromClient::Typed(b"hello".to_vec()))
+    );
+    relayed.to_client.send(b"back".to_vec()).await.unwrap();
+    assert_eq!(within(sftp.next_output()).await, Some(Output::Stdout(b"back".to_vec())));
+    sftp.close().await.unwrap();
+    let ended = within(relayed.from_client.recv()).await;
+    assert!(matches!(ended, Some(FromClient::Ended | FromClient::Gone)), "{ended:?}");
+
+    let mut port = session.direct_tcpip("127.0.0.1", 8888).await.unwrap();
+    let mut relayed = relay_asked(&mut requests).await;
+    assert_eq!(relayed.asked, Asked::Port { host: "127.0.0.1".into(), port: 8888 });
+    port.write(b"GET /".to_vec()).await.unwrap();
+    assert_eq!(
+        within(relayed.from_client.recv()).await,
+        Some(FromClient::Typed(b"GET /".to_vec()))
+    );
+    relayed.to_client.send(b"200".to_vec()).await.unwrap();
+    assert_eq!(within(port.next_output()).await, Some(Output::Stdout(b"200".to_vec())));
+    relayed.to_client.close().await;
+    assert_eq!(within(port.next_output()).await, None, "closed from this side");
 }

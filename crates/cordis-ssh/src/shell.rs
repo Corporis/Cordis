@@ -1,7 +1,6 @@
 //! A live shell on the far side.
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::error::SshError;
 
@@ -117,9 +116,12 @@ impl Shell {
     /// until it finishes fills the window on the other and then waits for
     /// a window that never opens. `stop` ends both copies; dropping the
     /// channel is what tells the server the TCP connection is over.
-    pub async fn tunnel(self, socket: TcpStream, mut stop: tokio::sync::watch::Receiver<bool>) {
+    pub async fn tunnel<S>(self, socket: S, mut stop: tokio::sync::watch::Receiver<bool>)
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
         let (mut remote_read, remote_write) = self.channel.split();
-        let (mut local_read, mut local_write) = socket.into_split();
+        let (mut local_read, mut local_write) = tokio::io::split(socket);
 
         let outbound = async move {
             let mut buf = vec![0u8; 16 * 1024];

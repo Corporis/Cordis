@@ -32,7 +32,7 @@ pub use device_key::{DeviceKey, p256_public_key};
 pub use error::SshError;
 pub use host::{Endpoint, HostKey, HostVerifier, RejectAll, Verdict};
 pub use key::{KeyDescription, KeyError, KeyUnlocker, PASSPHRASE_ATTEMPTS, PrivateKey};
-pub use server::{FromClient, HostIdentity, Served, Server, ToClient};
+pub use server::{Asked, FromClient, HostIdentity, Relayed, Request, Served, Server, ToClient};
 pub use session::{Connection, Session, Step};
 pub use shell::{Output, Shell, WindowSize};
 

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Mutex, MutexGuard};
 
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
@@ -200,6 +201,19 @@ impl Connection {
         Ok(Listener { local_port, already_local: false, stop })
     }
 
+    /// Joins `stream` to `127.0.0.1:port` where this lease's shell is
+    /// running, until either end closes: one forwarded connection whose
+    /// near end is not a socket here — a channel another device opened
+    /// through this one.
+    pub async fn carry<S>(&self, port: u16, stream: S) -> Result<(), ConnectionError>
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        let (_stop, stopped) = watch::channel(false);
+        self.open_tcp(port).await?.tunnel(stream, stopped).await;
+        Ok(())
+    }
+
     /// One TCP connection to loopback on the far side.
     async fn open_tcp(&self, port: u16) -> Result<Pipe, ConnectionError> {
         match self {
@@ -236,7 +250,10 @@ enum Pipe {
 }
 
 impl Pipe {
-    async fn tunnel(self, socket: TcpStream, stop: watch::Receiver<bool>) {
+    async fn tunnel<S>(self, socket: S, stop: watch::Receiver<bool>)
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
         match self {
             Self::Remote(shell) => shell.tunnel(socket, stop).await,
             Self::Socket(remote) => copy_sockets(socket, remote, stop).await,
@@ -290,8 +307,11 @@ async fn bind_near(preferred: u16) -> Result<(TcpListener, u16), ConnectionError
     Err(ConnectionError::new(format!("no free local port at or above {preferred}")))
 }
 
-async fn copy_sockets(left: TcpStream, right: TcpStream, mut stop: watch::Receiver<bool>) {
-    let (mut left_read, mut left_write) = left.into_split();
+async fn copy_sockets<S>(left: S, right: TcpStream, mut stop: watch::Receiver<bool>)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (mut left_read, mut left_write) = tokio::io::split(left);
     let (mut right_read, mut right_write) = right.into_split();
     let outbound = async move {
         let _ = tokio::io::copy(&mut left_read, &mut right_write).await;
@@ -308,9 +328,12 @@ async fn copy_sockets(left: TcpStream, right: TcpStream, mut stop: watch::Receiv
     }
 }
 
-async fn copy_process(stream: Stream, socket: TcpStream, mut stop: watch::Receiver<bool>) {
+async fn copy_process<S>(stream: Stream, socket: S, mut stop: watch::Receiver<bool>)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
     let (mut child, stdin, mut stdout, mut stderr) = stream.into_stdio();
-    let (mut socket_read, mut socket_write) = socket.into_split();
+    let (mut socket_read, mut socket_write) = tokio::io::split(socket);
     let outbound = async move {
         if let Some(mut stdin) = stdin {
             let _ = tokio::io::copy(&mut socket_read, &mut stdin).await;

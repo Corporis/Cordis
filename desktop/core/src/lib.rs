@@ -17,6 +17,7 @@ pub mod dropped;
 pub mod folder_grants;
 pub mod foreground;
 pub mod handoff;
+pub mod handoff_relay;
 pub mod history;
 pub mod home;
 pub mod hosts;

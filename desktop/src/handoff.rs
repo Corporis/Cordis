@@ -9,10 +9,15 @@
 //! The phone hears the activity when the person taps it where the system
 //! shows Handoff, asks whether to connect, and dials the Mac as a host of
 //! this run alone: never saved, gone with its last terminal, its key with it.
+//!
+//! What the phone's plugins run beside the shell — a command, the `sftp`
+//! subsystem, a forwarded port — arrives on the same connection and is run
+//! where the served terminal's shell is (`handoff_relay`), so they see the
+//! machine that terminal is on, as they would on this Mac.
 
 use std::net::{Ipv6Addr, SocketAddr};
 
-use cordis_core::ssh::{Served, Server};
+use cordis_core::ssh::{Relayed, Request, Served, Server};
 use cordis_desktop_core::handoff::{self, LoginKey, Offer};
 use cordis_desktop_core::known_hosts;
 use cordis_desktop_core::quick::Preferences;
@@ -36,6 +41,9 @@ pub(crate) struct Serving {
     fingerprint: String,
     /// One entry per device attached, so two on one terminal count twice.
     taken: Vec<PaneId>,
+    /// Each attached device's connection, and the terminal it was shown:
+    /// where what it runs beside the shell is run.
+    clients: Vec<(u64, PaneId)>,
     /// Which start this is: a listener that arrives after Handoff was turned
     /// off and on again is not the one wanted.
     generation: u64,
@@ -110,8 +118,12 @@ impl Desktop {
             if !matches!(kept, Ok(true)) {
                 return;
             }
-            while let Some(served) = arrivals.recv().await {
-                if this.update(cx, |this, cx| this.serve_device(served, cx)).is_err() {
+            while let Some(request) = arrivals.recv().await {
+                let handled = this.update(cx, |this, cx| match request {
+                    Request::Shell(served) => this.serve_device(served, cx),
+                    Request::Relay(relayed) => this.relay_for_device(relayed),
+                });
+                if handled.is_err() {
                     return;
                 }
             }
@@ -136,21 +148,37 @@ impl Desktop {
             });
             return;
         };
+        let client = served.client;
         if let Some(serving) = self.devices.as_mut() {
             serving.taken.push(pane);
+            serving.clients.push((client, pane));
         }
         let attached = self.runtime.spawn(handoff::attach(session.share(), served));
         cx.spawn(async move |this, cx| {
             let _ = attached.await;
             let _ = this.update(cx, |this, _| {
-                if let Some(serving) = this.devices.as_mut()
-                    && let Some(at) = serving.taken.iter().position(|taken| *taken == pane)
-                {
-                    serving.taken.remove(at);
+                if let Some(serving) = this.devices.as_mut() {
+                    if let Some(at) = serving.taken.iter().position(|taken| *taken == pane) {
+                        serving.taken.remove(at);
+                    }
+                    serving.clients.retain(|held| *held != (client, pane));
                 }
             });
         })
         .detach();
+    }
+
+    /// A device's command, subsystem or port: run on the connection of the
+    /// terminal that device was shown, or ended at once when it was shown
+    /// none, or that terminal has nothing beside its shell.
+    fn relay_for_device(&mut self, relayed: Relayed) {
+        let pane = self.devices.as_ref().and_then(|serving| {
+            serving.clients.iter().rev().find(|(client, _)| *client == relayed.client)
+        });
+        let connection = pane
+            .and_then(|(_, pane)| self.terminals.live(*pane))
+            .and_then(|live| live.session.connection());
+        self.runtime.spawn(cordis_desktop_core::handoff_relay::relay(connection, relayed));
     }
 
     /// The terminal in front, advertised while it is served; nothing is
@@ -183,6 +211,9 @@ impl Desktop {
             user: std::env::var("USER").ok().filter(|user| !user.is_empty())?,
             host_key: serving.fingerprint.clone(),
             title: self.title_of(shown).unwrap_or_default(),
+            place: self.terminals.host(shown).and_then(|id| {
+                self.hosts.iter().find(|host| host.id == id).map(|host| host.display_name())
+            }),
             key: serving.login.clone()?,
         })
     }

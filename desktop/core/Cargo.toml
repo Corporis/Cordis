@@ -14,7 +14,7 @@ cordis-core = { path = "../../crates/cordis-core" }
 # prompter (`shared_hosts`).
 async-trait = { workspace = true }
 # Handoff's pump waits on a terminal and a client at once (`handoff::attach`).
-tokio = { workspace = true, features = ["macros", "sync"] }
+tokio = { workspace = true, features = ["macros", "sync", "io-util"] }
 # Which proxy a tunnel goes through: the SDK's rules (curl's), not a copy.
 cordis-tunnel = { path = "../../crates/cordis-tunnel" }
 cordis-plugin = { path = "../plugin-api" }
