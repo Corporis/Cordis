@@ -127,6 +127,8 @@ impl Command {
         self
     }
 
+    // An iPhone starts no program (`shell` there is a stand-in).
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) fn relays_terminal(&self) -> bool {
         self.relays_terminal
     }
