@@ -32,6 +32,8 @@ struct Published {
 pub(crate) struct WebPlugin {
     manifest: Manifest,
     root: PathBuf,
+    /// The published copy `root` was when this was read.
+    copy: Option<super::package::InstalledCopy>,
     published: Mutex<Published>,
     #[cfg(any(target_os = "macos", windows))]
     status_page: Mutex<Option<super::WebPage>>,
@@ -41,6 +43,7 @@ impl WebPlugin {
     pub(crate) fn open(manifest: Manifest, root: PathBuf) -> Self {
         Self {
             manifest,
+            copy: super::package::installed_copy(&root),
             root,
             published: Mutex::default(),
             #[cfg(any(target_os = "macos", windows))]
@@ -144,11 +147,14 @@ impl Plugin for WebPlugin {
                 destructive: false,
             });
         }
-        rows.push(Row::Button {
-            id: "uninstall".into(),
-            title: "Uninstall".into(),
-            destructive: true,
-        });
+        // One the app ships is turned off, as a built-in is.
+        if !super::is_bundled(&self.manifest.id) {
+            rows.push(Row::Button {
+                id: "uninstall".into(),
+                title: "Uninstall".into(),
+                destructive: true,
+            });
+        }
         rows
     }
 
@@ -171,6 +177,12 @@ impl Plugin for WebPlugin {
 }
 
 impl Package for WebPlugin {
+    /// A copy mid-update — moved aside, the new one not yet in place — is
+    /// not a replacement: the next look sees which one landed.
+    fn replaced_on_disk(&self) -> bool {
+        super::package::installed_copy(&self.root).is_some_and(|now| Some(now) != self.copy)
+    }
+
     fn declared(&self) -> Declared {
         Declared {
             network_urls: self.manifest.network_urls.clone(),

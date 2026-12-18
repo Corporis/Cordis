@@ -87,7 +87,8 @@ the same `TerminalView` the desktop shows (`Decisions/0031`).
   through their one entry point. `cargo tree` and `check.py` are the test.
 - **The app names no plugin.** A plugin reaches the app through
   `cordis-plugin`, built-in plugins included: `desktop/src/builtins.rs` is
-  the one file that names them. `check.py` is the test.
+  the one file that names them, and `desktop/bundled-plugins` the web
+  packages the Mac app ships. `check.py` is the test.
 - **Errors are ours.** Backend error numbers are diagnostic context, never the
   public API (spec §18).
 - **Keyboard-interactive is generic.** Never encode `keyboard-interactive ==
@@ -432,6 +433,15 @@ the run while a terminal is on it (`desktop/core/src/handoff.rs`,
 Away from the Mac's network the offer carries the tunnel named under Other
 Devices, which the phone falls back to when the Mac's name does not answer
 (`Decisions/0034`); the sandbox cannot ask Tailscale for a tailnet name.
+
+The Mac app ships web packages too, as it ships the built-in plugins:
+`scripts/build-app.sh` copies each folder `desktop/bundled-plugins` lists
+into the bundle, and launch installs it, or updates it when this app
+carries a different copy than it last put in place — an update made since
+stays until then (`web_plugins/package/bundled.rs`). One the app ships is
+turned off, not uninstalled. An update published from outside the app
+(`--update-plugin`, which reaches a folder through the grants launch
+resolves) reloads the running plugin within two seconds.
 
 On a phone a plugin whose light sweeps is a Live Activity
 (`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap

@@ -35,8 +35,8 @@ mod page;
 #[doc(hidden)]
 pub use package::fuzzing;
 pub use package::{
-    directory, from_command_line, ids_on_disk, install, install_latest_release, load, reopen,
-    uninstall, update,
+    align_bundled, directory, from_command_line, ids_on_disk, install, install_latest_release,
+    is_bundled, load, reopen, uninstall, update,
 };
 
 use crate::plugins::Registry;

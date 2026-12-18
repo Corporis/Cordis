@@ -238,6 +238,15 @@ pub fn allow_directory(start: &std::path::Path, _message: &str) -> Option<std::p
 #[cfg(any(target_os = "macos", windows))]
 pub(crate) use plugin_page::PageView;
 
+/// The web packages this app bundle carries (`Contents/Resources/Plugins`):
+/// none for a binary run outside one.
+#[cfg(target_os = "macos")]
+pub fn bundled_plugins() -> Option<std::path::PathBuf> {
+    let contents = std::env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
+    let plugins = contents.join("Resources/Plugins");
+    (contents.file_name()? == "Contents" && plugins.is_dir()).then_some(plugins)
+}
+
 /// The chrome's marks as this platform draws them, or `None` for the bundled ones.
 #[cfg(target_os = "macos")]
 pub fn symbols() -> Option<std::sync::Arc<dyn cordis_ui_gpui::Symbols>> {

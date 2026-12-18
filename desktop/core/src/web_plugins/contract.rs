@@ -123,6 +123,13 @@ pub trait Package: Plugin {
     fn attach_page(&self, tab: Tab) -> (Box<dyn Attachment>, Option<AttachedPage>) {
         (self.attach(tab), None)
     }
+
+    /// Another process published a newer copy of this package where it
+    /// was read from (`--update-plugin`, a developer's script): the host
+    /// reads it again (`reopen`) and rebinds it.
+    fn replaced_on_disk(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

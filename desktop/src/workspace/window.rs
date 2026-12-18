@@ -274,6 +274,23 @@ fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
     listen_for_commands(window, cx);
     poll_apple(window, cx);
     watch_user_style(window, cx);
+    follow_package_updates(window, cx);
+}
+
+/// How often installed packages are looked at: an update published from
+/// outside the app runs within this.
+const PACKAGE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn follow_package_updates(window: &mut Window, cx: &mut Context<Desktop>) {
+    cx.spawn_in(window, async move |this, cx| {
+        loop {
+            cx.background_executor().timer(PACKAGE_POLL).await;
+            if this.update(cx, |this, cx| this.reload_replaced_packages(cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 /// How often `style.json` is looked at: a save shows within this.

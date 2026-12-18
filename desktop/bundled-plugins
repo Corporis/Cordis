@@ -1,0 +1,8 @@
+# Web packages the Mac app ships, one folder per line, relative to this
+# repository. `scripts/build-app.sh` copies each into
+# Cordis.app/Contents/Resources/Plugins; at launch the app installs it, or
+# updates it when the app carries a different copy than it last put there
+# (`desktop/core/src/web_plugins/package/bundled.rs`). With `builtins.rs`,
+# the one place a plugin is named. A folder not checked out is skipped,
+# and the build says so.
+../Nervi/surfaces/cordis

@@ -60,6 +60,11 @@ impl Registry {
         self.packages.get(id)
     }
 
+    /// Every installed package, by id.
+    pub fn packages(&self) -> impl Iterator<Item = &Arc<dyn Package>> {
+        self.packages.values()
+    }
+
     pub fn plugins(&self) -> &[Arc<dyn Plugin>] {
         &self.plugins
     }
