@@ -173,14 +173,20 @@ async fn find(
     }
     let found = shell_tty::candidates(&listed);
     let found = shell_tty::excluding(&found, taken);
-    let mut sizes = Vec::new();
-    if let Some(command) = shell_tty::size_command(&found)
-        && let Ok(sized) = connection.execute(&command).await
-    {
-        sizes = shell_tty::parse_sizes(&String::from_utf8_lossy(&sized.stdout));
-        if let Some(chosen) = shell_tty::choose(&found, &sizes, columns, rows) {
-            return Some(chosen);
+    // The listing sized its siblings' terminals; a candidate further off is
+    // sized with a second command.
+    let mut sizes = shell_tty::listed_sizes(&listed);
+    let missing = found.iter().any(|tty| !sizes.iter().any(|(sized, ..)| sized == tty));
+    if missing {
+        sizes.clear();
+        if let Some(command) = shell_tty::size_command(&found)
+            && let Ok(sized) = connection.execute(&command).await
+        {
+            sizes = shell_tty::parse_sizes(&String::from_utf8_lossy(&sized.stdout));
         }
+    }
+    if let Some(chosen) = shell_tty::choose(&found, &sizes, columns, rows) {
+        return Some(chosen);
     }
     // The only one is this shell's, unless it is another size: then this
     // shell is not in the table yet, and that one is somebody else's.

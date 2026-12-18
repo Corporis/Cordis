@@ -15,8 +15,14 @@
 use cordis_plugin::terminal_name;
 
 /// Its own pid, then the process table, between markers a banner cannot
-/// forge into a pid line.
-pub const LIST_COMMAND: &str = "printf '%s\\n' \"CORDIS-TTY $$\"; ps -ax -o pid= -o ppid= -o tty=; printf '%s\\n' CORDIS-TTY-END";
+/// forge into a pid line; then the size of each terminal its siblings —
+/// what the connection's server started — are on ([`listed_sizes`]), so
+/// the usual answer takes one command: on a busy server a command can
+/// wait seconds before it starts.
+pub const LIST_COMMAND: &str = "printf '%s\\n' \"CORDIS-TTY $$\"; ps -ax -o pid= -o ppid= -o tty=; printf '%s\\n' CORDIS-TTY-END; \
+for t in $(ps -ax -o ppid= -o tty= | awk -v up=\"$PPID\" '$1 == up && $2 ~ /^(pts\\/|ttys)[0-9]+$/ { print \"/dev/\" $2 }' | sort -u); do \
+s=$(stty -F \"$t\" size 2>/dev/null || stty -f \"$t\" size 2>/dev/null) && printf 'CORDIS-SIZE %s %s\\n' \"$t\" \"$s\"; \
+done";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
@@ -39,6 +45,11 @@ pub fn new_marker() -> String {
 /// [`LIST_COMMAND`], then the pids whose environment holds `marker`:
 /// `/proc` where there is one, `ps -E` elsewhere. `None` for a marker
 /// this module did not make, which a command line is no place for.
+///
+/// Under `/proc` only the listing's siblings are read — what the
+/// connection's server started, where a shell is — never every process:
+/// a shared login node runs thousands, and reading each one's environment
+/// took longer than a plugin waits for the answer.
 pub fn marked_command(marker: &str) -> Option<String> {
     let valid = marker.len() == 32 && marker.bytes().all(|byte| byte.is_ascii_hexdigit());
     if !valid {
@@ -47,8 +58,9 @@ pub fn marked_command(marker: &str) -> Option<String> {
     Some(format!(
         "{LIST_COMMAND}; v='{MARKER}={marker}'; \
          if [ -r /proc/self/environ ]; then \
-         grep -lzxF -- \"$v\" /proc/[0-9]*/environ 2>/dev/null | \
-         sed -n 's|^/proc/\\([0-9]*\\)/environ$|CORDIS-MARKED \\1|p'; \
+         for p in $(ps -ax -o pid= -o ppid= | awk -v up=\"$PPID\" '$2 == up {{ print $1 }}'); do \
+         grep -qzxF -- \"$v\" \"/proc/$p/environ\" 2>/dev/null && printf 'CORDIS-MARKED %s\\n' \"$p\"; \
+         done; \
          else ps -ax -E -ww -o pid= -o command= 2>/dev/null | \
          awk -v v=\" $v\" 'index($0, v) {{ print \"CORDIS-MARKED \" $1 }}'; fi"
     ))
@@ -140,6 +152,14 @@ pub fn choose(
         })
         .collect();
     (matching.len() == 1).then(|| matching[0].clone())
+}
+
+/// The sizes [`LIST_COMMAND`] printed after the table, as [`parse_sizes`]
+/// answers them.
+pub fn listed_sizes(text: &str) -> Vec<(String, u16, u16)> {
+    let sized: Vec<&str> =
+        text.lines().filter_map(|line| line.trim().strip_prefix("CORDIS-SIZE ")).collect();
+    parse_sizes(&sized.join("\n"))
 }
 
 /// `stty size` per device, as the size command prints it: the device,
@@ -299,6 +319,79 @@ mod tests {
         // Two shells with one mark cannot be told apart either.
         let twice = format!("{text}CORDIS-MARKED 2002\n");
         assert_eq!(marked(&twice), None);
+    }
+
+    /// Only the listing's siblings are read: a marked process elsewhere —
+    /// here a child of a sibling — is not looked at, however many there are.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_mark_is_read_from_the_listing_s_siblings_only() {
+        use std::process::{Command, Stdio};
+        let marker = new_marker();
+        let spawn = |script: &str| {
+            Command::new("/bin/sh")
+                .args(["-c", script])
+                .env(MARKER, &marker)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut sibling = spawn("exec sleep 30");
+        let mut nested = spawn("sleep 30 & wait");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let output = Command::new("/bin/sh")
+            .args(["-c", &marked_command(&marker).unwrap()])
+            .env_remove(MARKER)
+            .output()
+            .unwrap();
+        for child in [&mut sibling, &mut nested] {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let marked: Vec<u32> = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("CORDIS-MARKED ")?.parse().ok())
+            .collect();
+        assert!(marked.contains(&sibling.id()), "{text}");
+        assert!(marked.contains(&nested.id()), "{text}");
+        let listed = listing(&text).unwrap().1;
+        let nested_children: Vec<u32> =
+            listed.iter().filter(|row| row.parent == nested.id()).map(|row| row.pid).collect();
+        assert!(!nested_children.is_empty(), "{text}");
+        assert!(nested_children.iter().all(|pid| !marked.contains(pid)), "{text}");
+    }
+
+    /// The listing sizes its siblings' terminals after the table, so the
+    /// usual look is one command; only a device's size is one.
+    #[test]
+    fn the_listing_s_own_sizes_are_read_after_the_table() {
+        let text = "CORDIS-TTY 10\n\
+                    1 0 pts/4\n\
+                    CORDIS-TTY-END\n\
+                    CORDIS-SIZE /dev/pts/4 40 120\n\
+                    CORDIS-SIZE /dev/ttys006 24 80\n\
+                    CORDIS-SIZE /etc/passwd 24 80\n";
+        assert_eq!(
+            listed_sizes(text),
+            [("/dev/pts/4".to_owned(), 120, 40), ("/dev/ttys006".to_owned(), 80, 24)]
+        );
+    }
+
+    /// The command runs as written by a POSIX shell: the table between its
+    /// markers, the listing itself in it.
+    #[cfg(unix)]
+    #[test]
+    fn the_listing_runs_as_it_says() {
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", LIST_COMMAND])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let (own, rows) = listing(&text).expect("a table");
+        assert!(rows.iter().any(|row| row.pid == own), "{text}");
     }
 
     #[test]
