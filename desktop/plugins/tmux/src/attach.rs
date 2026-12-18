@@ -17,6 +17,13 @@ const NO_PROMPT: &str = "The shell's prompt cannot be seen from here.";
 /// How often, and how far apart, a shell just dialled is asked whether it
 /// has come to its prompt.
 const STARTING: (usize, Duration) = (15, Duration::from_millis(200));
+/// How often, and how far apart, a tab's tty is asked for before a chosen
+/// session goes on without it. A local shell's is known or never will be.
+const NAMING: (usize, Duration) = (15, Duration::from_millis(200));
+/// The same for a remote shell's, which the app looks up on its server:
+/// as long as that look can take, since a busy server can be seconds
+/// starting the command that looks.
+const NAMING_REMOTE: (usize, Duration) = (100, Duration::from_millis(200));
 /// Said when a program, not the shell, would read the attach.
 const PROGRAM_IN_FRONT: &str = "A program is running in this terminal.";
 
@@ -370,11 +377,14 @@ impl Core {
         if let Some(tty) = self.tty() {
             return Some(tty);
         }
-        for _ in 0..15 {
+        // Only a shell on another machine is one whose state the host cannot see.
+        let remote = self.surface.shell_waits().is_none();
+        let (tries, apart) = if remote { NAMING_REMOTE } else { NAMING };
+        for _ in 0..tries {
             if self.is_closed() {
                 return None;
             }
-            self.host.sleep(Duration::from_millis(200)).await;
+            self.host.sleep(apart).await;
             if let Some(tty) = self.tty() {
                 return Some(tty);
             }
@@ -535,6 +545,31 @@ mod tests {
         assert_eq!(switched, Ok(()));
         assert_eq!(tab.core.shell_session().as_deref(), Some("$2"));
         assert_eq!(lease.commands(), [clients::LIST, switch.as_str()]);
+    }
+
+    /// The list shows the session chosen as the switch goes out, not after
+    /// the server is read again, and the work's end redraws its controls.
+    #[test]
+    fn a_chosen_session_is_shown_as_the_switch_goes() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        let (_, tab) = opened("lab", &host, Some(lease.clone()), Blank::shared());
+        let tty = "/dev/ttys004";
+        tab.core.set_sessions(vec![info("$1", "dev"), info("$2", "ops")]);
+        tab.core.note_shell(Some(tty.into()), Some("$1".into()));
+        lease.respond(clients::LIST, "/dev/ttys004|$1\n");
+        let leased: Arc<dyn Lease> = lease.clone();
+        let before = host.refreshed();
+        let chosen = info("$2", "ops");
+        let switched =
+            cordis_plugin::testing::block_on(tab.core.open_on(&leased, tty, &chosen, None));
+        assert_eq!(switched, Ok(()));
+        assert!(host.refreshed() > before, "the list was asked to show it");
+        let switch = commands::switch_client(tty, "$2").unwrap();
+        assert_eq!(lease.commands(), [clients::LIST, switch.as_str()], "one switch, no window");
+        let before = host.refreshed();
+        tab.core.finish(Ok(()));
+        assert!(host.refreshed() > before, "the busy mark goes as the work ends");
     }
 
     /// A terminal that connects attaches its plugins with the lease in hand:

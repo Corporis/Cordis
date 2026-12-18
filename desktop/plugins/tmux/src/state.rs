@@ -249,6 +249,8 @@ impl Core {
         if pending {
             self.refresh();
         }
+        // Its controls come back as the work ends.
+        self.host.refresh();
     }
 
     pub(crate) fn hold(&self) {
@@ -324,7 +326,9 @@ impl Core {
             state.shell_checked = Instant::now();
             changed
         };
-        if cfg!(windows) && changed {
+        // The list shows it at once, not at the next read of the server:
+        // the terminal has switched by the time that answers.
+        if changed {
             self.host.refresh();
         }
     }
@@ -349,6 +353,7 @@ impl Core {
             state.sessions = sessions.clone();
         }
         self.shared.remember(&self.host_id, sessions);
+        self.host.refresh();
     }
 }
 

@@ -100,15 +100,11 @@ impl Core {
                 state.expanded.insert(session.to_owned());
             }
         } else if let Some(session) = id.strip_prefix("session:") {
+            // Switched to, a session shows its own active window: naming
+            // that window too would be one more trip to the server, the
+            // list busy until it answered.
             if let Some(chosen) = self.listed().into_iter().find(|item| item.id == session) {
-                // The window it shows, as the Mac row does: the active one.
-                let window = chosen
-                    .windows
-                    .iter()
-                    .find(|window| window.active)
-                    .or(chosen.windows.first())
-                    .map(|window| window.id);
-                self.choose(chosen, window);
+                self.choose(chosen, None);
             }
         } else if let Some(rest) = id.strip_prefix("window:")
             && let Some((session, window)) = rest.split_once(':')
