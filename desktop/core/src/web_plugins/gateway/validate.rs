@@ -97,7 +97,7 @@ pub(super) fn wait<T>(future: BoxFuture<T>) -> T {
     }
 }
 
-pub(super) fn terminal_target(value: &Value) -> Option<TerminalTarget> {
+pub(in crate::web_plugins) fn terminal_target(value: &Value) -> Option<TerminalTarget> {
     let host = value["host"].as_str()?;
     let terminal = value["terminal"].as_str()?;
     (fits(host, 1, 255)

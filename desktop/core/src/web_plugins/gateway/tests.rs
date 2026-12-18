@@ -475,12 +475,51 @@ fn notices_for_other_devices_need_the_permission_and_are_limited() {
     assert_eq!(error(refused.call("host.notifyDevices", &notice("n-1"))), "permissionDenied");
 
     let allowed = Manifest { devices: true, ..manifest(false) };
-    let bridge = Bridge::open(&allowed, host, None, Default::default(), Default::default());
+    let bridge = Bridge::open(&allowed, host.clone(), None, Default::default(), Default::default());
     assert_eq!(error(bridge.call("host.notifyDevices", r#"{"title":"no id"}"#)), "malformed");
+    let aimed = |target: Value| json!({"id":"t","title":"Ask","target":target}).to_string();
+    let bad_target = json!({"host":"arrhenius","terminal":"pts/3"});
+    assert_eq!(error(bridge.call("host.notifyDevices", &aimed(bad_target))), "malformed");
     for n in 0..super::host_calls::DEVICE_NOTICES {
         value_of(&bridge.call("host.notifyDevices", &notice(&format!("n-{n}"))));
     }
     assert_eq!(error(bridge.call("host.notifyDevices", &notice("one-too-many"))), "tooMany");
+    let sent = host.device_notices.lock().unwrap();
+    assert_eq!(sent.len(), super::host_calls::DEVICE_NOTICES);
+    assert!(sent.iter().all(|(_, target)| target.is_none()));
     let later = Instant::now() + super::host_calls::DEVICE_NOTICE_SPAN;
     assert!(bridge.room_for_device_notice(later), "the span passed: room again");
+}
+
+/// A notice names the terminal a tap on the phone opens, as `host.focus`
+/// names one.
+#[cfg(any(target_os = "macos", windows))]
+#[test]
+fn a_notice_for_other_devices_carries_the_terminal_it_opens() {
+    let host = Arc::new(FakeHost::default());
+    let allowed = Manifest { devices: true, ..manifest(false) };
+    let bridge = Bridge::open(&allowed, host.clone(), None, Default::default(), Default::default());
+    let target = json!({"host":"arrhenius","terminal":"/dev/pts/3"});
+    value_of(
+        &bridge.call(
+            "host.notifyDevices",
+            &json!({"id":"n","title":"Ask","target":target}).to_string(),
+        ),
+    );
+    let sent = host.device_notices.lock().unwrap();
+    assert_eq!(sent[0].1, Some(TerminalTarget::new("arrhenius", "/dev/pts/3")));
+}
+
+/// What the Mac writes into a notice, the phone reads back as the same
+/// terminal; anything else opens nothing.
+#[test]
+fn a_notice_s_terminal_survives_the_trip_to_the_phone() {
+    use crate::web_plugins::{notice_target, notice_target_json};
+    for (host, terminal) in [("arrhenius", "/dev/pts/3"), ("mac-mini.local", "/dev/ttys004")] {
+        let target = TerminalTarget::new(host, terminal);
+        assert_eq!(notice_target(&notice_target_json(&target)), Some(target));
+    }
+    assert_eq!(notice_target(r#"{"host":"arrhenius","terminal":"pts/3"}"#), None);
+    assert_eq!(notice_target(r#"{"host":"Arr Henius","terminal":"/dev/pts/3"}"#), None);
+    assert_eq!(notice_target("not json"), None);
 }

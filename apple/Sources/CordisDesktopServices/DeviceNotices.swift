@@ -11,7 +11,9 @@ import UIKit
 /// the record type once, and the system shows every new or rewritten record
 /// as a notification, whether Cordis is running or not. Records rotate
 /// through `slots` fixed names, so the database never holds more than that
-/// many: a rewritten slot is a new notice (`firesOnRecordUpdate`).
+/// many: a rewritten slot is a new notice (`firesOnRecordUpdate`). A notice
+/// may name the terminal it is about (`target`, JSON the desktop writes and
+/// reads); the push carries it, so a tap opens it with nothing fetched.
 @MainActor
 final class DeviceNotices {
   static let recordType = "CordisNotice"
@@ -23,7 +25,9 @@ final class DeviceNotices {
 
   /// Save one notice. A body the notice leaves empty repeats its title: a
   /// notification's text is never blank.
-  func send(_ database: CKDatabase, title: String, body: String, plugin: String) async throws {
+  func send(_ database: CKDatabase, title: String, body: String, plugin: String, target: String?)
+    async throws
+  {
     let slot = next
     next = (next + 1) % Self.slots
     let record = CKRecord(recordType: Self.recordType, recordID: CKRecord.ID(recordName: "notice-\(slot)"))
@@ -31,6 +35,8 @@ final class DeviceNotices {
     record["body"] = body.isEmpty ? title : body
     record["plugin"] = plugin
     record["sent"] = Date()
+    // A rewritten slot must not keep the last notice's terminal.
+    record["target"] = target
     do {
       let results = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys,
         atomically: false)
@@ -62,6 +68,7 @@ final class DeviceNotices {
     info.alertLocalizationKey = "%1$@"
     info.alertLocalizationArgs = ["body"]
     info.soundName = "default"
+    info.desiredKeys = ["target"]
     subscription.notificationInfo = info
     Task {
       defer { subscribing = false }
@@ -73,6 +80,15 @@ final class DeviceNotices {
         problem = error.localizedDescription
       }
     }
+  }
+
+  /// The terminal a tapped notice names, from the push's own payload; nil
+  /// for any other push, and for a notice that names none.
+  static func target(userInfo: [AnyHashable: Any]) -> String? {
+    guard let notification = CKNotification(fromRemoteNotificationDictionary: userInfo)
+      as? CKQueryNotification, notification.subscriptionID == subscriptionID
+    else { return nil }
+    return notification.recordFields?["target"] as? String
   }
   #endif
 }

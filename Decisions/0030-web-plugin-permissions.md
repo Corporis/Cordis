@@ -33,7 +33,8 @@ The contract carried the web host's plumbing too: `PageCall`, `WebPage`,
     the plugin's id in its `Info.plist` (`CordisCompanionPlugin`), as before.
   - `devices.notify` (added 2026-12-13): the page may send a notification
     to the person's other devices through their own iCloud
-    (`host.notifyDevices`), six a minute at most. Consent lists it as
+    (`host.notifyDevices`), six a minute at most. A notice may name a
+    terminal as `host.focus` does; a tap on the iPhone opens it there. Consent lists it as
     `Notifications on your other devices (iCloud)`.
 - **`settingsURL` is any custom scheme**, validated: `scheme://host…`, no
   userinfo, no whitespace, at most 2048 bytes, and none of the schemes the

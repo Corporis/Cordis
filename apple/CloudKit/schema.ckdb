@@ -69,6 +69,7 @@ DEFINE SCHEMA
         body            STRING,
         plugin          STRING,
         sent            TIMESTAMP,
+        target          STRING,
         title           STRING,
         GRANT WRITE TO "_creator",
         GRANT CREATE TO "_icloud",

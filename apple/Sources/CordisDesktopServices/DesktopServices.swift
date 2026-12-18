@@ -227,6 +227,10 @@ private final class DesktopServices {
     #endif
     case "deviceNotice":
       return try sendNotice(request)
+    #if os(iOS)
+    case "openedNotice":
+      return DeviceNotices.target(userInfo: request["userInfo"] as? [String: Any] ?? [:]) ?? NSNull()
+    #endif
     case "library":
       try adopt(request)
     case "takeLibraryChanges":
@@ -293,8 +297,9 @@ private final class DesktopServices {
     else { throw IdentityError.invalidConfiguration }
     guard let database = store.cloudDatabase else { return false }
     let body = request["body"] as? String ?? ""
+    let target = request["target"] as? String
     let notices = self.notices
-    Task { try? await notices.send(database, title: title, body: body, plugin: plugin) }
+    Task { try? await notices.send(database, title: title, body: body, plugin: plugin, target: target) }
     return true
   }
 

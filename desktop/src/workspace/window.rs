@@ -369,6 +369,8 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                     this.open_named_host(window, cx);
                 }
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
+                #[cfg(target_os = "ios")]
+                platform::Command::OpenedNotice(payload) => this.open_noticed(&payload, window, cx),
                 #[cfg(any(target_os = "macos", windows))]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)
@@ -396,6 +398,8 @@ fn poll_apple(window: &mut Window, cx: &mut Context<Desktop>) {
             cx.background_executor().timer(std::time::Duration::from_millis(750)).await;
             let polled = this.update_in(cx, |this, window, cx| {
                 this.open_pending_host(window, cx);
+                #[cfg(target_os = "ios")]
+                this.land_pending_notice(window, cx);
                 this.poll_apple(cx)
             });
             if !polled.unwrap_or(false) {

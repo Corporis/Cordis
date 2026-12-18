@@ -64,6 +64,8 @@ pub struct FakeHost {
     pub refuse: Mutex<Option<String>>,
     /// The addresses [`Host::network_allowed`] answers yes for.
     pub granted: Mutex<Vec<String>>,
+    /// Notices sent to other devices, with the terminal each opens.
+    pub device_notices: Mutex<Vec<(crate::Notification, Option<crate::TerminalTarget>)>>,
 }
 
 impl FakeHost {
@@ -114,6 +116,15 @@ impl Host for FakeHost {
 
     fn notice(&self, notice: crate::Notice) {
         self.notices.lock().unwrap().push(notice);
+    }
+
+    fn notify_devices(
+        &self,
+        notice: crate::Notification,
+        target: Option<crate::TerminalTarget>,
+    ) -> BoxFuture<bool> {
+        self.device_notices.lock().unwrap().push((notice, target));
+        Box::pin(async { true })
     }
 
     fn choose(&self, title: &str, verbs: &[&str], _cancel: &str) -> BoxFuture<Option<usize>> {

@@ -67,11 +67,38 @@ define_class!(
                 if let Ok((_, from)) = serde_json::from_str::<(String, FromTerminal)>(&identifier) {
                     super::push_command(super::Command::TerminalNotification(from.terminal));
                 }
+                // Another device's notice, pushed by iCloud: its payload,
+                // for the Apple services to read.
+                #[cfg(target_os = "ios")]
+                if let Some(payload) = payload(response) {
+                    super::push_command(super::Command::OpenedNotice(payload));
+                }
             }
             finish.call(());
         }
     }
 );
+
+/// A pushed notification's `userInfo`, as JSON; `None` for one this app
+/// posted itself, which carries none.
+#[cfg(target_os = "ios")]
+fn payload(response: &UNNotificationResponse) -> Option<serde_json::Value> {
+    use objc2_foundation::{NSJSONSerialization, NSJSONWritingOptions};
+    let info = response.notification().request().content().userInfo();
+    if info.count() == 0 {
+        return None;
+    }
+    // SAFETY: a notification's userInfo is a property list, which is an
+    // object NSJSONSerialization accepts or refuses with an error.
+    let data = unsafe {
+        if !NSJSONSerialization::isValidJSONObject(&info) {
+            return None;
+        }
+        NSJSONSerialization::dataWithJSONObject_options_error(&info, NSJSONWritingOptions::empty())
+    }
+    .ok()?;
+    serde_json::from_slice(&data.to_vec()).ok()
+}
 
 pub(crate) fn install() -> Option<Retained<UNUserNotificationCenter>> {
     NSBundle::mainBundle().bundleIdentifier()?;

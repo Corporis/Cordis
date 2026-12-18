@@ -372,9 +372,13 @@ Two more permissions widen what a page may do, and are declared the same way:
   and `settingsFields`, the list of public keys it exposes. The public JSON
   object goes in `Example.cordis-settings.json` beside the handler. Cordis
   invokes the declared service executable with the argument `ensure`.
-- `devices.notify`: `host.notifyDevices {id, title, body?}` sends a
+- `devices.notify`: `host.notifyDevices {id, title, body?, target?}` sends a
   notification to the person's other devices — an iPhone with Cordis signed
-  in to the same Apple ID — through their own iCloud. It answers
+  in to the same Apple ID — through their own iCloud. `target` is a terminal
+  as `host.focus` names one (`{host, terminal}`); a tap on the iPhone opens
+  it: a terminal there already on it, else a new one on the saved host of
+  that name, where tmux selects the tty's pane. Without one, or for a
+  machine the phone has no host for, the tap opens Cordis. It answers
   `{type: "notificationResult", id, delivered}`: delivered once it is handed
   to iCloud to send, never whether a device showed it. Six a minute per
   page at most; past that the call answers `tooMany`. Only a Mac sends;

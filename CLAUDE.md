@@ -445,7 +445,10 @@ resolves) reloads the running plugin within two seconds.
 
 On a phone a plugin whose light sweeps is a Live Activity
 (`desktop/core/src/live.rs`, `apple/Extensions/LiveActivity`), and a tap
-on it is `cordis://plugin/<id>`, which opens that plugin.
+on it is `cordis://plugin/<id>`, which opens that plugin. A Mac plugin's
+notice for other devices arrives as an iCloud push; one that names a
+terminal opens it when tapped — on its saved host, tmux's pane claim
+selecting the tty (`desktop/src/workspace/noticed.rs`).
 
 A key file's certificate (`<key>-cert.pub`) is offered with it, an
 expired one is said before dialling, and a host certificate signed by a

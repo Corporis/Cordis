@@ -180,6 +180,9 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
     "NSArray",
     "NSData",
     "NSDictionary",
+    "NSError",
+    # A tapped iCloud notice's payload, read by the Apple services.
+    "NSJSONSerialization",
     "NSKeyValueCoding",
     "NSNotification",
     "NSObject",

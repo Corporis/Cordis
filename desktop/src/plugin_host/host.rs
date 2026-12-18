@@ -6,7 +6,9 @@ use std::time::Duration;
 use cordis_desktop_core::dialog::{Action, Dialog, Field, FieldKind, Reply, Role};
 use cordis_desktop_core::plugins::Store;
 use cordis_desktop_core::sync::lock;
-use cordis_plugin::{BoxFuture, FocusRequest, Focused, Host, MenuItem, Notice, Notification};
+use cordis_plugin::{
+    BoxFuture, FocusRequest, Focused, Host, MenuItem, Notice, Notification, TerminalTarget,
+};
 use gpui::{AsyncWindowContext, WeakEntity};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedSender;
@@ -338,9 +340,14 @@ impl Host for DesktopHost {
         })
     }
 
-    fn notify_devices(&self, notice: Notification) -> BoxFuture<bool> {
+    fn notify_devices(
+        &self,
+        notice: Notification,
+        target: Option<TerminalTarget>,
+    ) -> BoxFuture<bool> {
         let (reply, answer) = oneshot::channel();
-        self.request(Request::NotifyDevices { plugin: self.plugin.clone(), notice, reply });
+        let plugin = self.plugin.clone();
+        self.request(Request::NotifyDevices { plugin, notice, target, reply });
         Box::pin(async move {
             tokio::time::timeout(Duration::from_secs(5), answer)
                 .await

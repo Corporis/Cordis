@@ -229,7 +229,7 @@ impl Desktop {
             .find_map(|plugin| targets.iter().find_map(|target| plugin.tab_indicator(target)))
     }
 
-    fn find_terminal(&self, request: &FocusRequest) -> Option<PaneId> {
+    pub(crate) fn find_terminal(&self, request: &FocusRequest) -> Option<PaneId> {
         if let Some(target) = &request.target {
             let mut candidates: Vec<_> = self
                 .terminals

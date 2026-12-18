@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use cordis_core::terminal::Input;
 use cordis_desktop_core::split::PaneId;
-use cordis_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification};
+use cordis_plugin::{
+    BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification, TerminalTarget,
+};
 use gpui::{AsyncWindowContext, WeakEntity};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -104,6 +106,7 @@ pub(super) enum Request {
     NotifyDevices {
         plugin: String,
         notice: Notification,
+        target: Option<TerminalTarget>,
         reply: oneshot::Sender<bool>,
     },
     NotificationPermission {
@@ -225,7 +228,9 @@ pub(super) async fn answer(
             this.update(cx, |this, cx| this.post_note(&plugin, notice, cx)).is_ok()
         }
         Request::Notify { plugin, notice, reply } => notify(plugin, notice, reply),
-        Request::NotifyDevices { plugin, notice, reply } => notify_devices(plugin, notice, reply),
+        Request::NotifyDevices { plugin, notice, target, reply } => {
+            notify_devices(plugin, notice, target, reply)
+        }
         Request::NotificationPermission { request, reply } => {
             notification_permission(request, reply)
         }
@@ -296,7 +301,14 @@ fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) ->
 
 /// Handed to the Apple services, which save it to this Apple ID's iCloud for
 /// its iPhones to show. Only a Mac carries them.
-fn notify_devices(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
+/// A tap there opens `target`: the record carries it as
+/// `notice_target_json` writes it.
+fn notify_devices(
+    plugin: String,
+    notice: Notification,
+    target: Option<TerminalTarget>,
+    reply: oneshot::Sender<bool>,
+) -> bool {
     #[cfg(target_os = "macos")]
     let sent = {
         let request = serde_json::json!({
@@ -304,12 +316,13 @@ fn notify_devices(plugin: String, notice: Notification, reply: oneshot::Sender<b
             "plugin": plugin,
             "title": notice.title,
             "body": notice.body,
+            "target": target.as_ref().map(cordis_desktop_core::web_plugins::notice_target_json),
         });
         matches!(platform::apple_service(&request), Some(Ok(serde_json::Value::Bool(true))))
     };
     #[cfg(not(target_os = "macos"))]
     let sent = {
-        let _ = (plugin, notice);
+        let _ = (plugin, notice, target);
         false
     };
     let _ = reply.send(sent);

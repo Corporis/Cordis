@@ -444,6 +444,10 @@ pub enum Command {
     /// A terminal's notification, clicked: that terminal, by its pane key.
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     TerminalNotification(u64),
+    /// Another device's notice, tapped on an iPhone: its push's payload,
+    /// which names the terminal it is about.
+    #[cfg(target_os = "ios")]
+    OpenedNotice(serde_json::Value),
     /// `cordis://plugin/<id>`: a plugin's Live Activity or notification,
     /// tapped. Its page opens.
     OpenPlugin(String),

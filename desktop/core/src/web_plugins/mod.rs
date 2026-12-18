@@ -41,6 +41,19 @@ pub use package::{
 
 use crate::plugins::Registry;
 
+/// A terminal as a notice for other devices carries it: JSON a page's
+/// `host.notifyDevices` target becomes, and the phone reads back.
+pub fn notice_target_json(target: &cordis_plugin::TerminalTarget) -> String {
+    serde_json::json!({"host": target.host, "terminal": format!("/dev/{}", target.terminal)})
+        .to_string()
+}
+
+/// The terminal a notice from another device opens, read back from
+/// [`notice_target_json`] and checked as a page's target is.
+pub fn notice_target(raw: &str) -> Option<cordis_plugin::TerminalTarget> {
+    gateway::terminal_target(&serde_json::from_str(raw).ok()?)
+}
+
 /// The Install button on Settings ▸ Extensions. It is the host's, not a plugin's.
 pub const INSTALL: &str = "web-plugin:install";
 

@@ -591,7 +591,13 @@ pub trait Host: Send + Sync {
     /// A notification on the person's other devices — an iPhone signed in to
     /// the same Apple ID — carried by their own iCloud. `true` once it is
     /// handed to iCloud to send; nothing says whether a device showed it.
-    fn notify_devices(&self, _notice: Notification) -> BoxFuture<bool> {
+    /// A tap there opens `target`, the terminal the notice is about, when
+    /// that device can reach its machine.
+    fn notify_devices(
+        &self,
+        _notice: Notification,
+        _target: Option<TerminalTarget>,
+    ) -> BoxFuture<bool> {
         Box::pin(async { false })
     }
 

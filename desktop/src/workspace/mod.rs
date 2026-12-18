@@ -27,6 +27,8 @@ mod clipboard;
 mod find;
 mod frames;
 mod input;
+#[cfg(target_os = "ios")]
+mod noticed;
 mod panes;
 mod phone;
 mod session_history;
@@ -136,6 +138,10 @@ pub(crate) struct Desktop {
     pub(crate) menu_bar: Option<crate::menu_bar::MenuBar>,
     /// `--open NAME`, until the host is listed or the wait for it is over.
     open_at_launch: Option<(String, std::time::Instant)>,
+    /// Another device's notice, tapped: its terminal, until a tab lands on
+    /// it or the wait for one is over (`noticed.rs`).
+    #[cfg(target_os = "ios")]
+    noticed: Option<(cordis_plugin::TerminalTarget, std::time::Instant)>,
     _chrome_events: Subscription,
 }
 
@@ -201,6 +207,8 @@ impl Desktop {
             apple: Default::default(),
             menu_bar: None,
             open_at_launch: open.map(|name| (name, std::time::Instant::now())),
+            #[cfg(target_os = "ios")]
+            noticed: None,
             _chrome_events: events,
         };
         desktop.finish_launch(

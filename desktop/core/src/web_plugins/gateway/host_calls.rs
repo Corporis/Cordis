@@ -121,7 +121,8 @@ impl Bridge {
     }
 
     /// `host.notifyDevices`: a notification on the person's other devices,
-    /// for a page that declared `devices.notify`. `id` names it in the
+    /// for a page that declared `devices.notify`; a tap there opens
+    /// `target`, a terminal as `host.focus` names one. `id` names it in the
     /// `notificationResult` the page hears: delivered once it is handed to
     /// iCloud to send. At most [`DEVICE_NOTICES`] in any [`DEVICE_NOTICE_SPAN`]
     /// per page; past that the call is `tooMany` and nothing is sent.
@@ -136,11 +137,18 @@ impl Bridge {
         else {
             return err("malformed");
         };
+        let target = match map.get("target") {
+            None => None,
+            Some(raw) => match terminal_target(raw) {
+                Some(target) => Some(target),
+                None => return err("malformed"),
+            },
+        };
         if !self.room_for_device_notice(std::time::Instant::now()) {
             return err("tooMany");
         }
-        let answer =
-            self.host.notify_devices(Notification { title, body, sound: true, activation: None });
+        let notice = Notification { title, body, sound: true, activation: None };
+        let answer = self.host.notify_devices(notice, target);
         let id = id.to_owned();
         self.event_after(
             answer,

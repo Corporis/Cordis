@@ -24,6 +24,7 @@ use serde_json::Value;
 #[cfg(any(target_os = "macos", windows))]
 use serde_json::json;
 
+pub(super) use self::validate::terminal_target;
 use self::validate::{err, ok};
 use super::manifest::Kind;
 use super::manifest::Manifest;
@@ -68,7 +69,8 @@ struct WebState {
     settings_url: Option<String>,
     /// The manifest declared `companion` for `settings_url`.
     companion: bool,
-    /// The manifest declared `devices.notify`.
+    /// The manifest declared `devices.notify`. Only a Mac sends them.
+    #[cfg(any(target_os = "macos", windows))]
     devices: bool,
 }
 
@@ -99,6 +101,7 @@ impl WebState {
                 && manifest.contributions.iter().any(|item| item.kind == Kind::Panel),
             settings_url: manifest.settings_url.clone(),
             companion: manifest.companion,
+            #[cfg(any(target_os = "macos", windows))]
             devices: manifest.devices,
             panel_height: Default::default(),
             shown: AtomicBool::new(false),
