@@ -1,126 +1,119 @@
-# Cordis
+<p align="center">
+  <img src="apple/Assets.xcassets/Logo.imageset/logo.png" alt="" width="128" />
+</p>
 
-Components an application imports to embed a working SSH terminal.
+<h1 align="center">Cordis</h1>
 
-The ecosystem has excellent terminal *applications* and excellent terminal
-*engine crates*. It does not have the layer between them: a componentised,
-embeddable, customisable SSH terminal with a stable API that an app developer
-drops in and wires to their own UI.
+<p align="center">
+  <strong>The heartbeat of your remote work.</strong><br />
+  A native home for your shells, tmux sessions, files and ports, on macOS, Windows and iPhone.
+</p>
 
-That layer is Cordis. Its value is composition, boundaries and API — not engine
-internals. SSH comes from `russh`, terminal emulation from `libghostty-vt`,
-and cryptography from `aws-lc-rs`. Cordis owns the lifecycle that binds
-them, the errors a consumer sees, and the stable SDK API.
+<p align="center">
+  <a href="#get-cordis">Get Cordis</a> ·
+  <a href="#one-connection-everything-on-it">Workspace</a> ·
+  <a href="#embed-it-the-agent-sdk">Agent SDK</a> ·
+  <a href="./LICENSE">MIT</a>
+</p>
 
-Two products live here: **the SDK**, which is the primary product, and **the
-app**, a standalone terminal client and the first consumer of that SDK. The
-app is the GPUI desktop on macOS, Windows and iPhone. The Mac and Windows apps use the shared terminal
-renderer and the built-in SSH client. Windows uses ConPTY for local shells
-and a DXGI swapchain for the terminal surface.
+<p align="center">
+  <img src="docs/media/workspace.png" alt="Cordis on gpu-box: a training run, a job queue and a shell side by side, with tmux sessions in the inspector" width="100%" />
+</p>
 
-## Components
+---
 
-```text
-crates/cordis-terminal  bytes → screen state + damage; input encoding
-crates/cordis-ssh       transport, authentication, host trust, channels, shell
-crates/cordis-local     a shell on this machine, the other producer
-crates/cordis-core      session orchestration + the public API a consumer imports
-crates/cordis-files     SFTP over any byte stream
-crates/cordis-render    terminal state → GPU draw
-crates/cordis-tunnel    byte streams that are not a plain socket: proxy CONNECT, WebSocket
-crates/cordis-view      the view an application embeds: a TerminalView for any GPUI app
-crates/cordis-ui        shared window chrome as data; the terminal and platform services stay out
-crates/cordis-ui-gpui   that chrome, painted with GPUI
-desktop/                the app: the Windows and Mac host in GPUI (Decisions/0022)
-apple/                  the Apple services the desktop embeds on a Mac
-```
+## One connection, everything on it
 
-A Rust application imports `cordis-core` — sessions, their leases and
-files, the error model and the frontend contract — and `cordis-view` to
-draw them: a GPUI application places a `TerminalView` in its own layout
-(Decisions/0031).
+Sign in to a host once. Your shell, its tmux sessions, its files and its ports
+share that one authenticated connection, so the tools you need open beside the
+terminal instead of in five other apps. Direct, through a jump host, or through
+a Cloudflare tunnel.
 
-`cordis-terminal` links no SSH symbol. That is not a convention — it is how the
-byte-stream boundary is proved by the build graph rather than asserted in a
-document.
+<p align="center">
+  <img src="docs/media/workspace.gif" alt="The same workspace in dark and light" width="85%" />
+</p>
 
-## Building
+## tmux, without typing tmux
 
-For repository development, install the commit gate once per clone with
-`prek install` ([prek](https://prek.j178.dev)). See [commit checks](docs/commit-checks.md)
-for platform coverage and required tools.
+Pick a session in the inspector and the tab's own shell attaches. Cordis
+attaches only at a real prompt, scrollback is tmux's own copy mode, and a
+dropped connection comes back to the same session.
 
-The Rust toolchain is pinned in `rust-toolchain.toml` and Xcode in `.xcode-version`;
-`rustup` and the Apple gate hold a build to both.
+<p align="center">
+  <img src="docs/media/tmux.png" alt="Cordis attached to the tmux session train: its windows in the inspector and tmux's status line below" width="100%" />
+</p>
 
-The build links Ghostty VT 1.0.1. macOS uses the upstream static library.
-Linux and Windows MSVC source builds need Zig 0.17 on `PATH`. The first
-build fetches and verifies the pinned Ghostty release files.
+## Files right where you work
+
+Open the Files plugin to browse the terminal's working directory, preview what
+is there, and upload or download over the connection you already have. Paths a
+program prints open in your editor.
+
+<p align="center">
+  <img src="docs/media/files.png" alt="The Files plugin open beside the terminal, listing its working directory" width="100%" />
+</p>
+
+## A real Mac app, and an iPhone one
+
+- **Host library in iCloud.** Save a host once; it is on your Mac and your iPhone.
+- **Keys in the Secure Enclave.** They never leave the Mac, and Touch ID signs.
+- **Quick Terminal.** Control + \` drops the workspace from the top of the screen, over any app.
+- **Hosts in Finder**, **Shortcuts** for run, upload and download, and import from your **password manager**.
+- **Pick up on iPhone.** Open a saved host, its terminal and its tmux sessions when you are away from your desk.
+
+| Add a host | On iPhone |
+|---|---|
+| <img src="docs/media/new-host.png" alt="Settings, New Host: direct, jump host or tunnel, and how to sign in" width="420" /> | <img src="docs/media/iphone.png" alt="Cordis on iPhone: saved hosts and a host's tmux sessions" width="380" /> |
+
+## Looks like yours
+
+Classic, Frosted or Soft, in light or dark, drawn on the GPU while Keychain,
+iCloud and Finder stay the Mac's own.
+
+<p align="center">
+  <img src="docs/media/themes.gif" alt="Settings in each theme, light and dark" width="75%" />
+</p>
+
+## Your agents beside your sessions
+
+[Nervi](https://github.com/Corporis/Nervi), from the same hands, shows what
+your agents, builds and jobs are doing. In Cordis it sits next to the
+terminals they run in.
+
+## Get Cordis
+
+Cordis 0.1 is built from source. On a Mac:
 
 ```bash
-cargo build
-cargo test
-cargo tree -p cordis-terminal   # must show no russh
-cargo run -p cordis-desktop                  # the GPUI app
-./scripts/cordis.sh --install   # install and open /Applications/Cordis.app
-swift test --package-path apple # the Apple services
+git clone https://github.com/Corporis/Cordis && cd Cordis
+./scripts/cordis.sh --install      # builds, then installs and opens /Applications/Cordis.app
 ```
 
-On macOS, `--install` builds and verifies the app, closes running copies, then
-replaces and opens `/Applications/Cordis.app`. Upgrades reuse its signing team.
-It builds release unless `--config debug` says otherwise: an unoptimised GPUI,
-shaper and renderer make every frame several times dearer.
-For a first team-signed installation, provision the Cordis bundle IDs and iCloud
-container with `./scripts/cordis.sh --provision --team <TEAMID>`, then pass
-`--team <TEAMID>` to the installer.
+Windows: `cargo run -p cordis-desktop`. Guides for the Cloudflare tunnel and
+Quick Terminal are in [Using Cordis](docs/guide.md).
 
-## Where to start
+## Embed it: the Agent SDK
 
-`Decisions/` records why the components are shaped as they are.
-`crates/cordis-view/examples/embed.rs` is the smallest GPUI program that
-embeds a terminal: `cargo run -p cordis-view --example embed`.
+Cordis is also the components behind the app: a working SSH terminal an agent
+or its host app imports. `cordis-core` gives sessions, files and errors;
+`cordis-view` adds a native GPUI terminal you place in your own layout.
 
-The workspace uses GPUI with built-in Files, Ports and tmux plugins and
-installable web extensions. See [frontend extensions and tmux](docs/plugins.md).
+```bash
+cargo run -p cordis-view --example embed    # the smallest program with a terminal in it
+```
 
-### Connect to a private SSH server through Cloudflare
+Built on [russh](https://github.com/Eugeny/russh),
+[libghostty-vt](https://github.com/ghostty-org/ghostty) and
+[aws-lc-rs](https://github.com/aws/aws-lc-rs), open source under MIT.
+Components, building and the reasons behind them: [Developing Cordis](docs/development.md)
+and [`Decisions/`](Decisions/).
 
-1. Create a Cloudflare Tunnel for the server. Run the connector installation command from the Cloudflare dashboard **on the private server**. Wait for the connector to become healthy.
-2. Add a published application route for a hostname in your Cloudflare zone, such as `ssh.example.com`. Choose **SSH** and point it at `localhost:22` on the connector machine, or the port where its SSH server listens. [Cloudflare tunnel setup](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/)
-3. On the **outside computer**, open **Host → Connect via Tunnel… → Add Tunnel Host…**. Enter the published hostname and SSH username, choose the SSH credentials and save. Select the saved entry under **Connect via Tunnel…**. When Cloudflare Access guards the hostname, complete its sign-in when prompted.
+## For developers and agents
 
-### Quick Terminal (macOS)
+Every picture on this page is drawn by the app itself, off screen, over sample
+hosts and sessions: `./scripts/cordis.sh --snapshot <dir>` writes the
+workspace, Settings, menus and alerts as PNGs, so an agent can see the
+interface without opening a window, and `python3 scripts/readme_media.py`
+redraws this page.
 
-Press **Control + `** to show the workspace window at the top of the display
-under the pointer, whichever screen that window was on. Press it again and the
-window goes back to its previous size, position, and visibility. The two
-sizes are remembered apart, and the terminal is laid out again for whichever
-one is showing, so it fills that window. The Dock and
-the menu-bar icon open the window there; only the shortcut summons it onto the
-pointer's display. Hiding keeps terminals and splits running. The shortcut
-works while another app is active and can be changed under **Settings → Key
-Bindings → Toggle Quick Terminal** (two bindings are supported). A click on
-the menu-bar icon brings the main window in front of whatever app is; a
-right-click offers Show Main Window, Settings… and Quit Cordis. **Settings → General
-→ When the Window Closes** chooses what the close button does. Quit ends
-Cordis, and still asks when a terminal is live. Hide keeps the sessions,
-removes the Dock icon, and leaves the menu-bar icon.
-
-**Settings → General → Quick Terminal** controls the menu-bar button and global
-hotkey, plus automatic hiding when switching apps. Turn off **Hide When
-Another App Is Active** to keep the summoned window up until the shortcut closes it.
-**Keep Window on Top** applies while the window is in its ordinary place.
-Shortcut registration conflicts appear in General settings; choose another
-combination there rather than changing another app.
-
-On Windows, **Control + `** shows the same workspace at the top of the
-monitor under the pointer. The shortcut also restores the ordinary window
-frame and visibility. **Hide Cordis** keeps sessions running and leaves an
-icon in the system tray. Right-click it for **Show Main Window** and **Quit
-Cordis**. **Ctrl+Shift+C/V** copies and pastes in the terminal.
-
-Windows stores saved credentials in the current user's local app data,
-encrypted with Windows DPAPI. The Files inspector browses local drives
-directly and uses SFTP for files on SSH hosts.
-
-MIT licensed.
+[MIT License](./LICENSE)
