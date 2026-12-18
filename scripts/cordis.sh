@@ -9,7 +9,7 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/cordis.sh [options]
 
-Dev launcher and verify harness. Nothing runs unless you pass a flag.
+Dev launcher and checks. Nothing runs unless you pass a flag.
 
 Build:
   --build-app [--config debug|release]       assemble macOS Cordis.app with GPUI (default debug)

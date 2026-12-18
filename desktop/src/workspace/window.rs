@@ -371,7 +371,7 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
                 #[cfg(target_os = "ios")]
                 platform::Command::OpenedNotice(payload) => this.open_noticed(&payload, window, cx),
-                #[cfg(any(target_os = "macos", windows))]
+                #[cfg(any(target_os = "macos", target_os = "ios", windows))]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)
                 }

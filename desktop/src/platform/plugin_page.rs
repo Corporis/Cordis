@@ -1,4 +1,5 @@
-//! The installed page, as a child web view over the inspector column.
+//! The installed page, as a child web view over the inspector column — on
+//! a phone, over the plugin's screen. A background page is in no window.
 //!
 //! The view reads the package through `plugin://localhost/` and nothing
 //! else. A call from the page is answered on a worker: `host.ask` waits
@@ -18,8 +19,8 @@ use cordis_view::{SurfaceClip, SurfaceOverlay, snap_device_bounds};
 use wry::http::Response;
 use wry::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 
-#[cfg(target_os = "macos")]
-use super::mac_page_isolation as isolation;
+#[cfg(not(windows))]
+use super::apple_page_isolation as isolation;
 #[cfg(windows)]
 use super::windows::web_page as isolation;
 
@@ -82,7 +83,7 @@ impl PagePlacement {
             size: wry::dpi::PhysicalSize::new(self.pixels.size.width.0, self.pixels.size.height.0)
                 .into(),
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         wry::Rect {
             position: wry::dpi::LogicalPosition::new(
                 f64::from(self.rect.x),
@@ -108,7 +109,7 @@ impl PagePlacement {
 }
 
 pub struct PageView {
-    #[cfg(target_os = "macos")]
+    #[cfg(not(windows))]
     webview: Rc<wry::WebView>,
     #[cfg(windows)]
     webview: Rc<RefCell<Option<Rc<wry::WebView>>>>,
@@ -145,7 +146,7 @@ impl PageView {
         #[cfg(windows)] overlays: &[SurfaceOverlay],
         #[cfg(windows)] look: Option<isolation::PageLook>,
     ) -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         let mtm = objc2::MainThreadMarker::new().ok_or("off the main thread")?;
         let url =
             cordis_desktop_core::web_plugins::page_url(&page.root, &page.entry).ok_or("missing")?;
@@ -194,7 +195,7 @@ impl PageView {
             (origin.clone(), origin.clone(), origin.clone());
         #[cfg(windows)]
         let protocol = origin.name.clone();
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         let protocol = "plugin".to_owned();
         let placement = PagePlacement::new(rect, window);
         #[cfg(windows)]
@@ -218,7 +219,7 @@ impl PageView {
                 .with_navigation_handler(move |url| {
                     #[cfg(windows)]
                     return navigation_origin.allows(&url);
-                    #[cfg(target_os = "macos")]
+                    #[cfg(not(windows))]
                     cordis_desktop_core::web_plugins::navigation_allowed(&url)
                 })
                 .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
@@ -263,10 +264,15 @@ impl PageView {
         let interactive = Rc::new(Cell::new(true));
         #[cfg(windows)]
         let popup_escape = Rc::new(Cell::new(false));
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         let webview = {
             let view = Rc::new(builder.build_as_child(window).map_err(|error| error.to_string())?);
             *target.borrow_mut() = Rc::downgrade(&view);
+            if background {
+                isolation::detach(&view);
+            }
+            #[cfg(target_os = "ios")]
+            isolation::set_frame(&view, placement.rect);
             isolation::load(&view, url, mtm)?;
             if popup {
                 let _ = view.focus();
@@ -401,6 +407,11 @@ impl PageView {
         #[cfg(windows)] overlays: &[SurfaceOverlay],
     ) {
         self.flush();
+        // A background page is in no window and never shown: there is
+        // nowhere to put it, and wry's placing assumes a window.
+        if self.background {
+            return;
+        }
         let placement = PagePlacement::new(rect, window);
         let previous = self.placed.replace(placement);
         #[cfg(windows)]
@@ -421,6 +432,9 @@ impl PageView {
         if previous != placement
             && let Some(view) = &view
         {
+            #[cfg(target_os = "ios")]
+            isolation::set_frame(view, rect);
+            #[cfg(not(target_os = "ios"))]
             let _ = view.set_bounds(placement.bounds());
         }
         #[cfg(windows)]
@@ -486,14 +500,14 @@ impl PageView {
     pub(crate) fn refused(&self) -> bool {
         #[cfg(windows)]
         return self.failed.get();
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         isolation::refused()
     }
 
     fn view(&self) -> Option<Rc<wry::WebView>> {
         #[cfg(windows)]
         return self.webview.borrow().clone();
-        #[cfg(target_os = "macos")]
+        #[cfg(not(windows))]
         Some(self.webview.clone())
     }
 

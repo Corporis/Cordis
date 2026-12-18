@@ -4,7 +4,9 @@
 //!
 //! The list compiles asynchronously, once a process. A page's first
 //! navigation waits for it, and a page whose list did not compile is never
-//! navigated at all.
+//! navigated at all. The same on a Mac and an iPhone: both are WebKit.
+//! Beside it, where a page's view goes that wry does not put it: out of
+//! the window, and on an iPhone, at its frame.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -14,7 +16,10 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_foundation::{NSError, NSString};
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
-use wry::WebViewExtMacOS;
+#[cfg(target_os = "ios")]
+use wry::WebViewExtIOS as _;
+#[cfg(target_os = "macos")]
+use wry::WebViewExtMacOS as _;
 
 /// Sent with every response the page's scheme answers, the page itself
 /// included. `frame-src 'none'` refuses a frame loaded from any URL; an
@@ -172,10 +177,44 @@ fn settled(result: Result<Rules, String>) {
 
 /// Main thread only: both callers hold or have checked its marker.
 fn start(view: &wry::WebView, rules: &WKContentRuleList, url: &str) -> Result<(), String> {
-    // SAFETY: on the main thread; the controller of the web view itself and
+    // SAFETY: on the main thread; the web view's own content controller and
     // a compiled list, both retained for the call.
-    unsafe { view.webview().configuration().userContentController().addContentRuleList(rules) };
+    unsafe { view.manager().addContentRuleList(rules) };
     view.load_url(url).map_err(|error| error.to_string())
+}
+
+/// Takes a page nobody sees out of the window. A web view in a window is
+/// tied to its display: each change of the window's state — in front or
+/// behind, the display asleep or another one plugged in — has WebKit start
+/// and stop that display's refresh callbacks for it, though an unseen page
+/// draws nothing. Out of the window it is tied to none, and its scripts,
+/// calls and replies go on as before. Main thread only.
+pub(super) fn detach(view: &wry::WebView) {
+    let webview = view.webview();
+    // SAFETY: on the main thread (the caller's); `removeFromSuperview` is
+    // the view's own method, and wry keeps the view alive after it.
+    unsafe {
+        let _: () = objc2::msg_send![&*webview, removeFromSuperview];
+    }
+}
+
+/// Puts the page at `rect`, in the points of the view it is a child of.
+/// wry places a child only on a Mac: on an iPhone it fills its parent and
+/// follows its size, over the whole window. Main thread only.
+#[cfg(target_os = "ios")]
+pub(super) fn set_frame(view: &wry::WebView, rect: cordis_ui::Rect) {
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    let frame = CGRect::new(
+        CGPoint::new(f64::from(rect.x), f64::from(rect.y)),
+        CGSize::new(f64::from(rect.width.max(0.0)), f64::from(rect.height.max(0.0))),
+    );
+    let webview = view.webview();
+    // SAFETY: on the main thread (the caller's); UIView's own methods, with
+    // an NSUInteger mask (none) and a CGRect.
+    unsafe {
+        let _: () = objc2::msg_send![&*webview, setAutoresizingMask: 0usize];
+        let _: () = objc2::msg_send![&*webview, setFrame: frame];
+    }
 }
 
 #[cfg(test)]

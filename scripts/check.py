@@ -1,7 +1,6 @@
 """Shared CI/pre-commit gate. Checks fail closed; no automatic fixes or retries."""
 import argparse
 import ast
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -94,8 +93,6 @@ def renderer_boundaries(root=ROOT):
 def source_checks():
     renderer_boundaries(ROOT)
     run("git", "diff", "--check")
-    print("Specification SHA256: " + hashlib.sha256(
-        (ROOT / ".claude/notes/remote-platform-spec.md").read_bytes()).hexdigest(), flush=True)
     for path in (ROOT / "scripts").glob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     # One dialog path: the GPUI host's. The Apple services ask nothing.

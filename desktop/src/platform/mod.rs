@@ -39,6 +39,8 @@ pub use device_code::{CodeProblem, DeviceCode, device_code};
 pub mod apple_device_key;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple_keychain;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_page_isolation;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
@@ -71,12 +73,10 @@ mod mac_menu;
 #[cfg(target_os = "macos")]
 mod mac_open;
 #[cfg(target_os = "macos")]
-mod mac_page_isolation;
-#[cfg(target_os = "macos")]
 mod mac_quick;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod notifications;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod plugin_page;
 #[cfg(target_os = "macos")]
 pub(crate) use mac_quick::keep_frame;
@@ -102,10 +102,18 @@ mod mac_services;
 #[cfg(target_os = "macos")]
 mod mac_stall_sample;
 #[cfg(target_os = "macos")]
-pub(crate) use mac_stall_sample::sample_stall;
+pub(crate) use mac_stall_sample::{in_front, sample_stall};
 /// Nothing reads another thread's stacks here: a stall is its label only.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn sample_stall(_into: &std::path::Path) {}
+pub(crate) fn sample_stall(_into: &std::path::Path) -> Option<std::process::Child> {
+    None
+}
+/// Nothing here says which window is in front from off the main thread:
+/// whether the app last heard it was is all there is.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn in_front() -> Option<bool> {
+    None
+}
 #[cfg(target_os = "macos")]
 mod mac_symbols;
 #[cfg(target_os = "macos")]
@@ -235,7 +243,7 @@ pub use mac_open::{allow_directory, choose_directory, choose_file};
 pub fn allow_directory(start: &std::path::Path, _message: &str) -> Option<std::path::PathBuf> {
     choose_directory(start)
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub(crate) use plugin_page::PageView;
 
 /// The web packages this app bundle carries (`Contents/Resources/Plugins`):
@@ -436,7 +444,7 @@ pub enum Command {
     Settings,
     #[cfg(windows)]
     AppearanceChanged,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     PluginNotification {
         plugin: String,
         token: String,

@@ -4,6 +4,13 @@
 //! what the main thread was labelled as doing. A `stalls` folder beside
 //! the log, made by whoever is chasing one, asks for each stall's stacks
 //! too, at most once a minute, where the platform can take them.
+//!
+//! A hang — the main thread silent for half a minute while the person is
+//! looking at the window (`stall::HangWatch`) — is written down as it
+//! happens, its stacks taken where they can be, and then the app quits.
+//! A deadlock in a system framework does not end, and a window that never
+//! answers is worse than one that is gone: the system's crash report keeps
+//! every thread's stacks, sandbox or not.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -13,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use cordis_desktop_core::stall::{self, BEAT_EVERY, LOOK_EVERY, Look, Stall, Watchdog};
+use cordis_desktop_core::stall::{self, BEAT_EVERY, HangWatch, LOOK_EVERY, Look, Stall, Watchdog};
 use gpui::App;
 
 /// Past this, the log starts again, the old one kept beside it.
@@ -21,6 +28,9 @@ const LOG_LIMIT: u64 = 1 << 20;
 
 /// At most one stall's stacks a minute: taking them suspends the app.
 const SAMPLE_EVERY: Duration = Duration::from_secs(60);
+
+/// How long a hang's stacks may take before the app quits without them.
+const SAMPLE_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether a window of the app is in front. Behind, the system slows its
 /// timers, and a late beat is not a stall anyone waits on.
@@ -79,9 +89,18 @@ pub(crate) fn set_active(active: bool) {
 
 fn look_forever(beats: &Beats, folder: &Path) {
     let mut watchdog = Watchdog::default();
+    let mut hangs = HangWatch::default();
     let mut sampled: Option<Instant> = None;
     loop {
         std::thread::sleep(LOOK_EVERY);
+        // Whether the app is in front is the main thread's to say, and it
+        // is not answering: the window server's word, where there is one,
+        // over what the app last heard.
+        let in_front =
+            || crate::platform::in_front().unwrap_or_else(|| ACTIVE.load(Ordering::Relaxed));
+        if hangs.hung(Instant::now(), beats.last(), in_front) {
+            give_up(beats, folder);
+        }
         if !ACTIVE.load(Ordering::Relaxed) {
             watchdog = Watchdog::default();
             continue;
@@ -95,7 +114,10 @@ fn look_forever(beats: &Beats, folder: &Path) {
                     sampled = Some(Instant::now());
                     let into =
                         samples.join(format!("{}.txt", Local::now().format("%Y%m%d-%H%M%S")));
-                    crate::platform::sample_stall(&into);
+                    // Reaped on its own thread: it outlives the look that started it.
+                    if let Some(mut child) = crate::platform::sample_stall(&into) {
+                        std::thread::spawn(move || child.wait());
+                    }
                 }
             }
             Look::Ended(stall) => record(folder, &stall),
@@ -104,16 +126,46 @@ fn look_forever(beats: &Beats, folder: &Path) {
 }
 
 fn record(folder: &Path, stall: &Stall) {
+    append(folder, &line(now(), stall));
+}
+
+/// The main thread is hung and the person is waiting on it: the line is
+/// written and kept, the stacks taken where they can be, and the app ends
+/// with an abort, so the system's crash report keeps every thread's stacks.
+/// Not `exit`: its handlers may wait on the locks the main thread holds.
+fn give_up(beats: &Beats, folder: &Path) -> ! {
+    let stall = Stall { lasted: beats.last().elapsed(), doing: stall::current() };
+    append(folder, &hang_line(now(), &stall));
+    let samples = folder.join("stalls");
+    let into = samples.join(format!("{}-hang.txt", Local::now().format("%Y%m%d-%H%M%S")));
+    if std::fs::create_dir_all(&samples).is_ok()
+        && let Some(mut child) = crate::platform::sample_stall(&into)
+    {
+        let until = Instant::now() + SAMPLE_WAIT;
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < until {
+            std::thread::sleep(LOOK_EVERY);
+        }
+    }
+    eprintln!("cordis-desktop: the main thread is hung; quitting");
+    std::process::abort();
+}
+
+fn now() -> String {
+    Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// One line on the end of `stalls.log`, which starts again past
+/// [`LOG_LIMIT`], and flushed to the disk before this returns.
+fn append(folder: &Path, line: &str) {
     let log = folder.join("stalls.log");
     if std::fs::metadata(&log).is_ok_and(|meta| meta.len() > LOG_LIMIT) {
         let _ = std::fs::rename(&log, folder.join("stalls.old.log"));
     }
-    let line = line(Local::now().format("%Y-%m-%d %H:%M:%S").to_string(), stall);
     let written = OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log)
-        .and_then(|mut file| file.write_all(line.as_bytes()));
+        .and_then(|mut file| file.write_all(line.as_bytes()).and_then(|()| file.sync_data()));
     if let Err(error) = written {
         eprintln!("cordis-desktop: {}: {error}", PathBuf::from(&log).display());
     }
@@ -122,6 +174,11 @@ fn record(folder: &Path, stall: &Stall) {
 fn line(when: String, stall: &Stall) -> String {
     let doing = if stall.doing.is_empty() { "unlabelled" } else { stall.doing };
     format!("{when} {:.2}s {doing}\n", stall.lasted.as_secs_f64())
+}
+
+fn hang_line(when: String, stall: &Stall) -> String {
+    let doing = if stall.doing.is_empty() { "unlabelled" } else { stall.doing };
+    format!("{when} {:.2}s {doing} hung, quit\n", stall.lasted.as_secs_f64())
 }
 
 #[cfg(test)]
@@ -134,5 +191,11 @@ mod tests {
         assert_eq!(line("2026-12-10 10:00:00".into(), &stall), "2026-12-10 10:00:00 2.34s sync\n");
         let unnamed = Stall { lasted: Duration::from_millis(300), doing: "" };
         assert_eq!(line("t".into(), &unnamed), "t 0.30s unlabelled\n");
+    }
+
+    #[test]
+    fn a_hang_says_so_and_that_the_app_quit() {
+        let stall = Stall { lasted: Duration::from_secs(40), doing: "" };
+        assert_eq!(hang_line("t".into(), &stall), "t 40.00s unlabelled hung, quit\n");
     }
 }

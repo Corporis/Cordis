@@ -3,12 +3,10 @@
 
 use std::sync::atomic::Ordering;
 
-#[cfg(any(target_os = "macos", windows))]
 use cordis_plugin::BoxFuture;
 use cordis_plugin::{FocusRequest, Focused, Notice, Notification};
 use serde_json::{Value, json};
 
-#[cfg(any(target_os = "macos", windows))]
 use super::queue_event;
 use super::validate::{activation, err, notice, object, ok, terminal_target, wait};
 use super::{Bridge, MAX_BODY, MAX_TITLE};
@@ -17,9 +15,7 @@ use crate::web_plugins::fits;
 const MAX_VERB: usize = 32;
 const MAX_COPY: usize = 16 * 1024;
 /// How many notices for other devices a page may send in [`DEVICE_NOTICE_SPAN`].
-#[cfg(any(target_os = "macos", windows))]
 pub(super) const DEVICE_NOTICES: usize = 6;
-#[cfg(any(target_os = "macos", windows))]
 pub(super) const DEVICE_NOTICE_SPAN: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Bridge {
@@ -61,7 +57,6 @@ impl Bridge {
         ok(json!({"focused":focused}))
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn event_after<T: Send + 'static>(
         &self,
         answer: BoxFuture<T>,
@@ -104,20 +99,12 @@ impl Bridge {
             sound: map.get("sound").and_then(Value::as_bool).unwrap_or(true),
             activation,
         });
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            let id = id.to_owned();
-            self.event_after(
-                answer,
-                move |delivered| json!({"type":"notificationResult","id":id,"delivered":delivered}),
-            );
-            ok(Value::Null)
-        }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = (id, answer);
-            err("unavailable")
-        }
+        let id = id.to_owned();
+        self.event_after(
+            answer,
+            move |delivered| json!({"type":"notificationResult","id":id,"delivered":delivered}),
+        );
+        ok(Value::Null)
     }
 
     /// `host.notifyDevices`: a notification on the person's other devices,
@@ -126,7 +113,6 @@ impl Bridge {
     /// `notificationResult` the page hears: delivered once it is handed to
     /// iCloud to send. At most [`DEVICE_NOTICES`] in any [`DEVICE_NOTICE_SPAN`]
     /// per page; past that the call is `tooMany` and nothing is sent.
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn notify_devices(&self, payload: &str) -> String {
         if !self.web.devices {
             return err("permissionDenied");
@@ -159,7 +145,6 @@ impl Bridge {
 
     /// Whether one more notice for other devices fits at `now`; if so, it
     /// is counted.
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn room_for_device_notice(&self, now: std::time::Instant) -> bool {
         let mut sent = self.device_notices.lock().unwrap_or_else(|poison| poison.into_inner());
         while sent
@@ -182,7 +167,6 @@ impl Bridge {
         ok(json!({"authorized":wait(self.host.notification_permission(false))}))
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn request_notifications(&self) -> String {
         if self.web.status.is_none() {
             return err("permissionDenied");
@@ -204,7 +188,6 @@ impl Bridge {
     }
 
     /// `host.ensureCompanion`: starts the companion app's service. Not awaited.
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) fn ensure_companion(&self) -> String {
         let url = match self.companion() {
             Ok(url) => url,

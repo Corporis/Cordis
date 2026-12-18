@@ -64,6 +64,19 @@ security-framework = { version = "3", features = ["OSX_10_15"] }
 # attributes security-framework does not set on an iPhone, set by hand.
 security-framework-sys = { version = "2.17" }
 core-foundation = { version = "0.10" }
+# A web plugin's page: over the inspector on a Mac, over the plugin's screen
+# on a phone (`platform/plugin_page.rs`). Devtools, transparency and
+# fullscreen stay off; those call private WebKit entry points.
+wry = { version = "0.58.2" }
+# The page's content rule list (`apple_page_isolation.rs`); wry has no API
+# for one. The version wry itself builds against.
+objc2-web-kit = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "WKContentRuleList",
+    "WKContentRuleListStore",
+    "WKUserContentController",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = { version = "0.6" }
@@ -147,27 +160,17 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 ] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = [
     "CGPath",
+    # Whether this app's window is in front, as the window server orders
+    # them, the screen unlocked and awake (`platform/mac_stall_sample.rs`):
+    # asked while the main thread hangs.
+    "CGWindow", "CGSession", "CGDirectDisplay", "CGDisplayConfiguration", "libc",
     "objc2",
 ] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = [
     "CFCGTypes",
     "CFPreferences",
-    "CFData", "CFDate", "CFMessagePort", "CFRunLoop", "CFString",
-] }
-# The inspector's web view, on a Mac. Devtools, transparency and fullscreen stay off;
-# those call private WebKit entry points.
-wry = { version = "0.58.2" }
-# The web view's content rule list (`mac_page_isolation.rs`); wry has no API
-# for one. The version wry itself builds against.
-objc2-web-kit = { version = "=0.3.2", default-features = false, features = [
-    "std",
-    "block2",
-    "objc2-app-kit",
-    "WKContentRuleList",
-    "WKContentRuleListStore",
-    "WKUserContentController",
-    "WKWebView",
-    "WKWebViewConfiguration",
+    "CFArray", "CFData", "CFDate", "CFDictionary", "CFMessagePort", "CFNumber", "CFRunLoop",
+    "CFString",
 ] }
 
 # A phone: SF Symbols and the system's alerts, through UIKit.

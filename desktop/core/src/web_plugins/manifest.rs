@@ -40,7 +40,6 @@ pub(crate) struct Manifest {
     /// `devices.notify`: the page may send notifications to the person's
     /// other devices (`host.notifyDevices`).
     pub devices: bool,
-    #[cfg(any(test, target_os = "macos", windows))]
     pub standalone_status_panel: bool,
     pub contributions: Vec<Contribution>,
 }
@@ -76,7 +75,6 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, &'static str> {
     let asked = permissions(raw)?;
     let contributions = contributions(raw)?;
     let network_urls = network_urls(raw, asked.network)?;
-    #[cfg(any(test, target_os = "macos", windows))]
     let standalone_status_panel = standalone_status_panel(raw, &contributions);
     let settings_url = settings_url(raw)?;
     if asked.companion && settings_url.is_none() {
@@ -103,7 +101,6 @@ pub(crate) fn parse(text: &str) -> Result<Manifest, &'static str> {
         settings_url,
         companion: asked.companion,
         devices: asked.devices,
-        #[cfg(any(test, target_os = "macos", windows))]
         standalone_status_panel,
         contributions,
     })
@@ -226,7 +223,6 @@ fn network_urls(raw: &Map<String, Value>, network: bool) -> Result<Vec<String>, 
     Ok(network_urls)
 }
 
-#[cfg(any(test, target_os = "macos", windows))]
 fn standalone_status_panel(raw: &Map<String, Value>, contributions: &[Contribution]) -> bool {
     raw.get("standaloneStatusPanel").and_then(Value::as_bool).unwrap_or(false)
         && [Kind::StatusBar, Kind::Panel]

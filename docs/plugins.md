@@ -187,11 +187,12 @@ configures workspace commands; context-specific editing/list keys are defaults.
 `desktop/core/src/web_plugins` installs web software beside the built-in
 plugins. A package is a manifest plus HTML, CSS, and JavaScript. Install
 registers contributions and does not run the page. Activation loads the
-page in an isolated web view composed from `wry`; today that view is shown on
-a Mac. The page reaches the
+page in an isolated web view composed from `wry`: WebKit on a Mac and an
+iPhone, WebView2 on Windows. Nothing else runs a page (`Decisions/0040`).
+The page reaches the
 app through the capability API (`storage.plugin`, `host.notice`,
 `host.notify`, `host.ask`, `host.context`, `host.reconnect`, and the rest of
-the table in `.claude/notes/web-plugin-host.md`). A compiled
+the methods `Bridge::call` answers in `desktop/core/src/web_plugins/gateway`). A compiled
 plugin calls the same host through `Host`. The host shows the notice, posts
 the notification and shows the dialog.
 
@@ -212,8 +213,7 @@ Cordis has two ways to tell the person something, and a plugin picks one:
 Neither is also the other: a notification is not doubled as a note. Clicking
 either one opens the plugin and, when it carried an `activation`, sends the
 plugin's background page `{type: "notificationActivation", token}`.
-The host rejects native binaries, dynamic libraries, and install scripts. The
-canonical note is `.claude/notes/web-plugin-host.md`.
+The host rejects native binaries, dynamic libraries, and install scripts.
 
 Built-in plugins do not go through this host, and this host does not name
 them. Settings → Extensions → Install accepts a package directory and copies it
@@ -273,8 +273,8 @@ that calls the method is told `unknown method`.
 A desktop page's content security policy allows nothing but the package's own
 files, and its top-level navigation, new windows and downloads are refused.
 The policy refuses every frame loaded from a URL; `about:blank` and `srcdoc`
-frames inherit it. On a Mac the web view also carries a WebKit
-content rule list (`desktop/src/platform/mac_page_isolation.rs`), which blocks every `http`, `https`, `ws`, `wss` and `ftp`
+frames inherit it. On a Mac and an iPhone the web view also carries a WebKit
+content rule list (`desktop/src/platform/apple_page_isolation.rs`), which blocks every `http`, `https`, `ws`, `wss` and `ftp`
 load; the page's first navigation waits until the list is attached, and if it
 does not compile no page loads. Before any page script runs the host also
 removes the WebRTC constructors (`RTCPeerConnection` and its relatives) and
@@ -327,7 +327,9 @@ Colours are `0xRRGGBB` integers; weights are finite nonnegative numbers. Cordis
 paints the ribbon and opens the plugin panel when it is clicked. A saturated
 colour breathes, and the tab mark of that same colour breathes on the same
 clock. Gray stays still. Background pages have `cordis.background === true`;
-visible panels have it false.
+visible panels have it false. A background page is in no window: its web view
+is taken out of the window once made, so nothing it does is tied to a display,
+and it runs as before — its scripts, calls and replies.
 
 When the background page has sent `panel.set` and the manifest has no
 `standaloneStatusPanel`, clicking the ribbon opens that panel as a menu above
@@ -397,7 +399,8 @@ Install, Install Latest Release, Update…, Reload, `--install-plugin` and
 declares. **Network Access** under the extension lists each address with
 what it allows. Nothing else is allowed, and nothing asks again. The allowed
 addresses are kept in the plugin library and shared by all background pages
-and panels. Reconnection, disabling and re-enabling, and app relaunch never
+and panels. `network.*` goes through the system's curl, on a Mac and Windows;
+an iPhone has none, and answers `unavailable`. Reconnection, disabling and re-enabling, and app relaunch never
 prompt and never re-allow: **Revoke…** under Network Access withdraws them
 until **Allow…** or the next install, update or reload. A request outside the
 allowed addresses is rejected without opening a dialog. Uninstall removes them.
@@ -433,7 +436,8 @@ Ordinary SSH remains available when tmux is disabled. Default remote socket only
 
 # Verification
 
-The commands, and the compilers they are pinned to, are in [CLAUDE.md](../CLAUDE.md#working-here);
+The commands, and the compilers they are pinned to, are in [commit checks](commit-checks.md)
+and the [README](../README.md#building);
 `python scripts/check.py` runs every check this host can.
 
 To see the chrome without a window or this Mac's hosts, use

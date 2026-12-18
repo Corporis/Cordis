@@ -179,7 +179,7 @@ impl Desktop {
         self.settle_reconnects();
         #[cfg(windows)]
         self.persist_history();
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         {
             self.plugins.pages.background_dirty = true;
         }
@@ -248,15 +248,19 @@ impl Desktop {
     }
 
     /// Puts the open plugin's inspector in the column: its view, or its panel.
-    /// `open` asks for the shown plugin's status page first; only a Mac
-    /// shows web pages.
+    /// `open` asks for the shown plugin's status page first. A web page is
+    /// shown by the platform's own web view, where there is one.
     fn present(
         &mut self,
         wanted: Option<&(PaneId, String)>,
-        #[cfg_attr(not(any(target_os = "macos", windows)), expect(unused_variables))] open: bool,
+        #[cfg_attr(
+            not(any(target_os = "macos", target_os = "ios", windows)),
+            expect(unused_variables)
+        )]
+        open: bool,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         if self.present_status_panel(open, cx) || self.present_page(wanted, open, cx) {
             return;
         }

@@ -76,7 +76,7 @@ container with `./scripts/cordis.sh --provision --team <TEAMID>`, then pass
 
 ## Where to start
 
-`.claude/notes/remote-platform-spec.md` is the defining specification.
+`Decisions/` records why the components are shaped as they are.
 `crates/cordis-view/examples/embed.rs` is the smallest GPUI program that
 embeds a terminal: `cargo run -p cordis-view --example embed`.
 

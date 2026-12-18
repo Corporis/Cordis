@@ -4,16 +4,17 @@
 //! it under application support, registers it after the built-in plugins,
 //! and opens panel pages when shown. Status contributions also keep a hidden
 //! page alive while enabled, independently of terminal tabs. The page calls
-//! `cordis.call`. It does not load native code. The script runner is the
-//! `web` feature; without it a package still installs and its page stays
-//! idle. The Mac and Windows apps show the page in the inspector. The files that
-//! page may read are decided here, before any web view is opened.
+//! `cordis.call`. It does not load native code. Only the platform's own web
+//! view runs a page — WebKit on a Mac and an iPhone, WebView2 on Windows;
+//! where there is none a package still installs and its page stays idle. The
+//! files that page may read are decided here, before any web view is opened.
 
 mod contract;
 #[cfg(test)]
 mod fixtures;
 mod gateway;
 mod manifest;
+/// The system curl transport behind `network.*`, on a Mac and Windows.
 #[cfg(any(target_os = "macos", windows))]
 mod network;
 mod package;
@@ -27,10 +28,6 @@ pub use serve::{
     MAX_IPC, PAGE_CONTEXT, PAGE_SHOWN, bridge_script, dispatch, event_script, navigation_allowed,
     page_url, read_asset, unavailable,
 };
-
-/// The headless runner, for builds without a native web view.
-#[cfg(not(any(target_os = "macos", windows)))]
-mod page;
 
 #[doc(hidden)]
 pub use package::fuzzing;

@@ -57,8 +57,7 @@ define_class!(
             // SAFETY: this framework constant lives for the process lifetime.
             if *response.actionIdentifier() == *unsafe { UNNotificationDefaultActionIdentifier } {
                 let identifier = response.notification().request().identifier().to_string();
-                // A plugin's page is a Mac's (`plugin_host::pages`).
-                #[cfg(target_os = "macos")]
+                // A plugin's page (`plugin_host::pages`).
                 if let Ok((_, plugin, Some(token))) =
                     serde_json::from_str::<(String, String, Option<String>)>(&identifier)
                 {

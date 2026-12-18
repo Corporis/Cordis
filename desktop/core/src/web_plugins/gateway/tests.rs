@@ -57,7 +57,6 @@ fn value_of(raw: &str) -> Value {
     parsed["value"].clone()
 }
 
-#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn standalone_panel_gets_the_latest_snapshot_and_only_subscribed_updates() {
     use crate::web_plugins::PageCall;
@@ -96,7 +95,6 @@ fn standalone_panel_gets_the_latest_snapshot_and_only_subscribed_updates() {
     assert_eq!(value_of(&panel.call("host.panelState", "null"))["frame"]["revision"], 5);
 }
 
-#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn native_notification_schedules_a_receipt_without_asking_a_question() {
     let host = Arc::new(FakeHost::default());
@@ -328,7 +326,6 @@ fn a_companion_needs_its_permission_and_the_persons_grant() {
     host.granted.lock().unwrap().push("example-app://settings".into());
     assert_eq!(value_of(&declared.call("host.settingsSnapshot", "null")), Value::Null);
     assert!(undeclared.call("host.settingsSnapshot", "null").contains("permissionDenied"));
-    #[cfg(any(target_os = "macos", windows))]
     {
         assert!(undeclared.call("host.ensureCompanion", "null").contains("permissionDenied"));
         assert_eq!(value_of(&declared.call("host.ensureCompanion", "null")), Value::Null);
@@ -464,7 +461,6 @@ fn panel_set_replaces_the_inspector_and_a_bad_one_does_not() {
 
 /// `host.notifyDevices`: refused without the permission, refused when
 /// malformed, and limited per page so a loop does not flood the phone.
-#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn notices_for_other_devices_need_the_permission_and_are_limited() {
     let notice = |id: &str| json!({"id": id, "title": "Turn complete", "body": ""}).to_string();
@@ -493,7 +489,6 @@ fn notices_for_other_devices_need_the_permission_and_are_limited() {
 
 /// A notice names the terminal a tap on the phone opens, as `host.focus`
 /// names one.
-#[cfg(any(target_os = "macos", windows))]
 #[test]
 fn a_notice_for_other_devices_carries_the_terminal_it_opens() {
     let host = Arc::new(FakeHost::default());

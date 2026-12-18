@@ -450,39 +450,4 @@ mod tests {
             bridge_script(&Opened(None), false, false).contains("window.cordis.context = null;")
         );
     }
-
-    /// The script run as a page would run it: a resolved reconnect replaces
-    /// the context, a refused one leaves it.
-    #[test]
-    fn reconnecting_replaces_the_context_the_page_reads() {
-        use boa_engine::{Context, Source};
-
-        const PAGE: &str = r#"
-            var window = this;
-            var posted = [];
-            window.ipc = { postMessage: function (body) { posted.push(body); } };
-            function TextEncoder() {}
-            TextEncoder.prototype.encode = function (text) { return { length: text.length }; };
-        "#;
-        let mut js = Context::default();
-        let mut run = |source: &str| {
-            let value = js.eval(Source::from_bytes(source)).unwrap();
-            js.run_jobs().unwrap();
-            value.to_string(&mut js).unwrap().to_std_string_escaped()
-        };
-        run(PAGE);
-        let tab = Opened(Some(json!({"hostLabel": "lab", "connected": false})));
-        run(&bridge_script(&tab, false, false));
-        assert_eq!(
-            run("window.cordis.context.hostLabel + window.cordis.context.connected"),
-            "labfalse"
-        );
-        run("window.cordis.reconnect();
-             window.cordis._reply({id: '1', ok: true, payload: {hostLabel: 'lab', connected: true}})");
-        assert_eq!(run("String(window.cordis.context.connected)"), "true");
-        run("window.cordis.reconnect().catch(function () {});
-             window.cordis._reply({id: '2', ok: false, error: 'unavailable'})");
-        assert_eq!(run("String(window.cordis.context.connected)"), "true");
-        assert_eq!(run("JSON.parse(posted[1]).method"), "host.reconnect");
-    }
 }

@@ -254,7 +254,7 @@ fn refresh(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext) -> bool {
         {
             return;
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         this.plugins.pages.flush();
         this.sync_plugins(cx);
         // A page can change its height or finish loading without changing

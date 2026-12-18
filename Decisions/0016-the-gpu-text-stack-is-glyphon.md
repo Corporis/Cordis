@@ -117,7 +117,7 @@ which is the third of 0006's GPU triggers answered in the other direction:
 the cost has *not* moved somewhere this measurement cannot see.
 
 What is measured is `prepare`, not `glyphon`'s atlas upload or a present.
-The GPU half gets its own harness the way 0006 split frame-production from
+The GPU half gets its own measurement the way 0006 split frame-production from
 drawing; until then these numbers are the layout half and are labelled as
 such in the test's stdout.
 

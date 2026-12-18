@@ -55,9 +55,9 @@ impl Render for Desktop {
             .palette
             .as_ref()
             .map(|(view, _)| (view.clone(), crate::palette::bounds(width, height)));
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         let popup = frame.region(Kind::Status).and_then(|status| self.plugin_popup(status, width));
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
         let popup: Option<(Rect, Rect)> = None;
         let preview = self.split_preview(&placed, cx);
         let chrome = self.chrome.read(cx);
@@ -141,7 +141,7 @@ impl Render for Desktop {
         };
         // The page, when the open plugin names one, is a child of the window
         // over this rect. The column under it stays empty.
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         self.place_plugin_page(
             popup
                 .map(|(_, rect)| page_in(rect))
@@ -753,7 +753,7 @@ fn popup_resize_events(cx: &Context<Desktop>) -> impl IntoElement + use<> {
 }
 
 /// The page inside a popup at `rect`, under the band that holds its grip.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 fn page_in(rect: Rect) -> Rect {
     Rect {
         x: rect.x + 1.0,

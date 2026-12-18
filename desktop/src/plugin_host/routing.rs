@@ -160,8 +160,7 @@ pub(super) fn answer_rename(
 }
 
 /// How tab marks, tab symbols, row landing and tmux's pane claim name a
-/// terminal's machine (`.claude/notes/web-plugin-host.md`, revised
-/// 2026-11-03): a local shell's is this Mac's Bonjour name; a remote one's
+/// terminal's machine: a local shell's is this Mac's Bonjour name; a remote one's
 /// is the ssh target it was opened with — the saved host's label, its
 /// `~/.ssh/config` Host alias, else its address. Never the far side's own
 /// `hostname`.
