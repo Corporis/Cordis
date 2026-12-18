@@ -20,21 +20,18 @@ const MAX_ROWS: i32 = 256;
 const MAX_HARD_BREAKS: usize = 8;
 const MAX_MARKS: usize = 16;
 
+/// How far above a pointed row printed paths are read for their folders.
+const NEARBY_ROWS: i32 = 200;
+/// How many folders [`directories_near`] names at most.
+const NEARBY_DIRECTORIES: usize = 8;
+
 pub(crate) fn at(
     ghostty: &Ghostty,
     size: ScreenSize,
     viewport: Viewport,
     position: Position,
 ) -> Option<Link> {
-    let depth = i32::try_from(ghostty.history_depth()).ok()?;
-    let view = View {
-        ghostty,
-        top: depth - viewport.offset as i32,
-        oldest: depth - viewport.history as i32,
-        bottom: depth + i32::from(size.rows),
-        size,
-        rows: RefCell::default(),
-    };
+    let view = View::new(ghostty, size, viewport)?;
     let row = view.top + i32::from(position.row);
     let column = usize::from(position.column);
     if !view.visible(row) || column >= view.columns() {
@@ -90,6 +87,52 @@ pub(crate) fn at(
         }
     }
     view.link(&initial.content, initial.quote, row, column)
+}
+
+/// The folders of the paths printed around a visible cell, in its pane:
+/// its own line first, then the lines above it nearest first, then the
+/// visible ones below. Relative folders stay relative; `.` is left out.
+pub(crate) fn directories_near(
+    ghostty: &Ghostty,
+    size: ScreenSize,
+    viewport: Viewport,
+    position: Position,
+) -> Vec<String> {
+    let Some(view) = View::new(ghostty, size, viewport) else { return Vec::new() };
+    let row = view.top + i32::from(position.row);
+    let column = usize::from(position.column);
+    if !view.visible(row) || column >= view.columns() {
+        return Vec::new();
+    }
+    let Some(region) = view.region(row, column) else { return Vec::new() };
+    let mut found = Vec::new();
+    let line = view.read(row, region.start, &region);
+    let (mut above, mut below) = (line.first - 1, line.last + 1);
+    view.collect_directories(&line, &mut found);
+    let oldest = view.oldest.max(row - NEARBY_ROWS);
+    while above >= oldest && found.len() < NEARBY_DIRECTORIES {
+        let line = view.pane_line(above, &region);
+        above = line.as_ref().map_or(above, |line| line.first) - 1;
+        line.inspect(|line| view.collect_directories(line, &mut found));
+    }
+    let bottom = view.top + i32::from(size.rows);
+    while below < bottom && found.len() < NEARBY_DIRECTORIES {
+        let line = view.pane_line(below, &region);
+        below = line.as_ref().map_or(below, |line| line.last) + 1;
+        line.inspect(|line| view.collect_directories(line, &mut found));
+    }
+    found.truncate(NEARBY_DIRECTORIES);
+    found
+}
+
+/// The folder a printed path is in, or is: `build` for `build/build.sh`,
+/// `/tmp/prev` for `/tmp/prev/`. A bare name names none.
+fn directory_of(path: &str) -> Option<&str> {
+    let folder = match path.strip_suffix('/') {
+        Some(folder) => folder.trim_end_matches('/'),
+        None => path.rsplit_once('/')?.0,
+    };
+    (!matches!(folder, "" | ".")).then_some(folder)
 }
 
 #[derive(Clone, Copy)]
@@ -169,7 +212,42 @@ struct View<'a> {
     rows: RefCell<HashMap<i32, Rc<[GridCell]>>>,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
+    fn new(ghostty: &'a Ghostty, size: ScreenSize, viewport: Viewport) -> Option<Self> {
+        let depth = i32::try_from(ghostty.history_depth()).ok()?;
+        Some(View {
+            ghostty,
+            top: depth - viewport.offset as i32,
+            oldest: depth - viewport.history as i32,
+            bottom: depth + i32::from(size.rows),
+            size,
+            rows: RefCell::default(),
+        })
+    }
+
+    /// The logical line through `row` within `region`, when that row is
+    /// split the same way; another pane's text is not this one's.
+    fn pane_line(&self, row: i32, region: &Range<usize>) -> Option<LogicalLine> {
+        (self.available(row) && self.region(row, region.start).as_ref() == Some(region))
+            .then(|| self.read(row, region.start, region))
+    }
+
+    fn collect_directories(&self, line: &LogicalLine, found: &mut Vec<String>) {
+        let text = &line.content.value;
+        for token in tokens(text) {
+            let Some((_, LinkTarget::Path { path, .. })) =
+                classify(&text[token.range.clone()], token.quote)
+            else {
+                continue;
+            };
+            if let Some(folder) = directory_of(&path)
+                && !found.iter().any(|have| have == folder)
+            {
+                found.push(folder.to_owned());
+            }
+        }
+    }
+
     fn cells(&self, row: i32) -> Rc<[GridCell]> {
         Rc::clone(self.rows.borrow_mut().entry(row).or_insert_with(|| {
             (0..self.size.columns)

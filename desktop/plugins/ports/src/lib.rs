@@ -167,7 +167,7 @@ impl Attachment for PortsTab {
         } else {
             Item::button("refresh", "arrow.clockwise", "Refresh")
         });
-        let rows = shown.rows.iter().map(row).collect();
+        let rows = shown.rows.iter().map(|shown| row(shown, cfg!(target_os = "ios"))).collect();
         Panel { toolbar, rows, empty: Some(Empty { title: "Ports".into(), symbol: SYMBOL.into() }) }
     }
 
@@ -240,10 +240,15 @@ impl Drop for PortsTab {
     }
 }
 
-/// `PortsRow`: the port, who listens, then what can be done with it.
-fn row(row: &PortRow) -> Vec<Item> {
+/// `PortsRow`: the port, who listens, then what can be done with it. On a
+/// phone it leads with its mark, as the host list's rows do.
+fn row(row: &PortRow, phone: bool) -> Vec<Item> {
     let port = row.port;
-    let mut items = vec![
+    let mut items = Vec::new();
+    if phone {
+        items.push(Item::Symbol { name: SYMBOL.into(), tone: Tone::Secondary, help: None });
+    }
+    items.extend([
         Item::Text {
             text: row.label(),
             style: TextStyle::Mono,
@@ -252,7 +257,7 @@ fn row(row: &PortRow) -> Vec<Item> {
         },
         Item::text(row.name.clone(), TextStyle::Subtle),
         Item::Spacer,
-    ];
+    ]);
     if let Some(error) = &row.error {
         items.push(Item::Symbol {
             name: "exclamationmark.triangle".into(),

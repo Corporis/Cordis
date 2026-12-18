@@ -180,14 +180,6 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 gate.run("cordis-intentionally-missing-check-tool")
 
-    def test_invalid_workflow_blocks(self):
-        workflows = self.root / ".github/workflows"
-        workflows.mkdir(parents=True)
-        (workflows / "broken.yml").write_text("name: [not closed\n")
-        with patch.object(gate, "ROOT", self.root):
-            with self.assertRaisesRegex(RuntimeError, "Invalid workflow YAML"):
-                gate.source_checks()
-
     def test_changed_index_has_different_validation_identity(self):
         path = self.root / "example.txt"
         path.write_text("before\n")
@@ -213,31 +205,26 @@ class GateTests(unittest.TestCase):
             gate.apple()
         return calls
 
-    def test_every_ci_job_is_setup_and_one_gate_job(self):
+    def test_ci_is_setup_and_the_commit_hooks(self):
         # What CI runs and what a commit runs drifted apart once: a phone test
         # lived only in a workflow. A job may set its machine up, and then
-        # runs the gate's job of the same name, and nothing else.
-        import yaml
-        setup = re.compile(r"(rustup |python3? -m pip install |sudo apt-get |cargo (\+nightly )?install |version=\$\(cat \.xcode-version\))")
-        workflows = Path(__file__).resolve().parent.parent / ".github/workflows"
+        # runs prek, and nothing else.
+        setup = re.compile(r"rustup |sudo apt-get ")
         seen = set()
-        for path in sorted(workflows.glob("*.yml")):
-            for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
-                checks = []
-                for step in job["steps"]:
-                    command = step.get("run", "").strip()
-                    if not command:
-                        continue
-                    found = re.fullmatch(r"python3? scripts/check\.py --job ([\w-]+)", command)
-                    if found:
-                        checks.append(found.group(1))
-                    else:
-                        self.assertRegex(command, f"^{setup.pattern}", f"{path.name} {name} runs outside the gate")
-                self.assertEqual(checks, [name], f"{path.name} {name}")
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            jobs = path.read_text(encoding="utf-8").split("\njobs:\n")[1]
+            for name, body in re.findall(r"^  ([\w-]+):\n((?:(?:    .*)?\n)+)", jobs + "\n", re.M):
+                self.assertEqual(len(re.findall(r"uses: j178/prek-action@[0-9a-f]{40} ", body)), 1,
+                                 f"{path.name} {name} runs prek once")
+                self.assertNotIn("extra-args", body, f"{path.name} {name} runs every hook")
+                for command in re.findall(r"run: (?:\|\n((?:          .*\n)+)|(.*))", body):
+                    for line in "".join(command).strip().splitlines():
+                        self.assertRegex(line.strip(), f"^(?:{setup.pattern})",
+                                         f"{path.name} {name} runs outside the gate")
                 seen.add(name)
-        # CI is one job on master; every CI job is a gate job.
-        self.assertLessEqual(seen, set(gate.JOBS), "a CI job is a gate job")
         self.assertEqual(seen, gate.CI_JOBS, "CI runs exactly CI_JOBS")
+        # CI is Linux, where the hook's default is that job.
+        self.assertEqual(set(gate.HOST_JOBS.get("linux", ("linux",))), gate.CI_JOBS)
 
     def test_another_xcode_blocks_before_anything_compiles(self):
         # CI's Xcode 26.6 failed to type-check a test Xcode 27.1 compiled.
@@ -262,20 +249,15 @@ class GateTests(unittest.TestCase):
             gate.require_test_report("\t Executed 3 tests, with 1 failure (0 unexpected)\n")
 
     def test_failed_checker_really_prevents_git_commit(self):
-        (self.root / ".githooks").mkdir()
-        hook = self.root / ".githooks/pre-commit"
-        shutil.copyfile(ROOT / ".githooks/pre-commit", hook)
+        prek = shutil.which("prek")
+        self.assertIsNotNone(prek, "Install prek: https://prek.j178.dev")
+        shutil.copyfile(ROOT / ".pre-commit-config.yaml", self.root / ".pre-commit-config.yaml")
         (self.root / "scripts").mkdir()
         (self.root / "scripts/check.py").write_text(
             "from pathlib import Path\nPath('.git/checker-ran').touch()\nraise SystemExit(23)\n")
-        # Exercise the real installer: manually setting the configuration here
-        # used to leave hook installation itself completely untested.
-        shutil.copyfile(ROOT / "scripts/install-hooks.py", self.root / "scripts/install-hooks.py")
-        (self.root / "scripts/check-requirements.txt").write_text("")
-        subprocess.run([sys.executable, str(self.root / "scripts/install-hooks.py")],
-                       cwd=self.root, check=True, capture_output=True, text=True)
-        self.assertEqual(self.git("config", "--get", "core.hooksPath").stdout.strip(), ".githooks")
-        self.assertEqual(self.git("config", "--get", "cordis.python").stdout.strip(), sys.executable)
+        # Exercise the real installation: setting the configuration by hand
+        # used to leave it completely untested.
+        subprocess.run([prek, "install"], cwd=self.root, check=True, capture_output=True, text=True)
         self.git("add", ".")
         result = self.git("-c", "user.name=Gate Test", "-c", "user.email=gate@example.invalid",
                           "-c", "commit.gpgsign=false", "commit", "-m", "must be blocked", check=False)

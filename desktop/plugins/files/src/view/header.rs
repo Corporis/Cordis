@@ -6,9 +6,11 @@ use std::sync::Arc;
 use std::f32::consts::PI;
 
 use cordis_plugin::text;
+use cordis_ui::phone::Touch;
 use cordis_ui::{Chrome, Icon};
+use cordis_ui_gpui::grouped::{self, ListInk, ListPhone};
 use cordis_ui_gpui::{
-    Ink, Symbols, TextField, panel_busy, panel_button, panel_mark, panel_toolbar,
+    Ink, Style, Symbols, TextField, panel_busy, panel_button, panel_mark, panel_toolbar,
 };
 use gpui::{
     App, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement, SharedString, Styled,
@@ -20,14 +22,32 @@ use cordis_plugin_files_core::model::{Face, Inner};
 use cordis_plugin_files_core::paths::Base;
 
 /// The panels' bar of controls, with the panels' buttons and marks: a
-/// plugin that paints itself still looks like the ones the host draws.
+/// plugin that paints itself still looks like the ones the host draws. On
+/// a phone the same controls float at the foot, in the capsule every phone
+/// screen keeps its controls in.
 pub(super) fn toolbar(
     inner: &Arc<Inner>,
     face: &Face,
     ink: Ink,
     symbols: Option<&dyn Symbols>,
+    phone: Option<ListPhone>,
     cx: &mut Context<FilesView>,
 ) -> gpui::Div {
+    let controls = controls(inner, face, ink, symbols, phone.is_some(), cx);
+    match phone {
+        Some(phone) => grouped::dock(controls, phone.bottom, ListInk::of(cx)),
+        None => panel_toolbar().children(controls),
+    }
+}
+
+fn controls(
+    inner: &Arc<Inner>,
+    face: &Face,
+    ink: Ink,
+    symbols: Option<&dyn Symbols>,
+    phone: bool,
+    cx: &mut Context<FilesView>,
+) -> Vec<gpui::AnyElement> {
     let (back, up, home, add, refresh, hidden) =
         (inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone(), inner.clone());
     let terminal = Arc::clone(inner);
@@ -37,8 +57,13 @@ pub(super) fn toolbar(
     } else {
         (Icon::EyeOff, "Show Hidden Files")
     };
+    // A phone's bar draws its marks in the text's colour, as its bars do.
     let mark = |name: &str, fallback: Option<Icon>, enabled: bool| {
-        panel_mark(symbols, name, fallback, enabled, ink)
+        if !phone {
+            return panel_mark(symbols, name, fallback, enabled, ink);
+        }
+        let alpha = if enabled { ink.text_alpha } else { ink.text_alpha * Touch::DIMMED };
+        grouped::mark(symbols, name, fallback, Style::Bar, (ink.text, alpha))
     };
     // Where the platform has no `arrow.up`, the chevron down, turned.
     let up_mark = match symbols {
@@ -46,15 +71,22 @@ pub(super) fn toolbar(
         None => up_glyph(above, ink).into_any_element(),
     };
     let refresh = if face.loading {
-        panel_busy(ink)
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(phone, |busy| busy.size(px(Touch::TARGET)))
+            .child(panel_busy(ink))
+            .into_any_element()
     } else {
         button("files-refresh", mark("arrow.clockwise", None, true), "Refresh", true, ink, cx, {
             move |_, _, _| refresh.reload()
         })
         .into_any_element()
     };
-    panel_toolbar()
-        .child(button(
+    vec![
+        button(
             "files-back",
             mark("chevron.left", None, face.can_go_back),
             "Back",
@@ -62,11 +94,11 @@ pub(super) fn toolbar(
             ink,
             cx,
             move |_, _, _| back.go_back(),
-        ))
-        .child(button("files-up", up_mark, "Enclosing Folder", above, ink, cx, move |_, _, _| {
-            up.go_up()
-        }))
-        .child(button(
+        )
+        .into_any_element(),
+        button("files-up", up_mark, "Enclosing Folder", above, ink, cx, move |_, _, _| up.go_up())
+            .into_any_element(),
+        button(
             "files-home",
             mark(Icon::Home.system_name(), None, true),
             "Home",
@@ -74,8 +106,9 @@ pub(super) fn toolbar(
             ink,
             cx,
             move |_, _, _| home.go_home(),
-        ))
-        .child(button(
+        )
+        .into_any_element(),
+        button(
             "files-terminal-directory",
             mark("scope", Some(Icon::Terminal), true),
             "Go to Terminal Working Directory",
@@ -83,8 +116,9 @@ pub(super) fn toolbar(
             ink,
             cx,
             move |_, _, _| terminal.go_to_terminal(),
-        ))
-        .child(button(
+        )
+        .into_any_element(),
+        button(
             "files-add",
             mark("plus", None, true),
             "Add files or folder",
@@ -92,9 +126,10 @@ pub(super) fn toolbar(
             ink,
             cx,
             move |_, _, _| add.add_menu(),
-        ))
-        .child(refresh)
-        .child(button(
+        )
+        .into_any_element(),
+        refresh,
+        button(
             "files-hidden",
             mark(hidden_mark.system_name(), None, true),
             hidden_help,
@@ -102,7 +137,9 @@ pub(super) fn toolbar(
             ink,
             cx,
             move |_, _, _| hidden.toggle_hidden(),
-        ))
+        )
+        .into_any_element(),
+    ]
 }
 
 fn up_glyph(enabled: bool, ink: Ink) -> gpui::Svg {
@@ -128,7 +165,12 @@ fn button(
     cx: &mut Context<FilesView>,
     on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
-    panel_button(id, mark, name, enabled, ink).when(enabled, |control| {
+    let control = if grouped::list_phone(cx).is_some() {
+        grouped::button(id, name, mark)
+    } else {
+        panel_button(id, mark, name, enabled, ink)
+    };
+    control.when(enabled, |control| {
         control.on_click(cx.listener(move |_, event, window, cx| on(event, window, cx)))
     })
 }
@@ -139,6 +181,7 @@ pub(super) fn middle(
     face: &Face,
     find: Option<&Entity<TextField>>,
     ink: Ink,
+    phone: bool,
     #[cfg(windows)] breadcrumbs: &mut Breadcrumbs,
     cx: &mut Context<FilesView>,
 ) -> gpui::AnyElement {
@@ -147,8 +190,8 @@ pub(super) fn middle(
         Some(field) => div()
             .flex()
             .items_center()
-            .h(px(Chrome::UI_ROW))
-            .px(px(Chrome::SPACE_INLINE))
+            .h(px(if phone { Touch::TARGET } else { Chrome::UI_ROW }))
+            .px(px(if phone { Touch::MARGIN * 2. } else { Chrome::SPACE_INLINE }))
             .capture_key_down(cx.listener(FilesView::find_key_down))
             .gap(px(Chrome::SPACE_TIGHT))
             .child(find_glyph(face.find_base, ink))
@@ -158,6 +201,7 @@ pub(super) fn middle(
             inner,
             face.directory.as_deref(),
             ink,
+            phone,
             #[cfg(windows)]
             breadcrumbs,
         ),
@@ -186,6 +230,7 @@ fn crumbs(
     inner: &Arc<Inner>,
     directory: Option<&str>,
     ink: Ink,
+    phone: bool,
     #[cfg(windows)] breadcrumbs: &mut Breadcrumbs,
 ) -> gpui::AnyElement {
     #[cfg(windows)]
@@ -204,8 +249,16 @@ fn crumbs(
         .flex_none()
         .flex()
         .items_center()
-        .h(px(Chrome::UI_ROW))
-        .when(!cfg!(windows), |bar| bar.px(px(Chrome::SPACE_INLINE)))
+        // On a phone, the list's section header: where its card is.
+        .when(!phone, |bar| bar.h(px(Chrome::UI_ROW)))
+        .when(phone, |bar| {
+            bar.mt(px(Touch::SECTION_GAP))
+                .mb(px(Touch::SECTION_HEADER_GAP))
+                .text_size(px(Touch::SECTION_HEADER))
+        })
+        .when(!cfg!(windows), |bar| {
+            bar.px(px(if phone { Touch::MARGIN * 2. } else { Chrome::SPACE_INLINE }))
+        })
         .overflow_x_scroll()
         .text_color(color(ink.subtle, ink.subtle_alpha));
     #[cfg(windows)]

@@ -25,15 +25,15 @@ struct Published {
     indicators: Indicators,
     /// The background page's calls: its list, and where its presses go.
     background: Arc<Mutex<std::sync::Weak<Bridge>>>,
-    #[cfg(any(target_os = "macos", windows))]
     shared: Arc<Mutex<super::gateway::StatusPanelState>>,
 }
 
 pub(crate) struct WebPlugin {
     manifest: Manifest,
     root: PathBuf,
+    /// The published copy `root` was when this was read.
+    copy: Option<super::package::InstalledCopy>,
     published: Mutex<Published>,
-    #[cfg(any(target_os = "macos", windows))]
     status_page: Mutex<Option<super::WebPage>>,
 }
 
@@ -41,9 +41,9 @@ impl WebPlugin {
     pub(crate) fn open(manifest: Manifest, root: PathBuf) -> Self {
         Self {
             manifest,
+            copy: super::package::installed_copy(&root),
             root,
             published: Mutex::default(),
-            #[cfg(any(target_os = "macos", windows))]
             status_page: Mutex::default(),
         }
     }
@@ -103,7 +103,6 @@ impl Plugin for WebPlugin {
     }
 
     fn status_panel(&self) -> Option<Panel> {
-        #[cfg(any(test, target_os = "macos", windows))]
         if self.manifest.standalone_status_panel {
             return None;
         }
@@ -114,24 +113,17 @@ impl Plugin for WebPlugin {
         let PanelEvent::Press(id) = event else { return };
         let Some(bridge) = self.background() else { return };
         bridge.interacted();
-        #[cfg(any(target_os = "macos", windows))]
         bridge.note(serde_json::json!({"type": "panel", "id": id}));
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = (bridge, id);
     }
 
     fn notification_activated(&self, token: &str) {
         let Some(bridge) = self.background() else { return };
         bridge.interacted();
-        #[cfg(any(target_os = "macos", windows))]
         bridge.note(serde_json::json!({"type": "notificationActivation", "token": token}));
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = (bridge, token);
     }
 
     fn deactivate(&self) {
         *lock(&self.published) = Published::default();
-        #[cfg(any(target_os = "macos", windows))]
         lock(&self.status_page).take();
     }
 
@@ -144,11 +136,14 @@ impl Plugin for WebPlugin {
                 destructive: false,
             });
         }
-        rows.push(Row::Button {
-            id: "uninstall".into(),
-            title: "Uninstall".into(),
-            destructive: true,
-        });
+        // One the app ships is turned off, as a built-in is.
+        if !super::is_bundled(&self.manifest.id) {
+            rows.push(Row::Button {
+                id: "uninstall".into(),
+                title: "Uninstall".into(),
+                destructive: true,
+            });
+        }
         rows
     }
 
@@ -171,32 +166,35 @@ impl Plugin for WebPlugin {
 }
 
 impl Package for WebPlugin {
+    /// A copy mid-update — moved aside, the new one not yet in place — is
+    /// not a replacement: the next look sees which one landed.
+    fn replaced_on_disk(&self) -> bool {
+        super::package::installed_copy(&self.root).is_some_and(|now| Some(now) != self.copy)
+    }
+
     fn declared(&self) -> Declared {
         Declared {
             network_urls: self.manifest.network_urls.clone(),
             network_writes: self.manifest.network_writes,
             companion: self.manifest.settings_url.clone().filter(|_| self.manifest.companion),
+            devices: self.manifest.devices,
         }
     }
 
     fn attach_page(&self, tab: Tab) -> (Box<dyn Attachment>, Option<AttachedPage>) {
         let bridge = self.bridge(tab.host.clone(), Some(&tab));
         let attachment = WebAttachment::new(&self.manifest, &self.root, bridge);
-        #[cfg(any(target_os = "macos", windows))]
-        let page = Some(AttachedPage::new(
+        let page = AttachedPage::new(
             super::WebPage {
                 root: self.root.clone(),
                 entry: self.root.join(&self.manifest.entrypoint),
                 call: attachment.bridge.clone(),
             },
             attachment.started.clone(),
-        ));
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let page = None;
-        (Box::new(attachment), page)
+        );
+        (Box::new(attachment), Some(page))
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn background_page(&self, host: Arc<dyn cordis_plugin::Host>) -> Option<super::WebPage> {
         if !self
             .manifest
@@ -221,7 +219,6 @@ impl Package for WebPlugin {
         })
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn status_page(&self, host: Arc<dyn cordis_plugin::Host>) -> Option<super::WebPage> {
         if !self.manifest.standalone_status_panel {
             return None;
@@ -245,9 +242,6 @@ struct WebAttachment {
     offers: Vec<Offer>,
     /// The inspector has been on screen: the page may run.
     started: Arc<AtomicBool>,
-    /// The headless runner for hosts without a native web view.
-    #[cfg(not(any(target_os = "macos", windows)))]
-    page_tx: Option<std::sync::mpsc::Sender<super::page::Event>>,
 }
 
 impl WebAttachment {
@@ -264,39 +258,7 @@ impl WebAttachment {
             entry: manifest.entrypoint.clone(),
             offers,
             started: Arc::default(),
-            #[cfg(not(any(target_os = "macos", windows)))]
-            page_tx: None,
         }
-    }
-
-    fn shutdown(&mut self) {
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            self.page_tx.take();
-        }
-    }
-
-    #[cfg(not(any(target_os = "macos", windows)))]
-    fn launch(&mut self) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.page_tx = Some(tx);
-        let root = self.root.clone();
-        let entry = self.root.join(&self.entry);
-        let bridge = Arc::clone(&self.bridge);
-        let spawned =
-            std::thread::Builder::new().name("cordis-web-plugin".into()).spawn(move || {
-                super::page::serve(&root, &entry, bridge, rx);
-            });
-        if spawned.is_err() {
-            self.page_tx.take();
-            self.bridge.fail("unavailable");
-        }
-    }
-}
-
-impl Drop for WebAttachment {
-    fn drop(&mut self) {
-        self.shutdown();
     }
 }
 
@@ -305,6 +267,9 @@ impl Attachment for WebAttachment {
         self.bridge.panel()
     }
 
+    /// The first time the inspector is on screen the page may run: the host
+    /// opens it in its web view (`AttachedPage::page`). A missing entry is
+    /// said in the panel instead.
     fn shown(&mut self, on: bool) {
         if !on || self.started.swap(on, Ordering::SeqCst) {
             return;
@@ -314,28 +279,16 @@ impl Attachment for WebAttachment {
             .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink());
         if !present {
             self.bridge.fail("missing");
-            // The runner below must not start when the file is missing.
-            #[cfg(not(any(target_os = "macos", windows)))]
-            return;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        self.launch();
     }
 
     fn event(&mut self, event: PanelEvent) {
         let PanelEvent::Press(id) = event else { return };
         self.bridge.interacted();
-        #[cfg(any(target_os = "macos", windows))]
         self.bridge.note(serde_json::json!({"type": "panel", "id": id}));
-        #[cfg(not(any(target_os = "macos", windows)))]
-        if let Some(tx) = &self.page_tx {
-            let _ = tx.send(super::page::Event::Press(id));
-        }
     }
 
-    fn close(&mut self) {
-        self.shutdown();
-    }
+    fn close(&mut self) {}
 
     fn connection_changed(&mut self, lease: Option<Arc<dyn cordis_plugin::Lease>>) {
         self.bridge.set_connected(lease.is_some());
@@ -346,20 +299,12 @@ impl Attachment for WebAttachment {
     }
 
     fn command(&mut self, id: &str) {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            if !self.offers.iter().any(|offer| offer.id == id) {
-                return;
-            }
-            self.bridge.interacted();
-            self.bridge.note(serde_json::json!({"type": "command", "id": id}));
-            self.bridge.reveal();
+        if !self.offers.iter().any(|offer| offer.id == id) {
+            return;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        if let Some(tx) = &self.page_tx {
-            self.bridge.interacted();
-            let _ = tx.send(super::page::Event::Command(id.to_owned()));
-        }
+        self.bridge.interacted();
+        self.bridge.note(serde_json::json!({"type": "command", "id": id}));
+        self.bridge.reveal();
     }
 }
 
@@ -373,7 +318,6 @@ mod tests {
     use super::*;
     use crate::web_plugins::package::{install, sample_manifest, scratch, write_package};
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn deactivation_discards_cached_pages_and_shared_snapshots() {
         let root = scratch();
@@ -399,7 +343,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn a_status_contribution_hands_the_host_a_list_and_hears_its_presses() {
         let root = scratch();
@@ -483,8 +426,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The app names the page and does not start the headless runner.
-    #[cfg(any(target_os = "macos", windows))]
+    /// The app names the page once the inspector has been on screen.
     #[test]
     fn the_gui_names_the_page_once_the_inspector_is_shown() {
         let root = scratch();

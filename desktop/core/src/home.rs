@@ -22,12 +22,23 @@ static REACHED: AtomicBool = AtomicBool::new(!cfg!(target_os = "macos"));
 pub fn folder() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-        FOLDER.get_or_init(account_home).clone()
+        account().map(|(_, home)| home)
     }
     #[cfg(not(target_os = "macos"))]
     {
         dirs::home_dir()
+    }
+}
+
+/// This account's login name: whom `ssh` logs in as on this machine.
+pub fn account_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        account().map(|(name, _)| name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var("USER").or_else(|_| std::env::var("USERNAME")).ok()
     }
 }
 
@@ -41,9 +52,15 @@ pub fn reached() {
     REACHED.store(true, Ordering::SeqCst);
 }
 
-/// `pw_dir` for this process's user.
+/// `pw_name` and `pw_dir` for this process's user, read once.
 #[cfg(target_os = "macos")]
-fn account_home() -> Option<PathBuf> {
+fn account() -> Option<(String, PathBuf)> {
+    static ACCOUNT: std::sync::OnceLock<Option<(String, PathBuf)>> = std::sync::OnceLock::new();
+    ACCOUNT.get_or_init(read_account).clone()
+}
+
+#[cfg(target_os = "macos")]
+fn read_account() -> Option<(String, PathBuf)> {
     use std::ffi::{CStr, OsStr};
     use std::os::unix::ffi::OsStrExt;
     let mut buffer = vec![0 as libc::c_char; 16 * 1024];
@@ -55,18 +72,21 @@ fn account_home() -> Option<PathBuf> {
     let status = unsafe {
         libc::getpwuid_r(libc::getuid(), &mut entry, buffer.as_mut_ptr(), buffer.len(), &mut found)
     };
-    if status != 0 || found.is_null() || entry.pw_dir.is_null() {
+    if status != 0 || found.is_null() || entry.pw_dir.is_null() || entry.pw_name.is_null() {
         return None;
     }
-    // SAFETY: `pw_dir` points into `buffer`, NUL-terminated, while it lives.
-    let dir = unsafe { CStr::from_ptr(entry.pw_dir) };
-    Some(PathBuf::from(OsStr::from_bytes(dir.to_bytes()))).filter(|path| path.is_absolute())
+    // SAFETY: both point into `buffer`, NUL-terminated, while it lives.
+    let (name, dir) = unsafe { (CStr::from_ptr(entry.pw_name), CStr::from_ptr(entry.pw_dir)) };
+    let home = PathBuf::from(OsStr::from_bytes(dir.to_bytes()));
+    let name = name.to_str().ok().filter(|name| !name.is_empty())?.to_owned();
+    home.is_absolute().then_some((name, home))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn the_home_folder_is_the_accounts_and_absolute() {
+        assert!(super::account_name().is_some_and(|name| !name.is_empty()));
         let folder = super::folder().expect("this account has a home");
         assert!(folder.is_absolute());
         assert!(!folder.to_string_lossy().contains("/Library/Containers/"));

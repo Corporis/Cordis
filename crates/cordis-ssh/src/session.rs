@@ -186,7 +186,7 @@ impl Connection {
 
     /// Connects over an existing stream rather than dialling.
     ///
-    /// Exists because a transport is not always a TCP socket — a test harness,
+    /// Exists because a transport is not always a TCP socket — an in-memory pipe in a test,
     /// a jump host's forwarded channel — and because dialling is the one part
     /// of a session that cannot be exercised in memory.
     pub async fn connect_over<S>(

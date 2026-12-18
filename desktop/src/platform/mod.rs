@@ -39,6 +39,8 @@ pub use device_code::{CodeProblem, DeviceCode, device_code};
 pub mod apple_device_key;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple_keychain;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple_page_isolation;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
@@ -71,12 +73,10 @@ mod mac_menu;
 #[cfg(target_os = "macos")]
 mod mac_open;
 #[cfg(target_os = "macos")]
-mod mac_page_isolation;
-#[cfg(target_os = "macos")]
 mod mac_quick;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub(crate) mod notifications;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod plugin_page;
 #[cfg(target_os = "macos")]
 pub(crate) use mac_quick::keep_frame;
@@ -102,10 +102,18 @@ mod mac_services;
 #[cfg(target_os = "macos")]
 mod mac_stall_sample;
 #[cfg(target_os = "macos")]
-pub(crate) use mac_stall_sample::sample_stall;
+pub(crate) use mac_stall_sample::{in_front, sample_stall};
 /// Nothing reads another thread's stacks here: a stall is its label only.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn sample_stall(_into: &std::path::Path) {}
+pub(crate) fn sample_stall(_into: &std::path::Path) -> Option<std::process::Child> {
+    None
+}
+/// Nothing here says which window is in front from off the main thread:
+/// whether the app last heard it was is all there is.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn in_front() -> Option<bool> {
+    None
+}
 #[cfg(target_os = "macos")]
 mod mac_symbols;
 #[cfg(target_os = "macos")]
@@ -235,8 +243,17 @@ pub use mac_open::{allow_directory, choose_directory, choose_file};
 pub fn allow_directory(start: &std::path::Path, _message: &str) -> Option<std::path::PathBuf> {
     choose_directory(start)
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 pub(crate) use plugin_page::PageView;
+
+/// The web packages this app bundle carries (`Contents/Resources/Plugins`):
+/// none for a binary run outside one.
+#[cfg(target_os = "macos")]
+pub fn bundled_plugins() -> Option<std::path::PathBuf> {
+    let contents = std::env::current_exe().ok()?.parent()?.parent()?.to_path_buf();
+    let plugins = contents.join("Resources/Plugins");
+    (contents.file_name()? == "Contents" && plugins.is_dir()).then_some(plugins)
+}
 
 /// The chrome's marks as this platform draws them, or `None` for the bundled ones.
 #[cfg(target_os = "macos")]
@@ -382,6 +399,11 @@ pub const GLASS: bool = !cfg!(target_os = "ios");
 /// Every host either opens is another machine.
 pub const LOCAL_SHELL: bool = !cfg!(any(target_os = "ios", target_os = "macos"));
 
+/// Whether This Mac is listed instead: the Mac's own shell, reached over
+/// SSH through Remote Login, which runs outside the sandbox
+/// (`crate::remote_login`).
+pub const THIS_MAC: bool = cfg!(target_os = "macos");
+
 /// Whether Settings lists `section` here. A phone has no shell of its own,
 /// so nothing General decides, and no keyboard to bind.
 pub fn shows_section(section: cordis_desktop_core::settings::Section) -> bool {
@@ -422,7 +444,7 @@ pub enum Command {
     Settings,
     #[cfg(windows)]
     AppearanceChanged,
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     PluginNotification {
         plugin: String,
         token: String,
@@ -430,6 +452,10 @@ pub enum Command {
     /// A terminal's notification, clicked: that terminal, by its pane key.
     #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     TerminalNotification(u64),
+    /// Another device's notice, tapped on an iPhone: its push's payload,
+    /// which names the terminal it is about.
+    #[cfg(target_os = "ios")]
+    OpenedNotice(serde_json::Value),
     /// `cordis://plugin/<id>`: a plugin's Live Activity or notification,
     /// tapped. Its page opens.
     OpenPlugin(String),

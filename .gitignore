@@ -22,8 +22,5 @@ xcuserdata/
 # The impeccable design tool's local config and critiques.
 /.impeccable/
 
-# The gate's Python dependencies (scripts/install-hooks.py).
-/.check-deps/
-
 # Python bytecode caches from the corpus helpers; never source.
 __pycache__/

@@ -7,8 +7,8 @@
 //! (`Connection`). Its [`Surface`] is that session's screen: a line
 //! to run waits its turn behind a key, so the two are not interleaved.
 //! The inspector column draws one path for the plugin whose toggle is on:
-//! the panel the host paints, or the view that plugin painted. On a Mac a
-//! page the attachment names covers that column.
+//! the panel the host paints, or the view that plugin painted. A page the
+//! attachment names covers that column — on a phone, the plugin's screen.
 //! Nothing here names a plugin.
 //!
 //! [`Lease`]: cordis_plugin::Lease
@@ -40,7 +40,7 @@ pub(crate) mod edit;
 mod host;
 mod inspector;
 mod lifecycle;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod pages;
 mod popup;
 mod requests;
@@ -82,7 +82,7 @@ pub(crate) struct Plugins {
     popup_anchor: Option<cordis_ui::Rect>,
     /// The popup shows the list the open plugin's status contribution
     /// handed the host, this tall unless it was dragged to a size.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     status_panel: Option<f32>,
     popup_sizes: HashMap<String, (f32, f32)>,
     #[cfg(not(windows))]
@@ -90,7 +90,7 @@ pub(crate) struct Plugins {
     #[cfg(windows)]
     popup_drag: Option<popup::PopupDrag>,
     /// The pages covering the inspector and running behind it.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     pages: pages::PageState,
     /// The attachment whose panel is on screen, told when it leaves.
     shown: Option<(PaneId, String)>,
@@ -121,7 +121,7 @@ impl Plugins {
         if let Some(tasks) = lock(&self.tasks).remove(id) {
             lock(&tasks).stop();
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         self.drop_plugin_pages(id);
         self.registry.retire(id, &mut self.attachments);
         if self.shown.as_ref().is_some_and(|(_, plugin)| plugin == id) {
@@ -149,7 +149,7 @@ impl Plugins {
         for tasks in lock(&self.tasks).drain().map(|(_, tasks)| tasks) {
             lock(&tasks).stop();
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         self.pages.close_all();
         self.clear_drawn();
         self.sessions.clear();
@@ -208,11 +208,11 @@ impl Plugins {
             drawn_for: None,
             inspector: None,
             popup_anchor: None,
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "ios", windows))]
             status_panel: None,
             popup_sizes: HashMap::new(),
             popup_drag: None,
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "ios", windows))]
             pages: pages::PageState::new(),
             shown: None,
             runtime,
@@ -280,23 +280,23 @@ impl Plugins {
     }
 
     /// The web view is on screen, so the column under it stays empty.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     pub(crate) fn page_is_up(&self) -> bool {
         self.pages.web_view.is_some()
     }
 
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     pub(crate) fn page_is_up(&self) -> bool {
         false
     }
 
     /// The status popup's menu, when it holds a list the host draws rather than a page.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "ios", windows))]
     pub(crate) fn popup_menu(&self) -> Option<Entity<MenuView>> {
         self.status_panel.is_some().then(|| self.menu.clone())
     }
 
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
     pub(crate) fn popup_menu(&self) -> Option<Entity<MenuView>> {
         None
     }

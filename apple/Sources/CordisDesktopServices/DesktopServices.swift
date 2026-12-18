@@ -17,6 +17,10 @@ private final class DesktopServices {
   static let shared = DesktopServices()
   private let store = LibraryMirror()
   private let bindings = KeyBindingStore()
+  private let notices = DeviceNotices()
+  /// Settings in iCloud's key-value store, made at the first call: the
+  /// state the desktop polls.
+  private lazy var settings = SettingsCloud()
   private var started = false
   private var syncStarted = false
   private var importing: UUID?
@@ -146,6 +150,7 @@ private final class DesktopServices {
       "wantsLibrary": store.wantsLibrary,
       "libraryChanges": store.changes.count,
       "keyBindingChanges": bindings.delivered.count,
+      "settingsChanged": settings.changed,
       "scope": store.scope,
       "localMachine": LocalMachine.name,
       "computerName": Self.deviceName,
@@ -161,6 +166,11 @@ private final class DesktopServices {
     result["syncing"] = store.syncing
     result["lastSynced"] = store.lastSynced?.timeIntervalSince1970
     result["keyBindingsPending"] = bindings.pending.count
+    result["noticeProblem"] = notices.problem
+    #if os(iOS)
+    if let database = store.cloudDatabase { notices.subscribe(database) }
+    result["noticesSubscribed"] = notices.subscribed
+    #endif
     result["intents"] = IntentQueue.shared.count
     result.merge(deviceState()) { _, new in new }
     result["credentialProblem"] = credentialProblem
@@ -219,6 +229,12 @@ private final class DesktopServices {
     case "continuedWork":
       return ContinuedWork.show(request["work"] as? [[String: Any]] ?? [])
     #endif
+    case "deviceNotice":
+      return try sendNotice(request)
+    #if os(iOS)
+    case "openedNotice":
+      return DeviceNotices.target(userInfo: request["userInfo"] as? [String: Any] ?? [:]) ?? NSNull()
+    #endif
     case "library":
       try adopt(request)
     case "takeLibraryChanges":
@@ -233,6 +249,13 @@ private final class DesktopServices {
       return try bindings.takeDelivered().map { id, change -> [String: Any] in
         ["id": id, "bindings": try object(change) ]
       }
+    case "takeSettings":
+      return settings.take()
+    case "putSettings":
+      guard let values = request["settings"] as? [String: String] else {
+        throw IdentityError.invalidConfiguration
+      }
+      try settings.put(values)
     case "sync":
       Task { await store.syncEverything() }
     case "devices":
@@ -274,6 +297,21 @@ private final class DesktopServices {
     default: throw IdentityError.invalidConfiguration
     }
     return NSNull()
+  }
+
+  /// A plugin's notice for this Apple ID's other devices (`DeviceNotices`).
+  /// `false` while there is no iCloud database to carry it; otherwise the
+  /// save runs on, and a failure is the state's `noticeProblem`.
+  private func sendNotice(_ request: [String: Any]) throws -> Bool {
+    guard let title = request["title"] as? String, !title.isEmpty,
+      let plugin = request["plugin"] as? String, !plugin.isEmpty
+    else { throw IdentityError.invalidConfiguration }
+    guard let database = store.cloudDatabase else { return false }
+    let body = request["body"] as? String ?? ""
+    let target = request["target"] as? String
+    let notices = self.notices
+    Task { try? await notices.send(database, title: title, body: body, plugin: plugin, target: target) }
+    return true
   }
 
   private func applyCredentials(_ request: [String: Any]) throws {

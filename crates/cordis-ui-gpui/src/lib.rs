@@ -7,6 +7,7 @@ mod caption;
 pub mod controls;
 mod editing;
 mod field;
+pub mod grouped;
 mod icons;
 pub mod menu;
 mod menu_view;

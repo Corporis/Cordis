@@ -24,13 +24,18 @@ The contract carried the web host's plumbing too: `PageCall`, `WebPage`,
 
 ## Decision
 
-- **Two more permissions, declared like `network`.**
+- **More permissions, declared like `network`.**
   - `network.write` (needs `network`): the page may POST and PUT a JSON
     object to the endpoints in `networkURLs`.
   - `companion` (needs `settingsURL`): the page may start the service of
     the app that opens `settingsURL` (`host.ensureCompanion`) and read the
     settings that app publishes (`host.settingsSnapshot`). The app must name
     the plugin's id in its `Info.plist` (`CordisCompanionPlugin`), as before.
+  - `devices.notify` (added 2026-12-13): the page may send a notification
+    to the person's other devices through their own iCloud
+    (`host.notifyDevices`), six a minute at most. A notice may name a
+    terminal as `host.focus` does; a tap on the iPhone opens it there. Consent lists it as
+    `Notifications on your other devices (iCloud)`.
 - **`settingsURL` is any custom scheme**, validated: `scheme://host…`, no
   userinfo, no whitespace, at most 2048 bytes, and none of the schemes the
   system, the network or Cordis answer (`http`, `https`, `file`, `smb`,

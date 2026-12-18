@@ -4,16 +4,17 @@
 //! it under application support, registers it after the built-in plugins,
 //! and opens panel pages when shown. Status contributions also keep a hidden
 //! page alive while enabled, independently of terminal tabs. The page calls
-//! `cordis.call`. It does not load native code. The script runner is the
-//! `web` feature; without it a package still installs and its page stays
-//! idle. The Mac and Windows apps show the page in the inspector. The files that
-//! page may read are decided here, before any web view is opened.
+//! `cordis.call`. It does not load native code. Only the platform's own web
+//! view runs a page — WebKit on a Mac and an iPhone, WebView2 on Windows;
+//! where there is none a package still installs and its page stays idle. The
+//! files that page may read are decided here, before any web view is opened.
 
 mod contract;
 #[cfg(test)]
 mod fixtures;
 mod gateway;
 mod manifest;
+/// The system curl transport behind `network.*`, on a Mac and Windows.
 #[cfg(any(target_os = "macos", windows))]
 mod network;
 mod package;
@@ -28,18 +29,27 @@ pub use serve::{
     page_url, read_asset, unavailable,
 };
 
-/// The headless runner, for builds without a native web view.
-#[cfg(not(any(target_os = "macos", windows)))]
-mod page;
-
 #[doc(hidden)]
 pub use package::fuzzing;
 pub use package::{
-    directory, from_command_line, ids_on_disk, install, install_latest_release, load, reopen,
-    uninstall, update,
+    align_bundled, directory, from_command_line, ids_on_disk, install, install_latest_release,
+    is_bundled, load, reopen, uninstall, update,
 };
 
 use crate::plugins::Registry;
+
+/// A terminal as a notice for other devices carries it: JSON a page's
+/// `host.notifyDevices` target becomes, and the phone reads back.
+pub fn notice_target_json(target: &cordis_plugin::TerminalTarget) -> String {
+    serde_json::json!({"host": target.host, "terminal": format!("/dev/{}", target.terminal)})
+        .to_string()
+}
+
+/// The terminal a notice from another device opens, read back from
+/// [`notice_target_json`] and checked as a page's target is.
+pub fn notice_target(raw: &str) -> Option<cordis_plugin::TerminalTarget> {
+    gateway::terminal_target(&serde_json::from_str(raw).ok()?)
+}
 
 /// The Install button on Settings ▸ Extensions. It is the host's, not a plugin's.
 pub const INSTALL: &str = "web-plugin:install";

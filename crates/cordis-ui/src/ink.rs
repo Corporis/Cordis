@@ -10,8 +10,8 @@
 //! else.
 
 use crate::Tone;
-use crate::style::Radii;
 pub use crate::style::Tokens;
+use crate::style::{PlatformStyle, Radii};
 
 /// Colours no theme decides: the system's own tints, as `NSColor`'s
 /// system colours draw them, and the plain ends of the scale.
@@ -87,7 +87,7 @@ impl Ink {
             text: foreground,
             subtle: foreground,
             separator: foreground,
-            accent: system::ACCENT,
+            accent: PlatformStyle::NATIVE.accent,
             surface: if dark { system::WINDOW_DARK } else { system::WINDOW_LIGHT },
             presence: if dark { system::GREEN } else { system::GREEN_ON_LIGHT },
             warning: if dark { system::ORANGE } else { system::ORANGE_ON_LIGHT },
@@ -95,7 +95,7 @@ impl Ink {
             text_alpha: 0.85,
             subtle_alpha: if dark { 0.55 } else { 0.62 },
             separator_alpha: 0.10,
-            radius: Radii::DEFAULT,
+            radius: PlatformStyle::NATIVE.radius,
             contrast: None,
         }
     }
@@ -107,7 +107,7 @@ impl Ink {
 
     /// Keep foregrounds legible as the tint over Windows glass fades.
     pub fn over_windows_glass(mut self, opacity: f32) -> Self {
-        if cfg!(windows) && self.contrast.is_none() {
+        if self.contrast.is_none() {
             let lift = ((1.0 - opacity) * 2.0).clamp(0.0, 1.0);
             self.text_alpha += (1.0 - self.text_alpha) * 0.8 * lift;
             self.subtle_alpha += (1.0 - self.subtle_alpha) * 0.6 * lift;
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn the_highlight_is_the_accent_unless_a_contrast_theme_says() {
         let ink = Ink::for_dark(true);
-        assert_eq!(ink.highlight(), (system::ACCENT, system::WHITE));
+        assert_eq!(ink.highlight(), (PlatformStyle::NATIVE.accent, system::WHITE));
         let colors = Contrast { selection: 0x00FFFF, selected_text: 0x000000, disabled: 0x3FF23F };
         assert_eq!(Ink { contrast: Some(colors), ..ink }.highlight(), (0x00FFFF, 0x000000));
         assert!(Ink::for_dark(true).is_dark());

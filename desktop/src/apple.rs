@@ -2,6 +2,7 @@
 
 mod library;
 mod rows;
+mod settings;
 
 use cordis_desktop_core::dialog::{Dialog, Role};
 use cordis_desktop_core::keys::KeyBindings;
@@ -34,6 +35,14 @@ pub(crate) struct Apple {
     pub(crate) domains: Option<Vec<(String, String)>>,
     /// When the hosts were last looked at for the Files app.
     pub(crate) shared_at: Option<std::time::Instant>,
+    /// The settings that follow the Apple ID (`settings.rs`).
+    pub(crate) settings: settings::SyncedSettings,
+}
+
+impl Apple {
+    pub(crate) fn at_launch() -> Self {
+        Self { settings: settings::SyncedSettings::at_launch(), ..Self::default() }
+    }
 }
 
 impl Desktop {
@@ -101,6 +110,10 @@ impl Desktop {
         if state["keyBindingChanges"].as_u64().unwrap_or(0) > 0 {
             self.take_key_bindings(cx);
         }
+        if state["settingsChanged"] == true {
+            self.take_settings(cx);
+        }
+        self.hand_over_settings(cx);
         if state["intents"].as_u64().unwrap_or(0) > 0 {
             self.take_intents(cx);
         }
@@ -109,6 +122,22 @@ impl Desktop {
             return true;
         }
         let old = std::mem::replace(&mut self.apple.state, state);
+        // A notice iCloud would not take is said in the log: the plugin that
+        // sent it was answered when it was handed over, and a person away
+        // from the Mac has nobody to be told by a dialog.
+        if let Some(problem) = self.apple.state["noticeProblem"].as_str()
+            && old["noticeProblem"] != self.apple.state["noticeProblem"]
+        {
+            eprintln!("cordis: a notice for other devices was not sent: {problem}");
+        }
+        // An iPhone that now hears another device's notices asks whether
+        // they may show; the system asks only the first time. The Apple
+        // services ask nothing themselves.
+        #[cfg(target_os = "ios")]
+        if self.apple.state["noticesSubscribed"] == true && old["noticesSubscribed"] != true {
+            let (reply, _) = tokio::sync::oneshot::channel();
+            platform::notifications::permission(true, reply);
+        }
         // This Mac's name, the first time the services give it: Handoff offers it.
         if old["localMachine"] != self.apple.state["localMachine"] {
             self.follow_handoff(cx);
@@ -305,7 +334,7 @@ impl Desktop {
         let hosts: Vec<_> = self
             .hosts
             .iter()
-            .filter(|host| !host.is_local())
+            .filter(|host| !host.is_this_machine())
             .map(|host| (host.id.clone(), host.display_name()))
             .collect();
         let entries = menu_items(hosts.iter().map(|(_, name)| name.as_str()));

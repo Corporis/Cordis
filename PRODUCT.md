@@ -107,7 +107,7 @@ accessory, inspector, lease, Zen.
 ## Brand Commitments
 
 - **Name:** Cordis. App ID `Roy-Kid.Cordis`.
-- **The window is silent chrome** (`.claude/notes/law.md`, app-ui-chrome). In
+- **The window is silent chrome.** In
   the window: icon-only controls with the name in a hover tooltip, no
   sentences, compact rather than decorated, and no decorated empty states.
   Native menus and the command menu still use words. Accessibility labels
@@ -128,8 +128,7 @@ accessory, inspector, lease, Zen.
 - Real terminal output recorded from real programs:
   `crates/cordis-terminal/tests/corpus/`.
 - Frame-cost measurement: `cargo run --release -p cordis-view --bin frame-cost`.
-- Developer docs: `docs/plugins.md`, `.claude/notes/remote-platform-spec.md`,
-  `.claude/notes/web-plugin-host.md`.
+- Developer docs: `docs/plugins.md`, `docs/commit-checks.md`, `Decisions/`.
 - **Absent, so never fabricate:** testimonials, user counts, App Store
   ratings, press, performance benchmarks against other apps, and dates for
   other platforms.

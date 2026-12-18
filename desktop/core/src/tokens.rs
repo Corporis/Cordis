@@ -6,7 +6,7 @@
 //! dialogs, the inspector, Settings, and the terminal's cells — is derived
 //! from the result (`cordis_ui::style`).
 
-use cordis_ui::{Ink, Style, Tokens};
+use cordis_ui::{Ink, PlatformStyle, Style, Tokens};
 
 use crate::appearance;
 use crate::quick::TerminalAppearance;
@@ -15,6 +15,7 @@ use crate::user_style::UserStyle;
 /// What the system says about how a window may be drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct System {
+    pub platform: PlatformStyle,
     /// Whether the system draws its windows dark.
     pub dark: bool,
     /// A contrast theme's chrome (Increase Contrast, a Windows contrast
@@ -32,7 +33,7 @@ pub struct System {
 pub fn style(terminal: &TerminalAppearance, system: &System, user: Option<&UserStyle>) -> Style {
     let dark = terminal.scheme.is_dark(system.dark);
     let glass = appearance::glass(terminal.theme, terminal.opacity, system.opaque || !system.glass);
-    let theme = appearance::style(terminal.theme, dark, glass);
+    let theme = appearance::style(terminal.theme, dark, glass).with_platform(system.platform);
     user.map_or(theme, |user| user.apply(theme))
 }
 
@@ -49,7 +50,13 @@ mod tests {
     use super::*;
     use crate::appearance::{DARK, LIGHT, SOFT_DARK, SOFT_LIGHT, Scheme, Theme};
 
-    const GLASS: System = System { dark: false, contrast: None, opaque: false, glass: true };
+    const GLASS: System = System {
+        platform: PlatformStyle::NATIVE,
+        dark: false,
+        contrast: None,
+        opaque: false,
+        glass: true,
+    };
 
     fn look(theme: Theme, scheme: Scheme) -> TerminalAppearance {
         TerminalAppearance { theme, scheme, ..TerminalAppearance::default() }
@@ -85,6 +92,31 @@ mod tests {
                     assert_eq!(window == background, dark, "a light form is a shade under");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn platform_is_a_default_below_user_overrides_and_system_requirements() {
+        let terminal = look(Theme::Frosted, Scheme::Dark);
+        let apple = System { platform: PlatformStyle::APPLE, ..GLASS };
+        let fluent = System { platform: PlatformStyle::FLUENT, ..GLASS };
+        let a = resolve(&terminal, &apple, None);
+        let f = resolve(&terminal, &fluent, None);
+        assert_eq!(a.terminal(), f.terminal());
+        assert_ne!(a.chrome.accent, f.chrome.accent);
+        assert_eq!(a.tab_backdrop_alpha(), None);
+        assert!(f.tab_backdrop_alpha().unwrap() > 0.0);
+        let (user, issues) =
+            crate::user_style::parse(r##"{ "accent": "#DD5500", "radius": { "row": 7 } }"##)
+                .unwrap();
+        assert!(issues.is_empty());
+        for system in [apple, fluent] {
+            let opaque = resolve(&terminal, &System { opaque: true, ..system }, Some(&user));
+            assert_eq!(opaque.chrome.accent, 0xDD5500);
+            assert_eq!(opaque.settings.chrome.radius.row, 7.0);
+            assert_eq!(opaque.chrome.radius.control, system.platform.radius.control);
+            assert_eq!(opaque.bar_alpha(), 1.0);
+            assert_eq!(opaque.tab_backdrop_alpha(), None);
         }
     }
 

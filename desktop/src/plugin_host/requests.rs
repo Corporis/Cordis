@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use cordis_core::terminal::Input;
 use cordis_desktop_core::split::PaneId;
-use cordis_plugin::{BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification};
+use cordis_plugin::{
+    BoxFuture, FocusRequest, Focused, MenuItem, Notice, Notification, TerminalTarget,
+};
 use gpui::{AsyncWindowContext, WeakEntity};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -98,6 +100,13 @@ pub(super) enum Request {
     Notify {
         plugin: String,
         notice: Notification,
+        reply: oneshot::Sender<bool>,
+    },
+    /// A notification on the person's other devices (`Host::notify_devices`).
+    NotifyDevices {
+        plugin: String,
+        notice: Notification,
+        target: Option<TerminalTarget>,
         reply: oneshot::Sender<bool>,
     },
     NotificationPermission {
@@ -219,6 +228,9 @@ pub(super) async fn answer(
             this.update(cx, |this, cx| this.post_note(&plugin, notice, cx)).is_ok()
         }
         Request::Notify { plugin, notice, reply } => notify(plugin, notice, reply),
+        Request::NotifyDevices { plugin, notice, target, reply } => {
+            notify_devices(plugin, notice, target, reply)
+        }
         Request::NotificationPermission { request, reply } => {
             notification_permission(request, reply)
         }
@@ -242,7 +254,7 @@ fn refresh(this: &WeakEntity<Desktop>, cx: &mut AsyncWindowContext) -> bool {
         {
             return;
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "ios", windows))]
         this.plugins.pages.flush();
         this.sync_plugins(cx);
         // A page can change its height or finish loading without changing
@@ -284,6 +296,36 @@ fn notify(_: String, _: Notification, reply: oneshot::Sender<bool>) -> bool {
 #[cfg(windows)]
 fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) -> bool {
     let _ = reply.send(platform::notifications::deliver(plugin, notice));
+    true
+}
+
+/// Handed to the Apple services, which save it to this Apple ID's iCloud for
+/// its iPhones to show. Only a Mac carries them.
+/// A tap there opens `target`: the record carries it as
+/// `notice_target_json` writes it.
+fn notify_devices(
+    plugin: String,
+    notice: Notification,
+    target: Option<TerminalTarget>,
+    reply: oneshot::Sender<bool>,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    let sent = {
+        let request = serde_json::json!({
+            "action": "deviceNotice",
+            "plugin": plugin,
+            "title": notice.title,
+            "body": notice.body,
+            "target": target.as_ref().map(cordis_desktop_core::web_plugins::notice_target_json),
+        });
+        matches!(platform::apple_service(&request), Some(Ok(serde_json::Value::Bool(true))))
+    };
+    #[cfg(not(target_os = "macos"))]
+    let sent = {
+        let _ = (plugin, notice, target);
+        false
+    };
+    let _ = reply.send(sent);
     true
 }
 

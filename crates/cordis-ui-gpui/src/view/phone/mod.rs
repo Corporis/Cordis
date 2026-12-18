@@ -1,7 +1,7 @@
 //! The chrome on a phone (`cordis_ui::phone`): one screen at a time, as
 //! UIKit draws it, in the system's own colours. The host list under a bar
-//! with Settings, Sync and Add; a terminal under a navigation bar with the
-//! way back, the plugins' lamps, its title — which switches terminals — and
+//! with Settings and Sync, search and Add at the foot; a terminal under a navigation bar with the
+//! way back, its title — which switches terminals — and
 //! its commands; the keys a software keyboard lacks over the keyboard; a
 //! plugin given the whole screen, under its name and Close.
 //!
@@ -29,12 +29,17 @@ use crate::field::TextField;
 use crate::icons::{Style, symbol_or};
 use crate::paint::{SYSTEM_FONT, at, hairline, paint};
 
-/// What a phone's chrome is told beyond the window's: the ⋯ menu's
+/// What a phone's chrome is told beyond the window's: the Tools menu's
 /// commands, every terminal by host and the latched keys — whether the
 /// keyboard is up is the [`Phone`]'s. The open menu and the search are the view's own.
 #[derive(Default)]
 pub struct PhoneChrome {
-    /// The ⋯ menu, in sections, as the host's command table names them.
+    /// Shell selectors float over the live grid, unlike full-page plugins.
+    pub shell_panel: Option<Entity<crate::PanelView>>,
+    /// The open shell selector's heading: its plugin's name, as the host
+    /// gives it (`AccessoryButton::name`).
+    pub shell_title: String,
+    /// The Tools menu, in sections, as the host's command table names them.
     pub commands: Vec<Vec<PhoneCommand>>,
     /// The title menu's last row: a new terminal.
     pub new_terminal: Option<PhoneCommand>,
@@ -112,6 +117,7 @@ pub struct TerminalGroup {
 pub struct TerminalChoice {
     /// What [`ChromeEvent::ShowTerminal`] carries back.
     pub key: u64,
+    pub offline: bool,
     pub title: String,
     /// The one on screen: checked.
     pub current: bool,
@@ -137,6 +143,25 @@ pub struct PhoneColors {
     pub tertiary: (u32, f32),
     /// `tertiarySystemFill`: a search field.
     pub fill: (u32, f32),
+}
+
+impl PhoneColors {
+    /// UIKit's values, light or dark, for a host that resolves none.
+    pub fn uikit(dark: bool) -> Self {
+        if !dark {
+            return Self::default();
+        }
+        Self {
+            cell: 0x1C1C1E,
+            bar: 0x1C1C1E,
+            menu: 0x2C2C2E,
+            keys: 0x2C2C2E,
+            key: 0x48484A,
+            pressed: 0x3A3A3C,
+            tertiary: (0xEBEBF5, 0.3),
+            fill: (0x767680, 0.24),
+        }
+    }
 }
 
 impl Default for PhoneColors {
@@ -169,9 +194,10 @@ pub struct PhoneCommand {
 /// The menu open over a phone's screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Menu {
-    /// Under the title: the terminals, and a new one.
+    Shell,
+    /// The terminal switcher sheet.
     Title,
-    /// Under ⋯: the plugins, then the terminal's commands.
+    /// The icon column below Tools.
     Commands,
     /// A host row pressed and held: what can be done with it, beside the row
     /// whose top is at this height.
@@ -244,7 +270,10 @@ impl ChromeView {
     /// The open menu's card, as last laid out: the terminal's surface is
     /// drawn over the window, so it leaves a hole there.
     pub fn phone_menu_frame(&self) -> Option<Rect> {
-        let card = self.phone.menu.and(self.phone.card)?;
+        if self.phone.menu.is_none() && self.phone.shell_panel.is_none() {
+            return None;
+        }
+        let card = self.phone.card?;
         Some(Rect {
             x: f32::from(card.origin.x),
             y: f32::from(card.origin.y),
@@ -287,7 +316,11 @@ pub(super) fn render(
         .h(px(view.workspace.height))
         .font_family(SYSTEM_FONT)
         .text_color(paint(ink.text, ink.text_alpha));
-    let root = if phone.screen == Screen::Terminal && frame.region(Kind::Plugin).is_none() {
+    let root = if phone.screen == Screen::Terminal
+        && frame.region(Kind::Plugin).is_none()
+        && view.phone.menu.is_none()
+        && view.phone.shell_panel.is_none()
+    {
         // The edge swipe back, as a navigation stack has it: the page
         // follows the finger, and goes or comes back when it lets go.
         root.on_back_gesture(cx.listener(|this, event: &BackGestureEvent, _, cx| {
@@ -311,7 +344,12 @@ pub(super) fn render(
     let hosts = (depth.value() < 1.0).then(|| hosts_page(view, phone, depth, window, cx));
     let terminal = (depth.value() > 0.0).then(|| terminal_page(view, phone, depth, cx));
     let bar = frame.region(Kind::NavBar);
-    let menu = view.phone.menu.zip(bar).filter(|_| !depth.moving());
+    let open = if phone.screen == Screen::Terminal && view.phone.shell_panel.is_some() {
+        Some(Menu::Shell)
+    } else {
+        view.phone.menu
+    };
+    let menu = open.zip(bar).filter(|_| !depth.moving());
     root.children(hosts)
         .children(terminal)
         .children(menu.map(|(menu, bar)| menus::over(view, menu, bar, phone, cx)))
@@ -372,17 +410,41 @@ fn terminal_page(
     if frame.region(Kind::Plugin).is_some() {
         return page.children(nav.map(|rect| plugin_bar(view, rect, phone, cx)));
     }
-    page.children(nav.map(|rect| terminal_bar(view, rect, phone, cx)))
-        .children(frame.region(Kind::KeyBar).map(|rect| keys::bar(view, rect, phone, cx)))
+    let key_bar = frame.region(Kind::KeyBar);
+    let disconnected = matches!(view.mark, Some(Mark::Disconnected | Mark::Reconnect));
+    let reconnect = disconnected && key_bar.is_none();
+    page.children(nav.map(|rect| terminal_bar(view, rect, phone, reconnect, cx))).children(
+        key_bar.map(|rect| {
+            if !disconnected {
+                return keys::bar(view, rect, phone, cx);
+            }
+            // Keep the terminal snapshot unobscured. Its idle key strip becomes the recovery action.
+            let ink = view.ink(cx);
+            at(rect).bg(paint(ink.surface, 1.0)).child(
+                bar_button(view, "phone-reconnect", "Reconnect", cx, |this, cx| {
+                    this.choose(ChromeEvent::Reconnect, cx)
+                })
+                .absolute()
+                .left(px(phone.insets.left + Touch::MARGIN))
+                .right(px(phone.insets.right + Touch::MARGIN))
+                .top(px(4.0))
+                .h(px(Touch::KEY_BAR - 8.0))
+                .bg(paint(ink.accent, 1.0))
+                .text_color(gpui::white())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(Touch::BODY))
+                .child("Reconnect"),
+            )
+        }),
+    )
 }
 
-/// Above a terminal: back to the hosts and the plugins' lamps, the title
-/// and its menu, the commands. A terminal that is down offers to
-/// reconnect beside them.
+/// With a hardware keyboard there is no key strip, so Reconnect lives here.
 fn terminal_bar(
     view: &ChromeView,
     rect: Rect,
     phone: Phone,
+    reconnect: bool,
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     // A search takes the bar, as it takes the host cluster on a Mac.
@@ -392,19 +454,22 @@ fn terminal_bar(
             .child(row(phone).justify_center().child(find));
     }
     let ink = view.ink(cx);
-    let back = bar_button("phone-back", "Hosts", cx, |this, cx| {
+    let back = bar_button(view, "phone-back", "Hosts", cx, |this, cx| {
         this.choose(ChromeEvent::Back, cx);
     })
-    .gap(px(Chrome::SPACE_TIGHT + 1.0))
-    .child(glyph(view, "chevron.left", Some(Icon::ChevronLeft), "‹", ink.accent, 1.0))
-    .child(div().text_size(px(Touch::BODY)).text_color(paint(ink.accent, 1.0)).child("Hosts"));
-    let lamps = lamps(view, cx);
-    let commands = bar_button("phone-commands", "Commands", cx, |this, cx| {
+    .child(glyph(view, "chevron.left", Some(Icon::ChevronLeft), "‹", ink.text, 1.0));
+
+    let commands = bar_button(view, "phone-commands", "Tools", cx, |this, cx| {
         this.toggle_menu(Menu::Commands, cx);
     })
-    .child(glyph(view, "ellipsis.circle", None, "⋯", ink.accent, 1.0));
-    let reconnect = matches!(view.mark, Some(Mark::Reconnect | Mark::Disconnected)).then(|| {
-        bar_button("phone-reconnect", "Reconnect", cx, |this, cx| {
+    .when(view.phone.menu == Some(Menu::Commands), |button| button.bg(paint(ink.accent, 1.0)))
+    .child(if view.phone.menu == Some(Menu::Commands) {
+        glyph(view, "xmark", Some(Icon::Close), "×", 0xFFFFFF, 1.0)
+    } else {
+        glyph(view, "line.3.horizontal", Some(Icon::Menu), "☰", ink.text, 1.0)
+    });
+    let reconnect = reconnect.then(|| {
+        bar_button(view, "phone-reconnect", "Reconnect", cx, |this, cx| {
             this.choose(ChromeEvent::Reconnect, cx);
         })
         .child(glyph(
@@ -416,25 +481,10 @@ fn terminal_bar(
             1.0,
         ))
     });
-    // The shell picker is its own button, beside the commands (Shell).
-    let shell =
-        view.accessories.iter().position(|button| button.shell && !button.hidden).map(|index| {
-            bar_button("phone-shell", "Shell", cx, move |this, cx| {
-                this.choose(ChromeEvent::Accessory(index), cx);
-            })
-            .child(glyph(
-                view,
-                "plus.rectangle.on.rectangle",
-                None,
-                "⧉",
-                ink.accent,
-                1.0,
-            ))
-        });
-    let leading = div().flex().flex_row().items_center().child(back).children(lamps);
+    let leading = div().flex().flex_row().items_center().child(back);
     let trailing =
-        div().flex().flex_row().items_center().children(reconnect).child(commands).children(shell);
-    nav_bar(view, rect, phone, view.phone.colors.bar, true, cx)
+        div().flex().flex_row().items_center().gap(px(8.0)).children(reconnect).child(commands);
+    nav_bar(view, rect, phone, ink.surface, false, cx)
         .child(centred(rect, phone, title(view, cx)))
         .child(row(phone).child(leading).child(div().flex_1()).child(trailing))
 }
@@ -500,10 +550,10 @@ fn plugin_bar(
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     let ink = view.ink(cx);
-    let close = bar_button("phone-close-plugin", "Close", cx, |this, cx| {
+    let close = bar_button(view, "phone-close-plugin", "Close", cx, |this, cx| {
         this.choose(ChromeEvent::ClosePlugin, cx);
     })
-    .child(glyph(view, "xmark", Some(Icon::Close), "✕", ink.accent, 1.0));
+    .child(glyph(view, "xmark", Some(Icon::Close), "✕", ink.text, 1.0));
     let name = view.open_plugin().unwrap_or_default().to_owned();
     let title = div()
         .size_full()
@@ -518,9 +568,9 @@ fn plugin_bar(
                 .child(name),
         )
         .into_any_element();
-    nav_bar(view, rect, phone, view.phone.colors.bar, true, cx)
+    nav_bar(view, rect, phone, ink.surface, false, cx)
         .child(centred(rect, phone, title))
-        .child(row(phone).child(close))
+        .child(row(phone).justify_end().child(close))
 }
 
 /// The terminal's name, a press away from the others. A rename puts its
@@ -563,18 +613,35 @@ fn title(view: &ChromeView, cx: &mut Context<ChromeView>) -> gpui::AnyElement {
                 .truncate()
                 .text_size(px(Touch::TITLE))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(name.to_owned()),
+                .child(if view.host.is_empty() { name.to_owned() } else { view.host.clone() }),
         )
         .children(chevron);
     let mut title = div()
         .id("phone-title")
+        .debug_selector(|| "phone-title".into())
         .role(gpui::Role::Button)
-        .aria_label(name.to_owned())
+        .aria_label(format!("{} {}", view.host, name))
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(label);
+        .flex_col()
+        .child(label)
+        .when(!view.host.is_empty() && view.host != name, |title| {
+            let down = matches!(view.mark, Some(Mark::Disconnected | Mark::Reconnect));
+            title.child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .text_size(px(Touch::CAPTION))
+                    .text_color(if down {
+                        paint(ink.warning, 1.0)
+                    } else {
+                        paint(ink.subtle, ink.subtle_alpha)
+                    })
+                    .child(name.to_owned()),
+            )
+        });
     if switches {
         title = title.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -604,8 +671,8 @@ fn row(phone: Phone) -> gpui::Div {
     let insets = phone.insets;
     div()
         .absolute()
-        .left(px(insets.left + SIDE))
-        .right(px(insets.right + SIDE))
+        .left(px(insets.left + Touch::NAV_MARGIN))
+        .right(px(insets.right + Touch::NAV_MARGIN))
         .top(px(insets.top))
         .h(px(Touch::NAV_BAR))
         .flex()
@@ -615,7 +682,7 @@ fn row(phone: Phone) -> gpui::Div {
 
 /// The title, centred on the bar whatever its buttons take, as UIKit centres it.
 fn centred(rect: Rect, phone: Phone, title: gpui::AnyElement) -> gpui::Div {
-    let room = Touch::TARGET * 3.0;
+    let room = (Touch::TARGET * 2.0 + Touch::NAV_MARGIN + 8.0).min(rect.width * 0.32);
     div()
         .absolute()
         .left(px(phone.insets.left + room))
@@ -625,11 +692,9 @@ fn centred(rect: Rect, phone: Phone, title: gpui::AnyElement) -> gpui::Div {
         .child(title)
 }
 
-/// UIKit's margin at the ends of a bar.
-const SIDE: f32 = 8.0;
-
 /// A bar button: a finger-sized target, named for VoiceOver.
 fn bar_button(
+    view: &ChromeView,
     id: &'static str,
     name: &'static str,
     cx: &mut Context<ChromeView>,
@@ -645,6 +710,11 @@ fn bar_button(
         .flex_none()
         .items_center()
         .justify_center()
+        .rounded_full()
+        .bg(paint(view.phone.colors.cell, 0.88))
+        .border_1()
+        .border_color(gpui::white().opacity(if view.ink(cx).is_dark() { 0.22 } else { 0.8 }))
+        .shadow_sm()
         .min_w(px(Touch::TARGET))
         .h(px(Touch::TARGET))
         .px(px(Touch::BAR_INSET))
@@ -690,8 +760,86 @@ fn glyph_in(
         .into_any_element()
 }
 
-/// How light `rgb` is, from 0 to 1: light or dark mode, from the surface.
-fn luminance(rgb: u32) -> f32 {
-    let channel = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
-    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+/// A pane is identified by its key, even when two hosts share a shell title.
+/// On the home screen show its host; inside the switcher the group already names it.
+fn terminal_row(
+    view: &ChromeView,
+    choice: &TerminalChoice,
+    host: Option<&str>,
+    cx: &mut Context<ChromeView>,
+) -> gpui::AnyElement {
+    let ink = view.ink(cx);
+    let key = choice.key;
+    let in_sheet = host.is_none();
+    let label = host.unwrap_or(&choice.title);
+    let name = if in_sheet { "phone-terminal" } else { "phone-open" };
+    let current = choice.current;
+    let mut words = div().flex_1().min_w_0().flex().flex_col().child(
+        div()
+            .truncate()
+            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(Touch::BODY))
+            .child(label.to_owned()),
+    );
+    if !in_sheet {
+        words = words.child(
+            div()
+                .truncate()
+                .text_size(px(14.0))
+                .text_color(paint(ink.subtle, ink.subtle_alpha))
+                .child(choice.title.clone()),
+        );
+    }
+    let status = if choice.offline {
+        div()
+            .text_size(px(14.0))
+            .text_color(paint(ink.warning, 1.0))
+            .child("Offline")
+            .into_any_element()
+    } else if current {
+        glyph_in(view, "checkmark", Some(Icon::Check), "✓", Style::Caption, ink.accent, 1.0)
+    } else {
+        glyph_in(
+            view,
+            "chevron.right",
+            Some(Icon::ChevronRight),
+            "›",
+            Style::Caption,
+            ink.subtle,
+            ink.subtle_alpha,
+        )
+    };
+    div()
+        .id((name, key))
+        .debug_selector(move || format!("{name}-{key}"))
+        .role(gpui::Role::Button)
+        .aria_label(format!("{} {}", host.unwrap_or(""), choice.title))
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(if in_sheet { 64.0 } else { Touch::HOST_ROW }))
+        .px(px(Touch::MARGIN))
+        .gap(px(Touch::ROW_GAP))
+        .when(in_sheet && current, |row| row.rounded(px(14.0)).bg(paint(ink.text, 0.10)))
+        .active(move |style| style.bg(paint(ink.text, Touch::PRESSED)))
+        .child(glyph(
+            view,
+            if choice.offline { "arrow.clockwise" } else { "terminal" },
+            Some(Icon::Terminal),
+            "›_",
+            if in_sheet { ink.text } else { ink.accent },
+            1.0,
+        ))
+        .child(words)
+        .child(status)
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            if in_sheet && current {
+                this.phone.menu = None;
+                cx.notify();
+            } else {
+                this.choose(ChromeEvent::ShowTerminal(key), cx);
+            }
+        }))
+        .into_any_element()
 }

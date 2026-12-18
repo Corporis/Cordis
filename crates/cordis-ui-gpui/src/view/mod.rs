@@ -46,7 +46,7 @@ pub use phone::{
     MenuItem, PhoneChrome, PhoneColors, PhoneCommand, Pick, TerminalChoice, TerminalGroup,
 };
 use status::status;
-use tab_shape::{Opening, SelectedTabFill, strip_ground};
+use tab_shape::{SelectedTabFill, strip_ground};
 use tabs::{chips, plus, tab_row};
 
 /// The chrome's roles, as the host resolved them (`cordis_ui::ink`).
@@ -244,6 +244,7 @@ pub struct TabScroll {
     revealed: Option<(Placement, usize, f32)>,
     overflow: Option<Placement>,
     keyboard: Option<tabs::TabKeyboard>,
+    motion: tabs::TabMotion,
 }
 
 /// The workspace chrome. Mount it in the window the host opened.
@@ -326,9 +327,6 @@ impl RibbonWidth {
 }
 
 impl ChromeView {
-    const MIN_GLASS_BAR_OPACITY: f32 = 0.77;
-    const MIN_GLASS_TAB_TITLE_OPACITY: f32 = 0.66;
-
     /// The chrome's ink: the app's style ([`crate::tokens`]), read as it
     /// draws, never kept.
     pub fn ink(&self, cx: &App) -> Ink {
@@ -351,58 +349,36 @@ impl ChromeView {
 
     /// The foreground used by the workspace chrome and its floating panels.
     pub fn chrome_ink(&self, cx: &App) -> Ink {
-        if self.workspace.caption_buttons { crate::tokens(cx).panel() } else { self.ink(cx) }
+        crate::tokens(cx).panel()
     }
 
     /// What the workspace bars and the Windows inspector are filled with.
     pub fn bar_fill(&self, cx: &App) -> gpui::Rgba {
-        if self.glass(cx) {
-            self.glass_tint(Self::MIN_GLASS_BAR_OPACITY, cx)
-        } else {
-            paint(self.ink(cx).surface, 1.0)
-        }
-    }
-
-    fn glass_tint(&self, minimum: f32, cx: &App) -> gpui::Rgba {
-        let opacity = self.glass_opacity(cx);
-        // The workspace already paints its tint under the chrome. Add just enough
-        // of the same colour to keep text readable over an opposite backdrop.
-        let alpha = if cfg!(windows)
-            && self.workspace.caption_buttons
-            && self.ink(cx).contrast.is_none()
-            && opacity < minimum
-        {
-            (minimum - opacity) / (1.0 - opacity)
-        } else {
-            0.0
-        };
-        paint(self.ink(cx).surface, alpha)
+        let tokens = crate::tokens(cx);
+        paint(tokens.chrome.surface, tokens.bar_alpha())
     }
 
     fn tab_strip_wash(&self, cx: &App) -> gpui::Rgba {
-        let wash = paint(self.ink(cx).text, Chrome::TAB_STRIP_WASH);
+        let wash = paint(self.ink(cx).text, crate::tokens(cx).style.platform.tab_strip_wash);
         if !self.glass(cx) {
             return wash;
         }
-        let tint = self.glass_tint(Self::MIN_GLASS_BAR_OPACITY, cx);
+        let tint = self.bar_fill(cx);
         // Composite the wash and tint into one paint so the selected tab can
         // leave a hole through both to the terminal backdrop.
         let alpha = wash.a + tint.a * (1.0 - wash.a);
-        tint.blend(wash.alpha(wash.a / alpha)).alpha(alpha)
+        if alpha == 0.0 { tint } else { tint.blend(wash.alpha(wash.a / alpha)).alpha(alpha) }
     }
 
     /// What the selected horizontal tab is filled with. The Windows glass tab
     /// shares the workspace backdrop and may tint the area behind its title.
     fn selected_tab_fill(&self, cx: &App) -> SelectedTabFill {
-        if cfg!(windows) && self.workspace.caption_buttons && self.glass(cx) {
-            return SelectedTabFill::Backdrop(
-                self.glass_tint(Self::MIN_GLASS_TAB_TITLE_OPACITY, cx),
-            );
+        let tokens = crate::tokens(cx);
+        let surface = tokens.chrome.surface;
+        match tokens.tab_backdrop_alpha() {
+            Some(alpha) => SelectedTabFill::Backdrop(paint(surface, alpha)),
+            None => SelectedTabFill::Surface(paint(surface, tokens.glass.unwrap_or(1.0))),
         }
-        SelectedTabFill::Surface(paint(
-            self.ink(cx).surface,
-            if self.glass(cx) { self.glass_opacity(cx) } else { 1.0 },
-        ))
     }
 
     /// What a popover — the host picker, a note — is filled with: a card
@@ -512,11 +488,26 @@ impl Render for ChromeView {
             .or_else(|| self.tabs.iter().position(|tab| tab.selected))
             .zip(placement)
             .map(|(index, (placement, span))| (placement, index, span));
-        if self.tab_scroll.revealed != reveal {
+        // Keep the new chip visible as it grows beyond the previous scroll limit.
+        if self.tab_scroll.revealed != reveal || self.tab_scroll.motion.inserting() {
             self.tab_scroll.revealed = reveal;
             if let Some((_, index, _)) = reveal {
                 self.tab_scroll.handle.scroll_to_item(index);
             }
+        }
+        let animate = strip.is_some()
+            && self.renaming.is_none()
+            && !cx.has_active_drag()
+            && !cx.reduce_motion()
+            && ink.contrast.is_none();
+        let selected = self.tabs.iter().position(|tab| tab.selected);
+        if self.tab_scroll.motion.advance(
+            selected,
+            self.tabs.len(),
+            animate,
+            std::time::Instant::now(),
+        ) {
+            window.request_animation_frame();
         }
         let top = strip.or_else(|| frame.region(Kind::DragStrip));
         let picker = self.host_open && !self.hosts.is_empty() && !self.picker_window;
@@ -569,7 +560,7 @@ fn titlebar(
     let line = paint(ink.separator, ink.separator_alpha);
     // Tabs stand on the strip's bottom line; without them it is a plain hairline.
     let ground = if horizontal {
-        let opening = Opening::default();
+        let opening = view.tab_scroll.motion.opening();
         row = row
             .child(tab_row(view, &opening, cx))
             .child(plus(view, Chrome::TAB - Chrome::TAB_LIFT, cx).self_end())

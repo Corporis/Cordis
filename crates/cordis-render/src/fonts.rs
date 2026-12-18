@@ -41,6 +41,8 @@ pub(crate) struct Shaping {
     pub(crate) fonts: FontSystem,
     /// Rasterized glyphs, keyed by face ids of `fonts`.
     pub(crate) swash: SwashCache,
+    /// The glyphs of faces swash cannot draw and the platform can.
+    pub(crate) outlined: crate::outlined::Outlined,
 }
 
 impl Shaper {
@@ -73,23 +75,13 @@ const MAX_FONT_BYTES: u64 = 128 * 1024 * 1024;
 fn catalogue() -> &'static Mutex<Catalogue> {
     static CATALOGUE: OnceLock<Mutex<Catalogue>> = OnceLock::new();
     CATALOGUE.get_or_init(|| {
-        #[allow(unused_mut)]
         let mut db = fontdb::Database::new();
-        // fontdb 0.23 otherwise attempts Linux font directories on iOS.
-        #[cfg(not(target_os = "ios"))]
-        db.load_system_fonts();
-        #[cfg(target_os = "ios")]
-        crate::ios_fonts::load(&mut db);
-        // The system's faces as well as imported ones: an iPhone's PingFang
-        // has no outline this renderer draws, and kept it would be chosen.
-        drop_undrawable_faces(&mut db);
+        crate::system_fonts::load(&mut db);
+        // A face nothing here can draw would still be chosen for its
+        // character map, and draw every glyph as nothing.
+        drop_undrawable_faces(&mut db, Origin::System);
         normalize_monospace_metadata(&mut db);
-        #[cfg(target_os = "macos")]
-        db.set_monospace_family("Menlo");
-        #[cfg(target_os = "ios")]
-        db.set_monospace_family(crate::ios_fonts::MONOSPACE);
-        #[cfg(windows)]
-        if let Some(family) = windows_monospace(&db) {
+        if let Some(family) = crate::system_fonts::monospace(&db) {
             db.set_monospace_family(family);
         }
         // A stored face id has to be a family query. PostScript names are not
@@ -122,7 +114,7 @@ pub fn register_font(data: Vec<u8>) -> Result<Vec<FontFace>, RenderError> {
     if ids.is_empty() {
         return Err(RenderError::Font("not a supported TTF, OTF or TTC font".into()));
     }
-    drop_undrawable_faces(&mut parsed);
+    drop_undrawable_faces(&mut parsed, Origin::Imported);
     if parsed.is_empty() {
         return Err(RenderError::Font(UNDRAWABLE.into()));
     }
@@ -144,8 +136,7 @@ pub fn register_font(data: Vec<u8>) -> Result<Vec<FontFace>, RenderError> {
             face.families.push((stable, ALIAS_LANGUAGE));
             catalogue.db.push_face_info(face);
             catalogue.faces.push(record.clone());
-            catalogue.generation += 1;
-            catalogue.shaper = None;
+            renew_locked(&mut catalogue);
         }
         result.push(record);
     }
@@ -156,14 +147,26 @@ fn content_digest(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// A font system over `db` for this process's reader: cosmic-text's own Han
-/// fallback picks Japanese, Traditional or Simplified forms by the locale.
+/// A font system over `db` for this process's reader: its fallback is the
+/// platform's for the reader's languages, and the locale tells cosmic-text
+/// which Han forms they read.
 fn font_system(db: &fontdb::Database) -> FontSystem {
     FontSystem::new_with_locale_and_db_and_fallback(
-        crate::fallback::Han::preferred().locale().into(),
+        crate::system_fonts::Han::preferred().locale().into(),
         db.clone(),
-        crate::fallback::platform(),
+        crate::system_fonts::fallback(),
     )
+}
+
+/// Starts the catalogue's shaping over: every renderer takes a new shaper,
+/// and a new atlas with it, at its next measure.
+pub(crate) fn renew() {
+    renew_locked(&mut lock_catalogue());
+}
+
+fn renew_locked(catalogue: &mut Catalogue) {
+    catalogue.generation += 1;
+    catalogue.shaper = None;
 }
 
 /// The shaper of the catalogue as it stands, and its generation.
@@ -177,6 +180,7 @@ pub(crate) fn shared() -> (Shaper, u64) {
             Shaper(Arc::new(Mutex::new(Shaping {
                 fonts: font_system(db),
                 swash: SwashCache::new(),
+                outlined: crate::outlined::Outlined::default(),
             })))
         })
         .clone();
@@ -191,13 +195,6 @@ pub(crate) fn snapshot() -> FontSystem {
 
 pub(crate) fn generation() -> u64 {
     lock_catalogue().generation
-}
-
-#[cfg(windows)]
-fn windows_monospace(db: &fontdb::Database) -> Option<&'static str> {
-    ["Cascadia Mono", "Consolas", "Lucida Console", "Courier New"]
-        .into_iter()
-        .find(|name| covers(db, name, 'M'))
 }
 
 pub(crate) fn face_id(db: &fontdb::Database, family: &str) -> Option<fontdb::ID> {
@@ -278,20 +275,36 @@ fn install_identity_aliases(db: &mut fontdb::Database) {
 /// and the colour bitmaps emoji ship as. `COLR` layers are drawn from `glyf`.
 const DRAWABLE_GLYPH_TABLES: [&[u8; 4]; 6] = [b"glyf", b"CFF ", b"CFF2", b"sbix", b"CBDT", b"EBDT"];
 
-/// Leaves out faces this renderer cannot draw.
+/// Whether swash can draw `face`'s glyphs.
+pub(crate) fn swash_draws(face: &ttf_parser::RawFace<'_>) -> bool {
+    DRAWABLE_GLYPH_TABLES.iter().any(|tag| face.table(ttf_parser::Tag::from_bytes(tag)).is_some())
+}
+
+/// Where faces come from, which says who can draw them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The platform's own files, which it can outline when swash cannot.
+    System,
+    /// Bytes a person imported: swash draws them or nothing does.
+    Imported,
+}
+
+/// Leaves out faces nothing here can draw.
 ///
-/// iOS ships PingFang with Apple's `hvgl` outlines and nothing else. Kept,
-/// such a face is chosen for its character map, so fallback never looks
-/// further, and every glyph comes out empty: Chinese vanishes from the line.
-fn drop_undrawable_faces(db: &mut fontdb::Database) {
+/// iOS ships PingFang with Apple's `hvgl` outlines and nothing else. Such a
+/// face is kept when the platform reads its outlines
+/// ([`crate::outlined`]). Kept when nothing does, it would be chosen for its
+/// character map, so fallback never looks further, and every glyph comes out
+/// empty: Chinese vanishes from the line.
+fn drop_undrawable_faces(db: &mut fontdb::Database, origin: Origin) {
     let undrawable = db
         .faces()
         .filter(|face| {
             !db.with_face_data(face.id, |data, index| {
                 ttf_parser::RawFace::parse(data, index).is_ok_and(|raw| {
-                    DRAWABLE_GLYPH_TABLES
-                        .iter()
-                        .any(|tag| raw.table(ttf_parser::Tag::from_bytes(tag)).is_some())
+                    swash_draws(&raw)
+                        || (origin == Origin::System
+                            && crate::system_fonts::Outlines::readable(&raw))
                 })
             })
             .unwrap_or(false)
@@ -367,27 +380,41 @@ mod tests {
         db
     }
 
-    #[test]
-    fn a_face_with_no_outline_this_renderer_draws_is_left_out() {
-        let Some(tables) = system_font_tables() else { return };
-        // iOS ships PingFang with Apple's `hvgl` outlines only. A face kept
-        // without outlines it can paint would be chosen for its cmap and
-        // then draw every glyph as nothing.
-        let hidden = tables
+    /// `tables` with its TrueType outlines moved to an `hvgl` table, as iOS
+    /// ships PingFang: nothing swash reads.
+    fn hvgl_only(tables: &[(u32, Vec<u8>)]) -> Vec<(u32, Vec<u8>)> {
+        tables
             .iter()
             .map(|(tag, data)| {
                 let tag =
                     if &tag.to_be_bytes() == b"glyf" { u32::from_be_bytes(*b"hvgl") } else { *tag };
                 (tag, data.clone())
             })
-            .collect::<Vec<_>>();
-        let mut undrawable = database_of(&hidden);
+            .collect()
+    }
+
+    #[test]
+    fn an_imported_face_with_no_outline_swash_draws_is_left_out() {
+        let Some(tables) = system_font_tables() else { return };
+        // Kept, it would be chosen for its cmap and then draw every glyph as
+        // nothing: an imported face has no file the platform could outline.
+        let mut undrawable = database_of(&hvgl_only(&tables));
         assert!(!undrawable.is_empty(), "the rebuilt font still parses");
-        drop_undrawable_faces(&mut undrawable);
+        drop_undrawable_faces(&mut undrawable, Origin::Imported);
         assert!(undrawable.is_empty());
         let mut drawable = database_of(&tables);
-        drop_undrawable_faces(&mut drawable);
+        drop_undrawable_faces(&mut drawable, Origin::Imported);
         assert!(!drawable.is_empty(), "outlines present");
+    }
+
+    /// A system face the platform outlines is kept: on Apple an `hvgl` face
+    /// is drawn through CoreText; elsewhere nothing reads one.
+    #[test]
+    fn a_system_face_the_platform_outlines_is_kept() {
+        let Some(tables) = system_font_tables() else { return };
+        let mut hvgl = database_of(&hvgl_only(&tables));
+        drop_undrawable_faces(&mut hvgl, Origin::System);
+        assert_eq!(!hvgl.is_empty(), cfg!(target_vendor = "apple"));
     }
 
     /// No face the catalogue offers fallback is one it cannot draw.
@@ -396,7 +423,7 @@ mod tests {
         let catalogue = lock_catalogue();
         let mut copy = catalogue.db.clone();
         let before = copy.len();
-        drop_undrawable_faces(&mut copy);
+        drop_undrawable_faces(&mut copy, Origin::System);
         assert_eq!(copy.len(), before);
     }
 
@@ -423,7 +450,7 @@ mod tests {
         let directory = std::path::Path::new(&windows).join("Fonts");
         let mut available = fontdb::Database::new();
         available.load_font_file(directory.join("consola.ttf")).expect("Consolas");
-        assert_eq!(windows_monospace(&available), Some("Consolas"));
+        assert_eq!(crate::system_fonts::monospace(&available), Some("Consolas"));
         available.set_monospace_family("Consolas");
         let mut no_cjk = FontSystem::new_with_locale_and_db("en-US".into(), available);
         let (narrow, wide) = crate::renderer::measure_font(&mut no_cjk, 19.5, "", "")

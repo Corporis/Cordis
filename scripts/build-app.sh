@@ -105,6 +105,21 @@ embed_services_intents macOS macosx arm64-apple-macos26.0 "$APP/Contents/Resourc
 # MIT, and its icon sets' CC BY 4.0 and OFL), which travel with the binary.
 cp crates/cordis-render/fonts/SymbolsNerdFontMono-LICENSE.md "$APP/Contents/Resources/"
 
+# The web packages the app ships (`desktop/bundled-plugins`): installed or
+# brought up to date at launch. One whose folder is not checked out is left
+# out, and said.
+while IFS= read -r package; do
+  [[ -z "$package" || "$package" == \#* ]] && continue
+  if [[ ! -f "$package/manifest.json" ]]; then
+    echo "build-app: bundled plugin $package is not here; the app ships without it" >&2
+    continue
+  fi
+  id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$package/manifest.json")
+  mkdir -p "$APP/Contents/Resources/Plugins"
+  rsync -a --exclude '.*' "$package/" "$APP/Contents/Resources/Plugins/$id/"
+  echo "build-app: bundled plugin $id from $package"
+done < desktop/bundled-plugins
+
 partial="$stage/asset-info.plist"
 xcrun actool "$PWD/apple/Assets.xcassets" "$PWD/apple/AppIcon.icon" \
   --compile "$APP/Contents/Resources" \

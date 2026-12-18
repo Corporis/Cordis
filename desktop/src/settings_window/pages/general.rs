@@ -195,10 +195,16 @@ fn general_rows(shortcut: &str, unregistered: &str, prefs: &Preferences) -> Page
         groups: vec![
             Group {
                 header: Some("Window".into()),
-                // A Mac's sandbox runs no shell of its own (`LOCAL_SHELL`).
-                rows: crate::platform::LOCAL_SHELL
+                // A Mac's sandbox runs no shell of its own (`LOCAL_SHELL`):
+                // what it opens at launch is This Mac.
+                rows: (crate::platform::LOCAL_SHELL || crate::platform::THIS_MAC)
                     .then(|| {
-                        toggle("open-local", "Open a Local Terminal at Launch", prefs.open_local)
+                        let label = if crate::platform::LOCAL_SHELL {
+                            "Open a Local Terminal at Launch"
+                        } else {
+                            "Open This Mac at Launch"
+                        };
+                        toggle("open-local", label, prefs.open_local)
                     })
                     .into_iter()
                     .chain([

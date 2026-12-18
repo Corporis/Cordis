@@ -274,6 +274,23 @@ fn watch_window(window: &mut Window, cx: &mut Context<Desktop>) {
     listen_for_commands(window, cx);
     poll_apple(window, cx);
     watch_user_style(window, cx);
+    follow_package_updates(window, cx);
+}
+
+/// How often installed packages are looked at: an update published from
+/// outside the app runs within this.
+const PACKAGE_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn follow_package_updates(window: &mut Window, cx: &mut Context<Desktop>) {
+    cx.spawn_in(window, async move |this, cx| {
+        loop {
+            cx.background_executor().timer(PACKAGE_POLL).await;
+            if this.update(cx, |this, cx| this.reload_replaced_packages(cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
 }
 
 /// How often `style.json` is looked at: a save shows within this.
@@ -352,7 +369,9 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                     this.open_named_host(window, cx);
                 }
                 platform::Command::ContinueFrom(info) => this.offered(&info, window, cx),
-                #[cfg(any(target_os = "macos", windows))]
+                #[cfg(target_os = "ios")]
+                platform::Command::OpenedNotice(payload) => this.open_noticed(&payload, window, cx),
+                #[cfg(any(target_os = "macos", target_os = "ios", windows))]
                 platform::Command::PluginNotification { plugin, token } => {
                     this.activate_plugin_notification(&plugin, &token, window, cx)
                 }
@@ -379,6 +398,8 @@ fn poll_apple(window: &mut Window, cx: &mut Context<Desktop>) {
             cx.background_executor().timer(std::time::Duration::from_millis(750)).await;
             let polled = this.update_in(cx, |this, window, cx| {
                 this.open_pending_host(window, cx);
+                #[cfg(target_os = "ios")]
+                this.land_pending_notice(window, cx);
                 this.poll_apple(cx)
             });
             if !polled.unwrap_or(false) {

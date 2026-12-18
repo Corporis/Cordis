@@ -1,4 +1,4 @@
-//! A phone's pull-down menus, as UIKit draws a bar button's menu: a rounded
+//! Terminal switcher, vertical tools menu and contextual menus: a rounded
 //! card by the button, rows a finger tall with their mark at the trailing
 //! edge, sections set apart by a thicker band and headed by their name,
 //! the destructive verb in red. A press anywhere else closes it and does
@@ -11,7 +11,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::{ChromeEvent, ChromeView, Menu, PhoneCommand, glyph_in};
+use super::{ChromeEvent, ChromeView, Menu, glyph_in};
 use crate::icons::Style;
 use crate::paint::paint;
 use crate::view::HostAction;
@@ -28,12 +28,30 @@ pub(super) fn over(
     cx: &mut Context<ChromeView>,
 ) -> gpui::Div {
     let width = view.workspace.width;
-    let card_width = Touch::MENU_WIDTH.min(width - Touch::MARGIN * 2.0);
+    let tools = menu == Menu::Commands;
+    let sheet = match menu {
+        Menu::Title => Some("Terminals"),
+        Menu::Shell => Some(view.phone.shell_title.as_str()),
+        _ => None,
+    };
+    let available = width - phone.insets.left - phone.insets.right;
+    let card_width = if tools {
+        Touch::TARGET + 8.0
+    } else if sheet.is_some() {
+        (available - 2.0 * Touch::SHEET_MARGIN).min(520.0)
+    } else {
+        Touch::MENU_WIDTH.min(available - Touch::MARGIN * 2.0)
+    };
+    let floor = view.workspace.height - phone.insets.bottom.max(Touch::SHEET_MARGIN);
     let (left, top) = match menu {
-        Menu::Title => ((width - card_width) / 2.0, bar.y + bar.height + 6.0),
         Menu::Commands => (
-            width - phone.insets.right - Touch::MARGIN / 2.0 - card_width,
-            bar.y + bar.height + 6.0,
+            width - phone.insets.right - Touch::NAV_MARGIN - (Touch::TARGET + card_width) / 2.0,
+            bar.y + bar.height,
+        ),
+        Menu::Shell => (phone.insets.left + (available - card_width) / 2., bar.y + bar.height + 6.),
+        Menu::Title => (
+            phone.insets.left + (available - card_width) / 2.0,
+            (floor - 510.0).max(bar.y + bar.height + 6.0),
         ),
         Menu::Host(_, row) => (phone.insets.left + Touch::MARGIN, row + Touch::HOST_ROW + 8.0),
         Menu::Terminal(y) => {
@@ -51,6 +69,7 @@ pub(super) fn over(
         }
     };
     let sections = match menu {
+        Menu::Shell => Vec::new(),
         Menu::Title => title_sections(view, cx),
         Menu::Commands => command_sections(view, cx),
         Menu::Host(index, _) => host_sections(view, index, cx),
@@ -58,13 +77,29 @@ pub(super) fn over(
     };
     let ink = view.ink(cx);
     // Longer than the room it has, it scrolls, as a context menu does.
-    let mut card = div().id("phone-menu").min_h(px(0.0)).overflow_y_scroll().flex().flex_col();
+    let mut card = div()
+        .id("phone-menu")
+        .debug_selector(|| "phone-menu".into())
+        .when(tools, |card| card.py(px(4.0)).items_center())
+        .min_h(px(0.0))
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .when(sheet.is_some(), |card| card.px(px(6.0)).pb(px(10.0)));
+    if menu == Menu::Shell {
+        card = card.children(view.phone.shell_panel.clone());
+    }
     for (index, (header, rows)) in sections.into_iter().enumerate() {
         if index > 0 {
             card = card.child(
                 div()
                     .flex_none()
-                    .h(px(Touch::MENU_SECTION_GAP))
+                    .h(px(if sheet.is_some() || tools {
+                        Touch::SEPARATOR
+                    } else {
+                        Touch::MENU_SECTION_GAP
+                    }))
+                    .when(tools, |line| line.w(px(26.0)).my(px(3.0)))
                     .bg(paint(ink.separator, ink.separator_alpha)),
             );
         }
@@ -81,11 +116,12 @@ pub(super) fn over(
         });
         card = card.children(header);
         for (at, row) in rows.into_iter().enumerate() {
-            if at > 0 {
+            if at > 0 && !tools {
                 card = card.child(
                     div()
                         .flex_none()
                         .h(px(Touch::SEPARATOR))
+                        .when(sheet.is_some(), |rule| rule.mx(px(Touch::MARGIN)))
                         .bg(paint(ink.separator, ink.separator_alpha)),
                 );
             }
@@ -103,36 +139,89 @@ pub(super) fn over(
         ),
         _ => None,
     };
-    let mut layer = div().absolute().size_full();
-    if lifted.is_some() {
+    // The terminal is a sibling behind this layer. Occlude even at the
+    // scroll limits and on the backdrop, where the scroller consumes nothing.
+    let mut layer =
+        div().absolute().size_full().occlude().on_scroll(|_, _, cx| cx.stop_propagation());
+    if lifted.is_some() || sheet.is_some() {
         layer = layer.bg(paint(cordis_ui::ink::system::BLACK, Touch::SCRIM));
     }
-    let room = (view.workspace.height - top - phone.insets.bottom - 8.0).max(Touch::MENU_ROW);
+    let room = if sheet.is_some() {
+        (floor - top).max(Touch::MENU_ROW)
+    } else {
+        (view.workspace.height - top - phone.insets.bottom - 8.0).max(Touch::MENU_ROW)
+    };
+    let dismiss = move |this: &mut ChromeView, cx: &mut Context<ChromeView>| {
+        if menu == Menu::Shell {
+            this.choose(ChromeEvent::ClosePlugin, cx);
+        } else {
+            this.phone.menu = None;
+            cx.notify();
+        }
+    };
+    let heading = sheet.map(|title| {
+        let close = super::bar_button(view, "phone-dismiss", "Close", cx, dismiss)
+            .bg(paint(ink.text, 0.11))
+            .child(super::glyph(view, "xmark", Some(Icon::Close), "×", ink.text, 1.0));
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(8.0))
+            .child(div().w(px(40.0)).h(px(5.0)).rounded_full().bg(paint(ink.subtle, 0.5)))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(62.0))
+                    .px(px(18.0))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(22.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title.to_owned()),
+                    )
+                    .child(close),
+            )
+    });
     // Opened, it grows out of what opened it and comes up, as a menu does.
     let opening = gpui::SharedString::from(format!("phone-menu-open-{menu:?}"));
     layer
         .children(lifted)
         .on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.phone.menu = None;
-                cx.notify();
-            }),
+            cx.listener(move |this, _: &MouseDownEvent, _, cx| dismiss(this, cx)),
         )
         .child(
             div()
                 .absolute()
                 .left(px(left))
-                .top(px(top))
+                .when(sheet.is_none(), |card| card.top(px(top)))
+                .when(sheet.is_some(), |card| {
+                    card.bottom(px(phone.insets.bottom.max(Touch::SHEET_MARGIN)))
+                        .border_1()
+                        .border_color(paint(ink.text, 0.18))
+                })
                 .w(px(card_width))
-                .rounded(px(Touch::MENU_RADIUS))
+                .when(tools, |card| card.border_1().border_color(paint(ink.text, 0.16)))
+                .rounded(px(if tools {
+                    card_width / 2.0
+                } else if sheet.is_some() {
+                    Touch::SHEET_RADIUS
+                } else {
+                    Touch::MENU_RADIUS
+                }))
                 .overflow_hidden()
-                .bg(paint(view.phone.colors.menu, 1.0))
+                .bg(paint(view.phone.colors.menu, if sheet.is_some() { 0.97 } else { 1.0 }))
                 .shadow_lg()
                 .flex()
                 .flex_col()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(measure(cx.entity()))
+                .children(heading)
                 .child(card)
                 .map(|card| {
                     if !view.phone.motion {
@@ -172,92 +261,131 @@ fn measure(view: gpui::Entity<ChromeView>) -> impl IntoElement {
 
 /// Every terminal open, by host, the one in front checked, then a new one.
 fn title_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Section> {
-    let ink = view.ink(cx);
     let mut sections: Vec<Section> = view
         .phone
         .groups
         .iter()
-        .enumerate()
-        .map(|(group_at, group)| {
+        .map(|group| {
             let rows = group
                 .terminals
                 .iter()
-                .enumerate()
-                .map(|(at, choice)| {
-                    let check = choice.current.then(|| {
-                        glyph_in(
-                            view,
-                            "checkmark",
-                            Some(Icon::Check),
-                            "✓",
-                            Style::Caption,
-                            ink.text,
-                            ink.text_alpha,
-                        )
-                    });
-                    let (key, current) = (choice.key, choice.current);
-                    let id = format!("phone-terminal-{group_at}-{at}");
-                    row(id, &choice.title, ink.text, cx, move |this, cx| {
-                        if current {
-                            this.phone.menu = None;
-                            cx.notify();
-                        } else {
-                            this.choose(ChromeEvent::ShowTerminal(key), cx);
-                        }
-                    })
-                    .children(check)
-                    .into_any_element()
-                })
+                .map(|choice| super::terminal_row(view, choice, None, cx))
                 .collect();
             (Some(group.host.clone()), rows)
         })
         .collect();
-    if let Some(command) = view.phone.new_terminal.clone() {
-        let plus =
-            glyph_in(view, "plus", Some(Icon::Plus), "+", Style::Caption, ink.text, ink.text_alpha);
-        sections.push((None, vec![command_row(view, &command, Some(plus), cx)]));
+    let ink = view.ink(cx);
+    let actions: Vec<_> = view
+        .phone
+        .commands
+        .iter()
+        .flatten()
+        .filter(|command| command.enabled && command.id != "find")
+        .map(|command| {
+            let id = command.id;
+            row(
+                format!("phone-command-{id}"),
+                &command.title,
+                if command.destructive { ink.danger } else { ink.text },
+                cx,
+                move |this, cx| this.choose(ChromeEvent::Command(id), cx),
+            )
+            .into_any_element()
+        })
+        .collect();
+    if !actions.is_empty() {
+        sections.push((None, actions));
+    }
+    if let Some(command) = view.phone.new_terminal.as_ref().filter(|command| command.enabled) {
+        let id = command.id;
+        let new =
+            row(format!("phone-command-{id}"), &command.title, 0xFFFFFF, cx, move |this, cx| {
+                this.choose(ChromeEvent::Command(id), cx);
+            })
+            .mx(px(10.0))
+            .my(px(12.0))
+            .h(px(52.0))
+            .rounded_full()
+            .bg(paint(view.ink(cx).accent, 1.0))
+            .text_center()
+            .font_weight(gpui::FontWeight::SEMIBOLD);
+        sections.push((None, vec![new.into_any_element()]));
     }
     sections
 }
 
-/// The ⋯ menu: the plugins the bar has no room for, under their names,
-/// then what the host gave, in its sections.
+/// A single column aligned with the Tools button. Labels remain available
+/// to VoiceOver. Omit actions that are unavailable on the current session.
 fn command_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Section> {
     let ink = view.ink(cx);
-    let plugins: Vec<gpui::AnyElement> = view
-        .accessories
-        .iter()
-        .enumerate()
-        .filter(|(_, button)| !button.status_meter && !button.hidden && !button.shell)
-        .map(|(index, button)| {
-            let mark =
-                glyph_in(view, &button.symbol, None, "", Style::Caption, ink.text, ink.text_alpha);
-            row(
-                format!("phone-plugin-{index}"),
-                &capitalised(&button.name),
-                ink.text,
-                cx,
-                move |this, cx| {
-                    this.choose(ChromeEvent::Accessory(index), cx);
-                },
-            )
-            .child(mark)
+    let tool = |id: String, label: &str, symbol: &str, color: u32, event: ChromeEvent| {
+        div()
+            .id(gpui::ElementId::Name(id.clone().into()))
+            .debug_selector(move || id)
+            .role(gpui::Role::MenuItem)
+            .aria_label(label.to_owned())
+            .flex_none()
+            .size(px(Touch::TARGET))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .active(move |style| style.bg(paint(ink.text, Touch::PRESSED)))
+            .child(super::glyph(view, symbol, Icon::named(symbol), "◇", color, 1.0))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.choose(event.clone(), cx);
+            }))
             .into_any_element()
+    };
+    let mut buttons: Vec<_> =
+        view.accessories.iter().enumerate().filter(|(_, b)| !b.hidden && !b.status_meter).collect();
+    // The shell picker stays first. Keep original indices for host dispatch.
+    buttons.sort_by(|(_, a), (_, b)| b.shell.cmp(&a.shell).then_with(|| a.name.cmp(&b.name)));
+    let plugins = buttons
+        .into_iter()
+        .map(|(i, b)| {
+            tool(
+                format!("phone-plugin-{i}"),
+                &b.name,
+                &b.symbol,
+                ink.text,
+                ChromeEvent::Accessory(i),
+            )
         })
-        .collect();
-    let commands = view.phone.commands.iter().map(|section| {
-        let rows = section
-            .iter()
-            .map(|command| {
-                let mark = command.destructive.then(|| {
-                    glyph_in(view, "xmark", Some(Icon::Close), "✕", Style::Caption, ink.danger, 1.0)
-                });
-                command_row(view, command, mark, cx)
-            })
-            .collect();
-        (None, rows)
-    });
-    (!plugins.is_empty()).then_some((None, plugins)).into_iter().chain(commands).collect()
+        .collect::<Vec<_>>();
+    let mut actions = Vec::new();
+    for command in view
+        .phone
+        .commands
+        .iter()
+        .flatten()
+        .filter(|c| c.id == "find")
+        .chain(&view.phone.new_terminal)
+        .filter(|c| c.enabled)
+    {
+        let symbol = if command.id == "find" { "magnifyingglass" } else { "plus" };
+        let row = tool(
+            format!("phone-command-{}", command.id),
+            &command.title,
+            symbol,
+            ink.text,
+            ChromeEvent::Command(command.id),
+        );
+        actions.push(row);
+    }
+    let settings = vec![tool(
+        "phone-tools-settings".into(),
+        "Settings",
+        "gearshape",
+        ink.text,
+        ChromeEvent::Settings,
+    )];
+    [plugins, actions, settings]
+        .into_iter()
+        .filter(|rows| !rows.is_empty())
+        .map(|rows| (None, rows))
+        .collect()
 }
 
 /// A host pressed and held: connect, its identity, edit it, delete it —
@@ -318,6 +446,8 @@ fn terminal_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Sec
                             this.choose(ChromeEvent::TerminalMenu(pick), cx);
                         }
                     })
+                    .h(px(56.0))
+                    .flex_row_reverse()
                     .children(mark);
                     if enabled {
                         row.into_any_element()
@@ -329,38 +459,6 @@ fn terminal_sections(view: &ChromeView, cx: &mut Context<ChromeView>) -> Vec<Sec
             (None, rows)
         })
         .collect()
-}
-
-/// A plugin's name as a menu item's title, each word capitalised.
-fn capitalised(name: &str) -> String {
-    name.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<String>>()
-        .join(" ")
-}
-
-fn command_row(
-    view: &ChromeView,
-    command: &PhoneCommand,
-    mark: Option<gpui::AnyElement>,
-    cx: &mut Context<ChromeView>,
-) -> gpui::AnyElement {
-    let ink = view.ink(cx);
-    let color = if command.destructive { ink.danger } else { ink.text };
-    let (id, enabled) = (command.id, command.enabled);
-    let row = row(format!("phone-command-{id}"), &command.title, color, cx, move |this, cx| {
-        if enabled {
-            this.choose(ChromeEvent::Command(id), cx);
-        }
-    })
-    .children(mark);
-    if enabled { row.into_any_element() } else { row.opacity(Touch::DIMMED).into_any_element() }
 }
 
 /// A menu row named `id`, which a test finds it by.

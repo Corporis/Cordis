@@ -44,7 +44,7 @@ back to the host.
 
 ## Verification
 
-The commands are in [CLAUDE.md](../CLAUDE.md#working-here).
+The commands are in [commit checks](commit-checks.md) and the [README](../README.md#building).
 
 Manual checks: remap and restore each shortcut; zoom without inserting a stray
 character at the prompt; copy forward and backward selections including CJK and

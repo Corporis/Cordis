@@ -27,11 +27,11 @@ pub(super) struct DraggedChip {
 }
 
 impl Render for DraggedChip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .w(px(GHOST.0))
             .h(px(GHOST.1))
-            .rounded(px(Chrome::ROW_RADIUS))
+            .rounded(px(crate::tokens(cx).chrome.radius.row))
             .bg(paint(self.accent, GHOST_OPACITY))
     }
 }

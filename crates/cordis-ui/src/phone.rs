@@ -89,17 +89,19 @@ pub enum BarKey {
 }
 
 impl BarKey {
-    /// The row, the keyboard key last.
+    /// The row, the keyboard key last. Tab beside Esc: after Esc it is the
+    /// key a shell is given most — completion — and a phone's own
+    /// keyboard has neither.
     pub const ROW: [Self; 14] = [
         Self::Escape,
+        Self::Tab,
         Self::Control,
         Self::Option,
-        Self::Tab,
-        Self::BackTab,
         Self::Left,
         Self::Down,
         Self::Up,
         Self::Right,
+        Self::BackTab,
         Self::Pipe,
         Self::Tilde,
         Self::Slash,
@@ -165,6 +167,7 @@ impl BarKey {
     /// The symbol drawn instead of the label, for the arrows and the keyboard.
     pub fn symbol(self) -> Option<&'static str> {
         Some(match self {
+            Self::Tab => "arrow.right.to.line",
             Self::Left => "arrow.left",
             Self::Down => "arrow.down",
             Self::Up => "arrow.up",
@@ -232,26 +235,42 @@ pub struct Touch;
 
 impl Touch {
     /// The navigation bar under the status bar.
-    pub const NAV_BAR: f32 = 44.0;
+    pub const NAV_BAR: f32 = 56.0;
+    pub const NAV_MARGIN: f32 = 12.0;
     /// The smallest target a finger is given.
     pub const TARGET: f32 = 44.0;
     /// The large title the host list opens with.
     pub const LARGE_TITLE: f32 = 52.0;
     /// The search field under the large title, and the gap around it.
-    pub const SEARCH: f32 = 36.0;
-    pub const SEARCH_GAP: f32 = 8.0;
+    pub const SEARCH: f32 = 56.0;
+    pub const SEARCH_GAP: f32 = 12.0;
+    pub const DOCK_MARGIN: f32 = 20.0;
+    pub const KEY_INSET: f32 = 12.0;
+    pub const SHEET_RADIUS: f32 = 34.0;
+    pub const SHEET_MARGIN: f32 = 10.0;
     /// A host's row: a tile, its name and its address.
-    pub const HOST_ROW: f32 = 60.0;
-    pub const HOST_TILE: f32 = 32.0;
+    pub const HOST_ROW: f32 = 74.0;
+    pub const HOST_TILE: f32 = 20.0;
+    /// A list row of one line, and a row's detail under its title.
+    pub const ROW: f32 = 52.0;
+    pub const DETAIL: f32 = 14.0;
+    /// A section's quiet name over its card, the gap under it, and the
+    /// gap above a section.
+    pub const SECTION_HEADER: f32 = 15.0;
+    pub const SECTION_HEADER_GAP: f32 = 10.0;
+    pub const SECTION_GAP: f32 = 18.0;
+    /// What the home indicator takes at the screen's foot, where the
+    /// system has not said.
+    pub const HOME_INDICATOR: f32 = 34.0;
     /// The margin of an inset grouped list, and its corners.
     pub const MARGIN: f32 = 16.0;
-    pub const CARD_RADIUS: f32 = 12.0;
+    pub const CARD_RADIUS: f32 = 24.0;
     /// The key bar's row and the gap around its keys.
-    pub const KEY_BAR: f32 = 44.0;
-    pub const KEY_GAP: f32 = 6.0;
+    pub const KEY_BAR: f32 = 60.0;
+    pub const KEY_GAP: f32 = 1.0;
     /// The narrowest a bar key gets before the row scrolls instead.
     pub const KEY_MIN: f32 = 38.0;
-    pub const KEY_RADIUS: f32 = 6.0;
+    pub const KEY_RADIUS: f32 = 22.0;
     /// A pull-down menu.
     pub const MENU_WIDTH: f32 = 250.0;
     pub const MENU_ROW: f32 = 44.0;
@@ -263,7 +282,7 @@ impl Touch {
     pub const LARGE: f32 = 34.0;
     pub const CAPTION: f32 = 13.0;
     /// A key's label on the bar.
-    pub const KEY_TEXT: f32 = 13.0;
+    pub const KEY_TEXT: f32 = 15.0;
 
     /// A separator, at half a point, and how much stronger than the
     /// chrome's separator a list's is.
@@ -288,8 +307,8 @@ impl Touch {
     pub const FOOTER_INSET: f32 = 10.0;
     pub const FOOTER_ICON: f32 = 22.0;
     /// The search field's capsule: its inset and corners.
-    pub const SEARCH_INSET: f32 = 8.0;
-    pub const SEARCH_RADIUS: f32 = 10.0;
+    pub const SEARCH_INSET: f32 = 16.0;
+    pub const SEARCH_RADIUS: f32 = 28.0;
     /// A status ribbon on the bar: its width, height and corners.
     pub const RIBBON_WIDTH: f32 = 28.0;
     pub const RIBBON_HEIGHT: f32 = 4.0;
@@ -302,6 +321,18 @@ impl Touch {
     pub const EDIT_MENU_TEXT: f32 = 15.0;
     pub const EDIT_MENU_LIFT: f32 = 6.0;
     pub const EDIT_MENU_MARGIN: f32 = 8.0;
+}
+
+/// Fixed below the host list, above the keyboard or home indicator.
+pub fn host_dock(list: Rect, insets: Insets) -> Rect {
+    let margin = Touch::DOCK_MARGIN;
+    let height = Touch::SEARCH;
+    Rect::new(
+        insets.left + margin,
+        (list.y + list.height - insets.bottom - height - margin).max(list.y),
+        (list.width - insets.left - insets.right - 2.0 * margin).max(height),
+        height,
+    )
 }
 
 /// Lay out a phone's screen. The bars are filled from the window's edges,
@@ -324,31 +355,34 @@ pub(crate) fn layout(width: f32, height: f32, phone: &Phone, plugin: bool) -> Fr
         (width - insets.left - insets.right).max(0.0),
         Touch::NAV_BAR.min(height - insets.top).max(0.0),
     );
-    let lead = Rect::new(inner.x, inner.y, Touch::TARGET, inner.height);
-    let trail = |slot: f32| {
-        Rect::new(
-            inner.x + inner.width - Touch::TARGET * slot,
-            inner.y,
-            Touch::TARGET,
-            inner.height,
-        )
-    };
+    let y = inner.y + (inner.height - Touch::TARGET).max(0.0) / 2.0;
+    let lead = Rect::new(inner.x + Touch::NAV_MARGIN, y, Touch::TARGET, Touch::TARGET);
+    let trail = Rect::new(
+        inner.x + inner.width - Touch::NAV_MARGIN - Touch::TARGET,
+        y,
+        Touch::TARGET,
+        Touch::TARGET,
+    );
     let below = Rect::new(0.0, bar_bottom, width, (height - bar_bottom).max(0.0));
     match phone.screen {
         Screen::Hosts => {
             frame.hits.push((Hit::Settings, lead));
-            frame.hits.push((Hit::AddHost, trail(1.0)));
-            frame.hits.push((Hit::Sync, trail(2.0)));
+            let dock = host_dock(below, insets);
+            frame.hits.push((
+                Hit::AddHost,
+                Rect::new(dock.x + dock.width - dock.height, dock.y, dock.height, dock.height),
+            ));
+            frame.hits.push((Hit::Sync, trail));
             push(&mut frame, Kind::HostList, below);
         }
         Screen::Terminal if plugin => {
-            frame.hits.push((Hit::ClosePlugin, lead));
+            frame.hits.push((Hit::ClosePlugin, trail));
             push(&mut frame, Kind::Plugin, below);
         }
         Screen::Terminal => {
             if !immersive {
                 frame.hits.push((Hit::Back, lead));
-                frame.hits.push((Hit::Commands, trail(1.0)));
+                frame.hits.push((Hit::Commands, trail));
                 let title = Rect::new(
                     inner.x + Touch::TARGET * 2.0,
                     inner.y,
@@ -425,13 +459,13 @@ pub fn bar_moved(order: &[BarKey], key: BarKey, earlier: bool) -> Vec<BarKey> {
 
 pub fn bar_keys(bar: Rect, insets: Insets, order: &[BarKey]) -> BarKeys {
     let gap = Touch::KEY_GAP;
-    let left = insets.left + gap;
-    let usable = (bar.width - insets.left - insets.right - gap * 2.0).max(0.0);
-    let top = bar.y + gap;
-    let height = (Touch::KEY_BAR - gap * 2.0).max(0.0);
+    let left = insets.left + Touch::KEY_INSET;
+    let usable = (bar.width - insets.left - insets.right - Touch::KEY_INSET * 2.0).max(0.0);
+    let top = bar.y + 8.0;
+    let height = Touch::TARGET;
     let count = (order.len() + 1) as f32;
     let fair = ((usable - gap * (count - 1.0)) / count).max(0.0);
-    let width = fair.max(Touch::KEY_MIN);
+    let width = fair.max(((usable - gap * 8.0) / 9.0).clamp(Touch::KEY_MIN, Touch::TARGET));
     let keyboard = Rect::new(left + usable - width, top, width, height);
     let strip = Rect::new(left, bar.y, (usable - width - gap).max(0.0), Touch::KEY_BAR);
     let keys = order
@@ -541,7 +575,7 @@ mod tests {
         assert_eq!(list.y, bar.height);
         assert_eq!(frame.region(Kind::Terminal), None);
         assert_eq!(frame.hit_test(20.0, 80.0), Some(Hit::Settings));
-        assert_eq!(frame.hit_test(380.0, 80.0), Some(Hit::AddHost));
+        assert_eq!(frame.hit_test(354.0, 792.0), Some(Hit::AddHost));
         // The status bar is the system's: nothing there is a control.
         assert_eq!(frame.hit_test(20.0, 30.0), None);
     }
@@ -587,7 +621,11 @@ mod tests {
         );
         let terminal = frame.region(Kind::Terminal).unwrap();
         assert_eq!((terminal.x, terminal.width), (62.0, 874.0 - 124.0));
-        assert_eq!(frame.hit_test(70.0, 20.0), Some(Hit::Back));
+        assert_eq!(frame.hit_test(70.0, 20.0), None);
+        assert_eq!(
+            frame.hit_test(62.0 + Touch::NAV_MARGIN + Touch::TARGET / 2.0, 20.0),
+            Some(Hit::Back)
+        );
     }
 
     #[test]
@@ -623,14 +661,14 @@ mod tests {
         assert_eq!(plugin.y, frame.region(Kind::NavBar).unwrap().height);
         assert_eq!(frame.region(Kind::Terminal), None);
         assert_eq!(frame.region(Kind::KeyBar), None);
-        assert_eq!(frame.hit_test(20.0, 80.0), Some(Hit::ClosePlugin));
+        assert_eq!(frame.hit_test(380.0, 80.0), Some(Hit::ClosePlugin));
     }
 
     #[test]
-    fn the_host_list_bar_holds_sync_beside_add() {
+    fn sync_stays_in_the_bar_while_add_moves_above_the_home_indicator() {
         let frame = portrait(Screen::Hosts);
-        assert_eq!(frame.hit_test(380.0, 80.0), Some(Hit::AddHost));
-        assert_eq!(frame.hit_test(340.0, 80.0), Some(Hit::Sync));
+        assert_eq!(frame.hit_test(354.0, 792.0), Some(Hit::AddHost));
+        assert_eq!(frame.hit_test(380.0, 80.0), Some(Hit::Sync));
     }
 
     #[test]

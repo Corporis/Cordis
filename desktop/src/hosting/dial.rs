@@ -287,6 +287,13 @@ impl Desktop {
             && let Some(typed) = dialled.typed
         {
             self.refused.accepted(&host, &typed);
+            #[cfg(target_os = "macos")]
+            if host.is_this_mac() {
+                self.offer_this_mac_key(id, cx);
+            } else {
+                self.offer_password(host.clone(), typed, cx);
+            }
+            #[cfg(not(target_os = "macos"))]
             self.offer_password(host.clone(), typed, cx);
         }
         self.connect_terminals(followers, host, window, cx);
@@ -347,6 +354,13 @@ async fn recover(
 async fn settle(failure: &Failure, dial: &Dial, asker: &Asker, keeps_screen: bool) -> Settle {
     if failure.declined {
         return Settle::Stop;
+    }
+    #[cfg(target_os = "macos")]
+    if failure.remote_login {
+        return match crate::remote_login::guide(asker).await {
+            true => Settle::Retry(dial.password.clone()),
+            false => Settle::Stop,
+        };
     }
     let name = dial.host.display_name();
     let mut reason = failure.reason.clone();

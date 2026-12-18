@@ -110,8 +110,26 @@ fn quoted(text: &str) -> String {
 /// meanwhile, means no reader sees half a file.
 pub fn script(authorization: &Authorization, remove: bool) -> Result<String, String> {
     let line = format!("{} cordis:{}", key_material(&authorization.public_key)?, authorization.id);
-    let append = if remove { ":" } else { "printf '%s\\n' \"$line\" >> \"$tmp\"" };
-    Ok(format!(
+    Ok(edit_script(&line, !remove, None))
+}
+
+/// The comment This Mac's key carries, which the next one replaces.
+const THIS_MAC_TAG: &str = "cordis:this-mac";
+
+/// This Mac's key put in its own `authorized_keys`, in place of the one
+/// before it: let in from this Mac's loopback only (`from=`), so the key
+/// is no way in from anywhere else (Decisions/0039).
+pub fn this_mac_script(public_key: &str) -> Result<String, String> {
+    let line = format!(r#"from="127.0.0.1,::1" {} {THIS_MAC_TAG}"#, key_material(public_key)?);
+    Ok(edit_script(&line, true, Some(THIS_MAC_TAG)))
+}
+
+/// `line` taken out of `authorized_keys`, with every line whose comment is
+/// `replacing`, and added again when `append`.
+fn edit_script(line: &str, append: bool, replacing: Option<&str>) -> String {
+    let append = if append { "printf '%s\\n' \"$line\" >> \"$tmp\"" } else { ":" };
+    let replacing = quoted(replacing.unwrap_or_default());
+    format!(
         r#"set -eu
 umask 077
 d="$HOME/.ssh"
@@ -130,7 +148,8 @@ original=$(mktemp "$d/.cordis-original.XXXXXXXX")
 existed=0
 if test -f "$f"; then cat "$f" > "$original"; existed=1; fi
 line={}
-awk -v wanted="$line" '$0 != wanted {{ print }}' "$original" > "$tmp"
+replacing={replacing}
+awk -v wanted="$line" -v tag="$replacing" '$0 != wanted && (tag == "" || $NF != tag) {{ print }}' "$original" > "$tmp"
 {append}
 if test "$existed" = 1; then cmp -s "$f" "$original" || exit 72; else test ! -e "$f" || exit 72; fi
 chmod 700 "$d"
@@ -138,8 +157,8 @@ chmod 600 "$tmp"
 mv "$tmp" "$f"
 tmp=''
 "#,
-        quoted(&line)
-    ))
+        quoted(line)
+    )
 }
 
 /// Why a script that ran did not succeed, for the person to act on.
@@ -226,7 +245,46 @@ mod tests {
         assert!(!remove.contains("printf"));
         authorization.public_key = "ssh-ed25519 $(reboot)".into();
         assert!(script(&authorization, false).is_err());
+        assert!(add.contains("replacing=''"), "a device's key replaces nothing");
         assert_eq!(quoted("it's"), r"'it'\''s'");
+    }
+
+    /// This Mac's key is let in from loopback only, and the one before it
+    /// goes; nothing else in the file is touched.
+    #[test]
+    fn this_mac_s_key_is_loopback_only_and_replaces_the_last() {
+        let script = this_mac_script(&format!("{KEY} cordis-old")).unwrap();
+        assert!(script.contains(&format!(r#"line='from="127.0.0.1,::1" {KEY} cordis:this-mac'"#)));
+        assert!(script.contains("replacing='cordis:this-mac'"));
+        assert!(script.contains(r#"printf '%s\n' "$line" >> "$tmp""#));
+        assert!(this_mac_script("ssh-ed25519 $(reboot)").is_err());
+    }
+
+    /// The script itself, run on a scratch home: the old This Mac line
+    /// goes, the person's own lines stay, the new one is added once.
+    #[cfg(unix)]
+    #[test]
+    fn this_mac_s_script_runs_as_it_says() {
+        let home = scratch("this-mac-keys").parent().unwrap().join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        let theirs = "ssh-ed25519 AAAAtheirs ada@laptop";
+        let old = format!(r#"from="127.0.0.1,::1" {KEY} cordis:this-mac"#);
+        std::fs::write(home.join(".ssh/authorized_keys"), format!("{theirs}\n{old}\n")).unwrap();
+        let key = crate::library::keygen::generate("x").unwrap().public;
+        let run = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(this_mac_script(&key).unwrap())
+            .env("HOME", &home)
+            .status()
+            .unwrap();
+        assert!(run.success());
+        let kept = std::fs::read_to_string(home.join(".ssh/authorized_keys")).unwrap();
+        let lines: Vec<&str> = kept.lines().collect();
+        assert_eq!(lines.len(), 2, "{kept}");
+        assert_eq!(lines[0], theirs);
+        assert!(lines[1].starts_with(r#"from="127.0.0.1,::1" ecdsa-sha2-nistp256 "#));
+        assert!(lines[1].ends_with(" cordis:this-mac"));
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
     }
 
     #[test]

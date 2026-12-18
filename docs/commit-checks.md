@@ -1,23 +1,23 @@
 # Commit and CI gates
 
-Install once per clone with `python scripts/install-hooks.py`. The installer
-records the interpreter in local Git configuration and enables `.githooks`.
-The pinned YAML parser is installed into ignored `.check-deps`, rather than
-changing the global Python environment. CI installs the same requirements.
-`git commit` then runs `scripts/check.py --staged`; a missing tool or any failed
-command blocks the commit. The hook does not fix files, retry failures or stash
-your work. Stage all source changes first: partial staging and untracked files
-are rejected, so the compiled source matches the index. Ignored build outputs
-are allowed. The staged tree hash and index are checked again after validation;
-changes staged during a long test run invalidate the result.
+Install once per clone with `prek install` ([prek](https://prek.j178.dev)).
+The hooks are in `.pre-commit-config.yaml`: YAML, TOML and merge-conflict
+checks, then `scripts/check.py --staged`, which runs in a Python environment
+prek makes. A missing tool or any failed command blocks the commit. The hooks
+fix no file and retry nothing. prek sets unstaged changes aside while the hooks
+run and puts them back after, so the compiled source matches the index: do not
+edit the tree during a commit. Untracked files are rejected. Ignored build
+outputs are allowed. The staged tree hash and index are checked again after
+validation; changes staged during a long test run invalidate the result.
 
 Run `python scripts/check.py` manually to validate the working tree. This can
 take several minutes because it runs builds and tests.
 
 **One definition of every check.** `check.py` has one function per job —
 `linux`, `apple`, `desktop`, `gpui-release`, `fuzz` — and a workflow job is
-setup steps and a single `python scripts/check.py --job <name>`, nothing else; `test-check.py` fails
-if a workflow runs anything outside the gate, or runs other than `CI_JOBS`.
+setup steps and prek, which runs the commit's hooks, nothing else;
+`test-check.py` fails if a workflow runs anything outside them, or runs other
+than `CI_JOBS`.
 
 **The machines here do the work; CI is one job.** A commit on a Mac runs
 `linux`: source checks, `cargo fmt`, Clippy, and `cargo test`. Before a
@@ -52,15 +52,14 @@ Rust and Python.
 
 The `apple` job refuses an Xcode other than the one `.xcode-version` names,
 then runs the Apple services' tests (`swift test --package-path apple`). No
-test there reaches the system keychain. The installer regression invokes
-the real installer in a disposable repository and verifies that a failing
+test there reaches the system keychain. The installation regression runs
+`prek install` in a disposable repository and verifies that a failing
 checker prevents an actual commit.
 
 Hook files alone do not enable a hook. Verify installation with
-`git config --show-origin --get core.hooksPath` (expected `.githooks`) and
-`git config --get cordis.python` (expected the installed Python interpreter).
-Rerun the installer if either setting is absent; Git does not transfer local
-hook configuration when cloning a repository.
+`prek run --dry-run` and the presence of `.git/hooks/pre-commit`; Git does not
+transfer hooks when cloning a repository. `core.hooksPath` must be unset, or
+Git looks for hooks elsewhere.
 
 A Linux commit runs the same `linux` job, which needs CJK fonts for the
 shaping tests. The fuzz job replays stored regressions, then runs every

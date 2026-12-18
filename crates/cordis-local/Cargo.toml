@@ -16,8 +16,10 @@ thiserror = { workspace = true }
 # into that slice at all. A runtime check would still compile the types in.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 portable-pty = { workspace = true }
+# What `portable-pty` returns its errors as; stops here (spec §8).
+anyhow = "1"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]

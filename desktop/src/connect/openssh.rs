@@ -24,7 +24,7 @@ use crate::askpass_server::{self, Answers};
 /// for the same alias may have been started with a different route.
 pub(super) async fn dial(login: &Login) -> Result<Dialled, Failure> {
     let ssh = reach(&login.host).await;
-    if ssh.master_running().await {
+    if ssh.master_usable().await {
         return attach(ssh, login.history.clone(), None).await;
     }
     log_in(login, ssh)
@@ -60,8 +60,30 @@ async fn reach(host: &Host) -> SshClient {
         "-o".into(),
         "ProxyJump=none".into(),
     ]);
-    let chosen = plan::with_own_socket(chosen);
+    let chosen = match own_socket() {
+        Some(stem) => plan::with_own_socket(chosen, &stem),
+        None => chosen,
+    };
     SshClient::new(chosen.target).args(chosen.args)
+}
+
+/// Where this app's masters keep their sockets, its folder made: `None`
+/// leaves the configuration's ControlPath, said in the log.
+fn own_socket() -> Option<std::path::PathBuf> {
+    let Some(stem) = plan::own_socket_stem() else {
+        eprintln!("cordis: no home folder for this app's sockets; the configuration's are used");
+        return None;
+    };
+    let folder = plan::socket_folder(&stem)?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    if let Err(error) = builder.create(folder) {
+        eprintln!("cordis: the socket folder {} cannot be made: {error}", folder.display());
+        return None;
+    }
+    Some(stem)
 }
 
 /// Whether the host's label is a configuration alias for this very host.
@@ -113,6 +135,7 @@ async fn log_in(request: &Login, ssh: SshClient) -> Option<Result<Dialled, Failu
         code: code_source(host),
         verified: Arc::new(Mutex::new(None)),
         place: host.display_name(),
+        account: host.is_this_mac().then(|| login::this_mac_password(&host.username)),
         state: Mutex::new(Rounds::default()),
     });
     let questions = Arc::new(Questions {
@@ -133,6 +156,7 @@ async fn log_in(request: &Login, ssh: SshClient) -> Option<Result<Dialled, Failu
             reason: login::describe(&error, &[]),
             declined: questions.declined.load(Ordering::Relaxed),
             sign_in: None,
+            remote_login: false,
         }),
     })
 }

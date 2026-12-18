@@ -77,6 +77,28 @@ pub fn load(dir: &Path) -> Vec<Arc<dyn Package>> {
         .collect()
 }
 
+/// One published copy of a package's directory. An install or update
+/// publishes a whole new directory under the package's name, so a copy
+/// another process published differs from the one read before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InstalledCopy {
+    made: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+pub(crate) fn installed_copy(path: &Path) -> Option<InstalledCopy> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    Some(InstalledCopy {
+        made: metadata.created().ok(),
+        #[cfg(unix)]
+        inode: {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(), metadata.ino())
+        },
+    })
+}
+
 /// The installed copy of `id`, read from disk again: what Reload binds after
 /// the package's files were replaced outside the app (`--update-plugin`).
 pub fn reopen(dir: &Path, id: &str) -> Result<Arc<dyn Package>, &'static str> {
@@ -141,6 +163,13 @@ mod tests {
         let renamed = sample_manifest("").replace("\"Jobs\"", "\"Jobs Again\"");
         write_package(&plugins.join(&id), &renamed, "<p>second</p>");
         assert_eq!(reopen(&plugins, &id).unwrap().metadata().name, "Jobs Again");
+        // What was read before the files changed knows it was replaced, as
+        // an update another process publishes replaces it.
+        let read = reopen(&plugins, &id).unwrap();
+        assert!(!read.replaced_on_disk());
+        super::super::update(&id, &source, &plugins).unwrap();
+        assert!(read.replaced_on_disk());
+        assert!(!reopen(&plugins, &id).unwrap().replaced_on_disk());
         assert_eq!(reopen(&plugins, "dev.example.missing").err(), Some("not installed"));
         let _ = std::fs::remove_dir_all(&root);
     }

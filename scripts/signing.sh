@@ -215,6 +215,7 @@ signing_entitlements() {
     <array><string>$CORDIS_CLOUD_CONTAINER</string></array>
     <key>com.apple.developer.icloud-services</key>
     <array><string>CloudKit</string></array>
+    <key>com.apple.developer.ubiquity-kvstore-identifier</key><string>$team.$CORDIS_BUNDLE_ID</string>
     $autofill
 $sandbox
     <key>$debug</key><true/>

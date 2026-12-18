@@ -267,6 +267,28 @@ impl Desktop {
         cx.notify();
     }
 
+    /// Packages another process published a newer copy of (`--update-plugin`,
+    /// a developer's script), read again and rebound as Reload does. What
+    /// will not read is said in the log; the copy running stays.
+    pub(crate) fn reload_replaced_packages(&mut self, cx: &mut Context<Self>) {
+        let replaced: Vec<String> = self
+            .plugins
+            .registry
+            .packages()
+            .filter(|package| package.replaced_on_disk())
+            .map(|package| package.metadata().id)
+            .collect();
+        let Some(root) = cordis_desktop_core::web_plugins::directory() else { return };
+        for id in replaced {
+            let reread = cordis_desktop_core::web_plugins::reopen(&root, &id)
+                .map_err(str::to_owned)
+                .and_then(|package| self.replace_plugin(package, cx));
+            if let Err(error) = reread {
+                eprintln!("cordis-desktop: plugins: {id}: not reloaded: {error}");
+            }
+        }
+    }
+
     /// Rebinds an updated web package without changing its switch or
     /// strings; its grants become what it now declares. Those are saved
     /// before anything stops, so a refusal leaves the old one running.

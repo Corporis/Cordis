@@ -1,9 +1,0 @@
-#!/bin/sh
-set -eu
-root=$(git rev-parse --show-toplevel)
-python=$(git config --get cordis.python || true)
-if [ -z "$python" ]; then
-  echo 'Install hooks first: python scripts/install-hooks.py' >&2
-  exit 1
-fi
-exec "$python" "$root/scripts/check.py" --staged

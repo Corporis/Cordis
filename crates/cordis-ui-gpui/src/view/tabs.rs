@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Element, ElementId, FocusHandle, FontWeight,
@@ -10,11 +11,132 @@ use gpui::{
 };
 
 use super::drag::{chip_source, draggable_chip};
-use super::tab_shape::{Opening, selected_tab};
+use super::tab_shape::{Opening, SelectedTabFill, Shape, selected_tab};
 use super::{ChromeEvent, ChromeView};
 use crate::icons::{Icon, Style, icon, named_symbol};
 use crate::paint::{HOVER_OPACITY, TITLE_LINE, hit, paint, rule, tip};
 use cordis_ui::{Chrome, Meter, MeterTone, Placement, Rect, Tab};
+
+const SWITCH_MS: u64 = 160;
+const INSERT_MS: u64 = 180;
+const REMOVE_MS: u64 = 130;
+
+/// Keep the last painted outline so a second switch can interrupt the first.
+#[derive(Default)]
+pub(super) struct TabMotion {
+    order: Vec<u64>,
+    selected: Option<usize>,
+    last: Rc<Cell<Option<Shape>>>,
+    slide: Option<(Shape, Instant)>,
+    resize: Option<(usize, Resize, Instant)>,
+    hover: Vec<Hover>,
+    now: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+enum Resize {
+    Insert,
+    Remove(f32),
+}
+
+#[derive(Default)]
+struct Hover {
+    inside: bool,
+    opacity: f32,
+    start: Option<(f32, Instant)>,
+}
+
+fn progress(start: Instant, now: Instant, ms: u64) -> f32 {
+    let fraction = now.duration_since(start).div_duration_f32(Duration::from_millis(ms));
+    gpui::ease_out_quint()(fraction.min(1.0))
+}
+
+impl super::TabScroll {
+    /// Pane identities survive renames and distinguish shells with identical titles.
+    pub fn set_order(&mut self, order: Vec<u64>) {
+        let old = &self.motion.order;
+        if old == &order {
+            return;
+        }
+        let index = old.iter().zip(&order).take_while(|(a, b)| a == b).count();
+        let resize = if old.is_empty() || order.is_empty() {
+            None
+        } else if old.len() + 1 == order.len() && old[index..] == order[index + 1..] {
+            Some(Resize::Insert)
+        } else if order.len() + 1 == old.len() && old[index + 1..] == order[index..] {
+            self.handle.bounds_for_item(index).map(|b| Resize::Remove(b.size.width.into()))
+        } else {
+            None
+        };
+        self.motion.resize = resize.map(|kind| (index, kind, Instant::now()));
+        self.motion.order = order;
+        self.motion.slide = None;
+        self.motion.last.set(None);
+    }
+}
+
+impl TabMotion {
+    pub(super) fn advance(
+        &mut self,
+        selected: Option<usize>,
+        count: usize,
+        animate: bool,
+        now: Instant,
+    ) -> bool {
+        self.now = Some(now);
+        if !animate {
+            self.slide = None;
+            self.resize = None;
+            self.last.set(None);
+        } else if self.selected != selected {
+            self.slide = self
+                .last
+                .get()
+                .filter(|_| selected.is_some() && self.resize.is_none())
+                .map(|shape| (shape, now));
+        }
+        self.selected = selected;
+        self.slide = self
+            .slide
+            .filter(|(_, start)| now.duration_since(*start) < Duration::from_millis(SWITCH_MS));
+        self.resize = self.resize.filter(|(_, kind, start)| {
+            now.duration_since(*start)
+                < Duration::from_millis(match kind {
+                    Resize::Insert => INSERT_MS,
+                    Resize::Remove(_) => REMOVE_MS,
+                })
+        });
+        self.hover.resize_with(count, Hover::default);
+        let mut moving = self.slide.is_some() || self.resize.is_some();
+        for hover in &mut self.hover {
+            if let Some((from, start)) = hover.start {
+                let t = if animate {
+                    progress(start, now, if hover.inside { 90 } else { 100 })
+                } else {
+                    1.0
+                };
+                hover.opacity = from + (f32::from(hover.inside) - from) * t;
+                if t >= 1.0 {
+                    hover.start = None;
+                } else {
+                    moving = true;
+                }
+            }
+        }
+        moving
+    }
+
+    pub(super) fn inserting(&self) -> bool {
+        matches!(self.resize, Some((_, Resize::Insert, _)))
+    }
+
+    pub(super) fn opening(&self) -> Opening {
+        Opening::new(
+            self.last.clone(),
+            self.slide.map(|(shape, start)| (shape, progress(start, self.now.unwrap(), SWITCH_MS))),
+        )
+    }
+}
 
 pub(super) struct TabKeyboard {
     pub(super) index: usize,
@@ -142,9 +264,18 @@ pub(super) fn tab_row(
         .track_scroll(&view.tab_scroll.handle)
         .children(chips);
     let strip = keyboard_tabs(strip, view, true, cx);
-    div().relative().flex().min_w(px(0.0)).child(opening.strip_probe()).child(strip).children(
-        view.workspace.caption_buttons.then(|| overflow_probe(view, Placement::Horizontal, cx)),
-    )
+    div()
+        .relative()
+        .flex()
+        .min_w(px(0.0))
+        .child(opening.strip_probe(
+            view.selected_tab_fill(cx),
+            paint(view.ink(cx).separator, view.ink(cx).separator_alpha),
+        ))
+        .child(strip)
+        .children(
+            view.workspace.caption_buttons.then(|| overflow_probe(view, Placement::Horizontal, cx)),
+        )
 }
 
 /// Reads the scroll limits after the strip or column has been laid out.
@@ -238,14 +369,49 @@ pub(super) fn chips(
     span: f32,
     opening: Option<&Opening>,
     cx: &mut Context<ChromeView>,
-) -> Vec<gpui::Div> {
+) -> Vec<AnyElement> {
     let count = view.tabs.len();
     let mut chips = Vec::with_capacity(count);
     for index in 0..count {
         let tab = view.tabs[index].clone();
         let ground = opening.and_then(|opening| panel_ground(view, &tab, index, opening, cx));
         let chip = chip(view, &tab, index, horizontal, span, ground, cx);
-        chips.push(draggable_chip(chip, index, horizontal, view, cx));
+        let mut chip = draggable_chip(chip, index, horizontal, view, cx);
+        if !horizontal {
+            chips.push(chip.into_any_element());
+            continue;
+        }
+        let motion = &view.tab_scroll.motion;
+        if let Some((at, kind, start)) = motion.resize {
+            let now = motion.now.unwrap();
+            match kind {
+                Resize::Insert if index == at => {
+                    let t = progress(start, now, INSERT_MS);
+                    chip = chip
+                        .min_w(px(Chrome::TAB_MIN_WIDTH * t))
+                        .max_w(px(Chrome::TAB_MAX_WIDTH * t))
+                        .overflow_hidden()
+                        .opacity(t);
+                }
+                // A shrinking margin leaves scroll indices and drop targets intact.
+                Resize::Remove(width) if index == at || (at == count && index + 1 == count) => {
+                    let gap = px(width * (1.0 - progress(start, now, REMOVE_MS)));
+                    chip = if index == at { chip.ml(gap) } else { chip.mr(gap) };
+                }
+                _ => {}
+            }
+        }
+        chips.push(
+            chip.id(("chip-hover", index))
+                .on_hover(cx.listener(move |view, inside: &bool, _, cx| {
+                    if let Some(hover) = view.tab_scroll.motion.hover.get_mut(index) {
+                        hover.inside = *inside;
+                        hover.start = Some((hover.opacity, Instant::now()));
+                        cx.notify();
+                    }
+                }))
+                .into_any_element(),
+        );
     }
     chips
 }
@@ -264,9 +430,27 @@ fn panel_ground(
     let ink = view.ink(cx);
     let line = paint(ink.separator, ink.separator_alpha);
     if tab.selected {
-        return Some(selected_tab(opening, view.selected_tab_fill(cx), line).into_any_element());
+        return Some(
+            selected_tab(
+                opening,
+                matches!(view.selected_tab_fill(cx), SelectedTabFill::Backdrop(_)),
+            )
+            .into_any_element(),
+        );
     }
-    let parted = index > 0 && !view.tabs[index - 1].selected;
+    let opacity = view.tab_scroll.motion.hover[index].opacity;
+    if opacity > 0.0 && ink.contrast.is_none() {
+        return Some(
+            div()
+                .absolute()
+                .inset(px(3.0))
+                .rounded(px(6.0))
+                .bg(paint(ink.text, crate::tokens(cx).style.platform.tab_hover * opacity))
+                .into_any_element(),
+        );
+    }
+    let parted =
+        index > 0 && !view.tabs[index - 1].selected && view.tab_scroll.motion.slide.is_none();
     parted.then(|| {
         div()
             .absolute()
@@ -306,7 +490,7 @@ fn chip(
         .gap(px(Chrome::SPACE_INLINE))
         .children(ground)
         .child(tab_face(view, tab, index, horizontal, cx))
-        .child(tab_control(view, horizontal, close_slot(view, index, row, tab.selected, cx)))
+        .child(tab_control(view, horizontal, close_slot(view, index, horizontal, tab.selected, cx)))
         .children(tab.progress.map(|meter| meter_line(view, meter, cx)));
     if horizontal {
         return chip
@@ -403,6 +587,11 @@ fn tab_face(
                     .focus(move |style| style.border_color(ring))
             },
         );
+    let glyph = if horizontal && tab.selected && ink.contrast.is_none() {
+        if ink.is_dark() { crate::tokens(cx).style.platform.tab_dark_glyph } else { ink.accent }
+    } else {
+        color
+    };
     let mark = if let Some((color, _)) = &tab.indicator {
         div()
             .flex_none()
@@ -413,9 +602,9 @@ fn tab_face(
             .child(div().size(px(Chrome::TAB_DOT)).rounded_full().bg(rgb(*color)))
             .into_any_element()
     } else if tab.symbol.is_empty() {
-        icon(view.symbols.as_deref(), Icon::Terminal, Style::Symbol, color, alpha)
+        icon(view.symbols.as_deref(), Icon::Terminal, Style::Symbol, glyph, alpha)
     } else {
-        named_symbol(view.symbols.as_deref(), &tab.symbol, Style::Symbol, color, alpha)
+        named_symbol(view.symbols.as_deref(), &tab.symbol, Style::Symbol, glyph, alpha)
     };
     let face = face.child(tab_control(view, horizontal, mark));
     let editing = view.renaming.as_ref().filter(|rename| rename.index == index);
@@ -565,11 +754,12 @@ fn title_text(title: &str, color: u32, alpha: f32, medium: bool) -> gpui::Div {
 fn close_slot(
     view: &ChromeView,
     index: usize,
-    row: f32,
+    horizontal: bool,
     selected: bool,
     cx: &mut Context<ChromeView>,
 ) -> Stateful<gpui::Div> {
     let ink = view.chrome_ink(cx);
+    let row = row(horizontal);
     let slot = div()
         .id(("close", index))
         .role(Role::Button)
@@ -598,6 +788,8 @@ fn close_slot(
         ));
     if selected {
         slot
+    } else if horizontal {
+        slot.opacity(view.tab_scroll.motion.hover[index].opacity)
     } else {
         slot.opacity(0.0).group_hover(chip_group(index), |style| style.opacity(1.0))
     }
@@ -637,4 +829,61 @@ pub(super) fn plus(
         ink.subtle,
         ink.subtle_alpha,
     ))
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_insert_expands_and_a_reorder_cancels_it() {
+        let mut scroll = super::super::TabScroll::default();
+        scroll.set_order(vec![1, 3]);
+        assert!(!scroll.motion.inserting());
+        scroll.set_order(vec![1, 2, 3]);
+        let (index, Resize::Insert, start) = scroll.motion.resize.unwrap() else { panic!() };
+        assert_eq!(index, 1);
+        assert!(scroll.motion.advance(Some(1), 3, true, start));
+        assert!(!scroll.motion.advance(Some(1), 3, true, start + Duration::from_millis(180)));
+        scroll.set_order(vec![1, 2, 3, 4]);
+        scroll.set_order(vec![2, 1, 3, 4]);
+        assert!(scroll.motion.resize.is_none());
+    }
+
+    #[test]
+    fn switching_restarts_at_the_last_painted_shape_and_motion_can_be_disabled() {
+        let mut motion = TabMotion::default();
+        let now = Instant::now();
+        assert!(!motion.advance(Some(0), 2, true, now));
+        let mut shape = Shape { left: 0., right: 100., top: 4., bottom: 32. };
+        motion.last.set(Some(shape));
+        assert!(motion.advance(Some(1), 2, true, now));
+        shape.left += 30.;
+        motion.last.set(Some(shape));
+        assert!(motion.advance(Some(0), 2, true, now));
+        assert_eq!(motion.slide.unwrap().0, shape);
+        assert!(!motion.advance(Some(0), 2, true, now + Duration::from_millis(160)));
+        motion.resize = Some((0, Resize::Remove(100.), now));
+        assert!(motion.advance(Some(0), 2, true, now + Duration::from_millis(129)));
+        assert!(!motion.advance(Some(0), 2, true, now + Duration::from_millis(130)));
+        assert!(!motion.advance(Some(1), 2, false, now));
+        assert!(motion.slide.is_none());
+    }
+
+    #[test]
+    fn hover_reverses_without_flashing() {
+        let mut motion = TabMotion::default();
+        let now = Instant::now();
+        motion.hover.push(Hover { inside: true, opacity: 0., start: Some((0., now)) });
+        let halfway = now + Duration::from_millis(45);
+        assert!(motion.advance(Some(0), 1, true, halfway));
+        let opacity = motion.hover[0].opacity;
+        assert!(opacity > 0. && opacity < 1.);
+        motion.hover[0].inside = false;
+        motion.hover[0].start = Some((opacity, halfway));
+        assert!(motion.advance(Some(0), 1, true, halfway));
+        assert_eq!(motion.hover[0].opacity, opacity);
+        assert!(!motion.advance(Some(0), 1, true, halfway + Duration::from_millis(100)));
+        assert_eq!(motion.hover[0].opacity, 0.);
+    }
 }

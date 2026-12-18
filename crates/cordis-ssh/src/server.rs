@@ -5,11 +5,14 @@
 //!
 //! Only keys log in: no password, no keyboard-interactive. The keys are the
 //! caller's to name ([`Server::authorize`]) and can change while it listens.
-//! A shell is all a client gets; a command, a subsystem or a forwarded port
-//! is refused.
+//! A shell is handed over as [`Served`]; a command, a subsystem or a
+//! forwarded port is handed over as [`Relayed`], for the caller to run where
+//! the shell it serves is — or to refuse, by ending it. Each names its
+//! client's connection, so the caller knows which shell a relay goes with.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
@@ -75,8 +78,17 @@ impl std::fmt::Debug for HostIdentity {
     }
 }
 
+/// What a client asked for, handed to the caller.
+#[derive(Debug)]
+pub enum Request {
+    Shell(Served),
+    Relay(Relayed),
+}
+
 /// A shell a client asked for, handed to the caller to connect to something.
 pub struct Served {
+    /// The client's connection: the same for every channel it opens.
+    pub client: u64,
     /// Whom the client logged in as.
     pub user: String,
     /// What it named its terminal (`TERM`).
@@ -95,11 +107,42 @@ impl std::fmt::Debug for Served {
     }
 }
 
+/// What a channel asked for besides a shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// A command line, run for its output (`exec`).
+    Command(String),
+    /// A subsystem by name: `sftp`.
+    Subsystem(String),
+    /// A TCP connection to `host:port` from where the shell is (`direct-tcpip`).
+    Port { host: String, port: u16 },
+}
+
+/// A channel that is not a shell: the caller runs what it asked for and
+/// answers on `to_client` — output, complaints and how it ended — or ends it
+/// at once to refuse.
+pub struct Relayed {
+    /// The client's connection, as its [`Served`] names it.
+    pub client: u64,
+    pub asked: Asked,
+    /// Bytes the client sends, its end of input, and its going.
+    pub from_client: UnboundedReceiver<FromClient>,
+    pub to_client: ToClient,
+}
+
+impl std::fmt::Debug for Relayed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Relayed").field("client", &self.client).field("asked", &self.asked).finish()
+    }
+}
+
 /// What a client sends a served shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromClient {
     Typed(Vec<u8>),
     Resized(WindowSize),
+    /// The client will send nothing more, and still reads.
+    Ended,
     /// The channel closed or the client went: nothing more comes.
     Gone,
 }
@@ -120,9 +163,22 @@ impl ToClient {
             .map_err(|_| SshError::Disconnected { cause: "the client went".into() })
     }
 
+    /// Sends what a command said on its standard error.
+    pub async fn complain(&self, bytes: Vec<u8>) -> Result<(), SshError> {
+        self.handle
+            .extended_data(self.channel, 1, bytes)
+            .await
+            .map_err(|_| SshError::Disconnected { cause: "the client went".into() })
+    }
+
     /// Ends the shell, as a program exiting with `status` would.
     pub async fn end(&self, status: u32) {
         let _ = self.handle.exit_status_request(self.channel, status).await;
+        self.close().await;
+    }
+
+    /// Ends a channel that has no exit status: a forwarded port's.
+    pub async fn close(&self) {
         let _ = self.handle.eof(self.channel).await;
         let _ = self.handle.close(self.channel).await;
     }
@@ -137,13 +193,13 @@ pub struct Server {
 
 impl Server {
     /// Listens at `address` as `identity`, letting in the `authorized`
-    /// public keys (OpenSSH lines), and hands each shell asked for to
-    /// `served`.
+    /// public keys (OpenSSH lines), and hands each shell and relay asked
+    /// for to `served`.
     pub async fn listen(
         address: SocketAddr,
         identity: HostIdentity,
         authorized: &[String],
-        served: UnboundedSender<Served>,
+        served: UnboundedSender<Request>,
     ) -> Result<Self, SshError> {
         let cannot = |cause: std::io::Error| SshError::CannotListen {
             address: address.to_string(),
@@ -160,10 +216,12 @@ impl Server {
             ..Default::default()
         });
         let keys = Arc::clone(&authorized);
+        let clients = AtomicU64::new(0);
         let task = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 let _ = socket.set_nodelay(true);
-                let client = Client::new(Arc::clone(&keys), served.clone());
+                let id = clients.fetch_add(1, Ordering::Relaxed);
+                let client = Client::new(id, Arc::clone(&keys), served.clone());
                 let config = Arc::clone(&config);
                 tokio::spawn(async move {
                     if let Ok(session) = russh::server::run_stream(config, socket, client).await {
@@ -208,23 +266,29 @@ fn parse_keys(lines: &[String]) -> Vec<PublicKey> {
 
 /// A channel's terminal, as asked for before its shell.
 #[derive(Default)]
-struct Asked {
+struct Pending {
     term: String,
     size: WindowSize,
 }
 
 /// One client's connection.
 struct Client {
+    id: u64,
     authorized: Arc<RwLock<Vec<PublicKey>>>,
-    served: UnboundedSender<Served>,
+    served: UnboundedSender<Request>,
     user: String,
-    asked: HashMap<ChannelId, Asked>,
+    asked: HashMap<ChannelId, Pending>,
     open: HashMap<ChannelId, UnboundedSender<FromClient>>,
 }
 
 impl Client {
-    fn new(authorized: Arc<RwLock<Vec<PublicKey>>>, served: UnboundedSender<Served>) -> Self {
+    fn new(
+        id: u64,
+        authorized: Arc<RwLock<Vec<PublicKey>>>,
+        served: UnboundedSender<Request>,
+    ) -> Self {
         Self {
+            id,
             authorized,
             served,
             user: String::new(),
@@ -237,6 +301,23 @@ impl Client {
         self.authorized
             .read()
             .is_ok_and(|keys| keys.iter().any(|key| key.key_data() == offered.key_data()))
+    }
+
+    /// Hands `asked` on `channel` to the caller; `false` when no one is
+    /// listening any more.
+    fn relay(&mut self, channel: ChannelId, asked: Asked, handle: Handle) -> bool {
+        let (sender, from_client) = unbounded_channel();
+        let relayed = Relayed {
+            client: self.id,
+            asked,
+            from_client,
+            to_client: ToClient { handle, channel },
+        };
+        if self.served.send(Request::Relay(relayed)).is_err() {
+            return false;
+        }
+        self.open.insert(channel, sender);
+        true
     }
 
     fn tell(&mut self, channel: ChannelId, message: FromClient) {
@@ -295,7 +376,7 @@ impl Handler for Client {
         open: russh::server::ChannelOpenHandle,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.asked.insert(channel.id(), Asked::default());
+        self.asked.insert(channel.id(), Pending::default());
         open.accept().await;
         Ok(())
     }
@@ -337,13 +418,14 @@ impl Handler for Client {
         let asked = self.asked.remove(&channel).unwrap_or_default();
         let (sender, from_client) = unbounded_channel();
         let served = Served {
+            client: self.id,
             user: self.user.clone(),
             term: asked.term,
             size: asked.size,
             from_client,
             to_client: ToClient { handle: session.handle(), channel },
         };
-        if self.served.send(served).is_err() {
+        if self.served.send(Request::Shell(served)).is_err() {
             session.channel_failure(channel)?;
             return Ok(());
         }
@@ -355,20 +437,50 @@ impl Handler for Client {
     async fn exec_request(
         &mut self,
         channel: ChannelId,
-        _: &[u8],
+        command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        session.channel_failure(channel)?;
+        self.asked.remove(&channel);
+        let command = String::from_utf8_lossy(command).into_owned();
+        if self.relay(channel, Asked::Command(command), session.handle()) {
+            session.channel_success(channel)?;
+        } else {
+            session.channel_failure(channel)?;
+        }
         Ok(())
     }
 
     async fn subsystem_request(
         &mut self,
         channel: ChannelId,
-        _: &str,
+        name: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        session.channel_failure(channel)?;
+        self.asked.remove(&channel);
+        if self.relay(channel, Asked::Subsystem(name.to_owned()), session.handle()) {
+            session.channel_success(channel)?;
+        } else {
+            session.channel_failure(channel)?;
+        }
+        Ok(())
+    }
+
+    async fn channel_open_direct_tcpip(
+        &mut self,
+        channel: Channel<Msg>,
+        host: &str,
+        port: u32,
+        _: &str,
+        _: u32,
+        open: russh::server::ChannelOpenHandle,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let Ok(port) = u16::try_from(port) else { return Ok(()) };
+        let asked = Asked::Port { host: host.to_owned(), port };
+        // Not accepted, dropped: the open is refused.
+        if self.relay(channel.id(), asked, session.handle()) {
+            open.accept().await;
+        }
         Ok(())
     }
 
@@ -401,7 +513,7 @@ impl Handler for Client {
         channel: ChannelId,
         _: &mut Session,
     ) -> Result<(), Self::Error> {
-        self.tell(channel, FromClient::Gone);
+        self.tell(channel, FromClient::Ended);
         Ok(())
     }
 

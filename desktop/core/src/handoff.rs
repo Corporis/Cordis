@@ -97,6 +97,10 @@ pub struct Offer {
     pub host_key: String,
     /// The terminal in front, as its chip names it.
     pub title: String,
+    /// The host that terminal is on, as the Mac names it: what the phone
+    /// calls the Mac's host while it is listed, since what its plugins run
+    /// beside the shell runs there. An older Mac names none.
+    pub place: Option<String>,
     /// What the phone logs in with.
     pub key: LoginKey,
 }
@@ -109,6 +113,7 @@ impl Offer {
             "user": self.user, "hostKey": self.host_key, "title": self.title,
             "key": self.key.encode(),
             "tunnel": self.tunnel.clone().unwrap_or_default(),
+            "place": self.place.clone().unwrap_or_default(),
         })
     }
 
@@ -141,16 +146,21 @@ impl Offer {
         let (Some(port), Some(key), true) = (port.filter(|port| *port != 0), key, valid) else {
             return Err("The offer does not name a terminal.".into());
         };
-        // A title is only words for the question: cut, not refused.
-        let title: String = info["title"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(128)
-            .collect();
+        // A title is only words for the question: cut, not refused. So is
+        // the host's name, which only names.
+        let words = |field: &str| -> String {
+            let cut: String = info[field]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(128)
+                .collect();
+            cut.trim().to_owned()
+        };
         let name = text("name", 128)?;
-        let title = title.trim().to_owned();
+        let title = words("title");
+        let place = Some(words("place")).filter(|place| !place.is_empty());
         // Added since 0033: an offer from an older Mac has none.
         let network_name = |value: &str| {
             value.len() <= 253 && named(value, ".-") && !value.starts_with(['-', '.'])
@@ -160,7 +170,7 @@ impl Offer {
             return Err("The offer's tunnel is not valid.".into());
         }
         let tunnel = tunnel.map(str::to_owned);
-        Ok(Self { name, machine, port, user, host_key, title, key, tunnel })
+        Ok(Self { name, machine, port, user, host_key, title, place, key, tunnel })
     }
 
     /// The question a tap on the offer asks: a title and a verb.
@@ -182,7 +192,7 @@ impl Offer {
         let id = format!("{HOST_PREFIX}{}", self.machine.to_ascii_lowercase());
         Host {
             id: id.clone(),
-            label: self.name.clone(),
+            label: self.place.clone().unwrap_or_else(|| self.name.clone()),
             hostname: self.machine.clone(),
             port: self.port,
             username: self.user.clone(),
@@ -275,7 +285,7 @@ pub async fn attach(mut share: Share, mut served: Served) {
                 Some(FromClient::Resized(size)) => {
                     let _ = share.fit(screen(size), cell(size));
                 }
-                Some(FromClient::Gone) | None => return,
+                Some(FromClient::Ended | FromClient::Gone) | None => return,
             },
         }
     }
@@ -306,6 +316,7 @@ mod tests {
             user: "roy".into(),
             host_key: format!("SHA256:{}", "A".repeat(43)),
             title: "zsh".into(),
+            place: None,
             key: LoginKey([9u8; 32]),
             tunnel: None,
         }
@@ -325,6 +336,20 @@ mod tests {
         let mut old = offer.user_info();
         old.as_object_mut().map(|fields| fields.remove("tunnel"));
         assert_eq!(Offer::from_user_info(&old).map(|offer| offer.tunnel), Ok(None));
+    }
+
+    #[test]
+    fn the_mac_s_host_is_named_for_the_terminal_s() {
+        let offer = Offer { place: Some("Arrhenius".into()), ..offer() };
+        assert_eq!(Offer::from_user_info(&offer.user_info()), Ok(offer.clone()));
+        assert_eq!(offer.host().label, "Arrhenius", "what its plugins reach is there");
+        assert_eq!(offer.question().title, "Continue zsh from Studio?");
+        assert_eq!(offer.host().hostname, "studio.local");
+        // A Mac from before names none: the Mac's own name.
+        let mut old = offer.user_info();
+        old.as_object_mut().map(|fields| fields.remove("place"));
+        let old = Offer::from_user_info(&old).unwrap();
+        assert_eq!((old.host().label, old.place), ("Studio".to_owned(), None));
     }
 
     #[test]

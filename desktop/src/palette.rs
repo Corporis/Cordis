@@ -127,6 +127,7 @@ impl Render for Palette {
         let rows = self.matching.iter().map(|&index| {
             let entry = &self.entries[index];
             let selected = Some(index) == self.selected;
+            let marked = selected && tokens.style.platform.selection_marker;
             let highlight = ink.contrast.filter(|_| selected);
             let detail = highlight.map_or(rgb(ink.subtle).opacity(ink.subtle_alpha), |colors| {
                 rgb(colors.selected_text)
@@ -158,13 +159,13 @@ impl Render for Palette {
                     row.when(selected, |row| {
                         row.bg(rgb(ink.accent).opacity(Chrome::SELECTION_OPACITY))
                     })
-                    .when(!cfg!(windows) || !selected, |row| {
+                    .when(!marked, |row| {
                         row.hover(move |row| row.bg(rgb(ink.text).opacity(Chrome::HOVER_OPACITY)))
                     })
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
                 .when_some(
-                    glass_menu_indicator(ink, selected && cfg!(windows) && tokens.glass.is_some()),
+                    glass_menu_indicator(ink, marked && tokens.glass.is_some()),
                     |row, marker| row.relative().child(marker),
                 )
                 .child(div().flex_1().min_w(px(0.0)).truncate().child(entry.title.clone()))

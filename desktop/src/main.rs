@@ -39,6 +39,8 @@ mod pane;
 mod picker_window;
 mod platform;
 mod plugin_host;
+#[cfg(target_os = "macos")]
+mod remote_login;
 mod settings_extensions;
 mod settings_window;
 mod shared_hosts;
@@ -67,6 +69,9 @@ fn main() {
     let check_plugin_arguments = ssh_link.is_none();
     #[cfg(not(windows))]
     let check_plugin_arguments = true;
+    // Before anything reads `~/.ssh` or a chosen folder — a package folder
+    // the command line installs from included.
+    platform::reach_kept_folders();
     if check_plugin_arguments {
         match cordis_desktop_core::web_plugins::from_command_line() {
             Ok(true) => return,
@@ -91,8 +96,14 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // Before anything reads `~/.ssh` or a chosen folder.
-    platform::reach_kept_folders();
+    // The plugins the app ships, in place before any is read.
+    #[cfg(target_os = "macos")]
+    if let (Some(bundled), Some(root)) =
+        (platform::bundled_plugins(), cordis_desktop_core::web_plugins::directory())
+    {
+        let store = cordis_desktop_core::plugins::store_path();
+        cordis_desktop_core::web_plugins::align_bundled(&bundled, &root, store.as_deref());
+    }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     platform::load_apple_services();
     #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -27,6 +27,8 @@ mod clipboard;
 mod find;
 mod frames;
 mod input;
+#[cfg(target_os = "ios")]
+mod noticed;
 mod panes;
 mod phone;
 mod session_history;
@@ -136,6 +138,10 @@ pub(crate) struct Desktop {
     pub(crate) menu_bar: Option<crate::menu_bar::MenuBar>,
     /// `--open NAME`, until the host is listed or the wait for it is over.
     open_at_launch: Option<(String, std::time::Instant)>,
+    /// Another device's notice, tapped: its terminal, until a tab lands on
+    /// it or the wait for one is over (`noticed.rs`).
+    #[cfg(target_os = "ios")]
+    noticed: Option<(cordis_plugin::TerminalTarget, std::time::Instant)>,
     _chrome_events: Subscription,
 }
 
@@ -198,9 +204,11 @@ impl Desktop {
             runtime,
             plugins,
             history: session_history::History::open(preferences.history_lines),
-            apple: Default::default(),
+            apple: crate::apple::Apple::at_launch(),
             menu_bar: None,
             open_at_launch: open.map(|name| (name, std::time::Instant::now())),
+            #[cfg(target_os = "ios")]
+            noticed: None,
             _chrome_events: events,
         };
         desktop.finish_launch(
@@ -267,12 +275,12 @@ impl Desktop {
         #[cfg(windows)]
         let open_local = open_local && !activated_by_ssh_link;
         let reopen = prefs.reopen_tabs && self.open_at_launch.is_none();
-        if !self.open_named_host(window, cx) && !(reopen && self.reopen_left_open(window, cx)) {
-            if self.open_at_launch.is_none() && open_local && crate::platform::LOCAL_SHELL {
-                self.open(None, window, cx);
-            } else {
-                self.sync(cx);
-            }
+        // A host named at launch, the tabs left open, or else this machine.
+        let opened = self.open_named_host(window, cx)
+            || (reopen && self.reopen_left_open(window, cx))
+            || (self.open_at_launch.is_none() && open_local && self.open_here(window, cx));
+        if !opened {
+            self.sync(cx);
         }
         if let Some(problem) = unopened {
             let dialog =
@@ -506,7 +514,8 @@ impl Desktop {
             strip.iter().position(|other| *other == chip)
         });
         let chips: Vec<cordis_ui::Tab> = strip
-            .into_iter()
+            .iter()
+            .copied()
             .map(|id| {
                 let mark = self.plugins.mark(id);
                 let indicator = self.plugin_indicator(id).map(|mark| (mark.color, mark.label));
@@ -530,6 +539,7 @@ impl Desktop {
             if let Some(index) = renaming {
                 view.move_rename(index, cx);
             }
+            view.tab_scroll.set_order(strip.into_iter().map(|id| id.0).collect());
             if view.tabs != chips {
                 view.tabs = chips;
                 cx.notify();
@@ -648,12 +658,17 @@ impl Desktop {
                     view.phone.colors = colors;
                     cx.notify();
                 });
+                // A plugin's screen is one of the phone's lists, in its colours.
+                let bottom = cx.try_global::<ListPhone>().map_or(0.0, |phone| phone.bottom);
+                ListPhone { colors, bottom }.set(cx);
             }
         }
         cordis_ui_gpui::AppTokens::set(self.themed_tokens(cx), cx);
         cx.notify();
     }
 }
+
+use cordis_ui_gpui::grouped::ListPhone;
 
 fn label_home() -> Option<String> {
     cordis_desktop_core::home::folder().and_then(|path| path.into_os_string().into_string().ok())

@@ -15,6 +15,9 @@ pub struct Command {
     term: String,
     /// Set on the program over what this process has.
     environment: Vec<(String, String)>,
+    /// The program relays its terminal elsewhere, as `ssh -t` does
+    /// ([`Self::relaying_terminal`]).
+    relays_terminal: bool,
 }
 
 impl Command {
@@ -88,6 +91,7 @@ impl Command {
             // the consumer can actually draw.
             term: "xterm-256color".to_owned(),
             environment: Vec::new(),
+            relays_terminal: false,
         }
     }
 
@@ -112,6 +116,21 @@ impl Command {
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.environment.push((key.into(), value.into()));
         self
+    }
+
+    /// The program relays its terminal to another, as `ssh -t` does: where
+    /// it may not set the terminal's modes itself, this side sets them raw
+    /// for it, as it would. A program that uses its terminal — a shell —
+    /// keeps the modes it was given.
+    pub fn relaying_terminal(mut self) -> Self {
+        self.relays_terminal = true;
+        self
+    }
+
+    // An iPhone starts no program (`shell` there is a stand-in).
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
+    pub(crate) fn relays_terminal(&self) -> bool {
+        self.relays_terminal
     }
 
     pub fn program_name(&self) -> &str {

@@ -183,7 +183,7 @@ pub fn menu_mark(symbols: Option<&dyn Symbols>, mark: Icon, rgb: u32, alpha: f32
 
 /// Marks the keyboard's current row on glass, in addition to the selection tint.
 pub fn glass_menu_indicator(ink: Ink, active: bool) -> Option<gpui::Div> {
-    (cfg!(windows) && active && ink.contrast.is_none()).then(|| {
+    (active && ink.contrast.is_none()).then(|| {
         div()
             .absolute()
             .left(px(Chrome::GLASS_INDICATOR_INSET))

@@ -15,6 +15,7 @@ mod clients;
 mod commands;
 mod foreground;
 mod listen;
+mod locate;
 mod menu;
 mod panel;
 mod scroll;
@@ -26,8 +27,8 @@ mod wheel;
 use std::sync::Arc;
 
 use cordis_plugin::{
-    Accessory, Attachment, BoxFuture, Command, Lease, LinkLocation, Mark, Metadata, Offer, Panel,
-    PanelEvent, Placement, Plugin, Tab, Wheel, WheelClaim,
+    Accessory, Attachment, BoxFuture, Command, Host, Lease, LinkLocation, Mark, Metadata, Offer,
+    Panel, PanelEvent, Placement, Plugin, Row, SettingsEvent, Tab, Wheel, WheelClaim,
 };
 
 use panel::catalog;
@@ -81,10 +82,22 @@ impl Plugin for Tmux {
         catalog()
     }
 
+    fn settings(&self, host: &dyn Host) -> Vec<Row> {
+        locate::rows(host)
+    }
+
+    /// A changed tmux path: every host looks for tmux again.
+    fn setting(&self, host: &dyn Host, event: &SettingsEvent) {
+        if locate::setting(host, event) {
+            self.shared.look_again();
+        }
+    }
+
     /// Every pane's device: a pane is the size of the client that shows
     /// it, so the host's size match ties on it. `None` when tmux did not
     /// answer, so a missing server is not an empty pane list.
     fn reserved_terminals(&self, lease: Arc<dyn Lease>) -> BoxFuture<Option<Vec<String>>> {
+        let lease = locate::Located::wrap(lease, &self.shared);
         Box::pin(async move {
             let output = lease.execute(sessions::PANE_TTYS.to_owned()).await.ok()?;
             (output.status == Some(0)).then(|| {

@@ -4,6 +4,7 @@
 //! install scripts, symlinks and executable bits are refused. Nothing here
 //! runs the page.
 
+mod bundled;
 mod cli;
 mod discover;
 mod github;
@@ -11,7 +12,9 @@ mod lifecycle;
 mod validate;
 mod zip;
 
+pub use bundled::{align_bundled, is_bundled};
 pub use cli::from_command_line;
+pub(crate) use discover::{InstalledCopy, installed_copy};
 pub use discover::{directory, ids_on_disk, load, reopen};
 pub use github::install_latest_release;
 pub use lifecycle::{install, uninstall, update};

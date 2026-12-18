@@ -17,6 +17,15 @@ use gpui::Context;
 use crate::platform;
 use crate::workspace::Desktop;
 
+/// A package folder just chosen, kept so the command line can update from
+/// it later (`--update-plugin`): a sandboxed app reaches it only by a grant.
+/// Not kept is said in the log: what was chosen still installs.
+fn keep_package_folder(path: &std::path::Path) {
+    if let Err(error) = platform::keep_folder(path) {
+        eprintln!("cordis-desktop: plugins: {}: {error}", path.display());
+    }
+}
+
 fn install_picked(path: &std::path::Path) -> Result<Arc<dyn Package>, &'static str> {
     let root = cordis_desktop_core::web_plugins::directory().ok_or("unreadable")?;
     std::fs::create_dir_all(&root).map_err(|_| "unreadable")?;
@@ -339,6 +348,7 @@ impl Desktop {
             }
             if let Some((plugin, "uninstall")) = id.split_once('/')
                 && self.plugins.registry.is_package(plugin)
+                && !cordis_desktop_core::web_plugins::is_bundled(plugin)
             {
                 self.uninstall_plugin(plugin, cx);
                 return true;
@@ -456,6 +466,7 @@ impl Desktop {
         let start = cordis_desktop_core::home::folder().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_directory(&start) else { return };
+            keep_package_folder(&path);
             // A package is up to 32 MiB to check and copy: not on the window's thread.
             let installed =
                 cx.background_executor().spawn(async move { install_picked(&path) }).await;
@@ -552,6 +563,7 @@ impl Desktop {
         let start = cordis_desktop_core::home::folder().unwrap_or_default();
         cx.spawn(async move |this, cx| {
             let Some(path) = platform::choose_directory(&start) else { return };
+            keep_package_folder(&path);
             let updated = match cordis_desktop_core::web_plugins::directory() {
                 Some(root) => {
                     cx.background_executor()

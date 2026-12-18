@@ -78,9 +78,26 @@ impl Core {
         }
     }
 
+    /// tmux was not found: ask where it is, keep that as Settings would,
+    /// and look again on every host.
+    fn locate(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        self.host.spawn(Box::pin(async move {
+            let named = core.shared.named().unwrap_or_default();
+            let Some(named) = core.host.ask_text("tmux Path", "Use", &named).await else {
+                return;
+            };
+            if crate::locate::keep(core.host.as_ref(), &named) {
+                core.shared.look_again();
+            }
+        }));
+    }
+
     fn press(self: &Arc<Self>, id: &str) {
         if matches!(id, "refresh" | "refresh-tab") {
             self.refresh();
+        } else if id == "locate" {
+            self.locate();
         } else if id == "shell" {
             self.show_shell();
         } else if id == "new" {
@@ -100,15 +117,11 @@ impl Core {
                 state.expanded.insert(session.to_owned());
             }
         } else if let Some(session) = id.strip_prefix("session:") {
+            // Switched to, a session shows its own active window: naming
+            // that window too would be one more trip to the server, the
+            // list busy until it answered.
             if let Some(chosen) = self.listed().into_iter().find(|item| item.id == session) {
-                // The window it shows, as the Mac row does: the active one.
-                let window = chosen
-                    .windows
-                    .iter()
-                    .find(|window| window.active)
-                    .or(chosen.windows.first())
-                    .map(|window| window.id);
-                self.choose(chosen, window);
+                self.choose(chosen, None);
             }
         } else if let Some(rest) = id.strip_prefix("window:")
             && let Some((session, window)) = rest.split_once(':')

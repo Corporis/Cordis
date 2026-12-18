@@ -606,3 +606,32 @@ fn a_path_that_reaches_a_pane_border_stops_there() {
     assert!(screen.link_at(Position::new(1, 5)).is_none());
     assert_eq!(path_at(&screen, 2, 4).unwrap().0, "./other.txt");
 }
+
+/// An agent names a file in full once and by its name after: the folders of
+/// the paths printed around a name are where that name is looked for next.
+#[test]
+fn the_folders_of_paths_printed_around_a_name_are_nearest_first() {
+    let screen = terminal(
+        80,
+        8,
+        concat!(
+            "Old copies are in /tmp/run/prev/.\r\n",
+            "- Exported with the same options as \x1b[34mbuild/build.sh\x1b[39m.\r\n",
+            "  - MolCrafts-brochure.pptx\r\n",
+            "It is in build.sh's TITLE and on the cover in brochure.py (line 183).\r\n",
+            "See also ./notes.md and docs/guide/intro.md\r\n",
+        ),
+    );
+    assert_eq!(path_at(&screen, 3, 49).unwrap().0, "brochure.py");
+    assert_eq!(
+        screen.directories_near(Position::new(3, 49)),
+        ["build", "/tmp/run/prev", "docs/guide"].map(String::from)
+    );
+}
+
+#[test]
+fn a_pane_s_neighbours_are_not_its_folders() {
+    let screen =
+        terminal(40, 3, "\x1b[1;1Hsrc/a.rs\x1b[1;20H│left/x.rs\x1b[2;1Hb.rs\x1b[2;20H│\x1b[3;20H│");
+    assert_eq!(screen.directories_near(Position::new(1, 1)), ["src".to_owned()]);
+}

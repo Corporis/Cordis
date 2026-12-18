@@ -5,7 +5,7 @@ mod grid;
 
 use std::ops::Range;
 
-pub(crate) use grid::at;
+pub(crate) use grid::{at, directories_near};
 
 /// Where a link is drawn: one span per screen row it occupies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

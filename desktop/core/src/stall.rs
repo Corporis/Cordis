@@ -16,6 +16,16 @@ pub const STALLED_AFTER: Duration = Duration::from_millis(250);
 /// How often the beats are looked at.
 pub const LOOK_EVERY: Duration = Duration::from_millis(100);
 
+/// A gap this long is a hang: the main thread is not coming back. A
+/// deadlock in a system framework has looked like this — a window that
+/// never answers again, frozen for days.
+pub const HUNG_AFTER: Duration = Duration::from_secs(30);
+
+/// How long the app must be in front, still silent, before a hang ends
+/// it. An app behind is napped by the system and its beats come late;
+/// brought to the front it answers within a moment, unless it is hung.
+pub const HUNG_IN_FRONT: Duration = Duration::from_secs(10);
+
 static DOING: Mutex<&'static str> = Mutex::new("");
 
 /// What the main thread is doing until this is dropped, when what it was
@@ -90,6 +100,35 @@ impl Watchdog {
     }
 }
 
+/// The other watch: whether the main thread is hung, rather than slow.
+/// A hang is one the person is waiting on — the app has been in front for
+/// [`HUNG_IN_FRONT`] without a beat — after at least [`HUNG_AFTER`] of
+/// silence. What then is the app's to do: say so and quit, so the person
+/// is not left with a window that never answers.
+#[derive(Debug, Default)]
+pub struct HangWatch {
+    /// When the app was first seen in front during this silence.
+    front_since: Option<Instant>,
+}
+
+impl HangWatch {
+    /// `in_front` is asked only once the beats have been silent for
+    /// [`HUNG_AFTER`]: whether the app is in front now.
+    pub fn hung(
+        &mut self,
+        now: Instant,
+        last_beat: Instant,
+        in_front: impl FnOnce() -> bool,
+    ) -> bool {
+        if now.saturating_duration_since(last_beat) < HUNG_AFTER || !in_front() {
+            self.front_since = None;
+            return false;
+        }
+        let since = *self.front_since.get_or_insert(now);
+        last_beat < since && now.saturating_duration_since(since) >= HUNG_IN_FRONT
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +155,38 @@ mod tests {
         let ended = watchdog.look(start + ms(2_100), start + ms(2_000), "");
         assert_eq!(ended, Look::Ended(Stall { lasted: ms(2_000), doing: "sync" }));
         assert_eq!(watchdog.look(start + ms(2_200), start + ms(2_150), ""), Look::Quiet);
+    }
+
+    #[test]
+    fn a_long_silence_is_a_hang_only_once_the_app_has_been_in_front_for_a_while() {
+        let start = Instant::now();
+        let mut watch = HangWatch::default();
+        let silent = start + HUNG_AFTER;
+        // Short of the limit, front or not: the question is not even asked.
+        assert!(!watch.hung(silent - ms(1), start, || unreachable!()));
+        // Behind: napped, not hung.
+        assert!(!watch.hung(silent, start, || false));
+        // Brought to the front: it has a moment to answer.
+        assert!(!watch.hung(silent, start, || true));
+        assert!(!watch.hung(silent + HUNG_IN_FRONT - ms(1), start, || true));
+        assert!(watch.hung(silent + HUNG_IN_FRONT, start, || true));
+    }
+
+    #[test]
+    fn a_beat_or_a_trip_behind_starts_the_wait_in_front_again() {
+        let start = Instant::now();
+        let mut watch = HangWatch::default();
+        let silent = start + HUNG_AFTER;
+        assert!(!watch.hung(silent, start, || true));
+        // Sent behind for a look: the wait in front starts over.
+        assert!(!watch.hung(silent + ms(5_000), start, || false));
+        assert!(!watch.hung(silent + HUNG_IN_FRONT, start, || true));
+        assert!(watch.hung(silent + HUNG_IN_FRONT * 2, start, || true));
+        // It answered once it came to the front: slow to wake, not hung.
+        let mut woke = HangWatch::default();
+        assert!(!woke.hung(silent, start, || true));
+        let beat = silent + ms(200);
+        assert!(!woke.hung(silent + HUNG_IN_FRONT, beat, || true));
     }
 
     #[test]

@@ -17,7 +17,23 @@ spawning `/bin/zsh`:
 - `$HOME` is the app's container; the person's `~/.ssh` is refused.
 - After the person picks a folder in an open panel and the app starts
   accessing it, children read and write it: `/usr/bin/ssh -G` reads
-  `~/.ssh/config`, keys and ControlPath sockets work.
+  `~/.ssh/config` and keys work. A Unix socket does not: the sandbox
+  binds and connects one only inside the app's container, never in
+  `~/.ssh`, not even with the home folder granted (`EPERM`; amended
+  2026-12-13, measured on macOS 27 with a consumed read-write extension).
+- A pseudo-terminal cannot be made a child's controlling terminal
+  (`TIOCSCTTY` fails with `EPERM`); the child starts without one, and
+  `cordis-local` sends it `SIGWINCH` itself on a resize. Nor may the
+  child set its terminal's modes (`tcsetattr`, `EPERM`), so `ssh -t`
+  cannot make it raw; `cordis-local` does, from the master side, at the
+  child's first output — after `ssh` has sent the modes to the far side
+  as its pseudo-terminal's. Nor may a launch signal a process an earlier
+  launch left (`kill`, `EPERM`), so a master that outlived the app it
+  came from never hears of a resize from the `ssh` sessions on it;
+  `ensure_master` replaces it (`cordis_local::may_signal`) (measured the same
+  day: a sandboxed build of `cordis-core` logs in through a master whose
+  socket is in the container, runs a shell, and the far side sees a
+  resize).
 - Even then, nothing outside Apple's system paths executes — Homebrew's
   `tmux`, `~/.cargo/bin`, a copied binary — and `ps` and `sudo` are refused,
   with `com.apple.security.files.user-selected.executable` too.
@@ -46,7 +62,9 @@ sandboxed, ad-hoc builds included, so what passes here passes there.**
   client, quietly, and Settings asks again. A download folder chosen in
   Settings is kept the same way; `~/Downloads` needs no question.
 - OpenSSH still logs in first (0028): `/usr/bin/ssh` is a system binary
-  the sandbox runs, and its master socket lives in the granted folder.
+  the sandbox runs, and its master socket lives in the container
+  (`openssh::own_socket_stem`). A terminal outside Cordis cannot share
+  that master, and Cordis cannot share one a terminal started.
 - What the sandbox refuses is gone from the Mac: Apple Events to
   Terminal, `tailscale status` (the tunnel name in Other Devices stays).
 - The entitlements are the build's, in `scripts/signing.sh`: sandbox,

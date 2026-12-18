@@ -457,7 +457,7 @@ impl Desktop {
     /// direct address are distinct choices, even for the same host.
     fn connection_entries(&self, tunnels: bool) -> Vec<palette::Entry> {
         let mut entries = Vec::new();
-        for host in self.hosts.iter().filter(|h| !h.is_local() && h.problem.is_none()) {
+        for host in self.hosts.iter().filter(|h| !h.is_this_machine() && h.problem.is_none()) {
             let mut add = |method: ConnectionMethod, endpoint: String| {
                 entries.push(palette::Entry {
                     title: host.display_name(),

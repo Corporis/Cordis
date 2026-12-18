@@ -57,7 +57,7 @@ pub fn from_args(
 
 /// As Settings does: installing or updating allows the addresses the manifest
 /// declares. A window already open keeps its own copy until Reload.
-fn allow_declared(
+pub(super) fn allow_declared(
     package: &dyn crate::web_plugins::Package,
     store: Option<&Path>,
 ) -> Result<(), &'static str> {

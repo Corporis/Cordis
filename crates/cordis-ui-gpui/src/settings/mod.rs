@@ -114,9 +114,9 @@ impl Metrics {
         caption: 12.0,
         group_gap: 28.0,
         header_gap: 7.0,
-        row: 44.0,
+        row: 60.0,
         row_inset: 16.0,
-        card_radius: 10.0,
+        card_radius: cordis_ui::phone::Touch::CARD_RADIUS,
         control: ControlSize::PHONE.height,
         control_radius: ControlSize::PHONE.radius,
         field_width: 190.0,
@@ -134,7 +134,6 @@ const SIDEBAR_TOP: f32 = 52.0;
 const SIDEBAR_COMPACT: f32 = 56.0;
 const SIDEBAR_ROW: f32 = 35.0;
 const SIDEBAR_INSET: f32 = 10.0;
-const SIDEBAR_RADIUS: f32 = 8.0;
 /// A sidebar badge, and its corners.
 const BADGE: f32 = 23.0;
 const BADGE_RADIUS: f32 = 5.0;
@@ -484,7 +483,9 @@ fn sidebar(
     cx: &mut Context<SettingsView>,
 ) -> impl IntoElement {
     let m = view.metrics();
-    let ink = view.ink(cx);
+    let tokens = crate::tokens(cx);
+    let ink = tokens.settings;
+    let platform = tokens.style.platform;
     let windows = view.caption_buttons;
     let rows: Vec<AnyElement> = view
         .sections
@@ -494,10 +495,14 @@ fn sidebar(
             let selected = index == view.selected;
             let contrast = ink.chrome.contrast.is_some();
             let (highlight, highlighted_text) = ink.highlight();
-            let badge_text = if contrast {
-                if selected { highlighted_text } else { ink.chrome.text }
-            } else {
+            let show_highlight = focused || contrast;
+            let tinted = platform.tinted_badges && !contrast;
+            let badge_text = if tinted {
                 cordis_ui::ink::system::WHITE
+            } else if selected && show_highlight {
+                highlighted_text
+            } else {
+                ink.chrome.text
             };
             let badge = div()
                 .flex_none()
@@ -506,7 +511,7 @@ fn sidebar(
                 .justify_center()
                 .size(px(BADGE))
                 .rounded(px(BADGE_RADIUS))
-                .when(!contrast, |badge| {
+                .when(tinted, |badge| {
                     badge.bg(linear_gradient(
                         180.0,
                         linear_color_stop(paint(sheen(section.tint), 1.0), 0.0),
@@ -514,7 +519,6 @@ fn sidebar(
                     ))
                 })
                 .child(icon(view.symbols.as_deref(), section.icon, Style::Badge, badge_text, 1.0));
-            let show_highlight = focused || contrast;
             let fill = if show_highlight {
                 paint(highlight, 1.0)
             } else {
@@ -534,7 +538,7 @@ fn sidebar(
                 .h(px(SIDEBAR_ROW))
                 .when(windows, |row| row.flex_none())
                 .px(px(Chrome::SPACE_INLINE))
-                .rounded(px(SIDEBAR_RADIUS))
+                .rounded(px(platform.sidebar_radius))
                 .when(selected, |row| row.bg(fill))
                 .when(selected && show_highlight, |row| {
                     row.text_color(paint(highlighted_text, 1.0))
@@ -1431,6 +1435,39 @@ mod clicks {
     /// On a phone, a page inside a section gives way by sliding: deeper is
     /// a push, Back a pop, and the page going keeps what was typed in it
     /// while it is still on screen.
+    #[gpui::test]
+    fn phone_groups_preserve_section_ids_and_hide_unavailable_sections(cx: &mut TestAppContext) {
+        let sections = [Icon::Appearance, Icon::KeyBindings, Icon::Identities]
+            .into_iter()
+            .map(|icon| SectionRow {
+                icon,
+                title: format!("{icon:?}"),
+                tint: 0,
+                hidden: icon == Icon::KeyBindings,
+            })
+            .collect();
+        let (view, cx) = cx.add_window_view(|_, _| {
+            let mut view = SettingsView::new(sections, None);
+            view.phone = Some(PhoneSettings { pushed: false, motion: false, sheet: false });
+            view
+        });
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &SettingsEvent, _| {
+                seen.borrow_mut().push(event.clone())
+            })
+            .detach()
+        });
+        cx.simulate_resize(gpui::size(px(402.), px(874.)));
+        cx.run_until_parked();
+        let identity = cx.debug_bounds("phone-section-2").unwrap();
+        assert!(identity.bottom() < cx.debug_bounds("phone-section-0").unwrap().top());
+        assert!(cx.debug_bounds("phone-section-1").is_none());
+        cx.simulate_click(identity.center(), gpui::Modifiers::none());
+        assert_eq!(*events.borrow(), [SettingsEvent::Section(2)]);
+    }
+
     #[gpui::test]
     fn a_page_inside_a_section_slides_and_keeps_its_fields(cx: &mut TestAppContext) {
         let section = Page { key: "Identities".into(), back: false, ..Page::default() };

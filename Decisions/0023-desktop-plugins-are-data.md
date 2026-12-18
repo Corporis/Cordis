@@ -3,6 +3,8 @@
 Status: accepted
 Date: 2026-11-09
 Settles: the plugin contract 0022 left open
+Amended 2026-12-18 by 0040: a page runs only in the platform's web view;
+the headless runner is gone, and the iPhone hosts pages too.
 Amended 2026-11-29: there are no toolkit features. The contract
 (`cordis-plugin`) is data and links no toolkit; what was its `draw` feature
 is `cordis-plugin-draw`, which a painting plugin and the host use.
@@ -66,9 +68,8 @@ built-in ones included.
   same contract. The desktop app shows that page in a web view, composed
   from `wry`, in the inspector column. The page calls the host only through
   the capability API. It loads no native code and has no network of its own.
-  The headless `web` feature still runs the script without a window and
-  accepts `panel.set`. The Apple host shows the same package in a
-  `WKWebView`. Native binaries, libraries and install scripts are refused.
+  Only the platform's web view runs a page (0040): WebKit on a Mac and an
+  iPhone, WebView2 on Windows. Native binaries, libraries and install scripts are refused.
   The macOS desktop host also supports consented network streams, status
   ribbons, tab marks and Notification Center delivery. A status contribution
   sits beside the host picker; `standaloneStatusPanel` opens its page above
@@ -97,6 +98,6 @@ built-in ones included.
   state behind its own lock and asks for a redraw.
 - A package installed after shipment is registered after the built-in
   plugins. Its panel page runs while shown; a status or tab-indicator
-  contribution also keeps a hidden background page alive while enabled. The commit
-  gate compiles neither the script runner nor the web view. The desktop app
-  compiles the runner, and the web view on a Mac.
+  contribution also keeps a background page alive while enabled, out of any
+  window. The commit gate compiles no web view; the desktop app compiles it
+  on a Mac, an iPhone and Windows.

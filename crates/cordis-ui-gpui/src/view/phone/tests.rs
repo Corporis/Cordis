@@ -413,3 +413,364 @@ fn a_search_takes_the_terminal_s_bar_and_close_gives_it_back(cx: &mut TestAppCon
     assert!(seen.borrow().contains(&ChromeEvent::FindEnded));
     assert!(cx.debug_bounds("phone-back").is_some(), "the bar is back");
 }
+
+#[gpui::test]
+fn the_dock_stays_above_the_keyboard_and_add_works_without_hosts(cx: &mut TestAppContext) {
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.hosts.clear();
+            let Form::Phone(ref mut phone) = view.workspace.form else { panic!() };
+            phone.insets.bottom = 336.;
+            phone.keyboard = true;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let search = bounds(cx, "phone-search");
+    let add = bounds(cx, "phone-add-host");
+    assert!(search.right() < add.left());
+    assert!(add.bottom() <= px(HEIGHT - 336.));
+    assert_eq!(search.center().y, add.center().y);
+    tap(cx, add.center());
+    assert_eq!(&*seen.borrow(), &[ChromeEvent::AddHost]);
+}
+
+#[gpui::test]
+fn home_and_switcher_use_pane_keys_even_for_identical_titles(cx: &mut TestAppContext) {
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.phone.groups = vec![super::TerminalGroup {
+                host: "web".into(),
+                terminals: vec![
+                    super::TerminalChoice {
+                        key: 7,
+                        title: "zsh".into(),
+                        current: true,
+                        offline: false,
+                    },
+                    super::TerminalChoice {
+                        key: 9,
+                        title: "zsh".into(),
+                        current: false,
+                        offline: true,
+                    },
+                ],
+            }];
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let offline = bounds(cx, "phone-open-9");
+    assert!(offline.bottom() < bounds(cx, "phone-host-0").top());
+    tap(cx, offline.center());
+    assert_eq!(seen.borrow().last(), Some(&ChromeEvent::ShowTerminal(9)));
+    cx.update(|_, cx| view.update(cx, |view, cx| view.show_screen(Screen::Terminal, cx)));
+    cx.run_until_parked();
+    let title = bounds(cx, "phone-title");
+    tap(cx, title.center());
+    let sheet = cx.read(|cx| view.read(cx).phone_menu_frame()).unwrap();
+    assert!(sheet.y > HEIGHT / 2.);
+    assert!(sheet.y + sheet.height <= HEIGHT - 34.);
+    let target = bounds(cx, "phone-terminal-9");
+    tap(cx, target.center());
+    assert_eq!(seen.borrow().iter().filter(|e| **e == ChromeEvent::ShowTerminal(9)).count(), 2);
+    assert!(cx.debug_bounds("phone-dismiss").is_none());
+}
+
+#[gpui::test]
+fn tools_can_close_without_action_or_open_the_shell_plugin(cx: &mut TestAppContext) {
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.accessories[0].shell = true;
+            view.show_screen(Screen::Terminal, cx);
+        })
+    });
+    cx.run_until_parked();
+    let tools = bounds(cx, "phone-commands");
+    tap(cx, tools.center());
+    let first = bounds(cx, "phone-plugin-0");
+    assert_eq!(first.center().x, tools.center().x);
+    assert!(first.top() >= tools.bottom());
+    assert_eq!(first.size.width, px(44.0));
+    assert!(cx.debug_bounds("phone-dismiss").is_none());
+    tap(cx, tools.center());
+    assert!(seen.borrow().is_empty());
+    assert!(cx.debug_bounds("phone-plugin-0").is_none());
+    tap(cx, tools.center());
+    let plugin = bounds(cx, "phone-plugin-0");
+    tap(cx, plugin.center());
+    assert_eq!(&*seen.borrow(), &[ChromeEvent::Accessory(0)]);
+}
+
+#[gpui::test]
+fn disconnected_terminal_offers_recovery_above_the_home_indicator(cx: &mut TestAppContext) {
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.mark = Some(super::Mark::Disconnected);
+            view.show_screen(Screen::Terminal, cx);
+        })
+    });
+    cx.run_until_parked();
+    let button = bounds(cx, "phone-reconnect");
+    assert!(button.top() > px(HEIGHT - 100.) && button.bottom() <= px(HEIGHT - 34.));
+    assert!(cx.debug_bounds("phone-key-escape").is_none());
+    tap(cx, button.center());
+    assert_eq!(&*seen.borrow(), &[ChromeEvent::Reconnect]);
+}
+
+#[gpui::test]
+fn accessory_keys_route_taps_and_leave_the_keyboard_toggle_fixed(cx: &mut TestAppContext) {
+    use cordis_ui::phone::BarKey;
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.show_screen(Screen::Terminal, cx)));
+    cx.run_until_parked();
+    let control = bounds(cx, "phone-key-control");
+    let right = bounds(cx, "phone-key-right");
+    let keyboard = bounds(cx, "phone-key-keyboard");
+    assert!(right.right() <= keyboard.left());
+    tap(cx, control.center());
+    tap(cx, right.center());
+    pan(cx, control.center(), &[-48.0, -48.0]);
+    assert_eq!(bounds(cx, "phone-key-keyboard"), keyboard);
+    tap(cx, keyboard.center());
+    assert_eq!(
+        &*seen.borrow(),
+        &[
+            ChromeEvent::Key(BarKey::Control),
+            ChromeEvent::Key(BarKey::Right),
+            ChromeEvent::Key(BarKey::Keyboard)
+        ]
+    );
+}
+
+#[gpui::test]
+fn search_matches_open_terminal_titles_and_saved_addresses_independently(cx: &mut TestAppContext) {
+    let (view, cx, _) = phone(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.phone.groups = vec![super::TerminalGroup {
+                host: "build".into(),
+                terminals: vec![super::TerminalChoice {
+                    key: 43,
+                    title: "Training logs".into(),
+                    current: false,
+                    offline: false,
+                }],
+            }];
+            let field = &view.phone.search.as_ref().unwrap().0;
+            window.focus(&field.read(cx).focus_handle().clone(), cx);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_input("LOGS");
+    assert!(cx.debug_bounds("phone-open-43").is_some());
+    assert!(cx.debug_bounds("phone-host-0").is_none());
+    let clear = bounds(cx, "phone-search-clear");
+    tap(cx, clear.center());
+    cx.simulate_input("me@web");
+    assert!(cx.debug_bounds("phone-open-43").is_none());
+    assert!(cx.debug_bounds("phone-host-1").is_some());
+}
+
+#[gpui::test]
+fn tools_scroll_without_moving_the_terminal_underneath(cx: &mut TestAppContext) {
+    use gpui::prelude::*;
+    use std::cell::Cell;
+    struct Stack {
+        chrome: gpui::Entity<ChromeView>,
+        scrolls: Rc<Cell<usize>>,
+    }
+    impl gpui::Render for Stack {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            let seen = self.scrolls.clone();
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(
+                    gpui::div()
+                        .absolute()
+                        .size_full()
+                        .on_scroll(move |_, _, _| seen.set(seen.get() + 1)),
+                )
+                .child(self.chrome.clone())
+        }
+    }
+    let scrolls = Rc::new(Cell::new(0));
+    let (_, cx) = cx.add_window_view(|_, cx| {
+        let chrome = cx.new(|_| {
+            let mut view = sample();
+            view.workspace = Workspace {
+                form: Form::Phone(Phone { screen: Screen::Terminal, ..Phone::default() }),
+                ..Workspace::mac(WIDTH, HEIGHT)
+            };
+            view.accessories.resize(30, view.accessories[0].clone());
+            view
+        });
+        Stack { chrome, scrolls: scrolls.clone() }
+    });
+    cx.simulate_resize(size(px(WIDTH), px(HEIGHT)));
+    cx.run_until_parked();
+    let swipe = |cx: &mut VisualTestContext, position| {
+        for (touch_phase, y) in
+            [(TouchPhase::Started, -60.), (TouchPhase::Moved, -60.), (TouchPhase::Ended, 0.)]
+        {
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(y))),
+                modifiers: Modifiers::default(),
+                touch_phase,
+                source: ScrollSource::Touch,
+            });
+            cx.run_until_parked();
+        }
+    };
+    let center = point(px(200.), px(400.));
+    swipe(cx, center);
+    assert!(scrolls.replace(0) > 0);
+    let button = bounds(cx, "phone-commands").center();
+    tap(cx, button);
+    let before = bounds(cx, "phone-plugin-5").center();
+    swipe(cx, before);
+    assert!(bounds(cx, "phone-plugin-5").center().y < before.y);
+    swipe(cx, center);
+    assert_eq!(scrolls.get(), 0);
+}
+
+#[gpui::test]
+fn shell_sheet_keeps_grid_and_disclosure_separate(cx: &mut TestAppContext) {
+    use cordis_ui::panel::{Item, PanelEvent, TextStyle};
+    use gpui::AppContext;
+    let (view, cx, events) = phone(cx);
+    let presses = Rc::new(RefCell::new(Vec::new()));
+    let sink = presses.clone();
+    cx.update(|_, cx| {
+        let panel = cx.new(|cx| {
+            let mut p = crate::PanelView::new(None, cx);
+            p.phone = true;
+            p.shell_sheet = true;
+            p.panel.rows = vec![
+                vec![
+                    Item::Header("Sessions".into()),
+                    Item::Spacer,
+                    Item::button("refresh", "arrow.clockwise", "Refresh"),
+                ],
+                vec![
+                    Item::Text {
+                        press: Some("work".into()),
+                        text: "work".into(),
+                        style: TextStyle::Body,
+                        help: None,
+                    },
+                    Item::text("2 windows", TextStyle::Subtle),
+                    Item::Spacer,
+                    Item::button("expand", "chevron.right", "Windows"),
+                    Item::button("end", "xmark", "End"),
+                ],
+                vec![Item::button("new", "plus", "New Session")],
+            ];
+            p
+        });
+        cx.subscribe(&panel, move |_, event: &PanelEvent, _| sink.borrow_mut().push(event.clone()))
+            .detach();
+        view.update(cx, |v, cx| {
+            v.show_screen(Screen::Terminal, cx);
+            v.phone.shell_panel = Some(panel);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let card = bounds(cx, "phone-menu");
+    let row = bounds(cx, "panel-row-1");
+    assert!(row.size.height >= px(68.) && card.contains(&row.center()));
+    assert!(card.top() > px(300.));
+    assert!(cx.debug_bounds("panel-end").is_none());
+    let expand = bounds(cx, "panel-expand");
+    assert_eq!(expand.size.width, px(44.));
+    tap(cx, expand.center());
+    assert_eq!(&*presses.borrow(), &[PanelEvent::Press("expand".into())]);
+    assert!(events.borrow().is_empty());
+    cx.simulate_event(LongPressEvent {
+        phase: TouchPhase::Started,
+        position: row.center(),
+        start_position: row.center(),
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("panel-end").is_some());
+    let dismiss = bounds(cx, "phone-dismiss").center();
+    tap(cx, dismiss);
+    assert_eq!(&*events.borrow(), &[ChromeEvent::ClosePlugin]);
+}
+
+#[gpui::test]
+fn tools_order_preserves_host_indices_and_moves_management_to_title(cx: &mut TestAppContext) {
+    let (view, cx, seen) = phone(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.accessories.resize(3, v.accessories[0].clone());
+            for (i, (name, symbol)) in
+                [("Ports", "network"), ("tmux", "rectangle.3.offgrid"), ("Files", "folder")]
+                    .into_iter()
+                    .enumerate()
+            {
+                let button = &mut v.accessories[i];
+                button.name = name.into();
+                button.symbol = symbol.into();
+                button.shell = i == 1;
+                button.status_meter = false;
+            }
+            let cmd = |id: &'static str| super::PhoneCommand {
+                id,
+                title: id.to_owned(),
+                enabled: true,
+                destructive: false,
+            };
+            v.phone.groups = vec![super::TerminalGroup {
+                host: "atlas".into(),
+                terminals: vec![super::TerminalChoice {
+                    key: 1,
+                    title: "shell".into(),
+                    current: true,
+                    offline: false,
+                }],
+            }];
+            v.phone.commands = vec![vec![cmd("find"), cmd("renameTerminal")]];
+            v.phone.new_terminal = Some(cmd("newTab"));
+            v.show_screen(Screen::Terminal, cx);
+        })
+    });
+    cx.run_until_parked();
+    let trigger = bounds(cx, "phone-commands").center();
+    tap(cx, trigger);
+    let mut previous = trigger.y;
+    for id in [
+        "phone-plugin-1",
+        "phone-plugin-2",
+        "phone-plugin-0",
+        "phone-command-find",
+        "phone-command-newTab",
+        "phone-tools-settings",
+    ] {
+        let button = bounds(cx, id);
+        assert!(button.top() >= previous);
+        assert_eq!(button.center().x, trigger.x);
+        previous = button.bottom();
+    }
+    assert!(cx.debug_bounds("phone-command-renameTerminal").is_none());
+    let files = bounds(cx, "phone-plugin-2").center();
+    tap(cx, files);
+    assert_eq!(&*seen.borrow(), &[ChromeEvent::Accessory(2)]);
+    let title = bounds(cx, "phone-title").center();
+    tap(cx, title);
+    let rename = bounds(cx, "phone-command-renameTerminal").center();
+    tap(cx, rename);
+    assert_eq!(seen.borrow().last(), Some(&ChromeEvent::Command("renameTerminal")));
+}

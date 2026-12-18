@@ -8,11 +8,13 @@ use cordis_desktop_core::settings::{Page as SettingsPage, Route};
 use cordis_desktop_core::split::PaneId;
 use cordis_ui::phone::{BarKey, COMMANDS, DESTRUCTIVE, Held, Insets, NEW_TERMINAL, Screen};
 use cordis_ui_gpui::Mark;
+use cordis_ui_gpui::grouped::ListPhone;
 use cordis_ui_gpui::{ChromeEvent, HostAction, PhoneCommand, TerminalChoice, TerminalGroup};
 use gpui::{Context, Window};
 
 use super::Desktop;
 use crate::commands::{self, Command};
+use crate::hosting::Stage;
 
 impl Desktop {
     /// Whether the window is laid out as a phone's screen.
@@ -124,6 +126,7 @@ impl Desktop {
                 key: pane.0,
                 title: self.title_of(pane).unwrap_or_default(),
                 current: shown == Some(pane),
+                offline: matches!(self.terminals.stage(pane), Some(Stage::Ended | Stage::Down(_))),
             };
             match groups.iter_mut().find(|(id, _)| *id == host) {
                 Some((_, group)) => group.terminals.push(choice),
@@ -191,9 +194,13 @@ impl Desktop {
         else {
             return;
         };
-        view.update(cx, |view, cx| match terminal_key(key) {
-            Some((key, modifiers)) => view.press_key(key, modifiers, cx),
-            None => view.latch(latch(key), cx),
+        // After this update: a key is routed back through the workspace
+        // (`route_input`), which is the entity updating now.
+        cx.defer(move |cx| {
+            view.update(cx, |view, cx| match terminal_key(key) {
+                Some((key, modifiers)) => view.press_key(key, modifiers, cx),
+                None => view.latch(latch(key), cx),
+            })
         });
     }
 
@@ -221,6 +228,11 @@ impl Desktop {
         };
         let motion = !crate::platform::reduce_motion();
         let hardware_keyboard = crate::platform::hardware_keyboard();
+        // A plugin's screen keeps its foot clear of the home indicator.
+        if self.on_phone(cx) {
+            let colors = cx.try_global::<ListPhone>().map(|phone| phone.colors).unwrap_or_default();
+            ListPhone { colors, bottom: insets.bottom }.set(cx);
+        }
         self.chrome.update(cx, |view, _| {
             if let cordis_ui::Form::Phone(phone) = &mut view.workspace.form {
                 phone.insets = insets;

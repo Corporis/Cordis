@@ -493,6 +493,6 @@ fn tip(
     )
 }
 
-fn at(rect: Rect) -> gpui::Div {
+pub(super) fn at(rect: Rect) -> gpui::Div {
     div().absolute().left(px(rect.x)).top(px(rect.y)).w(px(rect.width)).h(px(rect.height))
 }

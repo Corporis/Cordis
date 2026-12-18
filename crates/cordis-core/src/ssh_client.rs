@@ -146,8 +146,8 @@ impl SshClient {
     ) -> Result<(), ConnectionError> {
         let turn = crate::ssh_master::route_lock(self.lease_id());
         let _turn = turn.lock().await;
-        if self.check().await {
-            if self.answers().await {
+        if let Some(master) = self.check_within(CHECK_BUDGET).await {
+            if usable(master) && self.answers().await {
                 return Ok(());
             }
             self.stop_listening().await;
@@ -178,8 +178,9 @@ impl SshClient {
             Socket::Absent => return Ok(false),
             Socket::Stale => {}
             Socket::Listening => {
-                // A master busy elsewhere answers late.
-                if self.check_within(PATIENT_CHECK_BUDGET).await {
+                // A master busy elsewhere answers late. One this process
+                // may not use stays out: its socket goes, its sessions on.
+                if self.check_within(PATIENT_CHECK_BUDGET).await.is_some_and(usable) {
                     return Ok(true);
                 }
             }
@@ -233,7 +234,7 @@ impl SshClient {
         let _ = std::fs::remove_file(&log);
         let status = status.map_err(ConnectionError::new)?;
         if status == Some(0) {
-            if self.check().await {
+            if self.check_within(CHECK_BUDGET).await.is_some() {
                 return Ok(());
             }
             // Logged in without a socket — the path was taken after all:
@@ -243,9 +244,25 @@ impl SshClient {
         Err(ConnectionError::new(master_failure(&said, status)))
     }
 
-    /// Check only this target's configured control socket.
+    /// Whether a master answers on this target's configured control
+    /// socket at all: whether a session's link is still there.
     pub async fn master_running(&self) -> bool {
-        !cfg!(target_os = "ios") && !self.target.is_empty() && self.check().await
+        self.master().await.is_some()
+    }
+
+    /// A master on this target's socket that this process can use: one
+    /// that answers, and that it may signal ([`usable`]). Whether to open a
+    /// session on it rather than [`Self::ensure_master`], which replaces
+    /// one that is not.
+    pub async fn master_usable(&self) -> bool {
+        self.master().await.is_some_and(usable)
+    }
+
+    async fn master(&self) -> Option<Option<u32>> {
+        if cfg!(target_os = "ios") || self.target.is_empty() {
+            return None;
+        }
+        self.check_within(CHECK_BUDGET).await
     }
 
     pub async fn connect(
@@ -267,7 +284,8 @@ impl SshClient {
         program: Option<&str>,
     ) -> Result<TerminalSession, ConnectionError> {
         self.environment = environment.to_vec();
-        let mut command = self.options(true).term(term).arg("--").arg(&self.target);
+        let mut command =
+            self.options(true).term(term).relaying_terminal().arg("--").arg(&self.target);
         // What `ssh -t host command` runs in the shell's place.
         if let Some(program) = program {
             command = command.arg(program);
@@ -363,14 +381,14 @@ impl SshClient {
         ours.then(|| format!("the shared connection to {} is gone", self.target))
     }
 
-    async fn check(&self) -> bool {
-        self.check_within(CHECK_BUDGET).await
-    }
-
-    async fn check_within(&self, budget: Duration) -> bool {
+    /// `-O check` within `budget`: `None` when no master answers; else the
+    /// pid it reports, when it reports one.
+    async fn check_within(&self, budget: Duration) -> Option<Option<u32>> {
         match tokio::time::timeout(budget, self.control("check").capture(1024)).await {
-            Ok(Ok(captured)) => captured.succeeded(),
-            _ => false,
+            Ok(Ok(captured)) if captured.succeeded() => {
+                Some(reported_pid(&String::from_utf8_lossy(&captured.stderr)))
+            }
+            _ => None,
         }
     }
 
@@ -416,6 +434,21 @@ impl SshClient {
             tokio::time::timeout(CHECK_BUDGET, command.capture(8 * 1024)).await.ok()?.ok()?;
         SshG::parse(&String::from_utf8_lossy(&captured.stdout))
     }
+}
+
+/// Whether this process can use the master that reported `pid`. One an
+/// earlier launch of a sandboxed app left is one this launch may not
+/// signal — nor may the `ssh` it starts, which tells its master of a
+/// resize by `SIGWINCH`, so its sessions would keep the size they opened
+/// with. A master that names no pid is taken at its word.
+fn usable(pid: Option<u32>) -> bool {
+    pid.is_none_or(cordis_local::may_signal)
+}
+
+/// The pid in `-O check`'s `Master running (pid=659)`.
+fn reported_pid(said: &str) -> Option<u32> {
+    let rest = said.split("(pid=").nth(1)?;
+    rest.split(')').next()?.trim().parse().ok()
 }
 
 struct SshG {
@@ -533,6 +566,20 @@ fn chosen_ssh_from(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_master_s_pid_is_read_from_its_check() {
+        assert_eq!(reported_pid("Master running (pid=659)\r\n"), Some(659));
+        assert_eq!(reported_pid("Control socket connect(/x): No such file"), None);
+        assert_eq!(reported_pid("Master running (pid=)"), None);
+    }
+
+    /// This process's own master, or one that names no pid, is used.
+    #[test]
+    fn a_master_this_process_may_signal_is_usable() {
+        assert!(usable(Some(std::process::id())));
+        assert!(usable(None));
+    }
 
     #[test]
     fn ssh_g_reads_how_a_target_shares() {

@@ -160,13 +160,14 @@ pub(super) fn answer_rename(
 }
 
 /// How tab marks, tab symbols, row landing and tmux's pane claim name a
-/// terminal's machine (`.claude/notes/web-plugin-host.md`, revised
-/// 2026-11-03): a local shell's is this Mac's Bonjour name; a remote one's
+/// terminal's machine: a local shell's is this Mac's Bonjour name; a remote one's
 /// is the ssh target it was opened with — the saved host's label, its
 /// `~/.ssh/config` Host alias, else its address. Never the far side's own
 /// `hostname`.
+/// This machine by the name its own tools give it — however it is reached,
+/// its own shell or This Mac's login — and any other host by its name.
 fn machine_name(host: &cordis_desktop_core::hosts::Host, local: Option<&str>) -> Option<String> {
-    if host.is_local() { local.map(str::to_owned) } else { Some(host.display_name()) }
+    if host.is_this_machine() { local.map(str::to_owned) } else { Some(host.display_name()) }
 }
 
 impl Desktop {
@@ -227,7 +228,7 @@ impl Desktop {
             .find_map(|plugin| targets.iter().find_map(|target| plugin.tab_indicator(target)))
     }
 
-    fn find_terminal(&self, request: &FocusRequest) -> Option<PaneId> {
+    pub(crate) fn find_terminal(&self, request: &FocusRequest) -> Option<PaneId> {
         if let Some(target) = &request.target {
             let mut candidates: Vec<_> = self
                 .terminals
@@ -255,7 +256,9 @@ impl Desktop {
             .lives()
             .filter(|(id, pane)| {
                 self.is_live(*id)
-                    && self.terminals.host(*id) == Some(cordis_desktop_core::hosts::LOCAL_ID)
+                    && self.terminals.host(*id).is_some_and(|host| {
+                        self.hosts.iter().any(|known| known.id == host && known.is_this_machine())
+                    })
                     && pane
                         .directory
                         .as_deref()
@@ -334,12 +337,17 @@ impl Desktop {
     ) -> Option<FileLink> {
         let path = cordis_view::links::file_path(link)?;
         let pane = self.terminals.live(pane)?;
-        let (directory, at) = if path.starts_with('/') || path == "~" || path.starts_with("~/") {
-            (None, None)
-        } else {
-            (shell_directory(&pane.session), link_location(pane.view.read(cx).link_location(link)))
-        };
-        Some(FileLink { pointed: cordis_plugin::Pointed { path, directory }, at })
+        if path.starts_with('/') || path == "~" || path.starts_with("~/") {
+            let pointed = cordis_plugin::Pointed { path, directory: None, nearby: Vec::new() };
+            return Some(FileLink { pointed, at: None });
+        }
+        let directory = shell_directory(&pane.session);
+        let nearby = link.spans.first().map_or_else(Vec::new, |span| {
+            pane.session
+                .directories_near(cordis_core::terminal::Position::new(span.row, span.start))
+        });
+        let at = link_location(pane.view.read(cx).link_location(link));
+        Some(FileLink { pointed: cordis_plugin::Pointed { path, directory, nearby }, at })
     }
 
     /// The path under the pointer, with the action chosen by the menu or ⌘-click.
@@ -412,5 +420,9 @@ mod tests {
         let here = Host::local();
         assert_eq!(machine_name(&here, Some("studio.local")).as_deref(), Some("studio.local"));
         assert_eq!(machine_name(&here, None), None);
+        // This Mac is reached over SSH to localhost, and is still this machine:
+        // an agent in its terminal names it as this Mac's own tools do.
+        let this_mac = Host::this_mac("lin", true);
+        assert_eq!(machine_name(&this_mac, Some("studio.local")).as_deref(), Some("studio.local"));
     }
 }

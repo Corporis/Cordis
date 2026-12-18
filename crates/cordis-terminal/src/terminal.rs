@@ -377,6 +377,16 @@ impl Terminal {
         link::at(&self.display, self.size, self.viewport(), position)
     }
 
+    /// The folders of the paths printed around a visible cell, nearest
+    /// first: `build` when `build/build.sh` was printed above it. An agent
+    /// names a file in full once and by its name after, so a name the shell's
+    /// directory does not have is likely in one of these. Shape only, as
+    /// [`Self::link_at`]; a relative folder is relative to the same place
+    /// the name is.
+    pub fn directories_near(&self, position: Position) -> Vec<String> {
+        link::directories_near(&self.display, self.size, self.viewport(), position)
+    }
+
     /// Changes the screen size.
     ///
     /// Always reported as full damage: reflow can move every line.

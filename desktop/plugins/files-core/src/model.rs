@@ -14,7 +14,7 @@ use cordis_plugin::text;
 use cordis_plugin::{BoxFuture, FileEntry, FileKind, FileShelf, Host, Pointed, Surface};
 
 use crate::paths::Base;
-use crate::paths::{candidates, free_name, join, parent};
+use crate::paths::{beside, candidates, free_name, join, parent};
 use crate::selection::Selection;
 use crate::transfers::Transfers;
 
@@ -716,29 +716,45 @@ impl Inner {
         self.host.refresh();
     }
 
+    /// The entry a printed path names: where it says, then beside the paths
+    /// printed around it. Only `~`, or a relative path from a terminal
+    /// whose directory is not known, is guessed at home.
     pub async fn resolve(&self, pointed: &Pointed) -> Option<FileEntry> {
         let files = self.shelf()?;
         let browser = lock(&self.state).directory.clone();
         let native = files.browser_path(&pointed.path);
         let path = native.as_deref().unwrap_or(&pointed.path);
-        let near = candidates(path, pointed.directory.as_deref(), browser.as_deref(), None);
-        for candidate in &near {
-            if let Ok(entry) = files.stat(candidate.clone()).await {
-                return Some(entry);
+        let printed: Vec<String> =
+            std::iter::once(path.to_owned()).chain(beside(path, &pointed.nearby)).collect();
+        let mut tried = Vec::new();
+        for printed in &printed {
+            let near = candidates(printed, pointed.directory.as_deref(), browser.as_deref(), None);
+            for candidate in near {
+                if tried.contains(&candidate) {
+                    continue;
+                }
+                if let Ok(entry) = files.stat(candidate.clone()).await {
+                    return Some(entry);
+                }
+                tried.push(candidate);
             }
         }
-        // An absolute path, or a relative one in a known directory, is
-        // where it says or nowhere.
-        let tilde = path == "~" || path.starts_with("~/");
-        if path.starts_with('/') || (pointed.directory.is_some() && !tilde) {
+        let from_home = |printed: &&String| {
+            printed.as_str() == "~"
+                || printed.starts_with("~/")
+                || (!printed.starts_with('/') && pointed.directory.is_none())
+        };
+        if !printed.iter().any(|printed| from_home(&printed)) {
             return None;
         }
         let home = files.home().await.ok()?;
-        for candidate in candidates(path, None, None, Some(&home)) {
-            if !near.contains(&candidate)
-                && let Ok(entry) = files.stat(candidate).await
-            {
-                return Some(entry);
+        for printed in printed.iter().filter(from_home) {
+            for candidate in candidates(printed, None, None, Some(&home)) {
+                if !tried.contains(&candidate)
+                    && let Ok(entry) = files.stat(candidate).await
+                {
+                    return Some(entry);
+                }
             }
         }
         None
