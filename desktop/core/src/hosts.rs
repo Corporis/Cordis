@@ -18,6 +18,10 @@ pub const LOCAL_ID: &str = "10CA1005-0000-4000-A000-000000000001";
 /// `localhost` is another machine.
 pub const THIS_MAC_ID: &str = "7415BAC0-0000-4000-A000-000000000002";
 
+/// This Mac's own key, in this device's keychain under the device
+/// credentials: let in from loopback only (`authorization::this_mac_script`).
+pub const THIS_MAC_KEY: &str = "this-mac-key";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Host {
     pub id: String,
@@ -145,14 +149,16 @@ impl Host {
     }
 
     /// [`THIS_MAC_ID`]: an ordinary SSH host at `localhost`, logged in to
-    /// as `user`, this account.
-    pub fn this_mac(user: &str) -> Self {
+    /// as `user`, this account; with [`THIS_MAC_KEY`] once `keyed`, else
+    /// the account's password.
+    pub fn this_mac(user: &str, keyed: bool) -> Self {
         Self {
             id: THIS_MAC_ID.into(),
             label: "This Mac".into(),
             hostname: "localhost".into(),
             username: user.into(),
             password_id: THIS_MAC_ID.into(),
+            key_secret: keyed.then(|| THIS_MAC_KEY.to_owned()),
             ..Self::local()
         }
     }
@@ -611,8 +617,10 @@ mod tests {
     fn this_machine_is_named_localhost() {
         let local = Host::local();
         assert!(local.is_local());
-        let mac = Host::this_mac("ada");
+        let mac = Host::this_mac("ada", false);
         assert!(mac.is_this_mac() && mac.is_this_machine() && !mac.is_local());
+        assert_eq!(mac.key_secret, None);
+        assert_eq!(Host::this_mac("ada", true).key_secret.as_deref(), Some(THIS_MAC_KEY));
         assert_eq!(
             (mac.hostname.as_str(), mac.username.as_str(), mac.port),
             ("localhost", "ada", 22)

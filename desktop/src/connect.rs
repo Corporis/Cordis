@@ -443,6 +443,7 @@ fn offer(login: &Login) -> Offer {
         code: code_source(host),
         verified: verified.clone(),
         place: host.display_name(),
+        account: host.is_this_mac().then(|| login::this_mac_password(&host.username)),
         state: Mutex::new(Rounds::default()),
     });
     secrets.push(Credential::Interactive(prompter.clone()));
@@ -501,6 +502,7 @@ fn hop(
         code: code_source(jump),
         verified: verified.clone(),
         place: jump.address(),
+        account: None,
         state: Mutex::new(Rounds::default()),
     });
     offered.push(Credential::Interactive(prompter));

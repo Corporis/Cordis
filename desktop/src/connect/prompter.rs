@@ -70,6 +70,9 @@ pub(super) struct Prompter {
     /// host's address, so a hop's "Password" does not read as the
     /// destination's.
     pub(super) place: String,
+    /// Which password the account's is, where the place does not say:
+    /// This Mac's (`login::this_mac_password`).
+    pub(super) account: Option<String>,
     pub(super) state: Mutex<Rounds>,
 }
 
@@ -157,7 +160,8 @@ impl Prompter {
         answers: &mut [String],
     ) -> bool {
         let asked: Vec<Prompt> = open.iter().map(|index| prompts[*index].clone()).collect();
-        let question = login::prompts(&self.place, &asked, instruction, notice);
+        let question =
+            login::prompts(&self.place, &asked, instruction, notice, self.account.as_deref());
         let Some(reply) = self.asker.ask(question).await else {
             return false;
         };
@@ -251,6 +255,7 @@ mod prompter_tests {
             code: Some(("Code: ".into(), code)),
             verified: Arc::new(Mutex::new(None)),
             place: "lab".into(),
+            account: None,
             state: Mutex::new(Rounds::default()),
         }
     }

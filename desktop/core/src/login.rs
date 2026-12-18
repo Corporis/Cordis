@@ -79,14 +79,24 @@ pub fn passphrase(key: &str, fingerprint: Option<&str>, attempt: u32) -> Dialog 
 
 /// A keyboard-interactive round, titled by the host it logs in to. Each
 /// prompt is the placeholder of its own field. The instruction is shown when
-/// it says more than a field does.
-pub fn prompts(place: &str, prompts: &[Prompt], instruction: &str, notice: Option<&str>) -> Dialog {
+/// it says more than a field does. `account` says which password the
+/// account's is, where the host's name does not (`this_mac_password`).
+pub fn prompts(
+    place: &str,
+    prompts: &[Prompt],
+    instruction: &str,
+    notice: Option<&str>,
+    account: Option<&str>,
+) -> Dialog {
     let fields: Vec<Field> =
         prompts.iter().map(|prompt| Field::new(label_of(prompt), kind_of(prompt))).collect();
     let words = instruction.trim().trim_end_matches([':', '：']).trim();
     let repeats = fields.iter().any(|field| field.placeholder == words);
-    let message =
-        notice.map(str::to_owned).or_else(|| (!words.is_empty() && !repeats).then(|| words.into()));
+    let account = account.filter(|_| prompts.iter().any(is_account_password));
+    let message = notice
+        .or(account)
+        .map(str::to_owned)
+        .or_else(|| (!words.is_empty() && !repeats).then(|| words.into()));
     Dialog::new(place, message, fields, vec![Action::cancel("Cancel"), Action::confirm("Continue")])
 }
 
@@ -94,6 +104,30 @@ pub fn prompts(place: &str, prompts: &[Prompt], instruction: &str, notice: Optio
 /// whatever the server called it (`ada@lab's password`).
 fn label_of(prompt: &Prompt) -> String {
     if is_account_password(prompt) { "Password".into() } else { title_of(prompt) }
+}
+
+/// This Mac's password: the one the person logs in to the Mac with. The
+/// login is to the Mac's own `sshd`, which asks with nothing that says so,
+/// and the first time nothing is saved.
+pub fn this_mac_password(user: &str) -> String {
+    format!("The password you log in to this Mac with, as {user}.")
+}
+
+/// After a password let This Mac in: a key instead, from now on. Said as
+/// Remote Login's question is — what it changes is in the person's own
+/// `~/.ssh`.
+pub fn this_mac_key() -> Dialog {
+    Dialog::new(
+        "Log In to This Mac with a Key?",
+        Some(
+            "Cordis keeps a key for this Mac in its keychain and adds it to your \
+             ~/.ssh/authorized_keys, let in only from this Mac. You will not be asked for \
+             the password again."
+                .to_owned(),
+        ),
+        Vec::new(),
+        vec![Action::cancel("Not Now"), Action::confirm("Use a Key")],
+    )
 }
 
 /// A password for a host with no key and nothing saved.
@@ -133,7 +167,7 @@ pub fn remote_login() -> Dialog {
              own tools. With Remote Login on, macOS starts your shell instead, with everything \
              you have installed, and Cordis connects to it on this Mac. In the settings that \
              open, turn on Remote Login and allow only your account; Cordis connects when it \
-             is on."
+             is on, and asks for the password you log in to this Mac with."
                 .to_owned(),
         ),
         Vec::new(),
@@ -373,6 +407,7 @@ mod tests {
         assert_eq!(question.actions[1].title, "Open Settings");
         let said = question.message.unwrap();
         assert!(said.contains("sandbox") && said.contains("Remote Login"));
+        assert!(said.contains("password you log in to this Mac with"));
         assert!(REMOTE_LOGIN_SETTINGS.starts_with("x-apple.systempreferences:"));
         assert!(REMOTE_LOGIN_SETTINGS.ends_with("Services_RemoteLogin"));
     }
@@ -424,23 +459,35 @@ mod tests {
             &[prompt("Password: ", false), prompt("Verification code:", false)],
             "Password: ",
             None,
+            None,
         );
         assert_eq!(dialog.title, "lab");
         assert_eq!(dialog.fields[0], Field::new("Password", FieldKind::Password));
         assert_eq!(dialog.fields[1], Field::new("Verification code", FieldKind::Code));
         // An instruction that only repeats a field says nothing.
         assert_eq!(dialog.message, None);
-        let code = prompts("lab", &[prompt("Verification code: ", false)], "", None);
+        let code = prompts("lab", &[prompt("Verification code: ", false)], "", None, None);
         assert_eq!(code.fields, vec![Field::new("Verification code", FieldKind::Code)]);
         assert_eq!(code.message, None);
         // The account password reads as one, whatever the server called it.
-        let named = prompts("lab", &[prompt("ada@lab's password: ", false)], "", None);
+        let named = prompts("lab", &[prompt("ada@lab's password: ", false)], "", None, None);
         assert_eq!(named.fields, vec![Field::new("Password", FieldKind::Password)]);
-        let told = prompts("lab", &[], "Use your key", None);
+        let told = prompts("lab", &[], "Use your key", None, None);
         assert_eq!(told.message.as_deref(), Some("Use your key"));
-        let notice = prompts("lab", &[prompt("Code:", true)], "Use your key", Some("Again."));
+        let notice = prompts("lab", &[prompt("Code:", true)], "Use your key", Some("Again."), None);
         assert_eq!(notice.message.as_deref(), Some("Again."));
         assert_eq!(notice.fields, vec![Field::new("Code", FieldKind::Text)]);
+        // This Mac's password is said to be the Mac's own, over a password
+        // field only.
+        let mac = this_mac_password("ada");
+        let asked = prompts("This Mac", &[prompt("Password:", false)], "", None, Some(&mac));
+        assert_eq!(
+            asked.message.as_deref(),
+            Some("The password you log in to this Mac with, as ada.")
+        );
+        let code =
+            prompts("This Mac", &[prompt("Verification code:", false)], "", None, Some(&mac));
+        assert_eq!(code.message, None);
     }
 
     #[test]

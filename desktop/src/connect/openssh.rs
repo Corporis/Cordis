@@ -135,6 +135,7 @@ async fn log_in(request: &Login, ssh: SshClient) -> Option<Result<Dialled, Failu
         code: code_source(host),
         verified: Arc::new(Mutex::new(None)),
         place: host.display_name(),
+        account: host.is_this_mac().then(|| login::this_mac_password(&host.username)),
         state: Mutex::new(Rounds::default()),
     });
     let questions = Arc::new(Questions {

@@ -287,6 +287,13 @@ impl Desktop {
             && let Some(typed) = dialled.typed
         {
             self.refused.accepted(&host, &typed);
+            #[cfg(target_os = "macos")]
+            if host.is_this_mac() {
+                self.offer_this_mac_key(id, cx);
+            } else {
+                self.offer_password(host.clone(), typed, cx);
+            }
+            #[cfg(not(target_os = "macos"))]
             self.offer_password(host.clone(), typed, cx);
         }
         self.connect_terminals(followers, host, window, cx);

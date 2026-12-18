@@ -165,8 +165,10 @@ pub(super) fn answer_rename(
 /// is the ssh target it was opened with — the saved host's label, its
 /// `~/.ssh/config` Host alias, else its address. Never the far side's own
 /// `hostname`.
+/// This machine by the name its own tools give it — however it is reached,
+/// its own shell or This Mac's login — and any other host by its name.
 fn machine_name(host: &cordis_desktop_core::hosts::Host, local: Option<&str>) -> Option<String> {
-    if host.is_local() { local.map(str::to_owned) } else { Some(host.display_name()) }
+    if host.is_this_machine() { local.map(str::to_owned) } else { Some(host.display_name()) }
 }
 
 impl Desktop {
@@ -255,7 +257,9 @@ impl Desktop {
             .lives()
             .filter(|(id, pane)| {
                 self.is_live(*id)
-                    && self.terminals.host(*id) == Some(cordis_desktop_core::hosts::LOCAL_ID)
+                    && self.terminals.host(*id).is_some_and(|host| {
+                        self.hosts.iter().any(|known| known.id == host && known.is_this_machine())
+                    })
                     && pane
                         .directory
                         .as_deref()
@@ -417,5 +421,9 @@ mod tests {
         let here = Host::local();
         assert_eq!(machine_name(&here, Some("studio.local")).as_deref(), Some("studio.local"));
         assert_eq!(machine_name(&here, None), None);
+        // This Mac is reached over SSH to localhost, and is still this machine:
+        // an agent in its terminal names it as this Mac's own tools do.
+        let this_mac = Host::this_mac("lin", true);
+        assert_eq!(machine_name(&this_mac, Some("studio.local")).as_deref(), Some("studio.local"));
     }
 }

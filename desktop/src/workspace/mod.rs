@@ -267,12 +267,12 @@ impl Desktop {
         #[cfg(windows)]
         let open_local = open_local && !activated_by_ssh_link;
         let reopen = prefs.reopen_tabs && self.open_at_launch.is_none();
-        if !self.open_named_host(window, cx) && !(reopen && self.reopen_left_open(window, cx)) {
-            if self.open_at_launch.is_none() && open_local && crate::platform::LOCAL_SHELL {
-                self.open(None, window, cx);
-            } else {
-                self.sync(cx);
-            }
+        // A host named at launch, the tabs left open, or else this machine.
+        let opened = self.open_named_host(window, cx)
+            || (reopen && self.reopen_left_open(window, cx))
+            || (self.open_at_launch.is_none() && open_local && self.open_here(window, cx));
+        if !opened {
+            self.sync(cx);
         }
         if let Some(problem) = unopened {
             let dialog =

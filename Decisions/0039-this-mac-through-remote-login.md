@@ -40,9 +40,22 @@ as this account, reached through Remote Login.**
 - The question carries a sentence, as the home folder's does (0038): what
   follows is System Settings', and turning on a server is a thing to know
   the reason for before doing.
-- It logs in as any host does: the account's password the first time, and
-  Remote Authorization can let this device's key in (0035). Cordis writes
-  nothing into `~/.ssh` for it.
+- The first login takes the account's password. Nothing a Mac's `sshd`
+  asks says which password it means, so This Mac's question says it is the
+  one the person logs in to the Mac with, as their account
+  (`login::this_mac_password`), and the Remote Login question says it will
+  be asked. No app can be handed that password, so it cannot be filled in
+  the first time.
+- Once it has worked, a question offers a key instead (`login::this_mac_key`):
+  a P-256 key made here, put in the account's `authorized_keys` over that
+  very login, as Remote Authorization puts a key there, with
+  `from="127.0.0.1,::1"` and the comment `cordis:this-mac`, replacing the
+  line before it (`authorization::this_mac_script`); its private half is
+  kept in this device's keychain only (`hosts::THIS_MAC_KEY`). From then on
+  This Mac logs in with it and asks nothing. The password is never kept:
+  This Mac is not a library host, and a line the person can see in their
+  own file is plainer than a copy of their Mac's password. Not Now holds
+  for the run. Cordis writes nothing else into `~/.ssh`.
 - Windows keeps its local shell (`platform::LOCAL_SHELL`): nothing sandboxes
   it, and Windows has no SSH server by default. A phone has no machine of
   its own to reach.

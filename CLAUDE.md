@@ -249,7 +249,10 @@ App Store, sandboxed, and a shell there could run none of the person's own
 tools. It lists This Mac instead (`Decisions/0039`): an SSH login to the
 Mac's own `sshd`, whose shell is outside the sandbox. Remote Login off is
 a step, not a failure: a question says why, opens its settings, and the
-login dials again once port 22 answers (`desktop/src/remote_login.rs`).
+login dials again once port 22 answers (`desktop/src/remote_login.rs`). The
+first login asks for the Mac's own password, said to be that; once it
+works, a key let in from loopback only replaces it
+(`desktop/src/hosting/this_mac.rs`).
 
 What the sandbox refuses an SSH session, and what stands in
 (`Decisions/0038`): a Unix socket outside the container — this app's

@@ -58,7 +58,14 @@ impl Desktop {
         let here = if crate::platform::LOCAL_SHELL {
             Some(Host::local())
         } else if crate::platform::THIS_MAC {
-            cordis_desktop_core::home::account_name().map(|user| Host::this_mac(&user))
+            cordis_desktop_core::home::account_name().map(|user| {
+                let keyed = crate::platform::secrets::read(
+                    crate::platform::secrets::CREDENTIALS,
+                    cordis_desktop_core::hosts::THIS_MAC_KEY,
+                )
+                .is_ok_and(|key| key.is_some());
+                Host::this_mac(&user, keyed)
+            })
         } else {
             None
         };
