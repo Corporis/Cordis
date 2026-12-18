@@ -194,9 +194,13 @@ impl Desktop {
         else {
             return;
         };
-        view.update(cx, |view, cx| match terminal_key(key) {
-            Some((key, modifiers)) => view.press_key(key, modifiers, cx),
-            None => view.latch(latch(key), cx),
+        // After this update: a key is routed back through the workspace
+        // (`route_input`), which is the entity updating now.
+        cx.defer(move |cx| {
+            view.update(cx, |view, cx| match terminal_key(key) {
+                Some((key, modifiers)) => view.press_key(key, modifiers, cx),
+                None => view.latch(latch(key), cx),
+            })
         });
     }
 

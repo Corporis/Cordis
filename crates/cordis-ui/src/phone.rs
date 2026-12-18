@@ -89,12 +89,14 @@ pub enum BarKey {
 }
 
 impl BarKey {
-    /// The row, the keyboard key last.
+    /// The row, the keyboard key last. Tab beside Esc: after Esc it is the
+    /// key a shell is given most — completion — and a phone's own
+    /// keyboard has neither.
     pub const ROW: [Self; 14] = [
         Self::Escape,
+        Self::Tab,
         Self::Control,
         Self::Option,
-        Self::Tab,
         Self::Left,
         Self::Down,
         Self::Up,
