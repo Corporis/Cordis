@@ -419,15 +419,12 @@ impl Desktop {
 
     /// The root's fill, and the terminal rect's under a starting surface,
     /// from the terminal on screen. Over glass the root is that palette's
-    /// background at the window's opacity and the rect stays clear.
+    /// background at the window's opacity and the rect stays clear — before
+    /// any terminal is live too: launching, connecting and a host that did
+    /// not answer keep the window's material, not a look of their own.
     fn fills(&self, ink: Ink, backdrop: (u32, f32)) -> (Rgba, Option<Rgba>) {
         let shown = self.shown().is_some_and(|id| self.terminals.live(id).is_some());
-        // On Windows, keep the same material through connection transitions.
-        match (shown || cfg!(windows)).then_some(backdrop) {
-            Some((color, opacity)) if opacity < 1.0 => (rgb(color).opacity(opacity), None),
-            Some((color, _)) if shown => (rgb(ink.surface), Some(rgb(color))),
-            _ => (rgb(ink.surface), Some(rgb(ink.surface))),
-        }
+        window_fills(ink.surface, backdrop, shown)
     }
 
     /// The half of a terminal a chip carried over it would take. Drawn
@@ -648,10 +645,22 @@ impl Placed {
     }
 }
 
+/// The root's fill and the terminal rect's ([`Desktop::fills`]): `shown`, a
+/// live terminal is on screen.
+fn window_fills(surface: u32, (color, opacity): (u32, f32), shown: bool) -> (Rgba, Option<Rgba>) {
+    if opacity < 1.0 {
+        (rgb(color).opacity(opacity), None)
+    } else if shown {
+        (rgb(surface), Some(rgb(color)))
+    } else {
+        (rgb(surface), Some(rgb(surface)))
+    }
+}
+
 fn pane_state_fill(state: PaneState, (color, opacity): (u32, f32)) -> Rgba {
-    // The Windows canvas already tints the whole window. The hole left by
-    // an ended terminal can show that same tint across the split.
-    let use_window_fill = cfg!(windows) && state == PaneState::Ended && opacity < 1.0;
+    // The canvas already tints the whole window. The hole left by an ended
+    // terminal shows that same tint across the split.
+    let use_window_fill = state == PaneState::Ended && opacity < 1.0;
     rgb(color).opacity(if use_window_fill { 0.0 } else { 1.0 })
 }
 
@@ -815,7 +824,18 @@ mod tests {
         assert!((fraction - (0.65 + 22.0 / 499.0)).abs() < 0.0001);
     }
 
-    #[cfg(windows)]
+    /// Frosted Glass is the window's from launch: no terminal yet, or one
+    /// still connecting, shows the glass rather than an opaque surface.
+    #[test]
+    fn glass_is_the_windows_before_any_terminal_is_live() {
+        let (surface, dark) = (0x1E1E1E, 0x202327);
+        for shown in [false, true] {
+            assert_eq!(window_fills(surface, (dark, 0.6), shown), (rgb(dark).opacity(0.6), None));
+        }
+        assert_eq!(window_fills(surface, (dark, 1.0), false), (rgb(surface), Some(rgb(surface))));
+        assert_eq!(window_fills(surface, (dark, 1.0), true), (rgb(surface), Some(rgb(dark))));
+    }
+
     #[test]
     fn an_ended_pane_keeps_the_windows_glass_while_the_spinner_keeps_its_tile() {
         let dark = 0x202327;
