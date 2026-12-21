@@ -542,7 +542,8 @@ async fn perform(window: HWND, action: Action, prefs: Preferences, cx: &mut Asyn
             {
                 match reply.await {
                     Ok(0) => reveal(),
-                    Ok(1) => push_command(Command::Quit),
+                    Ok(1) => push_command(Command::Settings),
+                    Ok(2) => push_command(Command::Quit),
                     _ => {}
                 }
             }

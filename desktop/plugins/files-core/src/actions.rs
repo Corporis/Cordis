@@ -351,7 +351,7 @@ impl Inner {
         for entry in &entries {
             let path = entry.path.clone();
             let removed = self
-                .transfer(&entry.name, Direction::Delete, 0, |transfer| {
+                .transfer(&entry.name, Direction::Delete, 0, None, |transfer| {
                     files.remove(path, transfer)
                 })
                 .await;

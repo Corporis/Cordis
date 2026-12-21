@@ -332,7 +332,7 @@ fn listen_for_commands(window: &mut Window, cx: &mut Context<Desktop>) {
                     }
                 }
                 platform::Command::Quit => this.request_quit(window, cx),
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 platform::Command::Settings => this.open_settings(None, cx),
                 #[cfg(windows)]
                 platform::Command::AppearanceChanged => {

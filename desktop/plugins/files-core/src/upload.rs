@@ -122,7 +122,7 @@ impl Inner {
         let total = std::fs::metadata(source).map_or(0, |metadata| metadata.len());
         let (local, remote) = (source.to_owned(), target.to_owned());
         let name = file_name(target);
-        self.transfer(&name, Direction::Up, total, |transfer| {
+        self.transfer(&name, Direction::Up, total, None, |transfer| {
             files.upload(local, remote, replace, transfer)
         })
         .await

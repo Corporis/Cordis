@@ -34,7 +34,8 @@ pub(super) fn menu(
 ) -> tokio::sync::oneshot::Receiver<usize> {
     let items = [
         Entry::Item { title: "Show Main Window".into(), enabled: true, checked: false, choice: 0 },
-        Entry::Item { title: "Quit Cordis".into(), enabled: true, checked: false, choice: 1 },
+        Entry::Item { title: "Settings…".into(), enabled: true, checked: false, choice: 1 },
+        Entry::Item { title: "Quit Cordis".into(), enabled: true, checked: false, choice: 2 },
     ];
     crate::choice_menu::Anchor::at(position).show_on_screen(
         &items,

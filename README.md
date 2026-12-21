@@ -28,6 +28,7 @@ Sign in to a host once. Your shell, its tmux sessions, its files and its ports
 share that one authenticated connection, so the tools you need open beside the
 terminal instead of in five other apps. Direct, through a jump host, or through
 a Cloudflare tunnel.
+Click the menu bar or tray icon to bring the workspace forward. Right-click for the task menu and Settings.
 
 <p align="center">
   <img src="docs/media/workspace.gif" alt="The same workspace in dark and light" width="85%" />

@@ -131,6 +131,8 @@ pub(crate) fn apply_window_look(
             eprintln!("cordis-desktop: window background: {error}");
         }
     }
+    #[cfg(target_os = "macos")]
+    platform::sync_fullscreen_glass();
 }
 
 #[cfg(test)]

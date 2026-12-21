@@ -79,7 +79,7 @@ pub(crate) mod notifications;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod plugin_page;
 #[cfg(target_os = "macos")]
-pub(crate) use mac_quick::keep_frame;
+pub(crate) use mac_quick::{keep_frame, sync_fullscreen_glass};
 #[cfg(target_os = "macos")]
 mod mac_quicklook;
 #[cfg(target_os = "macos")]
@@ -440,7 +440,7 @@ pub enum Command {
     Reopen(Option<String>),
     Quit,
     /// The menu-bar icon's Settings… row.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Settings,
     #[cfg(windows)]
     AppearanceChanged,

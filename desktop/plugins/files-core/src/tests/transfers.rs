@@ -195,3 +195,56 @@ fn a_look_that_lands_nothing_takes_its_stand_in_away() {
         [vec!["/loading/plot.png".to_owned()], Vec::new()]
     );
 }
+
+#[test]
+fn a_second_selection_skips_running_and_waiting_downloads_only_in_the_same_session_and_folder() {
+    use crate::transfers::Direction;
+    use std::task::{Context, Waker};
+
+    let (tab, _, _, shelf) = open_on(&[]);
+    let file = entry("/home/a", "plot.png", FileKind::File, 3);
+    let folder = entry("/home/a", "plots", FileKind::Directory, 0);
+    let other = entry("/home/b", "plot.png", FileKind::File, 3);
+    let transfers = &tab.inner.transfers;
+    let (batch, _) = transfers.reserve(vec![file.clone(), folder.clone()], "/tmp/picked");
+    let mut running = std::pin::pin!(tab.inner.transfer::<()>(
+        &file.name,
+        Direction::Down,
+        3,
+        Some(batch[0].1.id),
+        |_| Box::pin(std::future::pending())
+    ));
+    assert!(running.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    block_on(tab.inner.save_into(vec![folder, file.clone(), other], "/tmp/picked/".into()));
+    assert_eq!(transfers.rows().len(), 1);
+    assert!(transfers.rows()[0].highlighted);
+    assert_eq!(transfers.repeated_download().unwrap().1, "plot.png");
+    assert!(
+        !shelf
+            .calls()
+            .iter()
+            .any(|call| call == "list /home/a/plots" || call.starts_with("save /home/a/"))
+    );
+    assert!(shelf.calls().iter().any(|call| call.starts_with("save /home/b/plot.png ")));
+    block_on(tab.inner.save_into(vec![file.clone()], "/tmp/other".into()));
+    assert!(shelf.calls().contains(&"save /home/a/plot.png /tmp/other".into()));
+    let (second, _, _, remote) = open_on(&[]);
+    block_on(second.inner.save_into(vec![file.clone()], "/tmp/picked".into()));
+    assert!(remote.calls().contains(&"save /home/a/plot.png /tmp/picked".into()));
+    drop(batch);
+    assert!(transfers.repeated_download().is_none());
+}
+
+#[test]
+fn failed_stopped_and_finished_downloads_release_the_destination() {
+    let (tab, _, _, shelf) = open_on(&[]);
+    let file = entry("/home/a", "plot.png", FileKind::File, 3);
+    for failure in
+        [Some(TransferError::Failed("Offline".into())), Some(TransferError::Stopped), None, None]
+    {
+        *shelf.failure.lock().unwrap() = failure;
+        block_on(tab.inner.save_into(vec![file.clone()], "/tmp/picked".into()));
+    }
+    assert_eq!(shelf.calls().iter().filter(|call| call.starts_with("save ")).count(), 4);
+    assert_eq!(tab.inner.transfers.rows().len(), 1);
+}
