@@ -283,6 +283,20 @@ fn a_release_is_reported_only_when_asked_for() {
     assert_eq!(term.encode(&Input::character('a')), b"a");
 }
 
+/// A held Space is what a CLI's push-to-talk listens for: a space for each
+/// repeat until it is let go, and each named as one where asked.
+#[test]
+fn a_held_space_keeps_arriving_until_it_is_let_go() {
+    let space = |action| Input::Key(event(Key::Char(' '), Modifiers::NONE).with_action(action));
+    let mut term = terminal();
+    assert_eq!(term.encode(&space(KeyAction::Press)), b" ");
+    assert_eq!(term.encode(&space(KeyAction::Repeat)), b" ");
+    assert!(term.encode(&space(KeyAction::Release)).is_empty());
+    term.feed(b"\x1b[>11u");
+    assert_eq!(term.encode(&space(KeyAction::Repeat)), b"\x1b[32;1:2u");
+    assert_eq!(term.encode(&space(KeyAction::Release)), b"\x1b[32;1:3u");
+}
+
 /// Report all keys: text, Return, and a modifier key on its own are
 /// escape codes.
 #[test]

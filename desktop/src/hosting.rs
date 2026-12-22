@@ -104,16 +104,16 @@ impl Desktop {
     }
 
     /// A terminal on this machine, as launch opens one: its own shell, or
-    /// on a Mac, whose sandbox has none, This Mac. `false` where there is
+    /// in a Mac's sandbox, which has none, This Mac. `false` where there is
     /// neither, an iPhone's.
     pub(crate) fn open_here(
         &mut self,
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let here = if crate::platform::LOCAL_SHELL {
+        let here = if crate::platform::local_shell() {
             cordis_desktop_core::hosts::LOCAL_ID
-        } else if crate::platform::THIS_MAC {
+        } else if crate::platform::this_mac() {
             cordis_desktop_core::hosts::THIS_MAC_ID
         } else {
             return false;

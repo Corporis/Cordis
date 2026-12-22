@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-12-09
 Phase: 6 (shipping)
+Amended by: 0041 (the Mac app also ships in a disk image, not sandboxed)
 
 ## Context
 

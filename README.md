@@ -90,6 +90,9 @@ git clone https://github.com/Corporis/Cordis && cd Cordis
 ./scripts/cordis.sh --install      # builds, then installs and opens /Applications/Cordis.app
 ```
 
+Installed this way, Cordis opens your Mac's own shell, and voice input in a CLI
+such as Claude Code works there: macOS asks once for the microphone.
+
 Windows: `cargo run -p cordis-desktop`. Guides for the Cloudflare tunnel and
 Quick Terminal are in [Using Cordis](docs/guide.md).
 

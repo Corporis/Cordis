@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-12-13
 Phase: 6 (shipping)
+Amended by: 0041 (only the sandboxed app; outside it This Mac is a local shell)
 Amends: 0038 ("The Mac lists no `localhost` and opens no local shell")
 
 ## Context

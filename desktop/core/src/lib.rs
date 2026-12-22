@@ -37,6 +37,7 @@ pub mod plugin_return;
 pub mod plugins;
 pub mod public_address;
 pub mod quick;
+pub mod sandbox;
 pub mod settings;
 pub mod shared_hosts;
 pub mod shell_tty;

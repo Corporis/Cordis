@@ -117,7 +117,7 @@ PLIST
     [[ "$sdk" == macosx ]] || embedded="$contents/embedded.mobileprovision"
     identity=$(signing_identity "$profile") || { rm -rf "$appex" "$entitlements"; return 1; }
     cp "$profile" "$embedded" || { rm -rf "$appex" "$entitlements"; return 1; }
-    codesign --force --sign "$identity" --entitlements "$entitlements" "$appex" >&2 \
+    codesign --force ${CORDIS_HARDENED:+--options runtime} --sign "$identity" --entitlements "$entitlements" "$appex" >&2 \
       || { rm -rf "$appex" "$entitlements"; return 1; }
   else
     codesign --force --sign - "$appex" >&2 || { rm -rf "$appex" "$entitlements"; return 1; }

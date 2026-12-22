@@ -104,7 +104,7 @@ PLIST
   local embedded="$contents/embedded.provisionprofile"
   [[ "$platform" == macos ]] || embedded="$contents/embedded.mobileprovision"
   cp "$profile" "$embedded" || { rm -rf "$appex" "$entitlements"; return 1; }
-  codesign --force --sign "$identity" --entitlements "$entitlements" "$appex" >&2 \
+  codesign --force ${CORDIS_HARDENED:+--options runtime} --sign "$identity" --entitlements "$entitlements" "$appex" >&2 \
     || { rm -rf "$appex" "$entitlements"; return 1; }
   rm -f "$entitlements"
   printf '%s\n' "$app_profile"

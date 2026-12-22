@@ -68,11 +68,20 @@ swift test --package-path apple # the Apple services
 
 On macOS, `--install` builds and verifies the app, closes running copies, then
 replaces and opens `/Applications/Cordis.app`. Upgrades reuse its signing team.
+The installed app is not sandboxed: its terminals are this Mac's own login shell,
+and a program in one can ask for the microphone, so a CLI's voice mode works
+(`Decisions/0041`). `--sandbox` builds or installs the App Store's app instead,
+which reaches this Mac through Remote Login.
 It builds release unless `--config debug` says otherwise: an unoptimised GPUI,
 shaper and renderer make every frame several times dearer.
 For a first team-signed installation, provision the Cordis bundle IDs and iCloud
 container with `./scripts/cordis.sh --provision --team <TEAMID>`, then pass
 `--team <TEAMID>` to the installer.
+
+`./scripts/cordis.sh --dmg --team <TEAMID>` writes the same app to
+`build/dmg/Cordis-<version>.dmg`, for this team's own Macs. For anyone else it
+must be notarized: save a profile once with `xcrun notarytool store-credentials`
+and add `--notarize <profile>`; Xcode makes the Developer ID certificate.
 
 ## Where to start
 

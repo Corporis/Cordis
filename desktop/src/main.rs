@@ -69,6 +69,9 @@ fn main() {
     let check_plugin_arguments = ssh_link.is_none();
     #[cfg(not(windows))]
     let check_plugin_arguments = true;
+    // Before anything reads or makes the support folder.
+    #[cfg(target_os = "macos")]
+    platform::adopt_container();
     // Before anything reads `~/.ssh` or a chosen folder — a package folder
     // the command line installs from included.
     platform::reach_kept_folders();

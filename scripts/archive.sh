@@ -61,7 +61,7 @@ target="${CARGO_TARGET_DIR:-target}"
 
 case "$PLATFORM" in
   macos)
-    ./scripts/build-app.sh --config release --team "$TEAM" --output-dir "$stage"
+    ./scripts/build-app.sh --sandbox --config release --team "$TEAM" --output-dir "$stage"
     app="$stage/Cordis.app"
     dsym="$target/release/cordis-desktop.dSYM"
     # Every extension, or the App Store build silently lacks a feature.

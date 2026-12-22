@@ -1,8 +1,9 @@
 # Shipping to the App Store
 
 Cordis ships through the App Store on the Mac and the iPhone, as one app
-(`Roy-Kid.Cordis`, Universal Purchase), and nowhere else on Apple platforms
-(`Decisions/0038`). The scripts build, sign and upload it. What remains is
+(`Roy-Kid.Cordis`, Universal Purchase; `Decisions/0038`). The Mac app is also
+installed from a disk image, without the sandbox (`Decisions/0041`); that one
+is in [Developing Cordis](development.md). The scripts build, sign and upload it. What remains is
 what only the account holder can do in a browser.
 
 ## What the scripts do
