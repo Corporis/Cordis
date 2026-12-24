@@ -68,7 +68,13 @@ impl Desktop {
         let launch = self.history_launch(id).unwrap_or_else(|| {
             Launch::new(None, None, self.history.lines, self.history.problem.clone())
         });
-        Some(launch.marked(marker))
+        let host = self.terminals.host(id);
+        let wanted = self
+            .continued
+            .iter()
+            .find(|mac| Some(mac.host.id.as_str()) == host)
+            .and_then(|mac| mac.terminal.clone());
+        Some(launch.marked(marker).showing(wanted))
     }
 
     pub(crate) fn history_launch(&mut self, id: PaneId) -> Option<Launch> {

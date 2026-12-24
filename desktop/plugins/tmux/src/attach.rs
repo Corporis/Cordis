@@ -257,16 +257,22 @@ impl Core {
                 .into_iter()
                 .flatten()
                 .filter(|pane| pane.tty == terminal);
-            let Some(target) = matches.next() else { return false };
-            if matches.any(|other| other != target) {
+            let target = matches.next().cloned();
+            if target.as_ref().is_some_and(|target| matches.any(|other| other != target)) {
                 return false;
             }
-            target.clone()
+            target
+        };
+        let Some(target) = target else {
+            self.shared.look_for_panes(self);
+            return false;
         };
         let Some(lease) = self.lease() else { return false };
         let showing = self.shell_is(&target.session);
+        // A program in front would read the attach, and is not the terminal.
         if !showing
             && (self.shell_session().is_some()
+                || self.surface.shell_waits() == Some(false)
                 || self.shared.owner(&self.host_id, &target.session).is_some())
         {
             return false;
@@ -1023,5 +1029,20 @@ mod tests {
         assert!(!other.claim_terminal("pts/7"));
         assert!(!shell.claim_terminal("pts/7"));
         assert!(owner.claim_terminal("pts/7"));
+    }
+
+    /// An agent started straight from the shell, outside tmux: the tab is not
+    /// the terminal wanted, and cannot become it.
+    #[test]
+    fn a_tab_with_a_program_in_front_claims_no_other_terminal() {
+        let host = Arc::new(FakeHost::default());
+        for (waits, claims) in [(Some(false), false), (Some(true), true), (None, true)] {
+            let surface = Blank::at_prompt();
+            *surface.waits.lock().unwrap() = waits;
+            let (plugin, tab) = opened("lab", &host, Some(FakeLease::new()), surface);
+            let (_, panes) = clients::watch("p|/dev/pts/7|$2|@4|%9\n");
+            plugin.shared.lock().panes.insert("lab".into(), panes);
+            assert_eq!(tab.claim_terminal("pts/7"), claims, "{waits:?}");
+        }
     }
 }

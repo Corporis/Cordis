@@ -509,12 +509,17 @@ fn a_notice_for_other_devices_carries_the_terminal_it_opens() {
 /// terminal; anything else opens nothing.
 #[test]
 fn a_notice_s_terminal_survives_the_trip_to_the_phone() {
-    use crate::web_plugins::{notice_target, notice_target_json};
+    use crate::web_plugins::{notice_mac, notice_target, notice_target_json};
     for (host, terminal) in [("arrhenius", "/dev/pts/3"), ("mac-mini.local", "/dev/ttys004")] {
         let target = TerminalTarget::new(host, terminal);
-        assert_eq!(notice_target(&notice_target_json(&target)), Some(target));
+        let raw = notice_target_json(&target, None);
+        assert_eq!((notice_target(&raw), notice_mac(&raw)), (Some(target.clone()), None));
+        let raw = notice_target_json(&target, Some("studio.local"));
+        assert_eq!(notice_target(&raw), Some(target));
+        assert_eq!(notice_mac(&raw).as_deref(), Some("studio.local"));
     }
     assert_eq!(notice_target(r#"{"host":"arrhenius","terminal":"pts/3"}"#), None);
     assert_eq!(notice_target(r#"{"host":"Arr Henius","terminal":"/dev/pts/3"}"#), None);
     assert_eq!(notice_target("not json"), None);
+    assert_eq!(notice_mac(r#"{"mac":"-oProxyCommand=x"}"#), None);
 }

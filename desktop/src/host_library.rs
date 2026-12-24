@@ -69,7 +69,10 @@ impl Desktop {
         } else {
             None
         };
-        here.into_iter().chain(library).chain(self.continued.iter().cloned()).collect()
+        here.into_iter()
+            .chain(library)
+            .chain(self.continued.iter().map(|mac| mac.host.clone()))
+            .collect()
     }
 
     /// The hosts listed again after a change, and the Apple services

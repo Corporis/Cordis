@@ -22,6 +22,11 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{KeyError, SshError, WindowSize};
 
+/// The most variables one shell's client may name, and the longest a name
+/// and its value may be together: more are refused, not cut.
+const MAX_VARIABLES: usize = 32;
+const MAX_VARIABLE: usize = 1024;
+
 /// The key this machine proves itself with, kept by the caller between runs
 /// so a client that trusted it once still does.
 pub struct HostIdentity {
@@ -95,6 +100,9 @@ pub struct Served {
     pub term: String,
     /// How big its window is.
     pub size: WindowSize,
+    /// The variables it asked to have set (`SendEnv`), as it sent them: the
+    /// caller reads the ones it knows. Nothing here sets them on anything.
+    pub environment: Vec<(String, String)>,
     /// What it types, its resizes, and its going.
     pub from_client: UnboundedReceiver<FromClient>,
     /// The way back.
@@ -269,6 +277,7 @@ fn parse_keys(lines: &[String]) -> Vec<PublicKey> {
 struct Pending {
     term: String,
     size: WindowSize,
+    environment: Vec<(String, String)>,
 }
 
 /// One client's connection.
@@ -402,11 +411,17 @@ impl Handler for Client {
     async fn env_request(
         &mut self,
         channel: ChannelId,
-        _: &str,
-        _: &str,
+        name: &str,
+        value: &str,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
-        session.channel_failure(channel)?;
+        let asked = self.asked.entry(channel).or_default();
+        if asked.environment.len() >= MAX_VARIABLES || name.len() + value.len() > MAX_VARIABLE {
+            session.channel_failure(channel)?;
+            return Ok(());
+        }
+        asked.environment.push((name.to_owned(), value.to_owned()));
+        session.channel_success(channel)?;
         Ok(())
     }
 
@@ -422,6 +437,7 @@ impl Handler for Client {
             user: self.user.clone(),
             term: asked.term,
             size: asked.size,
+            environment: asked.environment,
             from_client,
             to_client: ToClient { handle: session.handle(), channel },
         };

@@ -229,7 +229,7 @@ pub(super) async fn answer(
         }
         Request::Notify { plugin, notice, reply } => notify(plugin, notice, reply),
         Request::NotifyDevices { plugin, notice, target, reply } => {
-            notify_devices(plugin, notice, target, reply)
+            notify_devices(this, cx, plugin, notice, target, reply)
         }
         Request::NotificationPermission { request, reply } => {
             notification_permission(request, reply)
@@ -302,8 +302,12 @@ fn notify(plugin: String, notice: Notification, reply: oneshot::Sender<bool>) ->
 /// Handed to the Apple services, which save it to this Apple ID's iCloud for
 /// its iPhones to show. Only a Mac carries them.
 /// A tap there opens `target`: the record carries it as
-/// `notice_target_json` writes it.
+/// `notice_target_json` writes it, and beside it goes this Mac's Handoff
+/// offer while it has one, encrypted: how the phone reaches a terminal that
+/// is open here (Decisions/0042).
 fn notify_devices(
+    this: &WeakEntity<Desktop>,
+    cx: &mut AsyncWindowContext,
     plugin: String,
     notice: Notification,
     target: Option<TerminalTarget>,
@@ -311,18 +315,26 @@ fn notify_devices(
 ) -> bool {
     #[cfg(target_os = "macos")]
     let sent = {
+        let offer = target
+            .as_ref()
+            .and_then(|_| this.update(cx, |this, _| this.mac_offer()).ok().flatten());
+        let mac = offer.as_ref().map(|offer| offer.machine.as_str());
         let request = serde_json::json!({
             "action": "deviceNotice",
             "plugin": plugin,
             "title": notice.title,
             "body": notice.body,
-            "target": target.as_ref().map(cordis_desktop_core::web_plugins::notice_target_json),
+            "target": target
+                .as_ref()
+                .map(|target| cordis_desktop_core::web_plugins::notice_target_json(target, mac)),
+            "mac": mac,
+            "offer": offer.as_ref().map(|offer| offer.user_info().to_string()),
         });
         matches!(platform::apple_service(&request), Some(Ok(serde_json::Value::Bool(true))))
     };
     #[cfg(not(target_os = "macos"))]
     let sent = {
-        let _ = (plugin, notice, target);
+        let _ = (this, cx, plugin, notice, target);
         false
     };
     let _ = reply.send(sent);

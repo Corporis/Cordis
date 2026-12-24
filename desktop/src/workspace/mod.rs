@@ -111,7 +111,7 @@ pub(crate) struct Desktop {
     pub(crate) devices_generation: u64,
     /// Macs continued from through Handoff, listed for this run while a
     /// terminal is on them; never in the library.
-    pub(crate) continued: Vec<cordis_desktop_core::hosts::Host>,
+    pub(crate) continued: Vec<crate::handoff::Continued>,
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,

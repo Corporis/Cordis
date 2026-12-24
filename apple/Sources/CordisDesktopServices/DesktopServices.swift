@@ -27,14 +27,19 @@ private final class DesktopServices {
   private var pending: Pending?
   private var credentialProblem: String?
   /// One-time codes asked of another device, by request: Rust collects each.
-  private var codeRequests: [UUID: CodeRequest] = [:]
+  private var codeRequests: [UUID: Answer] = [:]
+  #if os(iOS)
+  /// Macs' offers a tapped notice asked for, until each is collected.
+  private var offerRequests: [UUID: Answer] = [:]
+  #endif
   #if os(macOS)
   /// The terminal in front, offered to the person's other devices as Safari
   /// offers a page (Handoff). The desktop decides what it says.
   private var terminalActivity: NSUserActivity?
   #endif
 
-  private enum CodeRequest {
+  /// What was asked of another device or of iCloud, collected later.
+  private enum Answer {
     case waiting(Task<Void, Never>)
     case answered(String)
     case failed(Error)
@@ -234,6 +239,10 @@ private final class DesktopServices {
     #if os(iOS)
     case "openedNotice":
       return DeviceNotices.target(userInfo: request["userInfo"] as? [String: Any] ?? [:]) ?? NSNull()
+    case "noticeOffer":
+      return try requestOffer(request)
+    case "noticeOfferResult":
+      return try collectOffer(request)
     #endif
     case "library":
       try adopt(request)
@@ -309,10 +318,46 @@ private final class DesktopServices {
     guard let database = store.cloudDatabase else { return false }
     let body = request["body"] as? String ?? ""
     let target = request["target"] as? String
+    var offer: (mac: String, text: String)?
+    if let mac = request["mac"] as? String, let text = request["offer"] as? String { offer = (mac, text) }
     let notices = self.notices
-    Task { try? await notices.send(database, title: title, body: body, plugin: plugin, target: target) }
+    Task { [offer] in
+      try? await notices.send(database, title: title, body: body, plugin: plugin, target: target, offer: offer)
+    }
     return true
   }
+
+  #if os(iOS)
+  /// The offer of the Mac a tapped notice came from, fetched; collected by
+  /// the id this answers.
+  private func requestOffer(_ request: [String: Any]) throws -> Any {
+    guard let mac = request["mac"] as? String, !mac.isEmpty else { throw IdentityError.invalidConfiguration }
+    let token = UUID()
+    offerRequests[token] = .waiting(Task { [weak self] in
+      let outcome: Answer
+      do {
+        outcome = .answered(try await DeviceNotices.offer(from: mac) { self?.store.cloudDatabase })
+      } catch { outcome = .failed(error) }
+      self?.offerRequests[token] = outcome
+    })
+    return ["id": token.uuidString]
+  }
+
+  /// An offer once, then the request is gone; `waiting` until iCloud answers.
+  private func collectOffer(_ request: [String: Any]) throws -> Any {
+    guard let id = uuid(request["id"]), let state = offerRequests[id] else { throw IdentityError.expired }
+    switch state {
+    case .waiting:
+      return ["waiting": true]
+    case .answered(let offer):
+      offerRequests[id] = nil
+      return ["offer": offer]
+    case .failed(let error):
+      offerRequests[id] = nil
+      throw error
+    }
+  }
+  #endif
 
   private func applyCredentials(_ request: [String: Any]) throws {
     guard let pending, pending.id == uuid(request["id"]), pending.scope == store.scope,
@@ -409,7 +454,7 @@ private final class DesktopServices {
     if recipient == local.id { return ["local": true] }
     let token = UUID()
     codeRequests[token] = .waiting(Task { [weak self] in
-      let outcome: CodeRequest
+      let outcome: Answer
       do { outcome = .answered(try await center.requestOTP(host: host, fingerprint: fingerprint)) }
       catch { outcome = .failed(error) }
       // Withdrawn meanwhile: nobody collects it, and the code is not kept.

@@ -17,6 +17,8 @@ pub(crate) struct Launch {
     /// This terminal's own value of `shell_tty::MARKER`, which a remote
     /// shell is started with: how its tty is found among siblings.
     pub(crate) marker: Option<String>,
+    /// The terminal a continued Mac is asked to show (`handoff::TERMINAL`).
+    pub(crate) showing: Option<String>,
     /// Where an archive that would not open is reported.
     problem: Arc<Mutex<Option<String>>>,
 }
@@ -28,12 +30,17 @@ impl Launch {
         lines: Option<u64>,
         problem: Arc<Mutex<Option<String>>>,
     ) -> Self {
-        Self { directory, command: None, archive, lines, problem, marker: None }
+        Self { directory, command: None, archive, lines, problem, marker: None, showing: None }
     }
 
     /// The same launch, its shell started with `marker`.
     pub(crate) fn marked(self, marker: String) -> Self {
         Self { marker: Some(marker), ..self }
+    }
+
+    /// The same launch, asking a Mac for `terminal`.
+    pub(crate) fn showing(self, terminal: Option<String>) -> Self {
+        Self { showing: terminal, ..self }
     }
 
     /// The archive, opened; `None` without one, or when it would not open,

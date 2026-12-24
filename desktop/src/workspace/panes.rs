@@ -48,6 +48,24 @@ impl Desktop {
         self.show_terminal(window, cx);
     }
 
+    /// A new tab on this machine behind the one in front, which stays there.
+    pub(crate) fn open_behind(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<PaneId> {
+        let host = self.hosts.iter().find(|host| host.is_local())?.clone();
+        let in_front = self.workspaces.selected();
+        let id = self.terminals.create(&host.id);
+        let opened = self.workspaces.adopting(id, None);
+        self.workspaces = match in_front {
+            Some(in_front) => opened.selecting(in_front),
+            None => opened,
+        };
+        self.connect_terminals(vec![id], host, window, cx);
+        Some(id)
+    }
+
     /// `⌘\` and `⇧⌘\`: a new terminal beside the selected one.
     pub(crate) fn split(
         &mut self,

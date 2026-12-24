@@ -400,6 +400,7 @@ fn poll_apple(window: &mut Window, cx: &mut Context<Desktop>) {
                 this.open_pending_host(window, cx);
                 #[cfg(target_os = "ios")]
                 this.land_pending_notice(window, cx);
+                this.land_waiting_devices(window, cx);
                 this.poll_apple(cx)
             });
             if !polled.unwrap_or(false) {

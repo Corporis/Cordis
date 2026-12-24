@@ -74,8 +74,7 @@ impl Plugin for Tmux {
     /// too, so the next terminal on a host starts its watch again.
     fn deactivate(&self) {
         let mut book = self.shared.lock();
-        book.watching.clear();
-        book.panes.clear();
+        book.forget_reads();
     }
 
     fn commands(&self) -> Vec<Command> {
