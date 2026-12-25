@@ -90,8 +90,11 @@ pub(crate) fn perform_system_offer(path: &[usize]) {
         menu = submenu;
     }
     let Ok(index) = isize::try_from(last) else { return };
-    if item_at(&menu, last).is_some_and(|item| item.isEnabled()) {
-        menu.performActionForItemAtIndex(index);
+    let Some(item) = item_at(&menu, last) else { return };
+    match item.action().filter(|action| fills(*action)) {
+        Some(action) => super::mac_quick::fill(action),
+        None if item.isEnabled() => menu.performActionForItemAtIndex(index),
+        None => {}
     }
 }
 
@@ -121,6 +124,14 @@ fn is_the_bars_own(action: Sel) -> bool {
         .contains(&action)
 }
 
+/// Whether an item is one of AutoFill's. AppKit offers these only while a
+/// menu of its own is open — it notes then where to fill — and Cordis draws
+/// its menus itself, so to AppKit none ever is and all three stay grey.
+/// Sent to the app, they fill whatever has the keyboard.
+fn fills(action: Sel) -> bool {
+    action.name().to_bytes().starts_with(b"_handleInsertFrom")
+}
+
 fn offers_in(menu: &NSMenu, at: &[usize]) -> Vec<SystemOffer> {
     fill(menu);
     // Validates each item against whatever has the keyboard now.
@@ -141,8 +152,9 @@ fn offers_in(menu: &NSMenu, at: &[usize]) -> Vec<SystemOffer> {
                     items,
                 });
             }
-            item.action().filter(|action| !is_the_bars_own(*action))?;
-            Some(SystemOffer { title, enabled: item.isEnabled(), path, items: Vec::new() })
+            let action = item.action().filter(|action| !is_the_bars_own(*action))?;
+            let enabled = item.isEnabled() || fills(action);
+            Some(SystemOffer { title, enabled, path, items: Vec::new() })
         })
         .collect()
 }
@@ -157,4 +169,18 @@ pub(crate) fn hide_app() {
     }
     let Some(marker) = MainThreadMarker::new() else { return };
     NSApplication::sharedApplication(marker).hide(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_autofill_is_offered_without_a_menu_of_appkits() {
+        assert!(fills(sel!(_handleInsertFromPasswordsCommand:)));
+        assert!(fills(sel!(_handleInsertFromContactsCommand:)));
+        assert!(!fills(sel!(orderFrontCharacterPalette:)));
+        assert!(!fills(sel!(startDictation:)));
+        assert!(!fills(sel!(paste:)));
+    }
 }

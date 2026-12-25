@@ -157,6 +157,28 @@ pub fn alias_fits(host: &Host, resolved: &Resolved) -> bool {
         && (host.username.is_empty() || resolved.user == host.username)
 }
 
+/// The host in the library a command typed as `target` leads to: the one
+/// saved under that address, port and user, and by its label when several
+/// are. `None` when none is, or it cannot be told which.
+pub fn named<'a>(hosts: &'a [Host], target: &str, resolved: &Resolved) -> Option<&'a Host> {
+    let fits: Vec<&Host> = hosts
+        .iter()
+        .filter(|host| !host.is_this_machine())
+        .filter(|host| {
+            host.addresses()
+                .into_iter()
+                .any(|hostname| alias_fits(&Host { hostname, ..(*host).clone() }, resolved))
+        })
+        .collect();
+    match fits.as_slice() {
+        [only] => Some(only),
+        several => {
+            let mut labelled = several.iter().filter(|host| host.label.trim() == target);
+            labelled.next().filter(|_| labelled.next().is_none()).copied()
+        }
+    }
+}
+
 /// The host spelled out, for one the configuration does not name. `hops`
 /// are its jump hosts as `-J` takes them ([`jump_spec`], or an alias).
 pub fn explicit(host: &Host, hops: &[String]) -> Plan {
@@ -277,6 +299,33 @@ mod tests {
             &resolved
         ));
         assert!(!alias_fits(&host("Arrhenius", "arrhenius3.hpc.example.se", 22, "bob"), &resolved));
+    }
+
+    #[test]
+    fn a_typed_command_names_the_one_host_it_leads_to() {
+        let to = |hostname: &str, user: &str| Resolved {
+            hostname: hostname.into(),
+            user: user.into(),
+            port: 22,
+            control_path: false,
+        };
+        let hosts = [
+            Host::local(),
+            host("Cluster", "one.example.org, two.example.org", 22, "ada"),
+            host("Work", "lab.example.org", 22, "ada"),
+            host("Home", "lab.example.org", 22, "ada"),
+        ];
+        let label = |target: &str, resolved: &Resolved| {
+            named(&hosts, target, resolved).map(|host| host.label.clone())
+        };
+        assert_eq!(label("two", &to("TWO.example.org", "ada")), Some("Cluster".into()));
+        assert_eq!(label("two", &to("two.example.org", "bob")), None);
+        assert_eq!(label("x", &to("evil.example.org", "ada")), None);
+        assert_eq!(label("Cluster", &to("evil.example.org", "ada")), None);
+        // Two logins at one address: the label says which, or nobody does.
+        assert_eq!(label("Home", &to("lab.example.org", "ada")), Some("Home".into()));
+        assert_eq!(label("lab", &to("lab.example.org", "ada")), None);
+        assert_eq!(label("localhost", &to("", "ada")), None);
     }
 
     #[test]

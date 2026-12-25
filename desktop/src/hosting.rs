@@ -90,6 +90,25 @@ impl Desktop {
         sender
     }
 
+    /// Tells an `ssh` typed in a terminal here which hosts are saved, each
+    /// time one asks.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn follow_typed_ssh(&self, cx: &mut Context<Self>) {
+        use crate::connect::terminal_fill::{Known, wanted};
+        let mut wanted = wanted();
+        cx.spawn(async move |this, cx| {
+            while let Some(wants) = wanted.recv().await {
+                let known = this.update(cx, |this, _| Known {
+                    hosts: this.hosts.clone(),
+                    asker: this.asker(None),
+                });
+                let Ok(known) = known else { return };
+                let _ = wants.send(known);
+            }
+        })
+        .detach();
+    }
+
     fn set_stage(&mut self, pane: Option<PaneId>, stage: Stage, cx: &mut Context<Self>) {
         let Some(pane) = pane else { return };
         // Only a login in progress moves between connecting and asking.

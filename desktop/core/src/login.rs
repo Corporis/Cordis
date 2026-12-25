@@ -366,6 +366,17 @@ pub fn is_account_password(prompt: &Prompt) -> bool {
     trimmed == "password" || trimmed.starts_with("password ") || trimmed.ends_with(" password")
 }
 
+/// Authenticate to…, for a host whose profile asks before it logs in.
+pub fn authenticate(name: &str, detail: String) -> Dialog {
+    Dialog::confirm(
+        format!("Authenticate to {name}?"),
+        Some(detail),
+        "Authenticate",
+        crate::dialog::Role::Confirm,
+        Vec::new(),
+    )
+}
+
 /// What a device may answer for itself, without asking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Saved {

@@ -488,6 +488,14 @@ pub(super) fn later(work: impl FnOnce() + Send + 'static) {
     dispatch2::DispatchQueue::main().exec_async(work);
 }
 
+/// [`later`], after `delay`.
+pub(super) fn later_by(delay: std::time::Duration, work: impl FnOnce() + Send + 'static) {
+    let when = dispatch2::DispatchTime::try_from(delay).unwrap_or(dispatch2::DispatchTime::NOW);
+    if dispatch2::DispatchQueue::main().after(when, work).is_err() {
+        eprintln!("cordis-desktop: a delay of {delay:?} could not be set");
+    }
+}
+
 /// The program in front of a local shell (`LocalForeground.command`).
 /// `None` while the prompt waits, or when the process table cannot say.
 pub fn foreground_command(shell: Option<u32>) -> Option<String> {

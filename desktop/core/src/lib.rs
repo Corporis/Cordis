@@ -42,6 +42,7 @@ pub mod settings;
 pub mod shared_hosts;
 pub mod shell_tty;
 pub mod split;
+pub mod ssh_command;
 pub mod ssh_config;
 pub mod stall;
 pub mod status_bar;
@@ -49,6 +50,8 @@ pub mod storage;
 pub mod sync;
 pub mod synced_settings;
 pub mod tab_menu;
+#[cfg(target_os = "macos")]
+pub mod terminal_ssh;
 pub mod tokens;
 pub mod totp;
 pub mod user_style;

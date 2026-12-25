@@ -271,6 +271,8 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         self.hosts = self.listed();
+        #[cfg(target_os = "macos")]
+        self.follow_typed_ssh(cx);
         self.set_terminal_appearance(terminal, cx);
         self.restore_column_widths(cx);
         let prefs = cordis_desktop_core::quick::Preferences::load();

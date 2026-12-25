@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cordis_core::ssh::{Endpoint, HostKey, HostVerifier};
-use cordis_desktop_core::dialog::Dialog;
 use cordis_desktop_core::known_hosts::{self, Verdict};
 use cordis_desktop_core::login;
 
@@ -195,13 +194,7 @@ impl Trust {
     /// Authenticate to…, when the host's profile asks first.
     async fn confirmed(&self, fingerprint: &str) -> bool {
         let Some((name, address)) = &self.confirm else { return true };
-        let question = Dialog::confirm(
-            format!("Authenticate to {name}?"),
-            Some(format!("{address}\n{fingerprint}")),
-            "Authenticate",
-            cordis_desktop_core::dialog::Role::Confirm,
-            Vec::new(),
-        );
+        let question = login::authenticate(name, format!("{address}\n{fingerprint}"));
         if self.asker.ask(question).await.is_none() {
             self.declined.store(true, Ordering::Relaxed);
             return false;

@@ -60,7 +60,12 @@ pub(in crate::settings_window) struct Known<'a> {
 
 /// Which SSH client logs in. `openssh` is the system's `ssh` when this
 /// machine has one that can share a connection, and it may read `~/.ssh`.
-pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&str>) -> Group {
+/// `fills` is whether a terminal here can be given what is saved.
+pub(in crate::settings_window) fn ssh_group(
+    network: &Network,
+    openssh: Option<&str>,
+    fills: bool,
+) -> Group {
     use cordis_desktop_core::openssh::Engine;
     let kept = !cfg!(windows) && cordis_desktop_core::home::reachable().is_some();
     let engine =
@@ -83,6 +88,21 @@ pub(in crate::settings_window) fn ssh_group(network: &Network, openssh: Option<&
             text: "OpenSSH is unavailable on this device.".into(),
             tone: Tone::Secondary,
         }),
+    }
+    if fills && openssh.is_some() {
+        rows.push(Row::Toggle {
+            id: "ssh-fill".into(),
+            label: "Fill Saved Logins in Terminals".into(),
+            symbol: None,
+            on: network.fill,
+            help: None,
+        });
+        rows.push(Row::Note {
+            text: "An ssh command typed in a terminal on this Mac gets the password and one-time \
+                   code saved for its host. Applies to new terminals."
+                .into(),
+            tone: Tone::Secondary,
+        });
     }
     Group { header: Some("SSH".into()), rows }
 }
@@ -432,10 +452,10 @@ mod tests {
             _ => String::new(),
         };
         let fresh = Network::default();
-        assert_eq!(value(&ssh_group(&fresh, Some("/usr/bin/ssh"))), "OpenSSH");
-        assert_eq!(value(&ssh_group(&fresh, None)), "Built-in");
+        assert_eq!(value(&ssh_group(&fresh, Some("/usr/bin/ssh"), true)), "OpenSSH");
+        assert_eq!(value(&ssh_group(&fresh, None, true)), "Built-in");
         let chosen = Network { ssh: Some(cordis_desktop_core::openssh::Engine::BuiltIn), ..fresh };
-        assert_eq!(value(&ssh_group(&chosen, Some("/usr/bin/ssh"))), "Built-in");
+        assert_eq!(value(&ssh_group(&chosen, Some("/usr/bin/ssh"), true)), "Built-in");
     }
 
     #[test]

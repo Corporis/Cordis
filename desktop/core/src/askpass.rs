@@ -13,8 +13,13 @@
 //! The wire is one JSON line each way. A request names the login it
 //! belongs to by a token the app made for it; a socket reached with any
 //! other token is answered with nothing.
+//!
+//! An `ssh` typed in a terminal here asks the same way ([`terminal`]).
 
 use serde::{Deserialize, Serialize};
+
+#[cfg(unix)]
+pub mod terminal;
 
 /// The socket the running app listens on.
 pub const SOCKET: &str = "CORDIS_ASKPASS_SOCKET";
@@ -34,6 +39,9 @@ pub struct Request {
 pub struct Response {
     /// `None`: declined, or nobody to ask.
     pub answer: Option<String>,
+    /// A line for the terminal that asked: what was filled in, or why not.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// What a question is, read from the words `ssh` uses for it.
@@ -80,6 +88,15 @@ fn server_prompt(prompt: &str) -> &str {
     if ssh_s { rest } else { prompt }
 }
 
+/// The relay a terminal's `ssh` runs: `None` when it was not one that did.
+/// Only the relay's own executable asks this, never the app's: the variable
+/// is in the person's shell, and an app started there is an app.
+#[cfg(unix)]
+pub fn from_terminal() -> Option<i32> {
+    let socket = std::env::var_os(terminal::SOCKET)?;
+    Some(terminal::run(std::path::Path::new(&socket)))
+}
+
 /// The relay: when [`SOCKET`] is set, asks the running app and returns
 /// the exit status to leave with; `None` when this process is the app.
 pub fn from_environment() -> Option<i32> {
@@ -90,13 +107,13 @@ pub fn from_environment() -> Option<i32> {
         confirm: std::env::var("SSH_ASKPASS_PROMPT").is_ok_and(|kind| kind == "confirm"),
     };
     Some(match relay(std::path::Path::new(&socket), &request) {
-        Ok(Response { answer: Some(answer) }) => {
+        Ok(Response { answer: Some(answer), .. }) => {
             if !request.confirm {
                 println!("{answer}");
             }
             0
         }
-        Ok(Response { answer: None }) => 1,
+        Ok(Response { answer: None, .. }) => 1,
         Err(error) => {
             eprintln!("cordis askpass: {error}");
             1
@@ -178,7 +195,7 @@ mod tests {
             BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
             let request: Request = serde_json::from_str(&line).unwrap();
             let answer = (request.token == "t").then(|| format!("for {}", request.prompt));
-            let reply = serde_json::to_string(&Response { answer }).unwrap();
+            let reply = serde_json::to_string(&Response { answer, note: None }).unwrap();
             stream.write_all(format!("{reply}\n").as_bytes()).unwrap();
         });
         let request = Request { token: "t".into(), prompt: "Password:".into(), confirm: false };
