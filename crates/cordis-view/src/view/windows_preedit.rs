@@ -305,7 +305,7 @@ mod tests {
             let sent = Rc::new(RefCell::new(Vec::new()));
             let routed = sent.clone();
             let frame = Bounds::new(point(px(120.0), px(120.0)), size(px(420.0), px(240.0)));
-            let window = cx
+            let opening = cx
                 .open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(frame)),
@@ -327,9 +327,9 @@ mod tests {
                         });
                         cx.new(|_| TestPane { terminal, left: px(0.0) })
                     },
-                )
-                .unwrap();
+                );
             cx.spawn(async move |cx| {
+let window = opening.await.unwrap();
                 let terminal = window.update(cx, |pane, _, _| pane.terminal.clone()).unwrap();
                 let mut ready = false;
                 for _ in 0..250 {

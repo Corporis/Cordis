@@ -30,12 +30,15 @@ fn main() {
         Arc::new(TerminalSession::start(Echo::new(), ScreenSize::new(40, 20), Options::default()))
     };
     gpui_platform::application().run(move |cx: &mut App| {
-        let opened = cx.open_window(WindowOptions::default(), |window, cx| {
+        let opened = cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.new(|cx| Phone::new(session.clone(), window, cx))
         });
-        if let Err(error) = opened {
-            eprintln!("phone: window: {error}");
-        }
+        cx.spawn(async move |_| {
+            if let Err(error) = opened.await {
+                eprintln!("phone: window: {error}");
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }

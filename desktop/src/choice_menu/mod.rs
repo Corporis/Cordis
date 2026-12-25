@@ -20,6 +20,8 @@ use gpui::{
 };
 use tokio::sync::oneshot;
 
+use crate::settings_window::corporis_window::{Slot, open_window};
+
 /// How long a menu waits, after one of its windows lets go of the keyboard,
 /// for another of them to take it before it closes: a click in a submenu
 /// moves the keyboard there.
@@ -83,13 +85,8 @@ impl Anchor {
         let glass = crate::theme::current(cx).glass.is_some();
         let menu = cx
             .new(|_| Menu { glass, ..Menu::new(entries.to_vec(), bounds, screen, answer, owner) });
-        let opened = cx.open_window(options(bounds, Some(display.id()), true, glass), {
-            let menu = menu.clone();
-            move |window, cx| cx.new(|cx| MenuWindow::new(menu, 0, window, cx))
-        });
-        if let Ok(window) = opened {
-            menu.update(cx, |menu, _| menu.levels[0].window = Some(window.into()));
-        }
+        let opening = open_level(&menu, 0, options(bounds, Some(display.id()), true, glass), cx);
+        menu.update(cx, |menu, _| menu.levels[0].window = opening);
         choice
     }
 
@@ -112,6 +109,29 @@ impl Anchor {
         let y = y.clamp(screen.y, (bottom - height).max(screen.y));
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
     }
+}
+
+/// Opens the window of the level `depth` deep. The level keeps what comes back:
+/// closed before the window exists, it takes the window with it.
+fn open_level(
+    menu: &Entity<Menu>,
+    depth: usize,
+    options: WindowOptions,
+    cx: &mut App,
+) -> Slot<MenuWindow> {
+    let (shown, kept) = (menu.clone(), menu.clone());
+    Slot::Opening(open_window(
+        options,
+        cx,
+        move |window, cx| cx.new(|cx| MenuWindow::new(shown, depth, window, cx)),
+        move |opened, cx| {
+            kept.update(cx, |menu, _| {
+                if let Some(level) = menu.levels.get_mut(depth) {
+                    level.window = opened.map_or(Slot::Empty, Slot::Open);
+                }
+            });
+        },
+    ))
 }
 
 fn rect(bounds: Bounds<Pixels>) -> Rect {
@@ -180,7 +200,7 @@ struct Level {
     opened: Option<usize>,
     /// Where it is on the screen.
     bounds: Bounds<Pixels>,
-    window: Option<AnyWindowHandle>,
+    window: Slot<MenuWindow>,
     scroll: ScrollHandle,
 }
 
@@ -191,7 +211,7 @@ impl Level {
             highlighted: None,
             opened: None,
             bounds,
-            window: None,
+            window: Slot::Empty,
             scroll: ScrollHandle::new(),
         }
     }
@@ -323,30 +343,11 @@ impl Menu {
     /// Opens row `index`'s submenu beside it, in a window of its own.
     fn open(&mut self, depth: usize, index: usize, keyboard: bool, cx: &mut Context<Self>) {
         let Some(bounds) = self.cascade(depth, index, keyboard, cx) else { return };
-        let child = depth + 1;
-        let display = self.levels[0].window.and_then(|window| {
+        let display = self.levels[0].window.window().and_then(|window| {
             window.update(cx, |_, window, cx| window.display(cx).map(|d| d.id())).ok().flatten()
         });
-        let menu = cx.entity();
-        let glass = self.glass;
-        // Opened once this update is over: the new window reads the menu.
-        cx.defer(move |cx| {
-            let wanted =
-                menu.read(cx).levels.get(child).is_some_and(|level| level.bounds == bounds);
-            if !wanted {
-                return;
-            }
-            let opened = cx.open_window(options(bounds, display, false, glass), {
-                let menu = menu.clone();
-                move |window, cx| cx.new(|cx| MenuWindow::new(menu, child, window, cx))
-            });
-            if let Ok(window) = opened {
-                menu.update(cx, |menu, cx| match menu.levels.get_mut(child) {
-                    Some(level) if level.bounds == bounds => level.window = Some(window.into()),
-                    _ => close_window(window.into(), cx),
-                });
-            }
-        });
+        let options = options(bounds, display, false, self.glass);
+        self.levels[depth + 1].window = open_level(&cx.entity(), depth + 1, options, cx);
     }
 
     /// Closes the submenus `depth` deep and deeper.
@@ -355,12 +356,12 @@ impl Menu {
             return;
         }
         for level in self.levels.drain(depth..) {
-            if let Some(window) = level.window {
-                close_window(window, cx);
+            if let Some(window) = level.window.window() {
+                close_window(window.into(), cx);
             }
         }
         self.levels[depth - 1].opened = None;
-        if let Some(root) = self.levels[0].window {
+        if let Some(root) = self.levels[0].window.window() {
             cx.defer(move |cx| {
                 let _ = root.update(cx, |_, window, _| window.activate_window());
             });
@@ -372,8 +373,8 @@ impl Menu {
     fn close(&mut self, return_focus: bool, cx: &mut App) {
         self.answer.take();
         for level in self.levels.drain(..) {
-            if let Some(window) = level.window {
-                close_window(window, cx);
+            if let Some(window) = level.window.window() {
+                close_window(window.into(), cx);
             }
         }
         if let Some(owner) = self.owner.filter(|_| return_focus) {
@@ -389,9 +390,10 @@ impl Menu {
         cx.spawn(async move |menu, cx| {
             cx.background_executor().timer(SETTLE).await;
             let _ = menu.update(cx, |menu, cx| {
-                let active = menu.levels.iter().filter_map(|level| level.window).any(|window| {
-                    window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false)
-                });
+                let active =
+                    menu.levels.iter().filter_map(|level| level.window.window()).any(|window| {
+                        window.update(cx, |_, window, _| window.is_window_active()).unwrap_or(false)
+                    });
                 if !active && !menu.levels.is_empty() {
                     menu.close(false, cx);
                 }
@@ -801,7 +803,7 @@ mod tests {
             let (root, child) = (rect(menu.levels[0].bounds), rect(menu.levels[1].bounds));
             assert_eq!(child.x, root.x + root.width - Chrome::MENU_CASCADE_OVERLAP);
             assert_eq!(child.y, root.y + Chrome::MENU_ROW + Chrome::MENU_SEPARATOR);
-            assert!(menu.levels[1].window.is_some(), "in a window of its own");
+            assert!(menu.levels[1].window.window().is_some(), "in a window of its own");
             assert_eq!(menu.levels[1].highlighted, None);
         });
         cx.simulate_keystrokes("down enter");

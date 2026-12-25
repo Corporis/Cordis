@@ -122,7 +122,7 @@ mod tests {
             let light = TerminalAppearance { scheme: Scheme::Light, ..dark };
             apply_window_look(dark, None, cx);
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            cx.open_window(
+            crate::settings_window::corporis_window::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         point(px(120.0), px(120.0)),
@@ -137,6 +137,7 @@ mod tests {
                     focus: false,
                     ..Default::default()
                 },
+                cx,
                 move |window, cx| {
                     let handle = super::super::hwnd(window).expect("Windows test window").addr();
                     window
@@ -182,8 +183,11 @@ mod tests {
                         Empty
                     })
                 },
+                |opened, _| {
+                    opened.unwrap();
+                },
             )
-            .unwrap();
+            .detach();
         });
         let (before, after, changed, maximized, fullscreen, restored) =
             result.borrow_mut().take().expect("native frame test finished");

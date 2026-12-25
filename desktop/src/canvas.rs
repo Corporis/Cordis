@@ -925,18 +925,17 @@ mod tests {
 
         gpui_platform::application().run(|cx| {
             let frame = Bounds::new(point(px(120.0), px(120.0)), size(px(400.0), px(240.0)));
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(frame)),
-                        window_background: WindowBackgroundAppearance::Blurred,
-                        focus: false,
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| Split { opacity: 0.65 }),
-                )
-                .unwrap();
+            let opening = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(frame)),
+                    window_background: WindowBackgroundAppearance::Blurred,
+                    focus: false,
+                    ..Default::default()
+                },
+                |_, cx| cx.new(|_| Split { opacity: 0.65 }),
+            );
             cx.spawn(async move |cx| {
+                let window = opening.await.unwrap();
                 cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
                 use WindowBackgroundAppearance::{Blurred, Opaque};
                 for (background, opacity, expected_alpha) in

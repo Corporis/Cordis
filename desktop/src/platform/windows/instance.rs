@@ -276,26 +276,29 @@ mod tests {
         let completed = outcome.clone();
         gpui_platform::application().run(move |cx| {
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let handle = cx
-                .open_window(
-                    WindowOptions { show: false, focus: false, ..Default::default() },
-                    |_, cx| cx.new(|_| Empty),
-                )
-                .unwrap();
-            // Start the second process before publishing the HWND, once GPU initialization has finished.
-            let early = child("reveal");
-            let window = handle
-                .update(cx, |_, window, cx| {
-                    super::super::quick::attach(window, cx);
-                    super::super::hwnd(window).unwrap()
-                })
-                .unwrap();
-            assert_eq!(existing_window(&wide(name().unwrap())), Some(window));
-            cx.spawn(async move |cx| {
-                let result = verify_relaunches(early, window, cx).await;
-                completed.replace(Some(result));
-                let _ = handle.update(cx, |_, window, _| window.remove_window());
-            })
+            crate::settings_window::corporis_window::open_window(
+                WindowOptions { show: false, focus: false, ..Default::default() },
+                cx,
+                |_, cx| cx.new(|_| Empty),
+                move |opened, cx| {
+                    let handle = opened.unwrap();
+                    // Start the second process before publishing the HWND, once GPU initialization has finished.
+                    let early = child("reveal");
+                    let window = handle
+                        .update(cx, |_, window, cx| {
+                            super::super::quick::attach(window, cx);
+                            super::super::hwnd(window).unwrap()
+                        })
+                        .unwrap();
+                    assert_eq!(existing_window(&wide(name().unwrap())), Some(window));
+                    cx.spawn(async move |cx| {
+                        let result = verify_relaunches(early, window, cx).await;
+                        completed.replace(Some(result));
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    })
+                    .detach();
+                },
+            )
             .detach();
         });
         outcome.borrow_mut().take().expect("the workspace test finished").unwrap();

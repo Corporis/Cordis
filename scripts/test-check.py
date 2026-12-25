@@ -118,27 +118,34 @@ class GateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "cordis-local reaches forbidden backend russh"):
                 gate.dependency_boundaries()
 
-    def test_gpui_moves_every_line_to_one_stable_tag(self):
+    def test_gpui_moves_every_line_to_the_commit_of_one_stable_release(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("bump", Path(__file__).with_name("bump-gpui.py"))
         bump = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bump)
-        manifest = (
-            'gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0", default-features = false }\n'
-            'gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }\n'
-            'gpui_ios = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }\n'
-            'gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }\n'
-        )
-        self.assertEqual(bump.pinned(manifest), "v1.27.0")
-        moved = bump.retagged(manifest, "v1.28.0")
-        self.assertEqual(bump.pinned(moved), "v1.28.0")
+        old, new = "a" * 40, "b" * 40
+        line = '{} = {{ git = "https://github.com/zed-industries/gpui", rev = "{}"{} }}\n'
+        manifest = "# (Decisions/0022): Zed v1.33.0. More.\n" + "".join((
+            line.format("gpui", old, ", default-features = false"),
+            line.format("gpui_platform", old, ""),
+            line.format("gpui_ios", old, ""),
+            line.format("gpui_wgpu", old, ""),
+        ))
+        self.assertEqual((bump.pinned(manifest), bump.revision(manifest)), ("v1.33.0", old))
+        moved = bump.moved(manifest, "v1.34.1", new)
+        self.assertEqual((bump.pinned(moved), bump.revision(moved)), ("v1.34.1", new))
         self.assertIn("default-features = false", moved)
-        with self.assertRaises(RuntimeError):
-            bump.retagged(manifest, "v1.28.0-pre")
-        with self.assertRaises(RuntimeError):
-            bump.pinned(manifest.replace('tag = "v1.27.0" }', 'tag = "v1.26.2" }', 1))
-        with self.assertRaises(RuntimeError):
-            bump.pinned(manifest.rsplit("gpui_ios", 1)[0])
+        self.assertIn("v1.34.1. More.", moved)
+        for tag, commit in (("v1.34.0-pre", new), ("v1.34.0", "main")):
+            with self.assertRaises(RuntimeError):
+                bump.moved(manifest, tag, commit)
+        for broken in (
+            manifest.replace(old, new, 1),
+            manifest.rsplit("gpui_ios", 1)[0],
+            manifest.split("\n", 1)[1],
+        ):
+            with self.assertRaises(RuntimeError):
+                bump.pinned(broken)
         self.assertGreater(bump.version("v1.28.0"), bump.version("v1.27.10"))
 
     def test_unstaged_content_blocks(self):

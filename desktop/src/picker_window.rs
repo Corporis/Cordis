@@ -17,6 +17,7 @@ use gpui::{
     WeakEntity, Window, div, point, prelude::*, px, size,
 };
 
+use crate::settings_window::corporis_window::{Slot, open_window};
 use crate::workspace::Desktop;
 
 /// How long the picker waits, after its window lets go of the keyboard,
@@ -26,7 +27,7 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// The open window, and where on the screen it was placed.
 pub(crate) struct Shown {
     bounds: Bounds<Pixels>,
-    window: Option<AnyWindowHandle>,
+    window: Slot<PickerWindow>,
 }
 
 impl Desktop {
@@ -50,35 +51,29 @@ impl Desktop {
             return;
         }
         let owner = window.window_handle();
-        if let Some(old) = self.picker_window.take().and_then(|shown| shown.window) {
-            cx.defer(move |cx| close(old, owner, cx));
+        if let Some(old) = self.picker_window.take().and_then(|shown| shown.window.window()) {
+            cx.defer(move |cx| close(old.into(), owner, cx));
         }
         let Some(bounds) = bounds else { return };
-        self.picker_window = Some(Shown { bounds, window: None });
         let chrome = self.chrome.clone();
         let desktop = cx.weak_entity();
         let display = window.display(cx).map(|display| display.id());
         let glass = crate::theme::current(cx).glass.is_some();
-        cx.defer(move |cx| {
-            let options = crate::choice_menu::options(bounds, display, true, glass);
-            let opened = cx.open_window(options, {
-                let desktop = desktop.clone();
-                move |window, cx| cx.new(|cx| PickerWindow::new(chrome, desktop, owner, window, cx))
-            });
-            let Ok(opened) = opened else { return };
-            let opened: AnyWindowHandle = opened.into();
-            let kept = desktop.update(cx, |this, _| match &mut this.picker_window {
-                Some(shown) if shown.bounds == bounds && shown.window.is_none() => {
-                    shown.window = Some(opened);
-                    true
-                }
-                _ => false,
-            });
-            // Closed or moved again before it opened.
-            if !matches!(kept, Ok(true)) {
-                close(opened, owner, cx);
-            }
-        });
+        // Closed or moved again before it opened, it drops the task: none opens.
+        let kept = desktop.clone();
+        let opening = open_window(
+            crate::choice_menu::options(bounds, display, true, glass),
+            cx,
+            move |window, cx| cx.new(|cx| PickerWindow::new(chrome, desktop, owner, window, cx)),
+            move |opened, cx| {
+                let _ = kept.update(cx, |this, _| {
+                    if let Some(shown) = &mut this.picker_window {
+                        shown.window = opened.map_or(Slot::Empty, Slot::Open);
+                    }
+                });
+            },
+        );
+        self.picker_window = Some(Shown { bounds, window: Slot::Opening(opening) });
     }
 }
 

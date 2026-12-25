@@ -12,6 +12,7 @@ use gpui_platform::application;
 
 use super::Desktop;
 use crate::platform;
+use crate::settings_window::corporis_window::open_window;
 
 const TITLE: &str = "Cordis";
 
@@ -78,9 +79,11 @@ pub fn run(
         cordis_ui_gpui::AppTokens::set(tokens, cx);
         // A plugin that paints its own inspector draws the panels' symbols.
         cx.set_global(cordis_ui_gpui::PanelSymbols(platform::symbols()));
+        #[cfg(windows)]
+        let from_ssh = ssh_destination.is_some();
         // A field keeps a composing keyboard's candidates, as the terminal does.
         cx.set_global(cordis_ui_gpui::Keyboard { composes: cordis_view::composing_keyboard });
-        let opened = cx.open_window(options(cx), |window, cx| {
+        let build = move |window: &mut Window, cx: &mut App| {
             let chrome = cx.new(|cx| {
                 cordis_ui_gpui::follow_style(cx);
                 chrome_view()
@@ -91,28 +94,31 @@ pub fn run(
                     runtime.clone(),
                     open.clone(),
                     #[cfg(windows)]
-                    ssh_destination.is_some(),
+                    from_ssh,
                     window,
                     cx,
                 )
             })
-        });
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                eprintln!("cordis-desktop: window: {error}");
-                cx.quit();
-                return;
-            }
         };
-        opened_window(handle, cx);
-        if let Some(dialog) = problem {
-            let _ = handle.update(cx, |this, _, cx| this.tell(dialog, cx));
-        }
-        #[cfg(windows)]
-        if let Some(destination) = ssh_destination {
-            platform::push_command(platform::Command::OpenDestination(destination));
-        }
+        open_window(options(cx), cx, build, move |opened, cx| {
+            let handle = match opened {
+                Ok(handle) => handle,
+                Err(error) => {
+                    eprintln!("cordis-desktop: window: {error}");
+                    cx.quit();
+                    return;
+                }
+            };
+            opened_window(handle, cx);
+            if let Some(dialog) = problem {
+                let _ = handle.update(cx, |this, _, cx| this.tell(dialog, cx));
+            }
+            #[cfg(windows)]
+            if let Some(destination) = ssh_destination {
+                platform::push_command(platform::Command::OpenDestination(destination));
+            }
+        })
+        .detach();
     });
     Ok(())
 }
@@ -570,27 +576,26 @@ mod tests {
         let foregrounds = captured_foregrounds.clone();
         application().with_assets(Assets).run(move |cx| {
             let frame = Bounds::new(point(px(120.0), px(120.0)), size(px(620.0), px(340.0)));
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(frame)),
-                        window_background: WindowBackgroundAppearance::Blurred,
-                        focus: false,
-                        ..Default::default()
-                    },
-                    |window, cx| {
-                        let chrome = cx.new(|cx| {
-                            cordis_ui_gpui::follow_style(cx);
-                            let mut view = chrome_view();
-                            view.workspace = Workspace::windows(620.0, 340.0);
-                            view.tabs = vec![cordis_ui::Tab::new("Terminal").selected()];
-                            view
-                        });
-                        cx.new(|_| WorkspaceBackdrop { chrome, fixed_opacity: None })
-                    },
-                )
-                .unwrap();
+            let opening = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(frame)),
+                    window_background: WindowBackgroundAppearance::Blurred,
+                    focus: false,
+                    ..Default::default()
+                },
+                |window, cx| {
+                    let chrome = cx.new(|cx| {
+                        cordis_ui_gpui::follow_style(cx);
+                        let mut view = chrome_view();
+                        view.workspace = Workspace::windows(620.0, 340.0);
+                        view.tabs = vec![cordis_ui::Tab::new("Terminal").selected()];
+                        view
+                    });
+                    cx.new(|_| WorkspaceBackdrop { chrome, fixed_opacity: None })
+                },
+            );
             cx.spawn(async move |cx| {
+                let window = opening.await.unwrap();
                 use WindowBackgroundAppearance::{Blurred, Opaque};
                 for (dark, background, opacity) in [
                     (true, Blurred, 0.5),

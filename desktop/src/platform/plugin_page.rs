@@ -711,8 +711,9 @@ mod tests {
             Some((dpi as f32 / 96.0, pixels, (covered || tip).then_some([!covered, true, !tip])))
         };
         gpui_platform::application().run(move |cx| {
-            let window = cx
-                .open_window(WindowOptions { focus: false, ..Default::default() }, |window, cx| {
+            let opening = cx.open_window(
+                WindowOptions { focus: false, ..Default::default() },
+                move |window, cx| {
                     let page = PageView::open(
                         window,
                         &page,
@@ -727,9 +728,10 @@ mod tests {
                     page.set_look(dark_glass);
                     page.set_interactive(false);
                     cx.new(|_| Panel { page, covered: true })
-                })
-                .unwrap();
+                },
+            );
             cx.spawn(async move |cx| {
+                let window = opening.await.unwrap();
                 let handle = window
                     .update(cx, |_, window, _| {
                         let RawWindowHandle::Win32(handle) =
