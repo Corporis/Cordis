@@ -11,6 +11,7 @@ use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send, sel
 use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSWindow, NSWindowStyleMask};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
 
+use super::fill::{self, Fill};
 use super::{Follow, Quick, save_frames, try_with_mut, with_mut};
 use crate::platform::mac::later;
 
@@ -28,6 +29,11 @@ define_class!(
         #[unsafe(method(resignedKey:))]
         fn resigned_key(&self, _note: &AnyObject) {
             later(consider_soon);
+        }
+
+        #[unsafe(method(becameKey:))]
+        fn became_key(&self, _note: &AnyObject) {
+            try_with_mut(|quick| quick.fill = quick.fill.returned());
         }
 
         #[unsafe(method(screenChanged:))]
@@ -167,6 +173,7 @@ pub(super) fn observe(notes: &Notes, window: &NSWindow) {
     let window: &AnyObject = window;
     let notes_of = [
         ("NSWindowDidResignKeyNotification", sel!(resignedKey:), Some(window)),
+        ("NSWindowDidBecomeKeyNotification", sel!(becameKey:), Some(window)),
         ("NSWindowDidChangeScreenNotification", sel!(screenChanged:), Some(window)),
         ("NSWindowDidResizeNotification", sel!(ordinaryResized:), Some(window)),
         ("NSWindowDidEndLiveResizeNotification", sel!(resized:), Some(window)),
@@ -260,6 +267,9 @@ fn on_exited_full_screen() {
 }
 
 fn on_became_active() {
+    if fill::resume() {
+        return;
+    }
     try_with_mut(|quick| {
         if quick.summoning || quick.revealing {
             return;
@@ -287,7 +297,8 @@ fn consider(after_sheet: bool) {
         if quick.showing_menu || !quick.window.isVisible() || quick.window.isKeyWindow() {
             return;
         }
-        if quick.window.attachedSheet().is_some() {
+        quick.fill = quick.fill.lost_keyboard(fill::elsewhere());
+        if quick.fill != Fill::None || quick.window.attachedSheet().is_some() {
             return;
         }
         let app = NSApplication::sharedApplication(marker);

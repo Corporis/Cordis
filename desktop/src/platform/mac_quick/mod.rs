@@ -11,6 +11,7 @@
 //! the handler and the window never comes back.
 
 mod backdrop;
+mod fill;
 mod geometry;
 mod hotkey;
 mod observers;
@@ -34,6 +35,7 @@ use objc2_foundation::{NSRect, NSSize};
 
 use super::CloseDecision;
 use super::mac::later;
+pub(super) use fill::fill;
 use geometry::{level_of, ns_rect, screens};
 pub(super) use hotkey::key_code;
 use observers::{
@@ -87,6 +89,7 @@ struct Quick {
     summoning: bool,
     revealing: bool,
     showing_menu: bool,
+    fill: fill::Fill,
     hide_after_fullscreen: bool,
     warned: bool,
 }
@@ -193,6 +196,7 @@ pub fn attach(title: &str) {
             summoning: false,
             revealing: false,
             showing_menu: false,
+            fill: fill::Fill::None,
             hide_after_fullscreen: false,
             warned: false,
         });
