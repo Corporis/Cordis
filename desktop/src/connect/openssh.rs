@@ -96,7 +96,7 @@ async fn fits(host: &Host) -> bool {
     resolve(&alias).await.is_some_and(|resolved| plan::alias_fits(host, &resolved))
 }
 
-async fn resolve(chosen: &Plan) -> Option<Resolved> {
+pub(super) async fn resolve(chosen: &Plan) -> Option<Resolved> {
     let ssh = SshClient::new(chosen.target.clone()).args(chosen.args.iter().cloned());
     let config = ssh.resolve().await?;
     Some(Resolved {

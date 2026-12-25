@@ -4,7 +4,8 @@
 //!
 //! A login holds a [`Registration`] while `ssh` may ask; its token routes
 //! the questions, and dropping it ends them. A question for no login is
-//! answered with nothing, which `ssh` takes as a refusal.
+//! answered with nothing, which `ssh` takes as a refusal. An `ssh` typed in
+//! a terminal here has no login of Cordis's: `connect::terminal_fill`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -52,14 +53,39 @@ impl Registration {
 /// The relay `ssh` runs: the bundle's `cordis-askpass` beside this
 /// executable, which a sandboxed app needs (`cordis-askpass.rs`); this
 /// executable itself where there is none, as `cargo run` and Windows are.
-fn relay() -> Result<std::path::PathBuf, String> {
-    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let helper = executable.with_file_name(if cfg!(windows) {
-        "cordis-askpass.exe"
-    } else {
-        "cordis-askpass"
-    });
-    Ok(if helper.is_file() { helper } else { executable })
+fn relay() -> Result<PathBuf, String> {
+    helper().map_or_else(|| std::env::current_exe().map_err(|error| error.to_string()), Ok)
+}
+
+/// The relay's own executable, where there is one.
+pub(crate) fn helper() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "cordis-askpass.exe" } else { "cordis-askpass" };
+    let helper = std::env::current_exe().ok()?.with_file_name(name);
+    helper.is_file().then_some(helper)
+}
+
+/// Where a terminal's `ssh` asks, listening from now on: one name whichever
+/// launch answers there, because a `tmux` started in a terminal keeps what
+/// it was told. Must be called on the session runtime, as [`register`].
+#[cfg(target_os = "macos")]
+pub(crate) fn terminal_socket() -> Result<PathBuf, String> {
+    let server = SERVER.get_or_init(start).clone()?;
+    let name = std::env::temp_dir().join("cordis-terminal-askpass.sock");
+    point(&name, &server.path).map_err(|error| format!("{}: {error}", name.display()))?;
+    Ok(name)
+}
+
+/// Makes `name` a link to `path`, in one step where it was one to another.
+#[cfg(target_os = "macos")]
+fn point(name: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    if std::fs::read_link(name).is_ok_and(|to| to == path) {
+        return Ok(());
+    }
+    let staged = name.with_extension(uuid::Uuid::new_v4().simple().to_string());
+    std::os::unix::fs::symlink(path, &staged)?;
+    std::fs::rename(&staged, name).inspect_err(|_| {
+        let _ = std::fs::remove_file(&staged);
+    })
 }
 
 impl Drop for Registration {
@@ -111,18 +137,25 @@ fn start() -> Result<Arc<Server>, String> {
 
 async fn serve(server: Arc<Server>, stream: tokio::net::UnixStream) {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    #[cfg(target_os = "macos")]
+    let peer = stream.peer_cred().ok().and_then(|peer| u32::try_from(peer.pid()?).ok());
     let (read, mut write) = stream.into_split();
     let mut line = String::new();
     if BufReader::new(read.take(LONGEST)).read_line(&mut line).await.is_err() {
         return;
     }
     let response = match serde_json::from_str::<Request>(&line) {
+        #[cfg(target_os = "macos")]
+        Ok(request) if request.token == askpass::terminal::TOKEN => {
+            crate::connect::terminal_fill::answer(peer, &request).await
+        }
         Ok(request) => {
             let answers =
                 server.logins.lock().ok().and_then(|logins| logins.get(&request.token).cloned());
             match answers {
                 Some(answers) => {
-                    Response { answer: answers.answer(request.prompt, request.confirm).await }
+                    let answer = answers.answer(request.prompt, request.confirm).await;
+                    Response { answer, note: None }
                 }
                 None => Response::default(),
             }
@@ -132,4 +165,31 @@ async fn serve(server: Arc<Server>, stream: tokio::net::UnixStream) {
     let Ok(mut reply) = serde_json::to_string(&response) else { return };
     reply.push('\n');
     let _ = write.write_all(reply.as_bytes()).await;
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+
+    /// A `tmux` told the name by one launch reaches the next.
+    #[test]
+    fn a_terminal_s_socket_keeps_its_name_from_launch_to_launch() {
+        let folder = std::env::temp_dir().join(format!("cordis-point-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = folder.join("terminal.sock");
+        for launch in ["one", "two", "two"] {
+            let path = folder.join(launch);
+            let _ = std::fs::remove_file(&path);
+            let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+            super::point(&name, &path).unwrap();
+            let mut client = std::os::unix::net::UnixStream::connect(&name).unwrap();
+            let (mut served, _) = listener.accept().unwrap();
+            writeln!(served, "{launch}").unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut client).read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), launch);
+        }
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 3, "nothing staged is left");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

@@ -31,6 +31,8 @@ mod openssh;
 mod prompter;
 mod refused;
 mod route;
+#[cfg(target_os = "macos")]
+pub(crate) mod terminal_fill;
 mod trust;
 
 pub(crate) use self::asker::{Asker, Question};
@@ -241,8 +243,10 @@ pub(crate) fn shell(launch: Option<Launch>) -> Local {
         #[cfg(not(windows))]
         None => cordis_core::local_shell::Command::login_shell(),
     };
-    let command =
-        environment(None).into_iter().fold(shell, |shell, (key, value)| shell.env(key, value));
+    let told = environment(None);
+    #[cfg(target_os = "macos")]
+    let told = told.into_iter().chain(terminal_fill::environment());
+    let command = told.into_iter().fold(shell, |shell, (key, value)| shell.env(key, value));
     let local = Local::running(command)
         .term(TERM)
         .size(first_size())

@@ -33,12 +33,21 @@ impl Proxy {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Network {
     pub proxy: Proxy,
     /// Which SSH client logs in; `None` until a person chooses, which is
     /// the system's OpenSSH when this machine has one ([`Engine::chosen`]).
     pub ssh: Option<crate::openssh::Engine>,
+    /// Whether an `ssh` typed in a terminal here is given the password and
+    /// the code saved for its host (`terminal_ssh`).
+    pub fill: bool,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self { proxy: Proxy::default(), ssh: None, fill: true }
+    }
 }
 
 /// Where a choice of proxy came from, for the page to say.
@@ -67,7 +76,8 @@ impl Network {
             _ => Proxy::Automatic,
         };
         let ssh = value["ssh"].as_str().and_then(crate::openssh::Engine::from_key);
-        Self { proxy, ssh }
+        let fill = value["fill"].as_bool().unwrap_or(true);
+        Self { proxy, ssh, fill }
     }
 
     pub fn to_json(&self) -> String {
@@ -78,6 +88,9 @@ impl Network {
         };
         if let Some(engine) = self.ssh {
             value["ssh"] = json!(engine.key());
+        }
+        if !self.fill {
+            value["fill"] = json!(false);
         }
         value.to_string()
     }
@@ -191,12 +204,15 @@ mod tests {
         use crate::openssh::Engine;
         for proxy in [Proxy::Automatic, Proxy::Manual("http://p:3128".into()), Proxy::Off] {
             for ssh in [None, Some(Engine::OpenSsh), Some(Engine::BuiltIn)] {
-                let network = Network { proxy: proxy.clone(), ssh };
-                assert_eq!(Network::parse(&network.to_json()), network);
+                for fill in [true, false] {
+                    let network = Network { proxy: proxy.clone(), ssh, fill };
+                    assert_eq!(Network::parse(&network.to_json()), network);
+                }
             }
         }
         // A file from before the choice existed: nothing chosen yet.
         assert_eq!(Network::parse(r#"{"proxy":"none"}"#).ssh, None);
+        assert!(Network::parse(r#"{"proxy":"none"}"#).fill);
         assert_eq!(Network::parse("not json"), Network::default());
     }
 
@@ -235,13 +251,16 @@ mod tests {
 
     #[test]
     fn manual_is_one_proxy_and_a_bad_address_is_said() {
-        let manual = Network { proxy: Proxy::Manual("http://me:pw@p.lab:3128".into()), ssh: None };
+        let manual = Network {
+            proxy: Proxy::Manual("http://me:pw@p.lab:3128".into()),
+            ..Network::default()
+        };
         let (server, source) = manual.proxy_for("x", &none(), &none).unwrap().unwrap();
         assert_eq!((server.describe(), source), ("p.lab:3128".to_owned(), Source::Manual));
-        let bad = Network { proxy: Proxy::Manual("socks5://p.lab".into()), ssh: None };
+        let bad = Network { proxy: Proxy::Manual("socks5://p.lab".into()), ..Network::default() };
         assert!(bad.proxy_for("x", &none(), &none).is_err());
         assert_eq!(
-            Network { proxy: Proxy::Off, ssh: None }
+            Network { proxy: Proxy::Off, ..Network::default() }
                 .proxy_for("x", &none(), &|| scutil_rules(SYSTEM)),
             Ok(None)
         );

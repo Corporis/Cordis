@@ -401,7 +401,8 @@ impl Desktop {
             let openssh = (cordis_desktop_core::home::reachable().is_some()
                 && cordis_desktop_core::openssh::available(&program))
             .then_some(program.as_str());
-            page.groups.insert(0, pages::ssh_group(&network, openssh));
+            let fills = cfg!(target_os = "macos") && platform::local_shell();
+            page.groups.insert(0, pages::ssh_group(&network, openssh, fills));
             return page;
         }
         let draft = self.settings.as_ref().and_then(|s| s.draft.as_ref());
@@ -713,10 +714,11 @@ impl Desktop {
         }
     }
 
-    /// A switch on General. `true` when the page is to be drawn again.
+    /// A switch on General or Network. `true` when the page is to be drawn again.
     fn settings_toggle(&mut self, id: &str, on: bool, cx: &mut Context<Self>) -> bool {
         match id {
             "open-local" => self.update_window_prefs(|prefs| prefs.open_local = on, cx),
+            "ssh-fill" => self.save_network(|network| network.fill = on),
             "reopen-tabs" => self.update_window_prefs(|prefs| prefs.reopen_tabs = on, cx),
             "confirm-paste" => self.update_window_prefs(|prefs| prefs.confirm_paste = on, cx),
             "handoff" => {

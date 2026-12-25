@@ -5,9 +5,20 @@
 //! starts cannot be the app's own executable, which carries the app's.
 
 fn main() {
-    let status = cordis_desktop_core::askpass::from_environment().unwrap_or_else(|| {
-        eprintln!("cordis-askpass: started without a question to relay");
-        2
-    });
+    let status =
+        cordis_desktop_core::askpass::from_environment().or_else(terminal).unwrap_or_else(|| {
+            eprintln!("cordis-askpass: started without a question to relay");
+            2
+        });
     std::process::exit(status);
+}
+
+#[cfg(unix)]
+fn terminal() -> Option<i32> {
+    cordis_desktop_core::askpass::from_terminal()
+}
+
+#[cfg(not(unix))]
+fn terminal() -> Option<i32> {
+    None
 }

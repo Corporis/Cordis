@@ -54,5 +54,9 @@ libc = "0.2"
 
 [dev-dependencies]
 async-trait = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
+# A host for the system's `ssh` to log in to (`tests/typed_ssh.rs`): the
+# versions cordis-ssh builds.
+russh = { workspace = true }
+rand = { version = "0.10", features = ["thread_rng"] }
 cordis-plugin = { path = "../plugin-api", features = ["testing"] }
