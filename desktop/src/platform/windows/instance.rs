@@ -45,7 +45,7 @@ fn name() -> io::Result<String> {
     for unit in path.as_os_str().encode_wide() {
         digest.update(unit.to_le_bytes());
     }
-    Ok(format!("Cordis.Workspace.{:x}", digest.finalize()))
+    Ok(format!("Cordis.Workspace.{}", cordis_desktop_core::library::hex(&digest.finalize())))
 }
 
 #[derive(Clone, Copy)]
