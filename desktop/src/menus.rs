@@ -20,6 +20,18 @@ pub(crate) struct MenuLink {
     file: Option<FileLink>,
 }
 
+/// What a terminal's menu is made of, while the system is asked for its part.
+struct TerminalMenu {
+    id: PaneId,
+    link: Option<MenuLink>,
+    files: Vec<tab_menu::FileOffer>,
+    system: Vec<tab_menu::SystemOffer>,
+}
+
+fn is_web(link: Option<&MenuLink>) -> bool {
+    link.is_some_and(|link| links::web_address(&link.link).is_some())
+}
+
 /// A terminal's menu open on a phone's screen: what its answers mean,
 /// for the terminal it was opened on.
 pub(crate) struct PhoneMenu {
@@ -100,26 +112,44 @@ impl Desktop {
         cx: &mut Context<Self>,
     ) {
         let link = link.map(|link| MenuLink { file: self.file_link(id, &link, cx), link });
-        let web = link.as_ref().is_some_and(|link| links::web_address(&link.link).is_some());
         let files = link
             .as_ref()
             .and_then(|link| link.file.as_ref())
             .map(|file| self.file_offers(id, &file.pointed))
             .unwrap_or_default();
         if self.on_phone(cx) {
-            let menu = tab_menu::phone_menu(&self.workspaces, id, self, web, &files);
+            let menu =
+                tab_menu::phone_menu(&self.workspaces, id, self, is_web(link.as_ref()), &files);
             self.show_phone_menu(PhoneMenu { menu, id, link }, window, cx);
             return;
         }
+        // Asking the system validates the bar's items, which borrows the app:
+        // only a task, holding no borrow of it, may ask.
+        cx.spawn_in(window, async move |this, cx| {
+            let system = platform::system_offers();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.show_terminal_menu(TerminalMenu { id, link, files, system }, at, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn show_terminal_menu(
+        &mut self,
+        asked: TerminalMenu,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let TerminalMenu { id, link, files, system } = asked;
         let commands = self.command_offers(id);
-        let system = platform::system_offers();
         let offers = tab_menu::TerminalOffers {
             selection: self
                 .terminals
                 .live(id)
                 .is_some_and(|pane| pane.view.read(cx).copy().is_some()),
             clipboard: self.is_live(id) && cx.read_from_clipboard().is_some(),
-            web,
+            web: is_web(link.as_ref()),
             files: &files,
             commands: &commands,
             system: &system,
@@ -223,8 +253,9 @@ impl Desktop {
             // The system's own item, picked once the menu has given the
             // keyboard back to the terminal it was opened on.
             if let Choice::System(index) = choice {
-                if let Some(path) = menu.system(index) {
-                    let _ = this.update(cx, |_, _| platform::perform_system_offer(path));
+                // Outside any update, as `system_offers` is asked.
+                if let Some(path) = menu.system(index).filter(|_| this.upgrade().is_some()) {
+                    platform::perform_system_offer(path);
                 }
                 return;
             }

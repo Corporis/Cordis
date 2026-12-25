@@ -39,16 +39,29 @@ pub use package::{
 use crate::plugins::Registry;
 
 /// A terminal as a notice for other devices carries it: JSON a page's
-/// `host.notifyDevices` target becomes, and the phone reads back.
-pub fn notice_target_json(target: &cordis_plugin::TerminalTarget) -> String {
-    serde_json::json!({"host": target.host, "terminal": format!("/dev/{}", target.terminal)})
-        .to_string()
+/// `host.notifyDevices` target becomes, and the phone reads back. `mac` is
+/// the sending Mac's network name while it can be continued from
+/// (`handoff::Offer`, Decisions/0042).
+pub fn notice_target_json(target: &cordis_plugin::TerminalTarget, mac: Option<&str>) -> String {
+    let mut json =
+        serde_json::json!({"host": target.host, "terminal": format!("/dev/{}", target.terminal)});
+    if let Some(mac) = mac {
+        json["mac"] = mac.into();
+    }
+    json.to_string()
 }
 
 /// The terminal a notice from another device opens, read back from
 /// [`notice_target_json`] and checked as a page's target is.
 pub fn notice_target(raw: &str) -> Option<cordis_plugin::TerminalTarget> {
     gateway::terminal_target(&serde_json::from_str(raw).ok()?)
+}
+
+/// The Mac a notice says it can be continued from, when it names one.
+pub fn notice_mac(raw: &str) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let mac = json["mac"].as_str()?;
+    crate::handoff::is_network_name(mac).then(|| mac.to_owned())
 }
 
 /// The Install button on Settings ▸ Extensions. It is the host's, not a plugin's.

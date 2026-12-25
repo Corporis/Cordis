@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
+use russh_sftp::client::{Config, SftpSession};
 use russh_sftp::protocol::FileAttributes;
 
 use crate::entry::{Entry, Kind};
@@ -33,10 +33,14 @@ impl Files {
     pub async fn start(transport: impl Transport) -> Result<Self> {
         let alive = Arc::new(AtomicBool::new(true));
         let stream = bridge(transport, alive.clone());
-        let sftp = SftpSession::new(stream).await.map_err(|error| match error {
-            SftpError::Status(_) => Error::from_sftp(error, ""),
-            other => Error::Disconnected { cause: other.to_string() },
-        })?;
+        // A pipelined read can wait behind several packets on a slow link.
+        // Bound each reply independently so a long copy can keep making progress.
+        let config = Config { request_timeout_secs: 120, ..Config::default() };
+        let sftp =
+            SftpSession::new_with_config(stream, config).await.map_err(|error| match error {
+                SftpError::Status(_) => Error::from_sftp(error, ""),
+                other => Error::Disconnected { cause: other.to_string() },
+            })?;
         Ok(Self { sftp, alive })
     }
 

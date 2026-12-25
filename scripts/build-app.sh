@@ -11,7 +11,7 @@ source scripts/services-intents.sh
 
 usage() {
   cat <<'USAGE'
-Usage: ./scripts/build-app.sh [--config debug|release] [--team <TEAMID>] [--output-dir <dir>]
+Usage: ./scripts/build-app.sh [--config debug|release] [--team <TEAMID>] [--sandbox] [--output-dir <dir>]
 
 Assemble the GPUI macOS app into build/Cordis.app.
 
@@ -21,11 +21,14 @@ Options:
   --team <TEAMID>          sign as Cordis with this team's development profile,
                            so the keychain items saved before are readable
                            (or CORDIS_TEAM; default: ad-hoc, no saved secrets)
+  --sandbox                the App Store's app: in the App Sandbox, with This Mac
+                           through Remote Login instead of a shell of its own
   -h, --help               show this help
 USAGE
 }
 
 CONFIG=debug
+SANDBOX=0
 output_dir=build
 TEAM="${CORDIS_TEAM:-}"
 while [[ $# -gt 0 ]]; do
@@ -33,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --output-dir) output_dir="${2:?--output-dir needs a directory}"; shift 2; continue ;;
     --config) CONFIG="${2:?--config needs a value}"; shift 2; continue ;;
     --team) TEAM="${2:?--team needs a value}"; shift 2; continue ;;
+    --sandbox) SANDBOX=1; shift; continue ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -83,8 +87,20 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Framewor
 cp "$binary" "$APP/Contents/MacOS/cordis-desktop"
 helper="$APP/Contents/MacOS/cordis-askpass"
 cp "$helper_binary" "$helper"
-helper_entitlements="$stage/helper.entitlements"
-mac_helper_entitlements "$helper_entitlements"
+# A sandboxed app's helper must be signed to inherit the sandbox; outside
+# one, a program signed so does not start. Outside it, too, the app has the
+# hardened runtime notarization wants — with a team: an ad-hoc signature
+# has none, and library validation would refuse the app its own library.
+# The extensions' scripts read CORDIS_HARDENED too.
+helper_signing=()
+CORDIS_HARDENED=
+if [[ $SANDBOX -eq 1 ]]; then
+  helper_entitlements="$stage/helper.entitlements"
+  mac_helper_entitlements "$helper_entitlements"
+  helper_signing=(--entitlements "$helper_entitlements")
+elif [[ -n "$TEAM" ]]; then
+  CORDIS_HARDENED=1
+fi
 embedded_services="$APP/Contents/Frameworks/libCordisDesktopServices.dylib"
 cp "$services" "$embedded_services"
 if [[ "$CONFIG" == release ]]; then
@@ -129,6 +145,16 @@ xcrun actool "$PWD/apple/Assets.xcassets" "$PWD/apple/AppIcon.icon" \
   --output-partial-info-plist "$partial" \
   --notices --warnings
 
+# What the system says when a program in the app's own shell first asks for
+# one of these. Without the sentence it is not asked but killed or refused.
+shell_usage=""
+if [[ $SANDBOX -eq 0 ]]; then
+  shell_usage='<key>NSMicrophoneUsageDescription</key>
+    <string>A program running in a Cordis terminal wants to use the microphone.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>A program running in a Cordis terminal wants to control another app.</string>'
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -171,6 +197,7 @@ $(export_compliance_keys)
     </array>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Cordis connects to SSH servers on this network, and serves the terminal in front to your other devices.</string>
+    $shell_usage
 </dict>
 </plist>
 PLIST
@@ -205,7 +232,9 @@ if [[ -n "$TEAM" ]]; then
     || echo "No File Provider profile for $TEAM. Hosts in Finder require that profile." >&2
   identity=$(signing_identity "$profile")
   entitlements="$stage/entitlements.plist"
-  signing_entitlements macos "$TEAM" "$entitlements" $autofill
+  flavour=macos-direct
+  [[ $SANDBOX -eq 0 ]] || flavour=macos
+  signing_entitlements "$flavour" "$TEAM" "$entitlements" $autofill
   /usr/libexec/PlistBuddy -c 'Add :keychain-access-groups array' \
     -c "Add :keychain-access-groups:0 string $TEAM.$CORDIS_BUNDLE_ID" "$entitlements"
   profile_plist="$stage/profile.plist"
@@ -214,23 +243,30 @@ if [[ -n "$TEAM" ]]; then
     /usr/libexec/PlistBuddy -c "Add :com.apple.developer.aps-environment string $push" "$entitlements"
   fi
   cp "$profile" "$APP/Contents/embedded.provisionprofile"
-  codesign --force --sign "$identity" "$embedded_services"
-  codesign --force --sign "$identity" --entitlements "$helper_entitlements" "$helper"
-  codesign --force --sign "$identity" --entitlements "$entitlements" "$APP"
+  codesign --force ${CORDIS_HARDENED:+--options runtime} --sign "$identity" "$embedded_services"
+  codesign --force ${CORDIS_HARDENED:+--options runtime} --sign "$identity" \
+    ${helper_signing[@]+"${helper_signing[@]}"} "$helper"
+  codesign --force ${CORDIS_HARDENED:+--options runtime} --sign "$identity" \
+    --entitlements "$entitlements" "$APP"
 else
-  # No team, no keychain and no iCloud; still the same sandbox.
+  # No team, no keychain and no iCloud; the same sandbox, or none.
   entitlements="$stage/entitlements.plist"
+  if [[ $SANDBOX -eq 1 ]]; then
+    granted=$(mac_sandbox_entitlements "$CORDIS_BUNDLE_ID")
+  else
+    granted=$(mac_direct_entitlements "$CORDIS_BUNDLE_ID")
+  fi
   cat > "$entitlements" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-$(mac_sandbox_entitlements "$CORDIS_BUNDLE_ID")
+$granted
 </dict>
 </plist>
 PLIST
   codesign --force --sign - "$embedded_services"
-  codesign --force --sign - --entitlements "$helper_entitlements" "$helper"
+  codesign --force --sign - ${helper_signing[@]+"${helper_signing[@]}"} "$helper"
   codesign --force --sign - --entitlements "$entitlements" "$APP"
 fi
 

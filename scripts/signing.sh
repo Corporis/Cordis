@@ -145,8 +145,8 @@ connected_device() {
 
 # mac_sandbox_entitlements <app group>
 #
-# The App Sandbox the Mac app runs in, team-signed or ad hoc alike, so what
-# passes here passes in the Mac App Store build (Decisions/0038): out to the
+# The App Sandbox of the Mac App Store build (`build-app.sh --sandbox`),
+# team-signed or ad hoc alike (Decisions/0038): out to the
 # network as a client (SSH, SFTP, iCloud) and as a server (Handoff's port
 # 2223); the person's own ~/.ssh and download folder only once they have
 # chosen them in an open panel, kept as app-scoped bookmarks; ~/Downloads,
@@ -162,6 +162,22 @@ mac_sandbox_entitlements() {
     <key>com.apple.security.files.user-selected.read-write</key><true/>
     <key>com.apple.security.files.bookmarks.app-scope</key><true/>
     <key>com.apple.security.files.downloads.read-write</key><true/>
+PLIST
+}
+
+# mac_direct_entitlements <app group>
+#
+# The Mac app installed from a disk image or by install-app.sh: no sandbox,
+# so its shell is the person's own, with their tools (Decisions/0041). What
+# a program in that shell asks the system for, the system asks of Cordis,
+# which started it: the microphone (a CLI's voice mode) and Apple Events
+# (`osascript`), each refused under the hardened runtime without these.
+# The group names the Mach port, as in the sandbox.
+mac_direct_entitlements() {
+  cat <<PLIST
+    <key>com.apple.security.application-groups</key><array><string>$1</string></array>
+    <key>com.apple.security.device.audio-input</key><true/>
+    <key>com.apple.security.automation.apple-events</key><true/>
 PLIST
 }
 
@@ -182,7 +198,7 @@ mac_helper_entitlements() {
 PLIST
 }
 
-# signing_entitlements <macos|ios> <team> <output> [autofill]
+# signing_entitlements <macos|macos-direct|ios> <team> <output> [autofill]
 #
 # What Xcode would sign a development build with, and no more. The CloudKit
 # environment is left to the profile, which makes a development build talk to
@@ -197,6 +213,10 @@ signing_entitlements() {
     macos)
       application="com.apple.application-identifier"; debug="com.apple.security.get-task-allow"
       sandbox=$(mac_sandbox_entitlements "$team.$CORDIS_BUNDLE_ID")
+      ;;
+    macos-direct)
+      application="com.apple.application-identifier"; debug="com.apple.security.get-task-allow"
+      sandbox=$(mac_direct_entitlements "$team.$CORDIS_BUNDLE_ID")
       ;;
     ios)
       application="application-identifier"; debug="get-task-allow"

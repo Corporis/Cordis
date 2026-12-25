@@ -19,7 +19,7 @@ const SECONDS: &str = "2";
 /// Starts sampling this process into `into`; the caller waits on it or
 /// lets it run. `None` in the sandbox, or when it would not start.
 pub(crate) fn sample_stall(into: &Path) -> Option<Child> {
-    if std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some() {
+    if cordis_desktop_core::sandbox::active() {
         return None;
     }
     let spawned = Command::new("/usr/bin/sample")

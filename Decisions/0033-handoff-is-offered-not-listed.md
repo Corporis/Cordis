@@ -4,6 +4,7 @@ Status: accepted
 Date: 2026-12-03
 Phase: 4 (hosts)
 Amends: 0032 (Handoff is the Mac as a host)
+Amended by: 0042 (a notice carries the offer too)
 
 ## Context
 

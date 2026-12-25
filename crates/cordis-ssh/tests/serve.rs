@@ -98,6 +98,19 @@ async fn an_authorized_key_gets_a_served_shell_both_ways() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_shell_carries_what_its_client_asked_to_have_set() {
+    let (server, mut requests, _) = serving(&[CLIENT_PUBLIC_KEY]).await;
+    let session = logged_in(&server).await;
+    let named = ("CORDIS_TERMINAL".to_owned(), "/dev/ttys004".to_owned());
+    let long = ("LONG".to_owned(), "x".repeat(4096));
+    let _shell = session
+        .shell("xterm", &[long, named.clone()], WindowSize::new(80, 24), None)
+        .await
+        .unwrap();
+    assert_eq!(shell_asked(&mut requests).await.environment, [named], "and nothing oversized");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_key_not_named_is_refused_and_can_be_let_in_later() {
     let (server, _served, _) = serving(&[LOCKED_PUBLIC_KEY]).await;
     let key = PrivateKey::parse(CLIENT_KEY, None).unwrap();

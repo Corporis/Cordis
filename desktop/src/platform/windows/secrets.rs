@@ -41,7 +41,7 @@ fn directory(service: &str) -> io::Result<PathBuf> {
 }
 
 fn filename(account: &str) -> String {
-    format!("{:x}.dpapi", Sha256::digest(account.as_bytes()))
+    format!("{}.dpapi", cordis_desktop_core::library::hex(&Sha256::digest(account.as_bytes())))
 }
 
 fn crypt(bytes: &[u8], protect: bool) -> io::Result<Zeroizing<Vec<u8>>> {

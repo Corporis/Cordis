@@ -46,6 +46,10 @@ mod mac;
 #[cfg(target_os = "macos")]
 mod mac_columns;
 #[cfg(target_os = "macos")]
+mod mac_container;
+#[cfg(target_os = "macos")]
+pub use mac_container::adopt_container;
+#[cfg(target_os = "macos")]
 mod mac_folders;
 /// Folders the person chose in an open panel, kept across launches: a
 /// Mac's sandbox reaches nothing else outside its container.
@@ -79,7 +83,7 @@ pub(crate) mod notifications;
 #[cfg(any(target_os = "macos", target_os = "ios", windows))]
 mod plugin_page;
 #[cfg(target_os = "macos")]
-pub(crate) use mac_quick::keep_frame;
+pub(crate) use mac_quick::{keep_frame, sync_fullscreen_glass};
 #[cfg(target_os = "macos")]
 mod mac_quicklook;
 #[cfg(target_os = "macos")]
@@ -394,15 +398,20 @@ pub fn hardware_keyboard() -> bool {
 pub const GLASS: bool = !cfg!(target_os = "ios");
 
 /// Whether this device has a shell of its own, listed as a host. A phone
-/// has none, and neither has a Mac: its App Sandbox runs only Apple's own
-/// programs, so a login shell could start none of the person's tools.
-/// Every host either opens is another machine.
-pub const LOCAL_SHELL: bool = !cfg!(any(target_os = "ios", target_os = "macos"));
+/// has none, and neither has a sandboxed Mac app: the App Sandbox runs only
+/// Apple's own programs, so a login shell could start none of the person's
+/// tools. Installed from a disk image, a Mac's app is not sandboxed, and
+/// its shell is a child like any terminal's (Decisions/0041).
+pub fn local_shell() -> bool {
+    !cfg!(target_os = "ios") && !cordis_desktop_core::sandbox::active()
+}
 
 /// Whether This Mac is listed instead: the Mac's own shell, reached over
 /// SSH through Remote Login, which runs outside the sandbox
 /// (`crate::remote_login`).
-pub const THIS_MAC: bool = cfg!(target_os = "macos");
+pub fn this_mac() -> bool {
+    cordis_desktop_core::sandbox::active()
+}
 
 /// Whether Settings lists `section` here. A phone has no shell of its own,
 /// so nothing General decides, and no keyboard to bind.
@@ -440,7 +449,7 @@ pub enum Command {
     Reopen(Option<String>),
     Quit,
     /// The menu-bar icon's Settings… row.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Settings,
     #[cfg(windows)]
     AppearanceChanged,

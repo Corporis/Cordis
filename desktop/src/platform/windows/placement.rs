@@ -366,7 +366,7 @@ mod tests {
                 height: fitted.size.height.as_f32(),
                 ..stored
             };
-            cx.open_window(
+            crate::settings_window::corporis_window::open_window(
                 WindowOptions {
                     window_bounds: Some(bounds),
                     display_id: Some(display.id()),
@@ -383,6 +383,7 @@ mod tests {
                     focus: false,
                     ..Default::default()
                 },
+                cx,
                 move |window, cx| {
                     let handle = super::super::hwnd(window).unwrap();
                     window
@@ -430,8 +431,11 @@ mod tests {
                         .detach();
                     cx.new(|_| Empty)
                 },
+                |opened, _| {
+                    opened.unwrap();
+                },
             )
-            .unwrap();
+            .detach();
         });
         let (expected, observed, restored, minimized, limits, scale) =
             result.borrow_mut().take().expect("the test completed");

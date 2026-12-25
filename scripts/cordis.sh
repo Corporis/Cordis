@@ -20,6 +20,12 @@ Build:
   --install [--config debug|release]         build, close running Cordis copies, install in
                                              /Applications and launch the installed app
                                              (default release: the app in use is optimised)
+  --dmg [--notarize <profile>]               a release Cordis.app in a disk image, build/dmg:
+                                             signed as --install signs it, or, notarized with
+                                             that `notarytool store-credentials` profile,
+                                             with the team's Developer ID
+  --sandbox                                  with --build-app or --install: the app as the App
+                                             Store has it, sandboxed, without a local shell
   --provision                                ask Xcode for this team's profiles
   --archive macos|ios [--upload]             release build, archived and exported for the
                                              App Store (build/archive), or uploaded to it;
@@ -50,6 +56,7 @@ Examples:
   ./scripts/cordis.sh --build-app
   ./scripts/cordis.sh --build-app --config release
   ./scripts/cordis.sh --build-app --config release --install
+  ./scripts/cordis.sh --dmg --team ABCDE12345
   ./scripts/cordis.sh --build-ios
   ./scripts/cordis.sh --provision --team ABCDE12345
   ./scripts/cordis.sh --archive ios --upload --team ABCDE12345
@@ -65,6 +72,9 @@ DO_BUILD_APP=0
 DO_BUILD_IOS=0
 IOS_DEVICE=()
 DO_INSTALL=0
+DO_DMG=0
+NOTARIZE=()
+SANDBOX=()
 DO_PROVISION=0
 ARCHIVE_PLATFORM=""
 ARCHIVE_UPLOAD=()
@@ -88,6 +98,9 @@ while [[ $# -gt 0 ]]; do
     --build-ios) DO_BUILD_IOS=1 ;;
     --device) IOS_DEVICE=(--device) ;;
     --config) CONFIG="${2:?--config needs a value}"; shift ;;
+    --dmg) DO_DMG=1 ;;
+    --notarize) NOTARIZE=(--notarize "${2:?--notarize needs a profile}"); shift ;;
+    --sandbox) SANDBOX=(--sandbox) ;;
     --provision) DO_PROVISION=1 ;;
     --archive) ARCHIVE_PLATFORM="${2:?--archive needs macos or ios}"; shift ;;
     --upload) ARCHIVE_UPLOAD=(--upload) ;;
@@ -140,7 +153,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-if [[ $DO_BUILD_APP -eq 0 && $DO_BUILD_IOS -eq 0 && $DO_INSTALL -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
+if [[ $DO_BUILD_APP -eq 0 && $DO_BUILD_IOS -eq 0 && $DO_INSTALL -eq 0 && $DO_DMG -eq 0 && $DO_PROVISION -eq 0 && $DO_FUZZ -eq 0 \
   && $DO_RECORD_CORPUS -eq 0 && $DO_CHECK -eq 0 && $DO_TEST -eq 0 && -z "$SNAPSHOT_DIR" \
   && -z "$ARCHIVE_PLATFORM" ]]; then
   usage
@@ -154,7 +167,7 @@ if [[ $DO_PROVISION -eq 1 ]]; then
 fi
 
 if [[ $DO_INSTALL -eq 1 ]]; then
-  CORDIS_TEAM="$TEAM" "$ROOT/scripts/install-app.sh" --config "${CONFIG:-release}"
+  CORDIS_TEAM="$TEAM" "$ROOT/scripts/install-app.sh" --config "${CONFIG:-release}" ${SANDBOX[@]+"${SANDBOX[@]}"}
 elif [[ $DO_BUILD_APP -eq 1 ]]; then
   CONFIG="${CONFIG:-debug}"
   if [[ "$CONFIG" != debug && "$CONFIG" != release ]]; then
@@ -163,7 +176,12 @@ elif [[ $DO_BUILD_APP -eq 1 ]]; then
     exit 2
   fi
   echo "== build macOS Cordis.app ($CONFIG) =="
-  CORDIS_TEAM="$TEAM" "$ROOT/scripts/build-app.sh" --config "$CONFIG"
+  CORDIS_TEAM="$TEAM" "$ROOT/scripts/build-app.sh" --config "$CONFIG" ${SANDBOX[@]+"${SANDBOX[@]}"}
+fi
+
+if [[ $DO_DMG -eq 1 ]]; then
+  echo "== disk image =="
+  CORDIS_TEAM="$TEAM" "$ROOT/scripts/package-dmg.sh" ${NOTARIZE[@]+"${NOTARIZE[@]}"}
 fi
 
 if [[ $DO_BUILD_IOS -eq 1 ]]; then

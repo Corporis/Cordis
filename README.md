@@ -28,6 +28,7 @@ Sign in to a host once. Your shell, its tmux sessions, its files and its ports
 share that one authenticated connection, so the tools you need open beside the
 terminal instead of in five other apps. Direct, through a jump host, or through
 a Cloudflare tunnel.
+Click the menu bar or tray icon to bring the workspace forward. Right-click for the task menu and Settings.
 
 <p align="center">
   <img src="docs/media/workspace.gif" alt="The same workspace in dark and light" width="85%" />
@@ -88,6 +89,9 @@ Cordis 0.1 is built from source. On a Mac:
 git clone https://github.com/Corporis/Cordis && cd Cordis
 ./scripts/cordis.sh --install      # builds, then installs and opens /Applications/Cordis.app
 ```
+
+Installed this way, Cordis opens your Mac's own shell, and voice input in a CLI
+such as Claude Code works there: macOS asks once for the microphone.
 
 Windows: `cargo run -p cordis-desktop`. Guides for the Cloudflare tunnel and
 Quick Terminal are in [Using Cordis](docs/guide.md).

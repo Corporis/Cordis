@@ -13,21 +13,38 @@ import UIKit
 /// through `slots` fixed names, so the database never holds more than that
 /// many: a rewritten slot is a new notice (`firesOnRecordUpdate`). A notice
 /// may name the terminal it is about (`target`, JSON the desktop writes and
-/// reads); the push carries it, so a tap opens it with nothing fetched.
+/// reads); the push carries it.
+///
+/// A terminal open on the Mac itself is reached through the Mac, by its
+/// Handoff offer (Decisions/0042). That holds a login key, so it is not in
+/// the notice: it is the one encrypted field of a record of its own, one per
+/// Mac, rewritten with each notice and fetched by the phone at the tap.
 @MainActor
 final class DeviceNotices {
   static let recordType = "CordisNotice"
   static let subscriptionID = "cordis-device-notices"
   static let slots = 32
+  static let offerType = "CordisOffer"
+  static let offerField = "offer"
+  /// How long a tap waits for this account's database: a phone opened by
+  /// one has not started its sync engine yet.
+  static let databaseWait = Duration.seconds(20)
   private var next = Int.random(in: 0..<slots)
   /// What went wrong last, for the desktop to say.
   private(set) var problem: String?
 
   /// Save one notice. A body the notice leaves empty repeats its title: a
   /// notification's text is never blank.
-  func send(_ database: CKDatabase, title: String, body: String, plugin: String, target: String?)
-    async throws
+  /// The Mac's offer goes first, so it is there at the tap; a notice goes
+  /// even when its offer could not.
+  func send(_ database: CKDatabase, title: String, body: String, plugin: String, target: String?,
+    offer: (mac: String, text: String)? = nil) async throws
   {
+    var unsent: String?
+    if let offer {
+      do { try await save(Self.offerRecord(offer.text, mac: offer.mac), to: database) }
+      catch { unsent = error.localizedDescription }
+    }
     let slot = next
     next = (next + 1) % Self.slots
     let record = CKRecord(recordType: Self.recordType, recordID: CKRecord.ID(recordName: "notice-\(slot)"))
@@ -38,13 +55,56 @@ final class DeviceNotices {
     // A rewritten slot must not keep the last notice's terminal.
     record["target"] = target
     do {
-      let results = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys,
-        atomically: false)
-      if case .failure(let error)? = results.saveResults[record.recordID] { throw error }
-      problem = nil
+      try await save(record, to: database)
+      problem = unsent
     } catch {
       problem = error.localizedDescription
       throw error
+    }
+  }
+
+  private func save(_ record: CKRecord, to database: CKDatabase) async throws {
+    let results = try await database.modifyRecords(saving: [record], deleting: [], savePolicy: .allKeys,
+      atomically: false)
+    if case .failure(let error)? = results.saveResults[record.recordID] { throw error }
+  }
+
+  static func offerID(_ mac: String) -> CKRecord.ID { CKRecord.ID(recordName: "mac-\(mac.lowercased())") }
+
+  /// A Mac's offer, encrypted: it lets whoever reads it into the Mac.
+  static func offerRecord(_ text: String, mac: String) -> CKRecord {
+    let record = CKRecord(recordType: offerType, recordID: offerID(mac))
+    record.encryptedValues[offerField] = Data(text.utf8)
+    record["sent"] = Date()
+    return record
+  }
+
+  /// `mac`'s offer as it last sent it. `database` is asked until it is there.
+  static func offer(from mac: String, database: () -> CKDatabase?) async throws -> String {
+    let deadline = ContinuousClock.now + databaseWait
+    while database() == nil {
+      guard ContinuousClock.now < deadline else { throw OfferError.noCloud }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    guard let database = database() else { throw OfferError.noCloud }
+    do {
+      let record = try await database.record(for: offerID(mac))
+      guard let text = HostCloudSync.secret(offerField, in: record), !text.isEmpty else {
+        throw OfferError.notOffered
+      }
+      return text
+    } catch let error as CKError where error.code == .unknownItem {
+      throw OfferError.notOffered
+    }
+  }
+
+  enum OfferError: LocalizedError {
+    case noCloud, notOffered
+    var errorDescription: String? {
+      switch self {
+      case .noCloud: "iCloud is not available on this iPhone right now."
+      case .notOffered: "The Mac has not offered its terminals."
+      }
     }
   }
 

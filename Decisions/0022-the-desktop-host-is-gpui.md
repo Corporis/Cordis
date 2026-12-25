@@ -64,8 +64,9 @@ The estimate is about 85–90% shared. What forks is the platform module:
 roughly 2.5–3.5k lines on a Mac (iCloud, Handoff, Credential Exchange, the
 quick-terminal panel) and 1–1.5k on Windows (WSL, DPAPI).
 
-GPUI is Zed's own, at Zed's latest stable release tag (`gpui` and
-`gpui_platform` in the workspace manifest). Not a crates.io fork: the one
+GPUI is Zed's own, at the commit Zed's latest stable release is built with
+(`gpui` and `gpui_platform` in the workspace manifest): since v1.33.0 it has
+a repository of its own, and Zed's manifest names the commit. Not a crates.io fork: the one
 this started on was days old with one publisher, and Zed ships GPUI every
 week. Zed's `[patch.crates-io]` does not reach a git dependency; the build
 uses crates.io `async-task` where Zed patches its own.

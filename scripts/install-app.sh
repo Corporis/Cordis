@@ -6,13 +6,14 @@ source scripts/signing.sh
 
 usage() {
   cat <<'USAGE'
-Usage: ./scripts/install-app.sh [--config debug|release] [--team <TEAMID>]
+Usage: ./scripts/install-app.sh [--config debug|release] [--team <TEAMID>] [--sandbox]
 
 Build and verify Cordis, close running copies, then install and open
 /Applications/Cordis.app. An upgrade uses the installed app's signing team.
 The default is a release build: the app in /Applications is the one in use,
 and an unoptimised GPUI, text shaper and renderer make every frame several
-times dearer.
+times dearer. It is not sandboxed, so its terminals are this Mac's own shell;
+--sandbox installs the app as the App Store has it.
 USAGE
 }
 
@@ -20,11 +21,13 @@ CONFIG=release
 TEAM="${CORDIS_TEAM:-}"
 TARGET=/Applications/Cordis.app
 DETACHED=0
+SANDBOX=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --config) CONFIG="${2:?--config needs a value}"; shift 2; continue ;;
     --team) TEAM="${2:?--team needs a value}"; shift 2; continue ;;
     --detached) DETACHED=1 ;;
+    --sandbox) SANDBOX=(--sandbox) ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -86,7 +89,7 @@ kill_running() {
 
 if [[ $DETACHED -eq 0 ]] && inside_target; then
   # Closing Cordis closes this terminal. Finish outside its foreground job.
-  CORDIS_TEAM="$TEAM" nohup "$ROOT/scripts/install-app.sh" --config "$CONFIG" --detached >"$LOG" 2>&1 </dev/null &
+  CORDIS_TEAM="$TEAM" nohup "$ROOT/scripts/install-app.sh" --config "$CONFIG" ${SANDBOX[@]+"${SANDBOX[@]}"} --detached >"$LOG" 2>&1 </dev/null &
   disown
   say "installing in the background; this terminal will close. Log: $LOG"
   exit 0
@@ -113,7 +116,8 @@ if [[ -e "$TARGET" ]]; then
 fi
 
 stage="$(mktemp -d "/Applications/.cordis-install.XXXXXX")"
-CORDIS_TEAM="$TEAM" "$ROOT/scripts/build-app.sh" --config "$CONFIG" --output-dir "$stage"
+CORDIS_TEAM="$TEAM" "$ROOT/scripts/build-app.sh" --config "$CONFIG" \
+  ${SANDBOX[@]+"${SANDBOX[@]}"} --output-dir "$stage"
 ready="$stage/Cordis.app"
 [[ "$(signed "$ready" Identifier)" == "$CORDIS_BUNDLE_ID" ]] || fail "unexpected build identity"
 [[ -z "$TEAM" || "$(signed "$ready" TeamIdentifier)" == "$TEAM" ]] || fail "unexpected signing team"

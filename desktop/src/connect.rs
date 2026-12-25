@@ -46,7 +46,8 @@ pub const TERM: &str = "xterm-256color";
 /// and the person's language as a UTF-8 locale
 /// (`cordis_desktop_core::locale`). `TERM` still describes the text
 /// capabilities. A remote shell's launch adds its marker
-/// (`cordis_desktop_core::shell_tty::MARKER`).
+/// (`cordis_desktop_core::shell_tty::MARKER`), and one on a continued Mac the
+/// terminal it wants (`cordis_desktop_core::handoff::TERMINAL`).
 pub(crate) fn environment(launch: Option<&Launch>) -> Vec<(String, String)> {
     let mut environment = vec![
         ("TERM_PROGRAM".into(), "cordis-ghostty".into()),
@@ -57,6 +58,9 @@ pub(crate) fn environment(launch: Option<&Launch>) -> Vec<(String, String)> {
     }
     if let Some(marker) = launch.and_then(|launch| launch.marker.clone()) {
         environment.push((cordis_desktop_core::shell_tty::MARKER.into(), marker));
+    }
+    if let Some(terminal) = launch.and_then(|launch| launch.showing.clone()) {
+        environment.push((cordis_desktop_core::handoff::TERMINAL.into(), terminal));
     }
     environment
 }
@@ -631,5 +635,14 @@ mod environment_tests {
         let marked = environment(Some(&launch));
         assert!(marked.contains(&(MARKER.to_owned(), marker)), "{marked:?}");
         assert!(!environment(None).iter().any(|(name, _)| name == MARKER));
+    }
+
+    #[test]
+    fn only_a_shell_that_wants_one_terminal_names_it() {
+        use cordis_desktop_core::handoff::TERMINAL;
+        let launch = Launch::new(None, None, None, Arc::new(Mutex::new(None)));
+        assert!(!environment(Some(&launch)).iter().any(|(name, _)| name == TERMINAL));
+        let asked = environment(Some(&launch.showing(Some("{}".into()))));
+        assert!(asked.contains(&(TERMINAL.to_owned(), "{}".to_owned())), "{asked:?}");
     }
 }

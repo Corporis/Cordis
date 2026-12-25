@@ -61,10 +61,25 @@ impl Desktop {
         Some(host)
     }
 
+    fn reconnect_terminals(
+        &mut self,
+        ids: Vec<PaneId>,
+        host: Host,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A Mac a notice led to lets in only the key of its present run.
+        #[cfg(target_os = "ios")]
+        if let Some((mac, target)) = self.noticed_from(&host.id) {
+            return self.renew_noticed(ids, host, mac, target, window, cx);
+        }
+        self.redial(ids, host, window, cx);
+    }
+
     /// The old sessions' history is written out now; each last screen
     /// stays until its new session takes its place (`attach`), so a
     /// reconnect that fails sets the terminal aside rather than closing it.
-    fn reconnect_terminals(
+    pub(crate) fn redial(
         &mut self,
         ids: Vec<PaneId>,
         host: Host,
@@ -94,6 +109,10 @@ impl Desktop {
         // Only a live session stops: one closed for a reconnect already
         // gave way to the login under way.
         if !self.is_live(id) {
+            return;
+        }
+        #[cfg(target_os = "ios")]
+        if self.not_on_the_mac(id, session.ending().as_ref(), window, cx) {
             return;
         }
         let stage = stage_after(session.ending());

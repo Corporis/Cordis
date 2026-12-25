@@ -542,7 +542,8 @@ async fn perform(window: HWND, action: Action, prefs: Preferences, cx: &mut Asyn
             {
                 match reply.await {
                     Ok(0) => reveal(),
-                    Ok(1) => push_command(Command::Quit),
+                    Ok(1) => push_command(Command::Settings),
+                    Ok(2) => push_command(Command::Quit),
                     _ => {}
                 }
             }
@@ -1114,23 +1115,30 @@ mod tests {
                 focus: false,
                 ..Default::default()
             };
-            cx.open_window(options, move |window, cx| {
-                let handle = hwnd(window).unwrap();
-                STATE.with_borrow_mut(|state| {
-                    *state = Some(State::new(handle, 0, mpsc::unbounded_channel().0));
-                });
-                window
-                    .spawn(cx, async move |cx| {
-                        let proof = verify_fullscreen_round_trip(handle, cx).await;
-                        STATE.with_borrow_mut(Option::take);
-                        completed.replace(Some(proof));
-                        // Finish the native window's teardown with the GUI thread still alive.
-                        let _ = cx.update(|window, _| window.remove_window());
-                    })
-                    .detach();
-                cx.new(|_| Empty)
-            })
-            .unwrap();
+            crate::settings_window::corporis_window::open_window(
+                options,
+                cx,
+                move |window, cx| {
+                    let handle = hwnd(window).unwrap();
+                    STATE.with_borrow_mut(|state| {
+                        *state = Some(State::new(handle, 0, mpsc::unbounded_channel().0));
+                    });
+                    window
+                        .spawn(cx, async move |cx| {
+                            let proof = verify_fullscreen_round_trip(handle, cx).await;
+                            STATE.with_borrow_mut(Option::take);
+                            completed.replace(Some(proof));
+                            // Finish the native window's teardown with the GUI thread still alive.
+                            let _ = cx.update(|window, _| window.remove_window());
+                        })
+                        .detach();
+                    cx.new(|_| Empty)
+                },
+                |opened, _| {
+                    opened.unwrap();
+                },
+            )
+            .detach();
         });
         result.borrow_mut().take().expect("the GPUI test finished").unwrap();
     }
@@ -1331,32 +1339,36 @@ mod tests {
         gpui_platform::application().run(move |cx| {
             cx.set_app_identity("Cordis.Windows.TaskbarProgressTest", "Cordis progress test");
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            let handle = cx
-                .open_window(
-                    WindowOptions {
-                        show: false,
-                        titlebar: Some(TitlebarOptions {
-                            title: Some("Cordis progress test".into()),
-                            ..Default::default()
-                        }),
-                        kind: WindowKind::Floating,
+            crate::settings_window::corporis_window::open_window(
+                WindowOptions {
+                    show: false,
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Cordis progress test".into()),
                         ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| Empty),
-                )
-                .unwrap();
-            handle
-                .update(cx, |_, window, cx| {
-                    let hwnd = hwnd(window).unwrap();
-                    attach(window, cx);
-                    window
-                        .spawn(cx, async move |cx| {
-                            completed.replace(Some(verify_taskbar_progress(hwnd, cx).await));
-                            let _ = cx.update(|window, _| window.remove_window());
+                    }),
+                    kind: WindowKind::Floating,
+                    ..Default::default()
+                },
+                cx,
+                |_, cx| cx.new(|_| Empty),
+                move |opened, cx| {
+                    let handle = opened.unwrap();
+                    handle
+                        .update(cx, |_, window, cx| {
+                            let hwnd = hwnd(window).unwrap();
+                            attach(window, cx);
+                            window
+                                .spawn(cx, async move |cx| {
+                                    completed
+                                        .replace(Some(verify_taskbar_progress(hwnd, cx).await));
+                                    let _ = cx.update(|window, _| window.remove_window());
+                                })
+                                .detach();
                         })
-                        .detach();
-                })
-                .unwrap();
+                        .unwrap();
+                },
+            )
+            .detach();
         });
         result.borrow_mut().take().expect("the GPUI test finished").unwrap();
         assert!(state(|_| ()).is_none());

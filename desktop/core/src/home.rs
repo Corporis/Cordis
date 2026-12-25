@@ -7,15 +7,17 @@
 //! (`folder_grants`, kept for later launches); until the platform says so
 //! with [`reached`], [`reachable`] is `None` and everything that reads
 //! `~/.ssh` — the configuration, `known_hosts`, key files, OpenSSH — reads
-//! nothing, quietly. Elsewhere the home folder is simply there.
+//! nothing, quietly. Elsewhere, and in a Mac app outside the sandbox
+//! (`sandbox`), the home folder is simply there.
 //!
 //! What the app keeps for itself — application support, `~/.cache/cordis`
-//! — stays where the platform puts it, in the container on a Mac.
+//! — stays where the platform puts it, in the container when sandboxed.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static REACHED: AtomicBool = AtomicBool::new(!cfg!(target_os = "macos"));
+/// Whether the sandbox was let into the home folder.
+static REACHED: AtomicBool = AtomicBool::new(false);
 
 /// The person's home folder, whether or not it may be read: where a panel
 /// opens, and what `~` abbreviates.
@@ -44,7 +46,12 @@ pub fn account_name() -> Option<String> {
 
 /// The home folder, while this app may read it.
 pub fn reachable() -> Option<PathBuf> {
-    folder().filter(|_| REACHED.load(Ordering::SeqCst))
+    folder().filter(|_| readable(crate::sandbox::active(), REACHED.load(Ordering::SeqCst)))
+}
+
+/// Only the sandbox keeps the app out, until the person lets it in.
+fn readable(sandboxed: bool, reached: bool) -> bool {
+    !sandboxed || reached
 }
 
 /// The platform has started access to the home folder.
@@ -92,12 +99,10 @@ mod tests {
         assert!(!folder.to_string_lossy().contains("/Library/Containers/"));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn a_mac_reads_the_home_folder_only_once_it_is_reached() {
-        // Tests share the process: this is the one that reaches it.
-        assert_eq!(super::reachable(), None);
-        super::reached();
-        assert_eq!(super::reachable(), super::folder());
+    fn only_a_sandboxed_app_waits_to_be_let_into_the_home_folder() {
+        assert!(!super::readable(true, false));
+        assert!(super::readable(true, true));
+        assert!(super::readable(false, false));
     }
 }

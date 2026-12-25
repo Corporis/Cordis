@@ -4,12 +4,13 @@
 //! keep it, the folder becomes a security-scoped bookmark while that grant
 //! stands, and each launch resolves the bookmark and starts access before
 //! anything reads. What is kept, and where, is
-//! `cordis_desktop_core::folder_grants`.
+//! `cordis_desktop_core::folder_grants`. Outside the sandbox every folder
+//! is simply there: nothing is kept, and nothing reached again.
 
 use std::path::{Path, PathBuf};
 
 use cordis_desktop_core::folder_grants::Grants;
-use cordis_desktop_core::home;
+use cordis_desktop_core::{home, sandbox};
 use objc2::rc::Retained;
 use objc2::runtime::Bool;
 use objc2_foundation::{
@@ -21,6 +22,9 @@ use objc2_foundation::{
 /// again. One that does not resolve — a volume not mounted — stays kept
 /// for a later launch.
 pub fn reach_kept_folders() {
+    if !sandbox::active() {
+        return;
+    }
     let kept = Grants::load();
     let mut grants = Grants { bookmarks: Default::default(), ..kept.clone() };
     for (path, data) in &kept.bookmarks {
@@ -47,6 +51,9 @@ pub fn reach_kept_folders() {
 /// Keeps `folder`, just chosen in an open panel, for later launches. The
 /// home folder, or one that holds it, is reachable from now on.
 pub fn keep_folder(folder: &Path) -> Result<(), String> {
+    if !sandbox::active() {
+        return Ok(());
+    }
     let url =
         NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&folder.to_string_lossy()), true);
     let data = bookmark(&url)?;

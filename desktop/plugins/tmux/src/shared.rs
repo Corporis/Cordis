@@ -56,12 +56,23 @@ pub(crate) struct Book {
     sessions: HashMap<String, Vec<Session>>,
     pub(crate) watching: BTreeSet<String>,
     pub(crate) panes: HashMap<String, Vec<clients::PaneTarget>>,
+    /// Hosts whose panes are being read for a terminal not among them.
+    looking: BTreeSet<String>,
     /// Per host, the session a busy terminal asked a new tab to attach.
     handoff: HashMap<String, (Resume, Instant)>,
     /// The plugin's own storage, as the first tab brought it.
     host: Option<Arc<dyn Host>>,
     /// Per connection, where its tmux was found (`locate`).
     places: HashMap<u64, Place>,
+}
+
+impl Book {
+    /// What the plugin's tasks, now stopped, read or were reading.
+    pub(crate) fn forget_reads(&mut self) {
+        self.watching.clear();
+        self.looking.clear();
+        self.panes.clear();
+    }
 }
 
 impl Shared {
@@ -200,6 +211,23 @@ impl Shared {
         }
     }
 
+    /// Reads the host's panes now, once at a time: a terminal was asked for
+    /// that is not among those last read, up to [`HIDDEN`] ago. Whoever
+    /// asked asks again.
+    pub(crate) fn look_for_panes(self: &Arc<Self>, core: &Core) {
+        let host_id = core.host_id.clone();
+        if !self.lock().looking.insert(host_id.clone()) {
+            return;
+        }
+        let shared = Arc::clone(self);
+        let host = Arc::clone(&core.host);
+        core.host.spawn(Box::pin(async move {
+            let live = shared.live(&host_id);
+            shared.read(&host_id, &host, live).await;
+            shared.lock().looking.remove(&host_id);
+        }));
+    }
+
     async fn watch(self: Arc<Self>, host_id: String, host: Arc<dyn Host>) {
         let mut retry = SHOWN;
         let mut waited = Duration::ZERO;
@@ -288,6 +316,26 @@ mod tests {
     use super::*;
     use crate::Tmux;
     use crate::fixtures::opened;
+
+    /// A session made since the last read, up to half a minute ago: asked for,
+    /// it is read at once, by one read however many ask.
+    #[test]
+    fn an_unknown_terminal_is_looked_for_and_then_claimed() {
+        let host = Arc::new(FakeHost::default());
+        let lease = FakeLease::new();
+        lease.respond(clients::WATCH, "p|/dev/pts/7|$2|@4|%9\n");
+        let (plugin, tab) = opened("lab", &host, Some(lease), Blank::at_prompt());
+        tab.core.finish(Ok(()));
+        let before = host.spawned.load(Ordering::SeqCst);
+        assert!(!tab.core.claim_terminal("pts/7"));
+        assert!(!tab.core.claim_terminal("pts/7"));
+        assert_eq!(host.spawned.load(Ordering::SeqCst), before + 1);
+
+        let asked: Arc<dyn Host> = host.clone();
+        let read = plugin.shared.read("lab", &asked, plugin.shared.live("lab"));
+        assert_eq!(cordis_plugin::testing::block_on(read), Some(true));
+        assert!(tab.core.claim_terminal("pts/7"));
+    }
 
     #[test]
     fn a_plugin_enabled_again_watches_its_hosts_again() {

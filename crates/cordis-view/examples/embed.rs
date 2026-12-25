@@ -34,13 +34,16 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             cx.new(|cx| Shell::new(session.clone(), window, cx))
         });
-        if let Err(error) = opened {
-            eprintln!("embed: window: {error}");
-            cx.quit();
-        }
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("embed: window: {error}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
     drop(runtime);

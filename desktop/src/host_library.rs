@@ -55,9 +55,9 @@ impl Desktop {
     /// continued from this run (Handoff), which the library never holds.
     pub(crate) fn listed(&self) -> Vec<Host> {
         let library = self.library.as_ref().map(Library::hosts).unwrap_or_default();
-        let here = if crate::platform::LOCAL_SHELL {
+        let here = if crate::platform::local_shell() {
             Some(Host::local())
-        } else if crate::platform::THIS_MAC {
+        } else if crate::platform::this_mac() {
             cordis_desktop_core::home::account_name().map(|user| {
                 let keyed = crate::platform::secrets::read(
                     crate::platform::secrets::CREDENTIALS,
@@ -69,7 +69,10 @@ impl Desktop {
         } else {
             None
         };
-        here.into_iter().chain(library).chain(self.continued.iter().cloned()).collect()
+        here.into_iter()
+            .chain(library)
+            .chain(self.continued.iter().map(|mac| mac.host.clone()))
+            .collect()
     }
 
     /// The hosts listed again after a change, and the Apple services

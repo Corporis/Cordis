@@ -111,13 +111,16 @@ pub(crate) struct Desktop {
     pub(crate) devices_generation: u64,
     /// Macs continued from through Handoff, listed for this run while a
     /// terminal is on them; never in the library.
-    pub(crate) continued: Vec<cordis_desktop_core::hosts::Host>,
+    pub(crate) continued: Vec<crate::handoff::Continued>,
     pub(crate) drag: Option<Drag>,
     pub(crate) focus: FocusHandle,
     pub(crate) palette: Option<(Entity<Palette>, Subscription)>,
     /// The host picker's own window, while it is open over the terminals.
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) picker_window: Option<crate::picker_window::Shown>,
+    /// Settings, from the request until its window exists.
+    pub(crate) settings_opening:
+        Option<crate::settings_window::corporis_window::Opening<cordis_ui_gpui::SettingsView>>,
     #[cfg(windows)]
     pub(crate) tooltip_bounds: Option<gpui::Bounds<gpui::Pixels>>,
     pub(crate) bindings: crate::commands::Bindings,
@@ -191,6 +194,7 @@ impl Desktop {
             palette: None,
             #[cfg(any(target_os = "macos", windows))]
             picker_window: None,
+            settings_opening: None,
             #[cfg(windows)]
             tooltip_bounds: None,
             bindings: crate::commands::Bindings::for_app(bindings, cx),

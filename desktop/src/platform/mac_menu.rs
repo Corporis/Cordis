@@ -70,6 +70,11 @@ fn edit_menu(marker: MainThreadMarker) -> Option<Retained<NSMenu>> {
 /// AutoFill ▸ Contact…, Passwords…, Credit Card…; Start Dictation…; Emoji &
 /// Symbols — for the terminal's menu. AppKit's own items, so each does
 /// exactly what it does there, to whatever has the keyboard.
+///
+/// AppKit asks GPUI whether each of the bar's items is available, and GPUI
+/// borrows the app to answer: never call this, or `perform_system_offer`,
+/// from an event handler or an update. That is a second borrow, and a panic
+/// inside AppKit's callback ends the process.
 pub(crate) fn system_offers() -> Vec<SystemOffer> {
     let Some(edit) = MainThreadMarker::new().and_then(edit_menu) else { return Vec::new() };
     offers_in(&edit, &[])

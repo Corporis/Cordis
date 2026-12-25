@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 /// Where a master this app starts keeps its socket, before the name
 /// [`with_own_socket`] derives from the route.
 ///
-/// Sandboxed — the system sets `APP_SANDBOX_CONTAINER_ID`, and `$HOME` is
-/// the app's container, not the person's home (`crate::home`) — it is the
+/// Sandboxed (`crate::sandbox`), when `$HOME` is the app's container, not
+/// the person's home (`crate::home`), it is the
 /// container's `ssh` folder: the App Sandbox
 /// binds and connects a Unix socket only inside the container, never in
 /// `~/.ssh`, not even with the home folder granted (measured on macOS 27:
@@ -27,13 +27,10 @@ use sha2::{Digest, Sha256};
 /// afresh — which `BatchMode` refuses (keyboard-interactive, a key with a
 /// passphrase), so tmux, files and ports fail while the shell still works.
 pub fn own_socket_stem() -> Option<PathBuf> {
-    let sandboxed = std::env::var_os(SANDBOX_CONTAINER).is_some();
+    let sandboxed = crate::sandbox::active();
     let home = if sandboxed { dirs::home_dir() } else { crate::home::folder() };
     Some(socket_stem(sandboxed, &home?))
 }
-
-/// What the App Sandbox sets in a sandboxed app's environment.
-const SANDBOX_CONTAINER: &str = "APP_SANDBOX_CONTAINER_ID";
 
 /// The folder a stem's sockets are made in, which must exist before `ssh`
 /// binds: the stem itself when it ends in a separator (the container's

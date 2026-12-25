@@ -528,7 +528,7 @@ mod tests {
         {
             assert!(native_path(invalid).is_err(), "{invalid}");
         }
-        assert!(remove(Path::new(r"C:\")).is_err());
+        assert!(remove(Path::new(r"C:\"), &Transfer::new()).is_err());
         assert!(drives().unwrap().iter().all(|entry| native_path(&entry.path).is_ok()));
     }
 

@@ -48,8 +48,13 @@ impl Inner {
     pub async fn save_into(self: &Arc<Self>, entries: Vec<FileEntry>, folder: String) {
         let mut seen = HashSet::new();
         let mut first = None;
-        for entry in entries {
-            let saved = self.save_entry(entry, folder.clone(), 0, &mut seen).await;
+        let (pending, repeated) = self.transfers.reserve(entries, &folder);
+        if repeated {
+            self.tick();
+            self.host.refresh();
+        }
+        for (entry, download) in pending {
+            let saved = self.save_entry(entry, folder.clone(), download.id, 0, &mut seen).await;
             first = first.or(saved);
         }
         if let Some(local) = first {
@@ -63,6 +68,7 @@ impl Inner {
         self: &'a Arc<Self>,
         entry: FileEntry,
         into: String,
+        download: u64,
         depth: usize,
         seen: &'a mut HashSet<String>,
     ) -> Saving<'a> {
@@ -71,10 +77,10 @@ impl Inner {
                 return None;
             }
             match entry.kind {
-                FileKind::Directory => self.save_folder(entry, into, depth, seen).await,
-                FileKind::File => self.save_file(entry, into).await,
+                FileKind::Directory => self.save_folder(entry, into, download, depth, seen).await,
+                FileKind::File => self.save_file(entry, into, download).await,
                 // Chosen itself, a link is what it points at; inside a folder it is skipped.
-                FileKind::Link if depth == 0 => self.save_file(entry, into).await,
+                FileKind::Link if depth == 0 => self.save_file(entry, into, download).await,
                 FileKind::Link | FileKind::Other => None,
             }
         })
@@ -84,6 +90,7 @@ impl Inner {
         self: &Arc<Self>,
         entry: FileEntry,
         into: String,
+        download: u64,
         depth: usize,
         seen: &mut HashSet<String>,
     ) -> Option<String> {
@@ -99,7 +106,7 @@ impl Inner {
         match files.list(entry.path).await {
             Ok(children) => {
                 for child in children {
-                    self.save_entry(child, target.clone(), depth + 1, seen).await;
+                    self.save_entry(child, target.clone(), download, depth + 1, seen).await;
                 }
             }
             Err(error) => self.fail(&error),
@@ -107,10 +114,15 @@ impl Inner {
         Some(target)
     }
 
-    async fn save_file(self: &Arc<Self>, entry: FileEntry, folder: String) -> Option<String> {
+    async fn save_file(
+        self: &Arc<Self>,
+        entry: FileEntry,
+        folder: String,
+        download: u64,
+    ) -> Option<String> {
         let files = self.shelf_or_fail()?;
         let path = entry.path.clone();
-        self.transfer(&entry.name, Direction::Down, entry.size, |transfer| {
+        self.transfer(&entry.name, Direction::Down, entry.size, Some(download), |transfer| {
             files.save(path, folder, transfer)
         })
         .await

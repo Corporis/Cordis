@@ -33,6 +33,14 @@ define_class!(
         #[unsafe(method(screenChanged:))]
         fn screen_changed(&self, _note: &AnyObject) {
             on_screen_changed();
+            later(|| {
+                try_with_mut(|quick| {
+                    if let Some(old) = quick.backdrop.take() {
+                        old.removeFromSuperview();
+                    }
+                });
+                super::sync_fullscreen_glass();
+            });
         }
 
         #[unsafe(method(resized:))]
@@ -51,8 +59,14 @@ define_class!(
             });
         }
 
+        #[unsafe(method(enteredFullScreen:))]
+        fn entered_full_screen(&self, _note: &AnyObject) {
+            later(super::sync_fullscreen_glass);
+        }
+
         #[unsafe(method(exitedFullScreen:))]
         fn exited_full_screen(&self, _note: &AnyObject) {
+            super::sync_fullscreen_glass();
             on_exited_full_screen();
         }
 
@@ -156,6 +170,7 @@ pub(super) fn observe(notes: &Notes, window: &NSWindow) {
         ("NSWindowDidChangeScreenNotification", sel!(screenChanged:), Some(window)),
         ("NSWindowDidResizeNotification", sel!(ordinaryResized:), Some(window)),
         ("NSWindowDidEndLiveResizeNotification", sel!(resized:), Some(window)),
+        ("NSWindowDidEnterFullScreenNotification", sel!(enteredFullScreen:), Some(window)),
         ("NSWindowDidExitFullScreenNotification", sel!(exitedFullScreen:), Some(window)),
         ("NSApplicationDidResignActiveNotification", sel!(resignedKey:), None),
         ("NSApplicationDidBecomeActiveNotification", sel!(becameActive:), None),

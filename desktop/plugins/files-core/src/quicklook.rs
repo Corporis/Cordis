@@ -59,7 +59,7 @@ impl Inner {
             let Some(files) = self.shelf_or_fail() else { break };
             let path = entry.path.clone();
             let fetched = self
-                .transfer(&entry.name, Direction::Down, entry.size, |transfer| {
+                .transfer(&entry.name, Direction::Down, entry.size, None, |transfer| {
                     files.fetch(path, transfer)
                 })
                 .await;

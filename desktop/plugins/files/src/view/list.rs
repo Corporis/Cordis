@@ -399,29 +399,67 @@ impl Render for Ghost {
 }
 
 /// Copies in flight, and the ones that failed: a row each, under the list.
-pub(super) fn transfers(inner: &Arc<Inner>, ink: Ink) -> gpui::Div {
+pub(super) fn transfers(
+    view: &super::FilesView,
+    ink: Ink,
+    cx: &mut Context<super::FilesView>,
+) -> gpui::Div {
+    let inner = &view.inner;
+    let weak = cx.weak_entity();
     let rows = inner.transfers.rows();
-    div().flex().flex_col().when(!rows.is_empty(), |list| {
-        let items = rows.into_iter().map(|row| transfer_row(inner, row, ink));
-        let list = list.child(hairline(ink));
-        if cfg!(windows) {
-            list.flex_none().max_h(gpui::relative(0.35)).child(
+    div()
+        .flex()
+        .flex_col()
+        .when_some(inner.transfers.repeated_download(), |list, (_, name)| {
+            list.child(
                 div()
-                    .id("files-transfers")
-                    .debug_selector(|| "files-transfers".to_owned())
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .children(items),
+                    .px(px(Chrome::SPACE_INLINE))
+                    .overflow_hidden()
+                    .text_color(color(ink.accent, 1.0))
+                    .child(format!("Already downloading: {name}")),
             )
-        } else {
-            list.children(items)
-        }
-    })
+        })
+        .when(!rows.is_empty(), |list| {
+            let items = rows.into_iter().map(|row| {
+                let show = view.wide_transfers || view.hovered_transfer == Some(row.id);
+                transfer_row(inner, row, ink, show, cx)
+            });
+            // The last child (row or scroll area) stretches to the sidebar width.
+            let was_wide = view.wide_transfers;
+            let list = list.child(hairline(ink)).on_children_prepainted(move |children, _, cx| {
+                let Some(bounds) = children.last() else { return };
+                let wide = bounds.size.width >= px(Chrome::INSPECTOR_IDEAL);
+                if wide != was_wide {
+                    let _ = weak.update(cx, |view, cx| {
+                        view.wide_transfers = wide;
+                        cx.notify();
+                    });
+                }
+            });
+            if cfg!(windows) {
+                list.flex_none().max_h(gpui::relative(0.35)).child(
+                    div()
+                        .id("files-transfers")
+                        .debug_selector(|| "files-transfers".to_owned())
+                        .min_h(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .children(items),
+                )
+            } else {
+                list.children(items)
+            }
+        })
 }
 
-fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
+fn transfer_row(
+    inner: &Arc<Inner>,
+    row: TransferRow,
+    ink: Ink,
+    show_speed: bool,
+    cx: &mut Context<super::FilesView>,
+) -> impl IntoElement + use<> {
     let failed = row.failure.is_some();
     let mark = match (failed, row.direction) {
         (true, _) => Icon::Warning,
@@ -440,6 +478,7 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
     };
     div()
         .h(px(ROW_HEIGHT))
+        .when(row.highlighted, |line| line.bg(color(ink.accent, Chrome::SELECTION_OPACITY)))
         .when(cfg!(windows), |line| line.flex_none())
         .px(px(Chrome::SPACE_INLINE))
         .flex()
@@ -456,6 +495,14 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
                 .child(row.name.clone())
                 .tooltip(tip(help, ink)),
         )
+        .when_some(row.bytes_per_second.filter(|_| show_speed), |line, bytes| {
+            let speed = if bytes < 1000 {
+                format!("{bytes} B/s")
+            } else {
+                format!("{}/s", cordis_plugin::text::byte_count(bytes))
+            };
+            line.child(div().flex_none().text_color(color(ink.subtle, ink.text_alpha)).child(speed))
+        })
         .when(!failed, |line| line.child(progress(row.fraction, kind, ink)))
         .child(
             div()
@@ -484,6 +531,15 @@ fn transfer_row(inner: &Arc<Inner>, row: TransferRow, ink: Ink) -> gpui::Div {
                     stop.host.refresh();
                 }),
         )
+        .id(SharedString::from(format!("files-transfer-row-{id}")))
+        .on_hover(cx.listener(move |view, inside: &bool, _, cx| {
+            if *inside {
+                view.hovered_transfer = Some(id);
+            } else if view.hovered_transfer == Some(id) {
+                view.hovered_transfer = None;
+            }
+            cx.notify();
+        }))
 }
 
 /// Each kind of row in its own colour, from the style's roles, so a

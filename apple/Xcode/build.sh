@@ -35,7 +35,7 @@ case "$1" in
     fi
     stage="$TARGET_TEMP_DIR/HostBundle"
     if [[ "$PLATFORM_NAME" == macosx ]]; then
-      CORDIS_TEAM='' ./scripts/build-app.sh --config "$config" --output-dir "$stage"
+      CORDIS_TEAM='' ./scripts/build-app.sh --sandbox --config "$config" --output-dir "$stage"
       app="$stage/Cordis.app"
       plist="$app/Contents/Info.plist"
       dsym="$CARGO_TARGET_DIR/$config/cordis-desktop.dSYM"

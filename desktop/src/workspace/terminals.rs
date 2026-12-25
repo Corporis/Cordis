@@ -30,6 +30,8 @@ impl Desktop {
         let view = cx.new(|cx| TerminalView::new(session.clone(), surface, style, cx));
         let desktop = cx.entity().downgrade();
         let option = option_as_meta(cx);
+        #[cfg(windows)]
+        let tip_radius = gpui::px(crate::theme::current(cx).chrome.radius.popover);
         view.update(cx, |view, _| {
             view.set_option_as_meta(option);
             let typed = desktop.clone();
@@ -62,10 +64,7 @@ impl Desktop {
                 cordis_ui_gpui::tip_card(crate::theme::current(cx).chrome, hint).into_any_element()
             };
             #[cfg(windows)]
-            view.set_rounded_link_tip(
-                gpui::px(crate::theme::current(cx).chrome.radius.popover),
-                link_tip,
-            );
+            view.set_rounded_link_tip(tip_radius, link_tip);
             #[cfg(not(windows))]
             view.set_link_tip(link_tip);
         });

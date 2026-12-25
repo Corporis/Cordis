@@ -29,7 +29,7 @@ crates that paint with GPUI — the app, `cordis-ui-gpui` with its click
 tests, `cordis-plugin-draw`, `cordis-plugin-files` — and the embeddable
 view, which `linux` leaves out so it compiles no toolkit; `gpui-release` fails
 once Zed ships a stable release GPUI is not at, and `scripts/bump-gpui.py`
-moves the tag. A Windows machine runs `linux` and `desktop`, the workspace
+moves GPUI to the commit that release is built with. A Windows machine runs `linux` and `desktop`, the workspace
 and the GPUI host it also ships. With nightly Rust and cargo-fuzz,
 `--job fuzz`. GitHub Actions runs `linux` on a push to master
 and nothing else: no dev, no schedule, no other platform.

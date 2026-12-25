@@ -16,7 +16,7 @@ use crate::connection::{Channel, Connection};
 use crate::error::CordisError;
 
 /// How long the server is given to start and agree on a version.
-const START_TIMEOUT: Duration = Duration::from_secs(15);
+const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 struct Sftp(Channel);
 

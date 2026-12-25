@@ -10,6 +10,7 @@
 //! on the next turn, after that event has returned, or the server waits on
 //! the handler and the window never comes back.
 
+mod backdrop;
 mod geometry;
 mod hotkey;
 mod observers;
@@ -65,6 +66,7 @@ struct Home {
 
 struct Quick {
     window: Retained<NSWindow>,
+    backdrop: Option<Retained<objc2_app_kit::NSImageView>>,
     notes: Retained<Notes>,
     status_target: Retained<StatusTarget>,
     prefs: Preferences,
@@ -172,6 +174,7 @@ pub fn attach(title: &str) {
     QUICK.with(|slot| {
         *slot.borrow_mut() = Some(Quick {
             window,
+            backdrop: None,
             notes,
             status_target,
             prefs,
@@ -199,10 +202,15 @@ pub fn attach(title: &str) {
         let Some(quick) = quick.as_ref() else { return };
         observe(&quick.notes, &quick.window);
     });
+    sync_fullscreen_glass();
     with_mut(|quick| {
         quick.refresh_hotkey();
         quick.refresh_status();
     });
+}
+
+pub(crate) fn sync_fullscreen_glass() {
+    try_with_mut(|quick| backdrop::sync(&quick.window, quick.fullscreen(), &mut quick.backdrop));
 }
 
 pub fn reveal() {

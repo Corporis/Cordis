@@ -269,7 +269,7 @@ mod tests {
             cx.set_global(CaptionActions(record_caption_action));
             cx.set_global(CaptionHitTest(caption_bounds));
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            cx.open_window(
+            crate::settings_window::corporis_window::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds::new(
                         point(px(120.0), px(120.0)),
@@ -282,7 +282,7 @@ mod tests {
                     }),
                     focus: false,
                     ..Default::default()
-                },
+                }, cx,
                 move |window, cx| {
                     let hwnd = super::super::hwnd(window).unwrap() as usize;
                     // SAFETY: this test owns the window on the current thread.
@@ -321,8 +321,7 @@ mod tests {
                         }).detach();
                         settings
                     })
-                },
-            ).unwrap();
+                }, |opened, _| { opened.unwrap(); }).detach();
         });
         result.borrow_mut().take().expect("caption test completed").unwrap();
         assert_eq!(INVOKED.load(Ordering::SeqCst), 4);
@@ -399,12 +398,12 @@ mod tests {
         gpui_platform::application().run(move |cx| {
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let frame = Bounds::new(point(px(120.0), px(120.0)), size(px(500.0), px(260.0)));
-            cx.open_window(
+            crate::settings_window::corporis_window::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(frame)),
                     focus: false,
                     ..Default::default()
-                },
+                }, cx,
                 move |window, cx| {
                     let hwnd = super::super::hwnd(window).unwrap() as usize;
                     let (send, receive) = tokio::sync::oneshot::channel();
@@ -429,9 +428,7 @@ mod tests {
                         window.focus(&view.focus_handle(cx), cx);
                         view
                     })
-                },
-            )
-            .unwrap();
+                }, |opened, _| { opened.unwrap(); }).detach();
         });
         session.close_in_place();
         runtime.block_on(async {

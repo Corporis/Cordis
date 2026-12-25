@@ -379,8 +379,10 @@ Two more permissions widen what a page may do, and are declared the same way:
   in to the same Apple ID — through their own iCloud. `target` is a terminal
   as `host.focus` names one (`{host, terminal}`); a tap on the iPhone opens
   it: a terminal there already on it, else a new one on the saved host of
-  that name, where tmux selects the tty's pane. Without one, or for a
-  machine the phone has no host for, the tap opens Cordis. It answers
+  that name, where tmux selects the tty's pane. For a machine the phone has
+  no host for, it is the terminal itself, continued from the Mac that sent
+  the notice while that Mac offers its terminals (`Decisions/0042`); when it
+  does not, the tap says so. Without a target the tap opens Cordis. It answers
   `{type: "notificationResult", id, delivered}`: delivered once it is handed
   to iCloud to send, never whether a device showed it. Six a minute per
   page at most; past that the call answers `tooMany`. Only a Mac sends;

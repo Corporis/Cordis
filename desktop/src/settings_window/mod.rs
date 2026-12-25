@@ -20,10 +20,9 @@ use cordis_desktop_core::library::KeyChoice;
 use cordis_desktop_core::settings::{Page as Route_, Route, Section};
 use cordis_ui::{Icon, Page, SectionRow, SettingsEvent};
 use cordis_ui_gpui::{SettingsView, settings_metrics};
-use gpui::{
-    App, AppContext, Bounds, Context, Entity, Subscription, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions, point, px, size,
-};
+#[cfg(windows)]
+use gpui::WindowBackgroundAppearance;
+use gpui::{App, Context, Entity, Subscription, Window, WindowHandle};
 
 pub(crate) use self::draft::Draft;
 use self::identity::HostForm;
@@ -169,45 +168,21 @@ fn observed_view(window: &mut Window, cx: &mut Context<SettingsView>) -> Setting
     view(cx)
 }
 
-fn options(cx: &App) -> WindowOptions {
-    let wanted = size(px(settings_metrics::WIDTH), px(settings_metrics::HEIGHT));
-    let display = cx.primary_display();
-    let extent = |size| {
-        if cfg!(windows)
-            && let Some(display) = &display
-        {
-            let work = display.visible_bounds().size;
-            let gpui::Size { width, height } = size;
-            return gpui::size(work.width.min(width), work.height.min(height));
-        }
-        size
-    };
-    let bounds = display
-        .as_ref()
-        .map(|display| Bounds::centered_at(display.visible_bounds().center(), extent(wanted)))
-        .unwrap_or_else(|| Bounds::new(point(px(120.0), px(120.0)), wanted));
+#[path = "../../../shared/desktop/window.rs"]
+pub(crate) mod corporis_window;
+
+fn options() -> corporis_window::SettingsWindow {
     let minimum = if cfg!(windows) {
-        size(px(settings_metrics::WINDOWS_MIN_WIDTH), px(settings_metrics::WINDOWS_MIN_HEIGHT))
+        (settings_metrics::WINDOWS_MIN_WIDTH, settings_metrics::WINDOWS_MIN_HEIGHT)
     } else {
-        size(px(settings_metrics::MIN_WIDTH), px(settings_metrics::MIN_HEIGHT))
+        (settings_metrics::MIN_WIDTH, settings_metrics::MIN_HEIGHT)
     };
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some("Settings".into()),
-            appears_transparent: true,
-            traffic_light_position: None,
-        }),
-        // The sidebar shows the desktop through it; the form paints its own.
-        window_background: if cfg!(windows) && platform::opaque_required() {
-            WindowBackgroundAppearance::Opaque
-        } else {
-            WindowBackgroundAppearance::Blurred
-        },
-        window_min_size: Some(extent(minimum)),
-        focus: true,
-        show: true,
-        ..Default::default()
+    corporis_window::SettingsWindow {
+        title: "Settings",
+        initial: (settings_metrics::WIDTH, settings_metrics::HEIGHT),
+        minimum,
+        opaque: platform::opaque_required(),
+        traffic_lights: None,
     }
 }
 
@@ -237,9 +212,10 @@ impl Desktop {
 
     /// Opens Settings, or brings it forward, at `route`'s page when one is given.
     pub(crate) fn open_settings(&mut self, route: Option<Route>, cx: &mut Context<Self>) {
-        let alive = self.settings.as_ref().is_some_and(|settings| {
-            settings.window.update(cx, |_, window, _| window.activate_window()).is_ok()
-        });
+        if self.settings_opening.is_some() && route.is_none() {
+            return;
+        }
+        let alive = corporis_window::activate(self.settings.as_ref().map(|s| s.window), cx);
         if alive {
             if let Some(route) = route {
                 let draft = self.draft_for(&route);
@@ -265,23 +241,39 @@ impl Desktop {
         // Closed, it opens next time on the list, not the page left open.
         let route = route
             .unwrap_or_else(|| self.settings.take().map(|s| s.route.closed()).unwrap_or_default());
-        let options = options(cx);
-        let opened = cx.open_window(options, |window, cx| {
-            #[cfg(windows)]
-            platform::set_window_icon(window);
-            cx.new(|cx| {
+        let desktop = cx.weak_entity();
+        // One still opening for another page is dropped here, and never opens.
+        self.settings_opening = Some(options().open(
+            cx,
+            move |window, cx| {
+                #[cfg(windows)]
+                platform::set_window_icon(window);
                 let mut settings = observed_view(window, cx);
                 settings.phone = phone;
                 settings
-            })
-        });
-        let window = match opened {
-            Ok(window) => window,
-            Err(error) => {
-                eprintln!("cordis-desktop: settings: {error}");
-                return;
-            }
-        };
+            },
+            move |opened, cx| {
+                let kept = desktop.update(cx, |this, cx| {
+                    this.settings_opening = None;
+                    match opened {
+                        Ok(window) => this.settings_opened(window, route, cx),
+                        Err(error) => eprintln!("cordis-desktop: settings: {error}"),
+                    }
+                });
+                if kept.is_err() {
+                    eprintln!("cordis-desktop: settings: the workspace is gone");
+                }
+            },
+        ));
+    }
+
+    /// The Settings window exists: what it shows, and who hears it.
+    fn settings_opened(
+        &mut self,
+        window: WindowHandle<SettingsView>,
+        route: Route,
+        cx: &mut Context<Self>,
+    ) {
         let _ = window.update(cx, |_, window, _| crate::platform::present_sheet(window));
         let Ok(view) = window.update(cx, |_, _, cx| cx.entity()) else { return };
         let events = cx.subscribe(&view, |this, _, event: &SettingsEvent, cx| {
@@ -852,5 +844,55 @@ mod tests {
             assert_eq!(shown.title, section.title());
             assert_eq!(badge(section).system_name(), section.symbol());
         }
+    }
+}
+
+#[cfg(all(test, feature = "snapshot"))]
+mod opening {
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui::{AppContext, Empty, TestAppContext, WindowOptions};
+
+    use super::corporis_window::open_window;
+
+    #[gpui::test]
+    fn a_window_is_recorded_the_moment_it_exists(cx: &mut TestAppContext) {
+        let recorded = Rc::new(Cell::new(None));
+        let kept = recorded.clone();
+        let opening = cx.update(|cx| {
+            open_window(
+                WindowOptions::default(),
+                cx,
+                |_, cx| cx.new(|_| Empty),
+                move |opened, cx| {
+                    let window = opened.expect("a window");
+                    assert!(window.update(cx, |_, _, _| ()).is_ok(), "in place already");
+                    kept.set(Some(window));
+                },
+            )
+        });
+        assert!(recorded.get().is_none(), "not before GPUI's next turn");
+        while cx.windows().is_empty() {
+            assert!(cx.executor().tick(), "it opens");
+        }
+        assert!(recorded.get().is_some(), "no turn between the window and its record");
+        cx.run_until_parked();
+        drop(opening);
+        assert_eq!(cx.windows().len(), 1, "dropped afterwards, the task closes nothing");
+    }
+
+    #[gpui::test(iterations = 20)]
+    fn a_request_dropped_in_time_opens_nothing(cx: &mut TestAppContext) {
+        let opening = cx.update(|cx| {
+            open_window(
+                WindowOptions::default(),
+                cx,
+                |_, cx| cx.new(|_| Empty),
+                |_, _| panic!("nobody waits for it"),
+            )
+        });
+        drop(opening);
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty());
     }
 }

@@ -9,13 +9,16 @@
 //! [`LoginKey`] made when it starts serving and handed out only inside the
 //! offer: Handoff carries an activity, encrypted, only to devices signed in
 //! to the same Apple ID, so holding the key is being one of them. The phone
-//! logs in with it and checks the Mac's host key against the offer's.
+//! logs in with it and checks the Mac's host key against the offer's. A
+//! notice sent to the person's phone takes the same offer through their
+//! iCloud, encrypted (Decisions/0042).
 //!
 //! What draws nothing lives here: the offer, the keys, which terminal a
 //! newcomer is shown, and the pump between a served shell and the
 //! terminal's [`Share`]. Listening, advertising and asking are the app's.
 
 use std::path::Path;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -35,6 +38,44 @@ const HOST_KEY: &str = "handoff_host_ed25519";
 /// The user activity a terminal is advertised as. Declared in both apps'
 /// `NSUserActivityTypes`; Handoff matches it within the signing team.
 pub const ACTIVITY: &str = "Roy-Kid.Cordis.terminal";
+
+/// The variable a phone's shell on a Mac names the terminal it wants with,
+/// as a notice names one (`web_plugins::notice_target_json`). Without it the
+/// Mac shows the terminal in front.
+pub const TERMINAL: &str = "CORDIS_TERMINAL";
+
+/// The status a phone's shell ends with when the Mac has no such terminal:
+/// `EX_UNAVAILABLE`, which nothing else here ends with, so the phone says so
+/// rather than offer a Reconnect that would be answered the same.
+pub const NOT_THERE: u32 = 69;
+
+/// How long a tab opened for a device has to come to the terminal it wants:
+/// a shell started, and its plugins' first reading of what runs here.
+const OPENING_WAIT: Duration = Duration::from_secs(20);
+
+/// What is done next for a device that named a terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// It is open here: shown.
+    Show,
+    /// A tab is opened to look for it with.
+    Open,
+    Wait,
+    Refuse,
+}
+
+/// The next step for a device whose terminal is `found` here or not, `here`
+/// when it names this machine, with a tab `opened` for it or not, `waited`
+/// since it asked.
+pub fn step(found: bool, here: bool, opened: bool, waited: Duration) -> Step {
+    match (found, here, opened) {
+        (true, ..) => Step::Show,
+        (_, false, _) => Step::Refuse,
+        (_, _, false) => Step::Open,
+        _ if waited >= OPENING_WAIT => Step::Refuse,
+        _ => Step::Wait,
+    }
+}
 
 /// What a phone's host for a continued Mac is called: never a library id.
 const HOST_PREFIX: &str = "handoff-";
@@ -76,6 +117,14 @@ impl std::fmt::Debug for LoginKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("LoginKey(..)")
     }
+}
+
+/// Whether `name` is a host name and nothing a command line could misread.
+pub(crate) fn is_network_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && !name.starts_with(['-', '.'])
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
 }
 
 /// A terminal on a Mac, as its activity offers it. Every field is a string
@@ -136,8 +185,7 @@ impl Offer {
             value.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
         };
         let fingerprint = host_key.strip_prefix("SHA256:").unwrap_or_default();
-        let valid = named(&machine, ".-")
-            && !machine.starts_with(['-', '.'])
+        let valid = is_network_name(&machine)
             && named(&user, "._-")
             && fingerprint.len() == 43
             && named(fingerprint, "+/");
@@ -162,11 +210,8 @@ impl Offer {
         let title = words("title");
         let place = Some(words("place")).filter(|place| !place.is_empty());
         // Added since 0033: an offer from an older Mac has none.
-        let network_name = |value: &str| {
-            value.len() <= 253 && named(value, ".-") && !value.starts_with(['-', '.'])
-        };
         let tunnel = info["tunnel"].as_str().map(str::trim).filter(|tunnel| !tunnel.is_empty());
-        if !tunnel.is_none_or(network_name) {
+        if !tunnel.is_none_or(is_network_name) {
             return Err("The offer's tunnel is not valid.".into());
         }
         let tunnel = tunnel.map(str::to_owned);
@@ -211,6 +256,24 @@ impl Offer {
             tunnel_account: None,
             problem: None,
             device_keys: Vec::new(),
+        }
+    }
+
+    /// The Mac as a phone dials it for the one terminal a notice names: a
+    /// host of its own, so what runs beside that shell runs where it is
+    /// and a second tap finds it, whatever else is continued from the Mac.
+    /// It is called what the terminal's machine is: the Mac, or a host the
+    /// Mac is on.
+    pub fn host_for(&self, target: &cordis_plugin::TerminalTarget) -> Host {
+        let host = self.host();
+        let id = format!("{}-{}-{}", host.id, target.host, target.terminal.replace('/', "-"));
+        let here = target.host.eq_ignore_ascii_case(&self.machine);
+        Host {
+            label: if here { self.name.clone() } else { target.host.clone() },
+            key_secret: Some(id.clone()),
+            password_id: id.clone(),
+            id,
+            ..host
         }
     }
 }
@@ -350,6 +413,33 @@ mod tests {
         old.as_object_mut().map(|fields| fields.remove("place"));
         let old = Offer::from_user_info(&old).unwrap();
         assert_eq!((old.host().label, old.place), ("Studio".to_owned(), None));
+    }
+
+    #[test]
+    fn a_terminal_no_tab_shows_is_opened_and_only_then_refused() {
+        let soon = Duration::from_secs(1);
+        assert_eq!(step(true, true, false, soon), Step::Show);
+        assert_eq!(step(false, true, false, soon), Step::Open);
+        assert_eq!(step(false, true, true, soon), Step::Wait);
+        assert_eq!(step(true, true, true, OPENING_WAIT), Step::Show);
+        assert_eq!(step(false, true, true, OPENING_WAIT), Step::Refuse);
+        // Another machine's terminal is not found with a shell on this one.
+        assert_eq!(step(false, false, false, soon), Step::Refuse);
+    }
+
+    #[test]
+    fn a_notice_s_terminal_is_a_host_of_its_own() {
+        use cordis_plugin::TerminalTarget;
+        let offer = offer();
+        let here = offer.host_for(&TerminalTarget::new("studio.local", "/dev/ttys004"));
+        assert_eq!((here.label.as_str(), here.hostname.as_str()), ("Studio", "studio.local"));
+        assert_eq!(here.key_secret.as_ref(), Some(&here.id), "its key goes with it");
+        let far = offer.host_for(&TerminalTarget::new("arrhenius", "/dev/pts/3"));
+        assert_eq!((far.label.as_str(), far.hostname.as_str()), ("arrhenius", "studio.local"));
+        let ids = [offer.host().id, here.id.clone(), far.id];
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2], "{ids:?}");
+        let again = offer.host_for(&TerminalTarget::new("studio.local", "ttys004"));
+        assert_eq!(again.id, here.id, "a second tap finds the first");
     }
 
     #[test]
