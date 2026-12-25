@@ -34,6 +34,7 @@ define_class!(
         #[unsafe(method(becameKey:))]
         fn became_key(&self, _note: &AnyObject) {
             try_with_mut(|quick| quick.fill = quick.fill.returned());
+            fill::proceed();
         }
 
         #[unsafe(method(screenChanged:))]
@@ -267,7 +268,7 @@ fn on_exited_full_screen() {
 }
 
 fn on_became_active() {
-    if fill::resume() {
+    if fill::proceed() {
         return;
     }
     try_with_mut(|quick| {
