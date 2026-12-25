@@ -31,6 +31,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub mod saved_logins;
 pub mod terminal_name;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

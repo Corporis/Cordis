@@ -11,7 +11,7 @@ use super::{Question, Request, Response, relay};
 
 /// The socket a terminal's `ssh` asks at. Its own name: [`super::SOCKET`]
 /// in a person's shell would make Cordis started there a relay.
-pub const SOCKET: &str = "CORDIS_TERMINAL_ASKPASS";
+pub use cordis_plugin::saved_logins::SOCKET;
 /// The token its questions carry. It opens nothing: who asks is read from
 /// the system (`terminal_ssh`).
 pub const TOKEN: &str = "terminal";

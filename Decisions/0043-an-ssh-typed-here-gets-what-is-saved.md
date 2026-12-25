@@ -49,7 +49,11 @@ the relay asks in the terminal for everything else.**
 - `git` asks for a user name and password through the relay as well; those go
   to the terminal, as they did.
 - The socket has one name from launch to launch, so an `ssh` in a `tmux`
-  that outlived Cordis reaches the next one. A `tmux` server started before
-  this, or outside Cordis, was never told it: its `ssh` asks in the terminal.
+  that outlived Cordis reaches the next one.
+- `tmux` starts a session with its server's environment, not the shell's, but
+  for the names in `update-environment`. The tmux plugin adds these there, so
+  a session made or attached to from Cordis has them, and one attached to
+  from another terminal has none of them. What already runs in a pane keeps
+  the environment it was started with: its `ssh` asks in the terminal.
 - What a server asks to be shown as it is typed is hidden: `ssh` does not pass
   that wish to an askpass.

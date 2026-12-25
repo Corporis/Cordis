@@ -13,12 +13,13 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use cordis_core::SshClient;
-use cordis_desktop_core::askpass::{Question, Request, Response, terminal};
+use cordis_desktop_core::askpass::{Question, Request, Response};
 use cordis_desktop_core::hosts::{Confirmation, Host};
 use cordis_desktop_core::login::{self, Prompt, Saved};
 use cordis_desktop_core::network::Network;
 use cordis_desktop_core::openssh::{self as plan, Plan};
 use cordis_desktop_core::terminal_ssh::{self, Asking};
+use cordis_plugin::saved_logins;
 use tokio::sync::{mpsc, oneshot};
 
 use super::prompter::{Code, code_source};
@@ -54,7 +55,7 @@ async fn known() -> Option<Known> {
 /// Nothing when the person turned it off, or has an askpass of their own.
 /// Must be called on the session runtime, as [`askpass_server::register`].
 pub(super) fn environment() -> Vec<(String, String)> {
-    if std::env::var_os("SSH_ASKPASS").is_some() || !Network::load().fill {
+    if std::env::var_os(saved_logins::PROGRAM).is_some() || !Network::load().fill {
         return Vec::new();
     }
     // Without the relay's own executable there is none for a terminal:
@@ -62,9 +63,9 @@ pub(super) fn environment() -> Vec<(String, String)> {
     let Some(relay) = askpass_server::helper() else { return Vec::new() };
     match askpass_server::terminal_socket() {
         Ok(socket) => vec![
-            ("SSH_ASKPASS".into(), relay.to_string_lossy().into_owned()),
-            ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
-            (terminal::SOCKET.into(), socket.to_string_lossy().into_owned()),
+            (saved_logins::PROGRAM.into(), relay.to_string_lossy().into_owned()),
+            (saved_logins::ALWAYS.into(), "force".into()),
+            (saved_logins::SOCKET.into(), socket.to_string_lossy().into_owned()),
         ],
         Err(error) => {
             eprintln!("cordis-desktop: saved logins in terminals: {error}");
@@ -193,6 +194,8 @@ impl Runs {
 
 #[cfg(test)]
 mod tests {
+    use cordis_desktop_core::askpass::terminal;
+
     use super::*;
 
     #[test]

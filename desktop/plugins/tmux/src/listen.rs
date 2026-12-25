@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use cordis_plugin::Output;
+use cordis_plugin::{Output, saved_logins};
 
 /// What the hooks signal and the waiting command waits on.
 const CHANNEL: &str = "cordis-watch";
@@ -37,19 +37,30 @@ pub(crate) const LONGEST: Duration = Duration::from_secs(QUIET_AFTER + 10);
 /// What the timer prints when nothing changed.
 const QUIET: &str = "CORDIS-QUIET";
 
-/// Sets the hooks, then waits on the channel until a hook signals it or
+/// tmux gives a new session what the client making it, or attaching to it,
+/// has in its environment, for the names in this list; for the rest, what
+/// the server was started with, maybe days ago. Its own list has only the
+/// first of [`saved_logins`], so they are all added, beside a person's own.
+fn carried() -> impl Iterator<Item = String> {
+    (INDEX..)
+        .zip(saved_logins::VARIABLES)
+        .map(|(place, name)| format!("set-option -g 'update-environment[{place}]' {name}"))
+}
+
+/// Sets the hooks and what a session is given, then waits on the channel until a hook signals it or
 /// [`QUIET_AFTER`] passes. The timer's `sleep` writes nowhere: holding the
 /// output open, it would keep the command from returning when woken.
 pub(crate) fn command() -> String {
-    let hooks: Vec<String> = HOOKS
+    let settings: Vec<String> = HOOKS
         .iter()
         .map(|hook| format!("set-hook -g '{hook}[{INDEX}]' 'wait-for -S {CHANNEL}'"))
+        .chain(carried())
         .collect();
     format!(
         "tmux {} 2>/dev/null; tmux wait-for {CHANNEL} & w=$!; \
          (sleep {QUIET_AFTER} >/dev/null 2>&1; echo {QUIET}; kill $w) 2>/dev/null & t=$!; \
          wait $w; s=$?; kill $t 2>/dev/null; exit $s",
-        hooks.join(r" \; ")
+        settings.join(r" \; ")
     )
 }
 
@@ -91,13 +102,19 @@ mod tests {
     }
 
     #[test]
-    fn every_hook_signals_the_channel_from_its_own_place() {
+    fn every_hook_and_name_has_its_own_place() {
         let command = command();
         for hook in HOOKS {
             assert!(
                 command.contains(&format!("'{hook}[90]' 'wait-for -S cordis-watch'")),
                 "{hook}"
             );
+        }
+        for (place, name) in
+            (90..).zip(["SSH_ASKPASS", "CORDIS_TERMINAL_ASKPASS", "SSH_ASKPASS_REQUIRE"])
+        {
+            let given = format!("set-option -g 'update-environment[{place}]' {name}");
+            assert!(command.contains(&given), "{given}");
         }
         assert!(command.contains("tmux wait-for cordis-watch &"), "{command}");
         assert!(command.contains("sleep 50 >/dev/null"), "{command}");
